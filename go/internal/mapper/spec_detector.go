@@ -79,6 +79,11 @@ func (d *SpecDetector) Profile() Profile { return d.acc.Profile() }
 // everything else about that mud.
 func (d *SpecDetector) DoorOpenTemplate() string { return d.acc.Profile().DoorOpen() }
 
+// IsMoveRefusal implements RefusalMatcher from ProfileSpec.Refusals. It goes
+// through the accumulator's addressable profile rather than Profile(), which
+// would copy the whole compiled profile on every incoming line.
+func (d *SpecDetector) IsMoveRefusal(stripped string) bool { return d.acc.IsRefusal(stripped) }
+
 // ScanConfig implements ScanProvider using this declarative profile's optional
 // server probe contract.
 func (d *SpecDetector) ScanConfig() (ScanConfig, bool) { return d.acc.Profile().Scan() }

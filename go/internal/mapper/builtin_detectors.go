@@ -156,6 +156,22 @@ func DikuENSpec() ProfileSpec {
 			// anyway. Saying `first` states the intent instead of relying on that.
 			Rule: HeaderFirst,
 		},
+		// The movement refusals the Diku family shares in its stock source:
+		// "Alas, you cannot go that way..." (Diku/Circle) / "...that way." (Merc/ROM);
+		// a closed door is "The <door> seems to be closed." / "It seems to be
+		// closed." in Circle and "The <door> is closed." in Merc/ROM; "You are too
+		// exhausted." and "You need a boat to go there." are common to all of them.
+		// The position-gate replies ("No way! You're fighting for your life!" and
+		// friends) are left out on purpose: their wording differs between the
+		// families, and this starter claims only what the families have in common.
+		// Unverified against a live server, like the rest of this profile.
+		Refusals: refusalList(
+			`^Alas, you cannot go that way`,
+			`^The \S+ (?:seems to be|is) closed\.$`,
+			`^It seems to be closed\.$`,
+			`^You are too exhausted\.$`,
+			`^You need a boat to go there\.$`,
+		),
 	}
 }
 

@@ -460,8 +460,8 @@ func (s *Session) MapperProfileRowID() int64 {
 // observeIncomingLine is the mapper hook called from processLine for every
 // incoming line. It is intentionally cheap: it feeds the detector (which does a
 // cheap guard before any regex) and, only when a full room block completes, runs
-// tracker reconciliation and broadcasts. It also watches for movement refusals
-// ("не можете идти") to head-cancel the pending queue. No DB access.
+// tracker reconciliation and broadcasts. It also asks the room format whether the
+// line refuses a movement command, to head-cancel the pending queue. No DB access.
 //
 // `plainText` is the already-ANSI/control-stripped line and `raw` is the same
 // line with its escape sequences intact; processLine computes BOTH one call
@@ -513,27 +513,6 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 		return
 	}
 
-	// Movement refusal: head-cancel the queue, no position move. Cheap substring
-	// check; only meaningful when a tracker exists.
-	if s.mapTracker != nil && mapper.IsRefusal(plainText) {
-		beforeRecordingRevision := s.mapRecordingRevision
-		trackerCanceled := s.mapTracker.CancelHead()
-		if len(s.mapRecordingPending) > 0 {
-			s.cancelAcceptedMapMoveLocked()
-		}
-		if trackerCanceled {
-			toBroadcast = append(toBroadcast, s.roomPositionMsgLocked())
-		}
-		if s.mapRecordingRevision != beforeRecordingRevision {
-			toBroadcast = append(toBroadcast, mapRecordingMsg(s.mapRecordingStateLocked()))
-		}
-		s.mapMu.Unlock()
-		s.broadcastAll(toBroadcast)
-		releaseWalkIOGate()
-		s.ObserveMapWalkRefusal()
-		return
-	}
-
 	// Mapping disabled for this session (the detector panicked and so did its
 	// replacement, or no detector could be built at all). Do NOT lazily re-install:
 	// that is exactly the loop this flag exists to stop.
@@ -557,6 +536,43 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 		// with whatever template the PREVIOUS detector had. Two assignments, one place.
 		s.syncDoorOpenLocked()
 	}
+
+	// Movement refusal: head-cancel the queue, no position move. WHICH lines are
+	// refusals is the room format's call (ProfileSpec.Refusals via the optional
+	// mapper.RefusalMatcher), so it is asked only once the detector is known —
+	// a disabled session has no format to say what this mud's refusal looks like.
+	// It runs inside the same panic boundary as Feed: a contributed detector may
+	// implement it. Only meaningful when a tracker exists.
+	refused := false
+	if s.mapTracker != nil {
+		var refusalPanic any
+		refused, refusalPanic = detectorRefuses(s.mapDetector, plainText)
+		if refusalPanic != nil {
+			s.mapMu.Unlock()
+			s.broadcastAll(toBroadcast)
+			s.recoverFromDetectorPanic(refusalPanic)
+			return
+		}
+	}
+	if refused {
+		beforeRecordingRevision := s.mapRecordingRevision
+		trackerCanceled := s.mapTracker.CancelHead()
+		if len(s.mapRecordingPending) > 0 {
+			s.cancelAcceptedMapMoveLocked()
+		}
+		if trackerCanceled {
+			toBroadcast = append(toBroadcast, s.roomPositionMsgLocked())
+		}
+		if s.mapRecordingRevision != beforeRecordingRevision {
+			toBroadcast = append(toBroadcast, mapRecordingMsg(s.mapRecordingStateLocked()))
+		}
+		s.mapMu.Unlock()
+		s.broadcastAll(toBroadcast)
+		releaseWalkIOGate()
+		s.ObserveMapWalkRefusal()
+		return
+	}
+
 	ev, ok, panicked := feedDetector(s.mapDetector, mapper.Line{Stripped: plainText, Raw: raw})
 	if panicked != nil {
 		// THE BLAST-RADIUS BOUNDARY. A contributed detector is
@@ -656,6 +672,17 @@ func feedDetector(det mapper.RoomDetector, line mapper.Line) (ev mapper.RoomEven
 	}()
 	ev, ok = det.Feed(line)
 	return ev, ok, nil
+}
+
+// detectorRefuses is mapper.DetectorRefuses behind the same recover as
+// feedDetector, for the same reason: it is third-party code on the read loop.
+func detectorRefuses(det mapper.RoomDetector, stripped string) (refused bool, panicked any) {
+	defer func() {
+		if r := recover(); r != nil {
+			refused, panicked = false, r
+		}
+	}()
+	return mapper.DetectorRefuses(det, stripped), nil
 }
 
 // recoverFromDetectorPanic is the response to a panicking detector: log it with

@@ -64,7 +64,21 @@ export interface MapperProfileForm {
   scan_prefix_d: string;
   // Exact visibility-loss markers, one server line per textarea line.
   obscured_lines: string;
+  // Movement-refusal regexes, one per textarea line.
+  refusals: string;
+  // True while the profile still has NO refusals field (stored before it
+  // existed): the backend then applies its legacy rule, and formToSpec must keep
+  // the key absent rather than turning it into an empty list, which would
+  // silently switch refusal detection off on the next save.
+  refusals_legacy: boolean;
 }
+
+// LEGACY_REFUSAL_PATTERNS are the regex equivalents of the backend's legacy
+// refusal rule (mapper.legacyRefusalPhrases: a case-insensitive substring match).
+// They exist only to pre-fill the editor when a user converts a legacy profile
+// to an explicit list, so the conversion changes nothing about what is matched.
+// Keep in sync with TestLegacyRefusalRegexEquivalents in Go.
+export const LEGACY_REFUSAL_PATTERNS = ['(?i)не можете идти', '(?i)дверь закрыта', '(?i)ворота закрыты'];
 
 // Fallbacks for fields a spec may omit. They are the builtin's values, so a form
 // opened on a partial spec starts from something that compiles rather than from
@@ -113,6 +127,9 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     scan_prefix_u: '',
     scan_prefix_d: '',
     obscured_lines: '',
+    // A new format states its own list; empty means it recognizes no refusals.
+    refusals: '',
+    refusals_legacy: false,
   };
 }
 
@@ -153,6 +170,9 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     scan_prefix_u: scanPrefixes.get('U') ?? '',
     scan_prefix_d: scanPrefixes.get('D') ?? '',
     obscured_lines: (spec.obscured_lines ?? []).join('\n'),
+    refusals: (spec.refusals ?? []).join('\n'),
+    // `null` is read as absent by the backend too.
+    refusals_legacy: spec.refusals == null,
   };
 }
 
@@ -218,7 +238,24 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
     .map((line) => line.trim())
     .filter((line) => line !== '');
   if (obscuredLines.length > 0) spec.obscured_lines = obscuredLines;
+  // NOT omitempty: an explicit [] means "no refusals", while an absent key means
+  // "legacy rule" — so the key is emitted for every non-legacy form, even empty.
+  // Lines are trimmed; the backend rejects edge whitespace in a pattern, and a
+  // significant edge space is written as \s or [ ].
+  if (!form.refusals_legacy) {
+    spec.refusals = form.refusals
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line !== '');
+  }
   return spec;
+}
+
+// convertLegacyRefusals turns a legacy profile's implicit refusal rule into an
+// explicit, editable list that matches exactly what the legacy rule matched.
+export function convertLegacyRefusals(form: MapperProfileForm): MapperProfileForm {
+  if (!form.refusals_legacy) return form;
+  return { ...form, refusals_legacy: false, refusals: LEGACY_REFUSAL_PATTERNS.join('\n') };
 }
 
 // copyOfMapperProfile pre-fills the editor from an existing profile — the

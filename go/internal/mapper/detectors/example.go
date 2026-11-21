@@ -22,6 +22,10 @@ import (
 // and panic boundary exercised. A real contribution should use Go only when its
 // state machine cannot be represented by the editable rules.
 //
+// It deliberately does NOT implement the optional mapper.RefusalMatcher, so it
+// recognizes no movement refusals: a refused move stays queued for the next room
+// block. A real contribution for a real MUD should implement it (see doc.go).
+//
 // The KEY starts with an underscore on purpose: it sorts first and reads as
 // non-production. It is NOT hidden from the settings selector — it appears there
 // like any other builtin, labelled "Contributed", with a description that says

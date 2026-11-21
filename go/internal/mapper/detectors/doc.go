@@ -64,6 +64,15 @@
 //     real contract is the one at the top: Feed is cheap and total. Sleeping,
 //     polling or waiting in it stalls every line that session receives.
 //
+//   - Movement refusals are an OPTIONAL interface, mapper.RefusalMatcher
+//     (IsMoveRefusal). A detector without it recognizes NO refusals: a refused
+//     move ("the door is closed") then stays queued and the next room block
+//     consumes it, moving the tracker onto a cell the player never reached.
+//     Implement it if your MUD has refusal replies, which practically every MUD
+//     does. It runs on EVERY incoming line ahead of Feed, under the same panic
+//     boundary, and has the same contract: cheap, total, no allocation —
+//     precompile in the factory, anchor at column 0, never at init().
+//
 //   - Your fixtures ARE your correctness claim. "Contributed" provenance means
 //     exactly "does what its author says on the blocks its author supplied". Ship
 //     fixtures that cover the shapes your MUD really prints, including at least

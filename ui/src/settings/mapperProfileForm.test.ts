@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  LEGACY_REFUSAL_PATTERNS,
+  convertLegacyRefusals,
   copyOfMapperProfile,
   emptyMapperProfileForm,
   formToSpec,
@@ -19,6 +21,7 @@ const rmudSpec: MapperSpec = {
   strip: { mode: 'greedy', glyphs: '[]*^v.|_- ' },
   header: { rule: 'last_before_stripped', column_run: 2 },
   obscured_lines: ['Здесь кромешная тьма.'],
+  refusals: ['^(?:Увы, )?Вы не можете идти', '^\\S+ закрыт[аоы]?\\.$'],
 };
 
 // Every shape the editor has to survive a load-then-save on. Testing only the
@@ -311,5 +314,59 @@ describe('door-opening command round-trip', () => {
 
   it('defaults to empty for a brand-new format', () => {
     expect(emptyMapperProfileForm().door_open).toBe('');
+  });
+});
+
+describe('movement refusals in the room-format form', () => {
+  // A spec stored before the field existed: no `refusals` key at all.
+  const legacySpec: MapperSpec = { ...rmudSpec, name: 'stored-before-refusals' };
+  delete legacySpec.refusals;
+
+  it('keeps an absent field absent through load and save', () => {
+    const form = specToForm(legacySpec);
+    expect(form.refusals_legacy).toBe(true);
+    const spec = formToSpec(form);
+    expect('refusals' in spec).toBe(false);
+  });
+
+  it('reads a JSON null as absent, like the backend', () => {
+    const form = specToForm({ ...legacySpec, refusals: null as unknown as string[] });
+    expect(form.refusals_legacy).toBe(true);
+  });
+
+  it('keeps an explicit empty list as [] instead of dropping the key', () => {
+    const form = specToForm({ ...rmudSpec, refusals: [] });
+    expect(form.refusals_legacy).toBe(false);
+    expect(form.refusals).toBe('');
+    expect(formToSpec(form).refusals).toEqual([]);
+  });
+
+  it('round-trips an explicit list, trimming lines and dropping blank ones', () => {
+    const form = specToForm(rmudSpec);
+    expect(form.refusals).toBe('^(?:Увы, )?Вы не можете идти\n^\\S+ закрыт[аоы]?\\.$');
+    expect(formToSpec(form).refusals).toEqual(rmudSpec.refusals);
+    form.refusals = '  ^Проход завален\\.$  \n\n ^Вы слишком устали\\.$\r\n';
+    expect(formToSpec(form).refusals).toEqual(['^Проход завален\\.$', '^Вы слишком устали\\.$']);
+  });
+
+  it('gives a new format an explicit, empty list', () => {
+    const form = emptyMapperProfileForm();
+    expect(form.refusals_legacy).toBe(false);
+    expect(formToSpec(form).refusals).toEqual([]);
+  });
+
+  it('carries the builtin list into a copy', () => {
+    const form = copyOfMapperProfile({ name: 'rmud', builtin: true, spec: rmudSpec } as MapperProfile);
+    expect(formToSpec(form).refusals).toEqual(rmudSpec.refusals);
+  });
+
+  it('converts a legacy profile into the equivalent explicit patterns', () => {
+    const converted = convertLegacyRefusals(specToForm(legacySpec));
+    expect(converted.refusals_legacy).toBe(false);
+    expect(formToSpec(converted).refusals).toEqual(LEGACY_REFUSAL_PATTERNS);
+    // The Go side pins that these match exactly what the legacy rule matched.
+    expect(LEGACY_REFUSAL_PATTERNS).toEqual(['(?i)не можете идти', '(?i)дверь закрыта', '(?i)ворота закрыты']);
+    const explicit = specToForm(rmudSpec);
+    expect(convertLegacyRefusals(explicit)).toBe(explicit);
   });
 });

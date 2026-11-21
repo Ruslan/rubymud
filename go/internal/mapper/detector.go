@@ -232,6 +232,33 @@ func DetectorDoorOpen(det RoomDetector) string {
 	return ""
 }
 
+// RefusalMatcher is an OPTIONAL interface a detector implements to say which
+// server lines refuse a movement command on THIS mud, so the session can cancel
+// the refused step instead of letting the next room block consume it.
+//
+// It is on the detector for DoorOpener's reason: the wording belongs to the
+// server ("Люк закрыт." on RMUD, "Alas, you cannot go that way." on a Diku), and
+// it used to be a shared constant of Russian phrases applied to every format.
+// Declarative detectors answer from ProfileSpec.Refusals. A detector that does
+// not implement it recognizes no refusals — the session then never cancels a
+// step, which is incomplete but invents nothing about a mud it does not know.
+//
+// IsMoveRefusal runs on EVERY incoming line: it must be cheap and must not
+// allocate. The session calls it inside the same panic boundary as Feed.
+type RefusalMatcher interface {
+	IsMoveRefusal(stripped string) bool
+}
+
+// DetectorRefuses asks a detector whether a stripped line refuses a move, false
+// for a detector (or a nil one) that does not answer. The type assertion is the
+// only cost on the hot path for a detector that does not implement it.
+func DetectorRefuses(det RoomDetector, stripped string) bool {
+	if d, ok := det.(RefusalMatcher); ok {
+		return d.IsMoveRefusal(stripped)
+	}
+	return false
+}
+
 // ScanProvider is an OPTIONAL capability of a room detector. Declarative room
 // formats use it to describe a bounded, server-specific surroundings probe.
 // Contributed detectors and legacy profiles simply leave scanning disabled.

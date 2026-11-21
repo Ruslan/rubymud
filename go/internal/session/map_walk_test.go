@@ -486,7 +486,7 @@ func TestMapWalkResumeWaitsForBlockedManualReservation(t *testing.T) {
 		return nil
 	})
 	s.StartMapWalk(mapper.Coord{Zone: "Z", X: 2, Y: 0, L: 0})
-	s.observeIncomingLine("Ворота закрыты", "Ворота закрыты")
+	s.observeIncomingLine("Ворота закрыты.", "Ворота закрыты.")
 	blocked := &manualWriteBlockConn{entered: make(chan struct{}), release: make(chan struct{})}
 	s.conn = blocked
 
@@ -565,7 +565,7 @@ func TestMapWalkCancelThenParserRefusalIsTerminal(t *testing.T) {
 	if st.State != "stopping" {
 		t.Fatalf("cancel = %+v", st)
 	}
-	s.observeIncomingLine("Ворота закрыты", "Ворота закрыты")
+	s.observeIncomingLine("Ворота закрыты.", "Ворота закрыты.")
 	st, active := s.MapWalkSnapshot()
 	if active || st.State != "stopped" {
 		t.Fatalf("refusal after Stop = %+v active=%v, want terminal stop", st, active)
@@ -599,7 +599,7 @@ func TestMapWalkManualRefusalRefreshesPausedEligibility(t *testing.T) {
 		return nil
 	})
 	s.StartMapWalk(mapper.Coord{Zone: "Z", X: 2, Y: 0, L: 0})
-	s.observeIncomingLine("Ворота закрыты", "Ворота закрыты")
+	s.observeIncomingLine("Ворота закрыты.", "Ворота закрыты.")
 	if err := s.SendCommand("s", "input"); err != nil {
 		t.Fatalf("manual move while paused: %v", err)
 	}
@@ -607,7 +607,7 @@ func TestMapWalkManualRefusalRefreshesPausedEligibility(t *testing.T) {
 		t.Fatalf("manual pending unexpectedly resumable: %+v", st)
 	}
 	messages = nil
-	s.observeIncomingLine("Ворота закрыты", "Ворота закрыты")
+	s.observeIncomingLine("Ворота закрыты.", "Ворота закрыты.")
 	s.mapMu.Lock()
 	pending := s.mapTracker.PendingCount()
 	s.mapMu.Unlock()
@@ -619,7 +619,7 @@ func TestMapWalkManualRefusalRefreshesPausedEligibility(t *testing.T) {
 func TestMapWalkStartDuringPausedManualReservationReturnsCanonicalPause(t *testing.T) {
 	s, _ := mapWalkHarness(t)
 	started := s.StartMapWalk(mapper.Coord{Zone: "Z", X: 2, Y: 0, L: 0})
-	s.observeIncomingLine("Ворота закрыты", "Ворота закрыты")
+	s.observeIncomingLine("Ворота закрыты.", "Ворота закрыты.")
 	s.mapWalkMu.Lock()
 	s.manualMoveReserved = true
 	s.mapWalkMu.Unlock()
@@ -690,7 +690,7 @@ func TestMapWalkManualWriteErrorRefreshesPausedEligibility(t *testing.T) {
 		return nil
 	})
 	s.StartMapWalk(mapper.Coord{Zone: "Z", X: 2, Y: 0, L: 0})
-	s.observeIncomingLine("Ворота закрыты", "Ворота закрыты")
+	s.observeIncomingLine("Ворота закрыты.", "Ворота закрыты.")
 	before, _ := s.MapWalkSnapshot()
 	if !before.CanResume {
 		t.Fatalf("initial pause = %+v", before)
@@ -723,7 +723,7 @@ func TestMapWalkPartialManualWriteInvalidatesPosition(t *testing.T) {
 		t.Run(fmt.Sprintf("n=%d", n), func(t *testing.T) {
 			s, _ := mapWalkHarness(t)
 			s.StartMapWalk(mapper.Coord{Zone: "Z", X: 2, Y: 0, L: 0})
-			s.observeIncomingLine("Ворота закрыты", "Ворота закрыты")
+			s.observeIncomingLine("Ворота закрыты.", "Ворота закрыты.")
 			s.conn = &partialWriteConn{n: n, err: net.ErrClosed}
 			if err := s.SendCommand("s", "input"); !errors.Is(err, net.ErrClosed) {
 				t.Fatalf("manual partial write error = %v", err)
@@ -1018,7 +1018,7 @@ func TestMapWalkRevisionPreventsStaleManualEligibilityRollback(t *testing.T) {
 		return nil
 	})
 	s.StartMapWalk(mapper.Coord{Zone: "Z", X: 2, Y: 0, L: 0})
-	s.observeIncomingLine("Ворота закрыты", "Ворота закрыты")
+	s.observeIncomingLine("Ворота закрыты.", "Ворота закрыты.")
 	messages = nil
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -1116,7 +1116,7 @@ func TestMapWalkRefusalRunsBeforeRealTriggerPipeline(t *testing.T) {
 	if err != nil || len(profileIDs) == 0 {
 		t.Fatalf("GetOrderedProfileIDs = %v, %v", profileIDs, err)
 	}
-	if err := s.store.CreateTrigger(storage.TriggerRule{ProfileID: profileIDs[0], Pattern: `^Ворота закрыты$`, Command: "откр воро", Enabled: true}); err != nil {
+	if err := s.store.CreateTrigger(storage.TriggerRule{ProfileID: profileIDs[0], Pattern: `^Ворота закрыты\.$`, Command: "откр воро", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	s.vm = vm.New(s.store, s.sessionID)
@@ -1125,7 +1125,7 @@ func TestMapWalkRefusalRunsBeforeRealTriggerPipeline(t *testing.T) {
 	}
 	s.StartMapWalk(mapper.Coord{Zone: "Z", X: 2, Y: 0, L: 0})
 	order = nil
-	s.processLine("Ворота закрыты")
+	s.processLine("Ворота закрыты.")
 	paused, active := s.MapWalkSnapshot()
 	if !active || paused.State != "paused" || conn.String() != "s\nоткр воро\n" {
 		t.Fatalf("trigger/refusal pipeline state=%+v active=%v writes=%q", paused, active, conn.String())

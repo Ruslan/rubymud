@@ -129,4 +129,66 @@ describe('MapperProfilesSection', () => {
 
     expect(target.querySelector('.replay-status')?.textContent).toBe(error);
   });
+
+  function mountSection(props: Record<string, unknown>) {
+    target = document.createElement('div');
+    document.body.append(target);
+    component = mount(MapperProfilesSection, {
+      target,
+      props: {
+        mapperForm: emptyMapperProfileForm(),
+        saveMapperProfile: vi.fn(), validateMapperProfileDraft: vi.fn(),
+        startMapperProfileEdit: vi.fn(), copyMapperProfile: vi.fn(), cancelMapperProfileEdit: vi.fn(),
+        deleteMapperProfileRow: vi.fn(), replayMapperProfileDraft: vi.fn(), replayMapperProfileChanged: vi.fn(),
+        ...props,
+      },
+    });
+  }
+
+  it('edits movement refusals as one pattern per line and validates on blur', async () => {
+    const form = emptyMapperProfileForm();
+    form.refusals = '^Проход завален\\.$';
+    const validateMapperProfileDraft = vi.fn();
+    mountSection({ mapperForm: form, validateMapperProfileDraft });
+    await tick();
+
+    const area = target.querySelector<HTMLTextAreaElement>('[aria-label="Movement refusal patterns"]')!;
+    expect(area.value).toBe('^Проход завален\\.$');
+    expect(target.querySelector('[data-testid="refusals-legacy"]')).toBeNull();
+    area.value = '^Проход завален\\.$\n^Вы слишком устали\\.$';
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    area.dispatchEvent(new Event('blur'));
+    await tick();
+
+    expect(form.refusals).toBe('^Проход завален\\.$\n^Вы слишком устали\\.$');
+    expect(validateMapperProfileDraft).toHaveBeenCalled();
+  });
+
+  it('shows a legacy format\'s implicit rule and converts it on request', async () => {
+    const form = { ...emptyMapperProfileForm(), refusals_legacy: true };
+    const validateMapperProfileDraft = vi.fn();
+    mountSection({ mapperForm: form, validateMapperProfileDraft });
+    await tick();
+
+    expect(target.querySelector('[data-testid="refusals-legacy"]')?.textContent).toContain('saved before refusal patterns existed');
+    expect(target.querySelector('[aria-label="Movement refusal patterns"]')).toBeNull();
+    const convert = Array.from(target.querySelectorAll('button')).find((b) => b.textContent === 'Edit as an explicit list')!;
+    convert.click();
+    await tick();
+
+    const area = target.querySelector<HTMLTextAreaElement>('[aria-label="Movement refusal patterns"]')!;
+    expect(area.value).toBe('(?i)не можете идти\n(?i)дверь закрыта\n(?i)ворота закрыты');
+    expect(validateMapperProfileDraft).toHaveBeenCalled();
+  });
+
+  it('surfaces a refusal validation error and localizes the editor in Russian', async () => {
+    const error = 'mapper: profile "x": refusal pattern "^.*$" matches an empty line: every blank line would cancel a queued move';
+    mountSection({ locale: 'ru', mapperProfileError: error });
+    await tick();
+
+    expect(target.querySelector('.form-error')?.textContent).toBe(error);
+    expect(target.textContent).toContain('Отказы в движении');
+    expect(target.textContent).toContain('не завершает приглашение переводом строки или GA');
+    expect(target.querySelector('[aria-label="Шаблоны отказов в движении"]')).not.toBeNull();
+  });
 });

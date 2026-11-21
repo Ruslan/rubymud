@@ -261,7 +261,7 @@ func TestMapWalkRawSeamRefusalPausesWithoutFIFO(t *testing.T) {
 	if !started.Active || conn.String() != "откр воро\nn\n" {
 		t.Fatalf("raw seam start = %+v writes=%q", started, conn.String())
 	}
-	s.processLine("Ворота закрыты")
+	s.processLine("Ворота закрыты.")
 	paused, active := s.MapWalkSnapshot()
 	if !active || paused.State != "paused" || paused.Reason == "" {
 		t.Fatalf("raw seam refusal = %+v active=%v", paused, active)

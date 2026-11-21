@@ -12,7 +12,7 @@ import {
   settingsMapperPluralPlaceholders,
 } from './mapperI18n';
 import { formatMapImportConflict, mapArchiveFileError } from './mapSets';
-import { mapperProfileLabel, mapperProvenanceLabel, mapperProvenanceNote } from './mapperProfileForm';
+import { LEGACY_REFUSAL_PATTERNS, mapperProfileLabel, mapperProvenanceLabel, mapperProvenanceNote } from './mapperProfileForm';
 
 describe('settings mapper i18n catalog', () => {
   it('keeps en/ru keys, placeholders, and plural forms complete', () => {
@@ -71,7 +71,9 @@ describe('settings mapper i18n catalog', () => {
     expect(source).toMatch(/const ru\s*=\s*\{[\s\S]*?\}\s+as const satisfies Catalog;/);
   });
 
-  it('keeps Cyrillic mapper copy in the catalog, except raw MUD commands and the global language option', () => {
+  it('keeps Cyrillic mapper copy in the catalog, except raw MUD commands/patterns and the global language option', () => {
+    // Server text, not interface copy: the legacy refusal rule's phrases.
+    const rawMudPatterns = new Set(LEGACY_REFUSAL_PATTERNS.map((p) => p.replace('(?i)', '')));
     const files = [
       'MapSetsSection.svelte', 'mapSets.ts', 'MapperProfilesSection.svelte',
       'mapperProfileForm.ts', 'SessionsSection.svelte', '../SettingsApp.svelte',
@@ -79,7 +81,7 @@ describe('settings mapper i18n catalog', () => {
     for (const file of files) {
       const source = readFileSync(resolve(process.cwd(), 'src/settings', file), 'utf8');
       const matches = source.match(/[А-Яа-яЁё][^\n'"<>{}]*/gu) ?? [];
-      const unexpected = matches.map((s) => s.trim()).filter((s) => s && !s.startsWith('откр две') && s !== 'Русский');
+      const unexpected = matches.map((s) => s.trim()).filter((s) => s && !s.startsWith('откр две') && s !== 'Русский' && !rawMudPatterns.has(s));
       expect(unexpected, file).toEqual([]);
     }
   });

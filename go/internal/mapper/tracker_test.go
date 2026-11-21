@@ -158,9 +158,16 @@ func TestTrackerHeadCancelOnRefusal(t *testing.T) {
 	if tr.Position().Coord.X != 0 || tr.Position().Confidence != Green {
 		t.Errorf("position moved on refusal: %+v", tr.Position())
 	}
-	if !IsRefusal("Вы не можете идти в этом направлении.") {
+	if !rmudRefuses("Вы не можете идти в этом направлении.") {
 		t.Error("IsRefusal should match the RU refusal phrase")
 	}
+}
+
+// rmudRefuses applies the builtin rmud profile's refusal rule, which is what the
+// session consults for an rmud session (ProfileSpec.Refusals).
+func rmudRefuses(line string) bool {
+	p := BuiltinRMUD()
+	return p.IsRefusal(line)
 }
 
 // TestTrackerClosedDoorHeadCancel is the field bug: a closed-door block ("Дверь
@@ -170,14 +177,14 @@ func TestTrackerHeadCancelOnRefusal(t *testing.T) {
 func TestTrackerClosedDoorHeadCancel(t *testing.T) {
 	// The closed-door line is recognized as a refusal (case-insensitive; it is
 	// sentence-initial and capitalized live).
-	if !IsRefusal("Дверь закрыта.") {
+	if !rmudRefuses("Дверь закрыта.") {
 		t.Fatal("IsRefusal should match the RU closed-door phrase 'Дверь закрыта'")
 	}
-	if !IsRefusal("Ворота закрыты.") {
+	if !rmudRefuses("Ворота закрыты.") {
 		t.Fatal("IsRefusal should match the RU closed-gate phrase 'Ворота закрыты'")
 	}
 	// A non-movement line must NOT be treated as a refusal (conservative match).
-	if IsRefusal("Вы открываете дверь на север.") {
+	if rmudRefuses("Вы открываете дверь на север.") {
 		t.Error("a plain door-open narration must not be treated as a refusal")
 	}
 
@@ -188,7 +195,7 @@ func TestTrackerClosedDoorHeadCancel(t *testing.T) {
 		t.Fatalf("pending = %d, want 1", tr.PendingCount())
 	}
 	// The session bumper calls CancelHead when IsRefusal fires; simulate that.
-	if IsRefusal("Дверь закрыта.") {
+	if rmudRefuses("Дверь закрыта.") {
 		tr.CancelHead()
 	}
 	if tr.PendingCount() != 0 {

@@ -219,6 +219,11 @@ export interface MapperSpec {
   // is the one thing in the schema that says "this is how THIS mud talks" — it is
   // not an interface string, so it does not belong to the UI language.
   door_open?: string;
+  // Regexes for this mud's replies refusing a movement command, matched against
+  // the stripped, UNTRIMMED line (so `^` is column 0). Absent and [] differ: a
+  // spec stored before the field existed has no key and keeps the legacy rule;
+  // an explicit [] recognizes no refusals. See mapper.ProfileSpec.Refusals.
+  refusals?: string[];
 }
 
 // MapperProfile is one entry of GET /api/mapper-profiles — a room format the

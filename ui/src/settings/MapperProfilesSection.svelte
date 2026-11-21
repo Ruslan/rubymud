@@ -1,6 +1,6 @@
 <script lang="ts">
   import './settings-section.css';
-  import { mapperProfileLabel, mapperProvenanceNote, maxMapperExitsAlternatives } from './mapperProfileForm';
+  import { convertLegacyRefusals, mapperProfileLabel, mapperProvenanceNote, maxMapperExitsAlternatives } from './mapperProfileForm';
   import type { MapperProfileForm } from './mapperProfileForm';
   import { mapperProfileEditable, mapperProfileRef } from './types';
   import type { MapperProfile, MapperReplayResult, Session } from './types';
@@ -68,6 +68,14 @@
     if (mapperForm.exits_alt.length >= maxMapperExitsAlternatives) return;
     mapperForm.exits_alt = [...mapperForm.exits_alt, { guard: '', pattern: '' }];
     mapperForm = mapperForm;
+    void validateMapperProfileDraft();
+  }
+
+  // A legacy profile (stored before the refusals field existed) keeps the
+  // backend's legacy rule until the user asks for an explicit list. The
+  // conversion pre-fills the equivalent patterns, so it matches the same lines.
+  function useExplicitRefusals() {
+    mapperForm = convertLegacyRefusals(mapperForm);
     void validateMapperProfileDraft();
   }
 
@@ -275,6 +283,26 @@
             aria-label={i18n.t('obscuredAria')}
           ></textarea>
         </label>
+      </div>
+
+      <h4 class="group-title">{i18n.t('refusalsHeading')}</h4>
+      <p class="section-note">{i18n.t('refusalsHelp')}</p>
+      <div class="form-row">
+        {#if mapperForm.refusals_legacy}
+          <p class="field-note" data-testid="refusals-legacy">{i18n.t('refusalsLegacyNote')}</p>
+          <button type="button" class="btn-secondary" on:click={useExplicitRefusals}>{i18n.t('refusalsConvert')}</button>
+        {:else}
+          <label class="field wide">
+            {i18n.t('refusalsLabel')}
+            <textarea
+              rows="4"
+              bind:value={mapperForm.refusals}
+              on:blur={validateMapperProfileDraft}
+              placeholder={i18n.t('refusalsPlaceholder')}
+              aria-label={i18n.t('refusalsAria')}
+            ></textarea>
+          </label>
+        {/if}
       </div>
 
       <h4 class="group-title">{i18n.t('strip')}</h4>

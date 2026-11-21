@@ -47,6 +47,10 @@ func NewAccumulator(profile Profile) *Accumulator {
 // Profile returns the profile this accumulator was built with.
 func (a *Accumulator) Profile() Profile { return a.profile }
 
+// IsRefusal applies the profile's movement-refusal rule without copying the
+// profile (see Profile.IsRefusal). Per-line hot path.
+func (a *Accumulator) IsRefusal(stripped string) bool { return a.profile.IsRefusal(stripped) }
+
 // AtBlockBoundary reports whether the accumulator is currently BETWEEN blocks
 // rather than part-way through one: either nothing has been buffered since the
 // last emit, or the most recent line was a block stop. The profile-swap path

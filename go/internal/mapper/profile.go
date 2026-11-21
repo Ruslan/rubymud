@@ -238,6 +238,70 @@ type ProfileSpec struct {
 	// existed (the route reports the door and sends no opening command). A per-edge
 	// open_cmd always wins over this and works on any profile.
 	DoorOpen string `json:"door_open,omitempty"`
+	// Refusals are regexes for the server's replies that mean "the move you just
+	// sent did not happen" — a closed door, no exit that way, too tired, asleep.
+	// A line matching one cancels the HEAD of the tracker's queued steps (and the
+	// recording's accepted move, and pauses a route walk). Missing one is the
+	// expensive failure: the refused step stays queued, the next room block — a
+	// look, the room after the door is opened — consumes it, and the position is
+	// moved onto a cell the player never reached, where «Записать комнату» then
+	// writes a room in the wrong place.
+	//
+	// IT LIVES HERE FOR THE REASON DoorOpen DOES. It was a package-level constant
+	// of three Russian substrings in tracker.go, i.e. one mud's wording in shared
+	// code: an English Diku got Russian refusals, and RMUD itself missed every
+	// door not literally called «дверь» or «ворота» («Люк закрыт.», «Решетка
+	// закрыта.»). The refusal text is decided by the server on the other end, not
+	// by the user's interface language, so it is not an i18n string either.
+	//
+	// MATCHING: each pattern runs against the ANSI-stripped line as it arrived —
+	// NOT space-trimmed, only a leading "\r" (a "\n\r" line ending) is dropped —
+	// so `^` means "column 0". A server that does not end its prompt with a newline
+	// or GA puts the reply after the prompt on the same line, which defeats `^`. That is load-bearing
+	// on RMUD, whose look-around listing prints the state of each exit's door on
+	// an indented continuation line ("            дверь закрыта."), which a reply
+	// to a move never is. Patterns are compiled once by Compile, never per line;
+	// this check runs on every incoming line, which is why an anchored `^` (a
+	// non-matching line fails at its first byte) is the expected shape.
+	//
+	// ABSENT IS NOT EMPTY, and the pointer is how JSON tells them apart:
+	//   - absent (nil): a spec stored before this field existed. It keeps the
+	//     exact behaviour it had — legacyRefusalPhrases — so nobody loses refusal
+	//     detection on upgrade. The stored bytes stay absent until the user saves
+	//     an explicit list.
+	//   - present, including `[]`: used as-is. An empty list means "this format
+	//     describes no refusals".
+	Refusals *[]string `json:"refusals,omitempty"`
+}
+
+// legacyRefusalPhrases is the refusal rule every profile had before
+// ProfileSpec.Refusals existed: a case-insensitive SUBSTRING match of three RMUD
+// phrases (formerly mapper.RefusalPhrases in tracker.go). It applies ONLY to a
+// spec whose refusals field is absent (see ProfileSpec.Refusals) — never as a
+// default for new or builtin profiles, each of which states its own list. It is
+// kept as the original algorithm rather than as regexes: three unanchored
+// case-folded regexes cost several times the old per-line price.
+var legacyRefusalPhrases = []string{"не можете идти", "дверь закрыта", "ворота закрыты"}
+
+func legacyRefusal(stripped string) bool {
+	low := strings.ToLower(stripped)
+	for _, phrase := range legacyRefusalPhrases {
+		if strings.Contains(low, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// maxRefusalPatterns bounds the per-line refusal check, which every incoming
+// line pays. RMUD needs nine; 32 leaves room without letting a stored profile
+// grow the per-line check without limit.
+const maxRefusalPatterns = 32
+
+// refusalList builds the pointer form of an explicit refusal list.
+func refusalList(patterns ...string) *[]string {
+	out := append([]string{}, patterns...)
+	return &out
 }
 
 // clone returns a deep copy of the spec. Its slices must not be shared or a
@@ -258,6 +322,10 @@ func (s ProfileSpec) clone() ProfileSpec {
 		out.Scan = &scan
 	}
 	out.ObscuredLines = append([]string(nil), s.ObscuredLines...)
+	if s.Refusals != nil {
+		// Explicitly non-nil even when empty: `[]` and absent mean different things.
+		out.Refusals = refusalList(*s.Refusals...)
+	}
 	return out
 }
 
@@ -293,6 +361,14 @@ type Profile struct {
 	stopPrompt bool
 	scan       *ScanConfig
 	obscured   []string
+	// refusalREs are the refusal patterns (explicit or legacy), compiled once.
+	// Deliberately separate rather than one alternation: Go's regexp recognizes a
+	// top-level `^` and rejects a non-matching line at its first byte, but a `^`
+	// inside an alternation group does not anchor the whole expression, so the
+	// combined form tries every start position — ~25x slower on an ordinary line.
+	refusalREs []*regexp.Regexp
+	// legacyRefusals: the spec has no refusals field; apply legacyRefusal.
+	legacyRefusals bool
 }
 
 // ScanConfig is the validated, bounded scan contract exposed to the session.
@@ -488,6 +564,24 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		p.obscured = append(p.obscured, line)
 	}
 
+	// --- movement refusals ---
+	var refusals []string
+	if spec.Refusals == nil {
+		p.legacyRefusals = true
+	} else {
+		refusals = *spec.Refusals
+		if err := validateRefusals(refusals); err != nil {
+			return fail("%w", err)
+		}
+	}
+	for _, pattern := range refusals {
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			return fail("refusal pattern %q: %w", pattern, err)
+		}
+		p.refusalREs = append(p.refusalREs, re)
+	}
+
 	// --- optional scan probe ---
 	if spec.Scan != nil {
 		command := strings.TrimSpace(spec.Scan.Command)
@@ -600,6 +694,64 @@ func Compile(spec ProfileSpec) (Profile, error) {
 	return p, nil
 }
 
+// refusalNonMatchProbes are lines no refusal pattern may match. They are chosen
+// to be impossible as real refusals on any mud: a lone letter, the same letter
+// indented, and a plain description-like sentence in each of the two languages
+// the builtins speak, with no movement, door, position or fatigue vocabulary in
+// them. A pattern that matches one is matching SHAPE — any letter (`.`, `\w`),
+// any indent (`^\s`), any capitalized sentence (`^[A-Z]`, `\.$`) — and since
+// the check runs on every incoming line, it would cancel queued steps on ordinary
+// output. They catch overbroad patterns, not every bad one.
+var refusalNonMatchProbes = []string{
+	"x",
+	" x",
+	"A narrow path winds between old trees toward the river.",
+	"Узкая тропа петляет между старыми деревьями к реке.",
+}
+
+// validateRefusals checks an explicit refusal list. Every rule here closes a way
+// for a stored list to fail INVISIBLY: a pattern that also matches a blank line
+// (or an ordinary line, see refusalNonMatchProbes) cancels a queued step on
+// everyday output, and a pattern with a stray edge space (a textarea artefact)
+// silently never matches.
+func validateRefusals(patterns []string) error {
+	if len(patterns) > maxRefusalPatterns {
+		return fmt.Errorf("at most %d refusal patterns are allowed; every incoming line is checked against them", maxRefusalPatterns)
+	}
+	seen := make(map[string]bool, len(patterns))
+	for _, pattern := range patterns {
+		if strings.TrimSpace(pattern) == "" {
+			return fmt.Errorf("refusal patterns must not be empty")
+		}
+		if pattern != strings.TrimSpace(pattern) {
+			return fmt.Errorf("refusal pattern %q has leading or trailing whitespace; write a significant edge space as \\s or [ ]", pattern)
+		}
+		if strings.ContainsAny(pattern, "\r\n\x00") {
+			return fmt.Errorf("refusal pattern %q must be exactly one line", pattern)
+		}
+		if utf8.RuneCountInString(pattern) > 512 {
+			return fmt.Errorf("refusal pattern is longer than 512 characters")
+		}
+		if seen[pattern] {
+			return fmt.Errorf("duplicate refusal pattern %q", pattern)
+		}
+		seen[pattern] = true
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			return fmt.Errorf("refusal pattern %q: %w", pattern, err)
+		}
+		if re.MatchString("") {
+			return fmt.Errorf("refusal pattern %q matches an empty line: every blank line would cancel a queued move", pattern)
+		}
+		for _, probe := range refusalNonMatchProbes {
+			if re.MatchString(probe) {
+				return fmt.Errorf("refusal pattern %q matches the ordinary line %q: it would cancel queued moves on everyday output; describe the server's refusal sentence itself", pattern, probe)
+			}
+		}
+	}
+	return nil
+}
+
 func validSGRParams(value string) bool {
 	if value == "" {
 		return false
@@ -701,7 +853,47 @@ func RMUDSpec() ProfileSpec {
 		// an optional argument to `откр две` on RMUD, and mandatory when a room holds
 		// two doors, so the template always passes it.
 		DoorOpen: "откр две {dir}",
+		Refusals: refusalList(RMUDRefusalPatterns...),
 	}
+}
+
+// RMUDRefusalPatterns are RMUD's replies to a movement command that did not
+// move the player. They were derived from a live session log (~2.4M server
+// lines), keeping only replies that answer a move; each is a translation of a
+// stock CircleMUD movement or position-gate message, which is why the set is
+// exactly what it is. Every one is anchored at column 0 so the indented door
+// states of the look-around listing never match.
+var RMUDRefusalPatterns = []string{
+	// "Alas, you cannot go that way..." — no exit in that direction.
+	`^(?:Увы, )?Вы не можете идти`,
+	// "The <door> seems to be closed." — the door's builder keyword followed by
+	// the agreeing participle: Дверь/Решетка/Дверца закрыта, Люк закрыт,
+	// Ворота/Двери закрыты. One word, so the look-around continuation lines
+	// (indented) and multi-word container messages ("Кожаный мешок (в руках) закрыт.")
+	// stay out; a one-word container ("Ларец закрыт.") is the accepted residue
+	// (see the residual risk below).
+	`^\S+ закрыт[аоы]?\.$`,
+	// "You need a boat to go there." and its underwater sibling.
+	`^Чтобы передвигаться в этом направлении,`,
+	// "There isn't enough room there for more than one person!"
+	`^Там не хватает места для двоих\.$`,
+	// "You are too exhausted." — only ever seen with 0-4 movement points left.
+	`^Вы слишком устали\.$`,
+	// The command gate's position refusals. They answer ANY command the position
+	// forbids, a move included. A refusal line is matched regardless of which
+	// command it answers, and nothing here attributes replies to commands, so
+	// there is a residual risk. A reply to an EARLIER non-move command cancels a
+	// LATER queued move whenever the position changes between the two (the fight
+	// ends, the player stands up), and the same happens with a one-word container
+	// reply ("Ларец закрыт.") to взять/положить. The step is then popped while the
+	// move really succeeds. A unique room resyncs green. A run of identical rooms
+	// stays one cell behind (yellow, ambiguous). The autorecord frontier goes red,
+	// and a map walk pauses. That is accepted as the cheaper failure: a missed
+	// refusal moves the position onto a cell the player never reached.
+	`^Сделать это во сне, что ли\?$`,                       // sleeping
+	`^Вы слишком расслаблены, и Вам сейчас не до этого\.$`, // resting
+	`^Для этого необходимо встать на ноги\.$`,              // sitting
+	`^Не получится, Вы сражаетесь за свою жизнь!$`,         // fighting
 }
 
 // builtinRMUD is compiled once at init; BuiltinRMUD hands out copies.
@@ -847,6 +1039,28 @@ func (p *Profile) isBlockStop(line string) bool {
 	}
 	if p.stopPrompt && p.promptRE != nil && p.promptRE.MatchString(line) {
 		return true
+	}
+	return false
+}
+
+// IsRefusal reports whether a line is this mud's refusal of a movement command.
+// It runs on EVERY incoming line, so it is the precompiled patterns and nothing
+// else: no space trim (see ProfileSpec.Refusals — `^` is column 0 on purpose), no case
+// folding, no allocation. A legacy spec (no refusals field) keeps the original
+// substring rule and its one allocation. The zero Profile refuses nothing.
+func (p *Profile) IsRefusal(stripped string) bool {
+	// Servers that end lines with "\n\r" (Merc/ROM) leave the CR at the START of
+	// the next line, where it would defeat every `^` pattern. TrimLeft is a
+	// subslice: no allocation. Only CR is dropped; leading spaces stay
+	// significant (they keep the indented look-around listing out).
+	stripped = strings.TrimLeft(stripped, "\r")
+	if p.legacyRefusals {
+		return legacyRefusal(stripped)
+	}
+	for _, re := range p.refusalREs {
+		if re.MatchString(stripped) {
+			return true
+		}
 	}
 	return false
 }
