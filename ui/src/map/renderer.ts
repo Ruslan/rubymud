@@ -130,6 +130,24 @@ export interface ScannedFrontier {
   hints: FrontierHint[];
 }
 
+// A NEWLY OPENED exit on the player's mapped cell: its live room block prints a
+// direction the cell does not store. Ephemeral and display-only like the scan
+// frontier — never a SlimRoom, a click target, a route edge or a write.
+export interface NewExits {
+  zone: string;
+  x: number;
+  y: number;
+  l: number;
+  dirs: string[];
+}
+
+// The "new exit" accent. Cyan is used by no other mark in this pane (green =
+// stored/parsed, frontier green = scan, amber = manual/cross-zone, red =
+// negation/death trap), and the dark casing under it keeps it legible on any
+// ground and hides the dashed concealed-passage stub it is drawn over.
+export const NEW_EXIT_COLOR = "#3fd8ff";
+const NEW_EXIT_CASING = "rgba(3,12,16,.9)";
+
 export type RoomClickHandler = (room: SlimRoom) => void;
 
 export type ZoneCoord = { x: number; y: number; l: number };
@@ -148,6 +166,7 @@ export class MapRenderer {
   private marker: Marker | null = null;
   private ghost: GhostCell | null = null;
   private frontier: ScannedFrontier | null = null;
+  private newExits: NewExits | null = null;
   // Selection is intentionally canvas-owned. Even an 8k-room operation keeps
   // one Set and one O(visible rooms) paint pass, never a DOM node per room.
   private selectionMode = false;
@@ -262,6 +281,7 @@ export class MapRenderer {
     this.marker = null;
     this.ghost = null;
     this.frontier = null;
+    this.newExits = null;
     this.clearSelection(false);
     this.view = { s: 1, ox: 0, oy: 0 };
     this.render();
@@ -330,6 +350,14 @@ export class MapRenderer {
   setFrontier(frontier: ScannedFrontier | null): void {
     if (sameFrontier(this.frontier, frontier)) return;
     this.frontier = frontier;
+    this.render();
+  }
+
+  // Place/clear the new-exit highlight. A static layer: it costs nothing between
+  // paints (no animation loop) and a redundant call does not schedule a paint.
+  setNewExits(next: NewExits | null): void {
+    if (sameNewExits(this.newExits, next)) return;
+    this.newExits = next;
     this.render();
   }
 
@@ -655,7 +683,70 @@ export class MapRenderer {
     }
 
     this.paintScannedFrontier(S, half, AL);
+    this.paintNewExits(S, half, AL);
     this.paintMarker(S, half, AL);
+  }
+
+  // The new-exit highlight: from the room's face, a cased cyan shaft with an
+  // arrowhead reaching into the gutter toward the neighbour ("go this way"), over
+  // whatever the topology layers drew on that face. U/D have no floor-plan
+  // vector and get an arrow in the free gutter corner (up: top-right, down:
+  // bottom-right), outside the marker ring. Only a mapped room on the active
+  // floor of the displayed zone carries it.
+  private paintNewExits(S: number, half: number, AL: number): void {
+    const n = this.newExits;
+    if (!n || n.zone !== this.zoneName || n.dirs.length === 0) return;
+    const room = this.findRoom(n.x, n.y, n.l);
+    if (!room || displayLevel(room) !== AL) return;
+    const ctx = this.ctx;
+    const cx = this.sx(room);
+    const cy = this.sy(room);
+    const reach = CELL * S * 0.72;
+    const head = Math.max(4, 5.5 * S);
+    const shaft = Math.max(2.5, 3.5 * S);
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (const pass of [0, 1]) {
+      const style = pass === 0 ? NEW_EXIT_CASING : NEW_EXIT_COLOR;
+      ctx.strokeStyle = style;
+      ctx.fillStyle = style;
+      ctx.lineWidth = pass === 0 ? shaft + Math.max(2, 2.5 * S) : shaft;
+      ctx.shadowColor = pass === 0 ? "transparent" : NEW_EXIT_COLOR;
+      ctx.shadowBlur = pass === 0 ? 0 : Math.max(3, 6 * S);
+      const grow = pass === 0 ? Math.max(1, 1.2 * S) : 0;
+      for (const d of n.dirs) {
+        const v = DIR_SCREEN_VEC[d];
+        let tx: number, ty: number, vx: number, vy: number;
+        if (v) {
+          [vx, vy] = v;
+          tx = cx + vx * reach;
+          ty = cy + vy * reach;
+          ctx.beginPath();
+          ctx.moveTo(cx + vx * half, cy + vy * half);
+          ctx.lineTo(tx - vx * head, ty - vy * head);
+          ctx.stroke();
+        } else if (d === "U" || d === "D") {
+          vx = 0;
+          vy = d === "U" ? -1 : 1;
+          tx = cx + CELL * S * 0.5;
+          ty = cy + vy * (CELL * S * 0.5 + head * 0.5);
+        } else {
+          continue;
+        }
+        const px = -vy, py = vx;
+        const bx = tx - vx * head, by = ty - vy * head;
+        const w = head * 0.8 + grow;
+        ctx.beginPath();
+        ctx.moveTo(tx + vx * grow, ty + vy * grow);
+        ctx.lineTo(bx + px * w - vx * grow, by + py * w - vy * grow);
+        ctx.lineTo(bx - px * w - vx * grow, by - py * w - vy * grow);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    ctx.restore();
   }
 
   private paintScannedFrontier(S: number, half: number, AL: number): void {
@@ -1328,6 +1419,12 @@ function sameFrontier(a: ScannedFrontier | null, b: ScannedFrontier | null): boo
   if (a === b) return true;
   if (!a || !b || a.zone !== b.zone || a.x !== b.x || a.y !== b.y || a.l !== b.l || a.hints.length !== b.hints.length) return false;
   return a.hints.every((hint, i) => hint.dir === b.hints[i]?.dir && hint.hint === b.hints[i]?.hint);
+}
+
+function sameNewExits(a: NewExits | null, b: NewExits | null): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.zone !== b.zone || a.x !== b.x || a.y !== b.y || a.l !== b.l || a.dirs.length !== b.dirs.length) return false;
+  return a.dirs.every((d, i) => d === b.dirs[i]);
 }
 
 function shortScanHint(hint: string): string {

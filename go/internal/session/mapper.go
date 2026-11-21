@@ -833,6 +833,7 @@ func (s *Session) roomPositionMsgLocked() ServerMsg {
 		PositionReason:  pos.Reason,
 		ExitsAddedLive:  pos.ExitsAddedLive,
 		ExitsRemovedMap: pos.ExitsRemovedMap,
+		ExitsNewLive:    pos.ExitsNewLive,
 
 		EventDescribesCell: pos.EventDescribesCell,
 	}

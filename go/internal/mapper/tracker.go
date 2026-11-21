@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"rubymud/go/internal/mapimport"
+	"rubymud/go/internal/storage"
 )
 
 // Confidence is the tracker's freshness/position confidence: green = anchored
@@ -45,6 +46,24 @@ type Position struct {
 	// so accepting "the map is outdated" stays a conscious manual re-anchor.
 	ExitsAddedLive  []string
 	ExitsRemovedMap []string
+
+	// ExitsNewLive: directions the current room block prints that the MAPPED cell
+	// at Coord does not store at all — absent from its printed exits (EDirs) and
+	// from its own connectivity bits (CH). "A new exit opened here." It is filled
+	// on EVERY path where the block describes a mapped cell (green or yellow), not
+	// only where the exits diverged, and is recomputed against a rebuilt index.
+	//
+	// Pure reporting: it never moves the position, never changes confidence, and
+	// is not a write request — the map pane draws it as a potential passage while
+	// the player stands here, and the manual "update cell" action stays the way
+	// to record it. Distinct from ExitsAddedLive, which belongs to the divergence
+	// paths (it drives their reason text, the step-0 reset and the patch payload)
+	// and is relative to EDirs alone. Nil off a mapped, described cell.
+	//
+	// An edge derived from a NEIGHBOUR's exits line does not exclude a direction:
+	// it is not this cell's printed exit, and a concealed passage (drawn dashed)
+	// that the room starts printing is exactly "a hidden exit opened".
+	ExitsNewLive []string
 
 	// EventDescribesCell reports whether the room-event that produced THIS
 	// position actually describes the cell at Coord. It is read-only reporting —
@@ -100,6 +119,12 @@ type Tracker struct {
 	// that moves the position by fiat (anchor, index reset, invalidation) clears it.
 	lastFP string
 
+	// liveExits: the canonical exits of that same block, kept under the same
+	// rule as lastFP (only while it describes the held cell). It is what
+	// Position.ExitsNewLive is computed from, and what lets an index rebuild
+	// recompute it without waiting for the next block.
+	liveExits []string
+
 	// commandSent / commandAt: the player sent a command that is not a queued
 	// move (a look, an action, chat) after the last queued move, at commandAt.
 	// Only a block answering such a command can be a look; one that arrives with
@@ -146,6 +171,7 @@ func (t *Tracker) SetIndex(idx *Index) {
 	t.pos = Position{Confidence: Red, Reason: "index rebuilt — position reset"}
 	t.pending = t.pending[:0]
 	t.lastFP = ""
+	t.liveExits = nil
 	t.departedOK = false
 }
 
@@ -177,6 +203,9 @@ func (t *Tracker) SetIndexPreservingPosition(idx *Index) {
 	t.idx = idx
 	t.pos = prevPos
 	t.pending = prevPending
+	// The write may have recorded (or removed) the very exit we were showing as
+	// new: compare the same live block against the rebuilt cell.
+	t.pos.ExitsNewLive = t.newLiveExits()
 }
 
 // RelocatePosition changes only the namespace of an exact logical cell. It is
@@ -203,6 +232,7 @@ func (t *Tracker) Invalidate(reason string) {
 	t.pos = Position{Confidence: Red, Reason: reason}
 	t.pending = t.pending[:0]
 	t.lastFP = ""
+	t.liveExits = nil
 	t.departedOK = false
 }
 
@@ -267,6 +297,7 @@ func (t *Tracker) Anchor(c Coord) (Position, bool) {
 	// The anchored cell was asserted, not observed: no earlier block describes it,
 	// and no step led here.
 	t.lastFP = ""
+	t.liveExits = nil
 	t.departedOK = false
 	if t.idx == nil {
 		t.pos = Position{Valid: true, Coord: c, Confidence: Yellow, Reason: "no active map set index",
@@ -315,6 +346,10 @@ type trackerSnap struct {
 	conf       Confidence
 	reason     string
 	pendingLen int
+	// newLive: ExitsNewLive as a direction bitmask (no allocation). A shown new
+	// exit appearing or being withdrawn is a change the pane must hear about
+	// even when the coord and confidence stand.
+	newLive uint8
 }
 
 func (t *Tracker) snapshot() trackerSnap {
@@ -324,6 +359,7 @@ func (t *Tracker) snapshot() trackerSnap {
 		conf:       t.pos.Confidence,
 		reason:     t.pos.Reason,
 		pendingLen: len(t.pending),
+		newLive:    dirMask(t.pos.ExitsNewLive),
 	}
 }
 
@@ -342,7 +378,7 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	evExits, _ := mapimport.NormExits(ev.Exits)
 	from, queued := t.pos.Coord, len(t.pending)
 	t.answering = t.commandSent && t.clock().Sub(t.commandAt) <= lookReplyWindow
-	defer t.noteEvent(matchFP, from, queued)
+	defer t.noteEvent(ev, matchFP, evExits, from, queued)
 
 	// sameBlock: this block may be a look that reprints the block which put us
 	// on the current cell. If a step put us here and nothing but that step was
@@ -727,12 +763,25 @@ func (t *Tracker) lookInPlace(matchFP string) bool {
 // rests on, and a position reached without a step rests on a MAPPED cell whose
 // own fingerprint is that block — step 0 settles that look before the departure
 // is ever read.
-func (t *Tracker) noteEvent(matchFP string, from Coord, queued int) {
+func (t *Tracker) noteEvent(ev RoomEvent, matchFP string, evExits []string, from Coord, queued int) {
 	if t.pos.Valid && t.pos.EventDescribesCell {
 		t.lastFP = matchFP
+		// The new-exit diff needs more than "describes the cell": step 5a holds
+		// its 🟡 on a NAME match alone, and same-named rooms with different
+		// descriptions are everywhere, so that block's exits may belong to another
+		// room. Only a block that IS this cell by name and description counts.
+		t.liveExits = nil
+		if room := t.idx.Room(t.pos.Coord); room != nil && blockIsRoom(room, matchFP, ev) {
+			t.liveExits = evExits
+		}
 	} else {
 		t.lastFP = ""
+		t.liveExits = nil
 	}
+	// One place for every path, including the ones that leave the position as it
+	// was (a look in place, the same block again): whatever the decision, the
+	// block now on screen is what the new-exit hint must describe.
+	t.pos.ExitsNewLive = t.newLiveExits()
 	if queued > 0 && len(t.pending) == queued-1 {
 		if t.commandSent {
 			t.departedOK = false
@@ -743,6 +792,108 @@ func (t *Tracker) noteEvent(matchFP string, from Coord, queued int) {
 	if queued == 0 {
 		t.commandSent = false
 	}
+}
+
+// blockIsRoom reports whether the block is this room by identity: its exact
+// fingerprint (name + description + exits), or the same name AND description
+// with only the exits differing (the exit-only and mutable variants, step 5a
+// when the description agrees too). The fingerprint compare is a string
+// equality and settles every green path; text is normalized only on the rare
+// paths whose exits diverged.
+func blockIsRoom(room *IndexRoom, matchFP string, ev RoomEvent) bool {
+	if matchFP != "" && room.Fingerprint == matchFP {
+		return true
+	}
+	if strings.TrimSpace(ev.Hint) == "" || strings.TrimSpace(ev.Desc) == "" {
+		return false
+	}
+	return mapimport.NormText(room.Hint) == mapimport.NormText(ev.Hint) &&
+		mapimport.NormText(room.Desc) == mapimport.NormText(ev.Desc)
+}
+
+// storedOnCell reports whether direction d is already part of what the map
+// stores for THIS cell, so a block printing it is not news. Stored means any of:
+//
+//   - the cell's printed exits (EDirs) or its own connectivity bits (CH);
+//   - a direction the player declared mutable (known to open and close);
+//   - ANY impassable row on the cell's OWN outgoing face d, whatever its source
+//     (the player's manual negation, a reconciled/autorecord tombstone):
+//     predictGrid refuses that face and deniedFace turns a step through it 🔴,
+//     so a "go this way" arrow there would lead the player into a loss — and
+//     "add exit" cannot help, because exit derivation keeps those rows;
+//   - a passable row on that face whose source records knowledge about this
+//     cell: manual (a hand-drawn passage), or reconciled/autorecord (grid or
+//     corridor) — the passage was walked and recorded or confirmed.
+//
+// NOT stored, and therefore still reported (passable rows only):
+//
+//   - a parsed row on a face missing from EDirs/CH: derivation put it there
+//     only because the NEIGHBOUR's exits line prints the reverse direction (or
+//     a legacy import entry did) — the concealed passage the map draws dashed;
+//   - a grid-fallback row: bare adjacency of two cells with no exit data.
+func storedOnCell(room *IndexRoom, d string) bool {
+	if hasDir(room.EDirs, d) || room.HasCh(d) || hasDir(room.MutableExits, d) {
+		return true
+	}
+	e := room.GridEdge(d)
+	if e == nil {
+		return false
+	}
+	if !e.Passable {
+		return true
+	}
+	switch e.Source {
+	case storage.EdgeSourceManual:
+		return true
+	case storage.EdgeSourceReconciled, storage.EdgeSourceAutorecord:
+		return true
+	}
+	return false
+}
+
+// newLiveExits returns the directions the block behind the position prints that
+// the mapped cell at the position does not store (storedOnCell), in canonical
+// order, or nil. Only a block that is the MAPPED cell by name and description
+// has anything to compare (liveExits is nil otherwise). Runs once per room
+// block: at most six letters against six, and it allocates only when there is
+// something to report.
+func (t *Tracker) newLiveExits() []string {
+	if len(t.liveExits) == 0 || t.idx == nil || !t.pos.Valid || !t.pos.EventDescribesCell {
+		return nil
+	}
+	room := t.idx.Room(t.pos.Coord)
+	if room == nil {
+		return nil
+	}
+	var out []string
+	for _, d := range dirOrder {
+		if hasDir(t.liveExits, d) && !storedOnCell(room, d) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// hasDir is a membership test over a short direction list. Not containsDir: that
+// one is kept as the corpus test's independent reference (see its comment).
+func hasDir(list []string, dir string) bool {
+	for _, d := range list {
+		if d == dir {
+			return true
+		}
+	}
+	return false
+}
+
+// dirMask folds a direction list into a bitmask in CH bit order.
+func dirMask(dirs []string) uint8 {
+	var m uint8
+	for _, d := range dirs {
+		if bit, ok := chBitOrder[d]; ok {
+			m |= 1 << bit
+		}
+	}
+	return m
 }
 
 // deniedFace reports whether the face leaving c in dir carries a hand-drawn

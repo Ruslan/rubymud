@@ -31,6 +31,7 @@ describe("parseRoomPosition", () => {
       pipe: false,
       exitsAddedLive: [],
       exitsRemovedMap: [],
+      exitsNewLive: [],
       // Go's omitempty drops a false flag, so an absent field parses as false —
       // the safe default (the record action stays disabled until the server
       // affirms the event describes this cell).

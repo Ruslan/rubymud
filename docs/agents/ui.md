@@ -105,6 +105,46 @@ existing graph neighbour (incoming and outgoing faces both count). A successful
 delete stops OBS, refreshes every session sharing the set, and uses the normal
 topology journal, so the visible Undo action recreates the exact room and edges.
 
+## Mapper Newly Opened Exit
+
+`room_position.exits_new_live` (`Position.ExitsNewLive`) lists the directions
+the current room block prints that the mapped current cell does not store.
+
+The block must BE the cell: its exact fingerprint, or the same name and
+description with only the exits differing. Step 5a's name-only 🟡 guess also
+"describes the cell" for recording purposes, but its exits may belong to a
+same-named room elsewhere, so it never yields a new exit.
+
+A direction is **stored on this cell** (never reported) when it is:
+
+- in the cell's printed exits (`edirs`) or its own `ch` bits;
+- in its declared `mutable_exits` (known to open and close);
+- on the cell's own outgoing face, ANY impassable row whatever its source (the
+  player's negation, a reconciled/autorecord tombstone): the tracker refuses to
+  step through it, so an arrow there would lead into a 🔴;
+- on that face, a passable row with source `manual`, `reconciled` or
+  `autorecord`, of kind grid or corridor (hand-drawn, or walked and recorded).
+
+Not stored, and therefore reported (passable rows only): a `parsed` row on a
+face missing from `edirs`/`ch` (derivation added it only because the neighbour
+prints the reverse direction, or a legacy import entry did; the dashed concealed
+passage), and a `grid` fallback row (bare adjacency).
+
+The tracker fills the field after every reconcile, recomputes it on a
+preserving index rebuild, and keeps it in the change snapshot; it never affects
+confidence and is never written. `MapPaneController` shows it only for the
+player's mapped cell: a cased cyan arrow (U/D as corner arrows) over that face,
+and one `.map-pane__new-exit` status box naming the directions. The box takes no
+pointer input; only its small icon carries the tooltip. The canvas layer is
+static; the box's glow pulse is a CSS opacity animation that stops after a few
+cycles and is off under `prefers-reduced-motion`. The client re-filters against
+the slim fields it can tell apart (`e`, `ch`, `me`, `m`, `mb`, `co`); the server
+is authoritative for reconciled/autorecord grid rows, which arrive in `g`.
+Recording is an explicit action: the cell menu on the player's own cell offers
+"Add exit to this cell", which posts only those directions as `add_exits` to
+`map-cell-patch`. The item re-derives at click time and writes only directions
+still new on the cell the player still stands in; a stale offer does nothing.
+
 ## Obscured Mapper Rooms
 
 A declarative room format may list exact `obscured_lines`: server phrases that

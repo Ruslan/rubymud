@@ -9,6 +9,9 @@ import {
   ghostCandidate,
   hasExitDiff,
   isCurrentCell,
+  newExitAddLabel,
+  newExitCandidate,
+  newExitHintText,
   nextStatusState,
   recordAction,
   recordButtonState,
@@ -235,6 +238,11 @@ export class MapPaneController {
   private tip: HTMLElement;
   private followToggle: HTMLInputElement;
   private statusLine: HTMLElement;
+  // "New exit opened: north" — one node, shown only while the player's mapped
+  // cell prints an exit it does not store (see refreshNewExit).
+  private newExitHint: HTMLElement;
+  private newExitText: HTMLElement;
+  private newExitIcon: HTMLElement;
   private statusText: HTMLElement;
   private statusTimer: ReturnType<typeof window.setTimeout> | null = null;
   // The open cell context menu element (null when closed). Only one at a time.
@@ -472,6 +480,22 @@ export class MapPaneController {
     this.statusLine.style.display = "none";
     stage.appendChild(this.statusLine);
 
+    this.newExitHint = document.createElement("div");
+    this.newExitHint.className = "map-pane__new-exit";
+    this.newExitHint.setAttribute("role", "status");
+    this.newExitHint.setAttribute("aria-live", "polite");
+    this.newExitHint.hidden = true;
+    // The box ignores pointer input (pans and clicks reach the map); only the
+    // small icon takes hover, for the explanation.
+    this.newExitIcon = document.createElement("span");
+    this.newExitIcon.className = "map-pane__new-exit-icon";
+    this.newExitIcon.textContent = "ⓘ";
+    this.newExitIcon.setAttribute("aria-hidden", "true");
+    this.newExitText = document.createElement("span");
+    this.newExitText.className = "map-pane__new-exit-text";
+    this.newExitHint.append(this.newExitText, this.newExitIcon);
+    stage.appendChild(this.newExitHint);
+
     this.root.appendChild(stage);
 
     this.renderer = new MapRenderer(canvas);
@@ -596,6 +620,7 @@ export class MapPaneController {
     if (this.lastPosition) this.updateConfidence(this.lastPosition);
     this.renderRecordingControl(this.recordingState, false);
     this.renderWalkControl(this.walk, false);
+    this.refreshNewExit();
     if (opener?.isConnected) opener.focus();
   }
 
@@ -673,6 +698,7 @@ export class MapPaneController {
     this.closeManagerPopover(false);
     this.knowledgeDialog.close(false);
     this.renderer.clear();
+    this.refreshNewExit();
   }
 
   // Fetch the live room the SERVER currently holds. Without this a page reload
@@ -1660,10 +1686,34 @@ export class MapPaneController {
   // change; setGhost no-ops when nothing actually changed.
   private refreshGhost(): void {
     this.renderer.setGhost(this.ghostForState());
+    // The new-exit highlight reads the same position + cached zone rooms.
+    this.refreshNewExit();
     // The record button reads the same three inputs (position, live room, the
     // zone's rooms), so it is refreshed from the same place — otherwise it would
     // need its own call at every one of these sites and would drift stale.
     this.updateRecordButton();
+  }
+
+  // A newly opened exit: the player's mapped cell prints a direction it does not
+  // store. Canvas stub (in the player's zone only) plus one short hint, both
+  // display-only — nothing here writes to the map; the cell menu's "update cell
+  // from live state" remains the way to record it. Read from the player's own
+  // zone cache, so the hint still tells a player browsing another zone.
+  private currentNewExit(): { x: number; y: number; l: number; dirs: string[] } | null {
+    const pos = this.lastPosition;
+    const rooms = pos?.valid ? this.zoneCache.get(pos.zone) : undefined;
+    return pos && rooms ? newExitCandidate(pos, pos.zone, rooms) : null;
+  }
+
+  private refreshNewExit(): void {
+    const pos = this.lastPosition;
+    const cand = this.currentNewExit();
+    this.renderer.setNewExits(cand && pos ? { zone: pos.zone, ...cand } : null);
+    const text = cand ? newExitHintText(cand.dirs, this.i18n) : "";
+    if (this.newExitText.textContent !== text) this.newExitText.textContent = text;
+    const title = cand ? this.i18n.t('newExitTitle') : "";
+    if (this.newExitIcon.title !== title) this.newExitIcon.title = title;
+    this.newExitHint.hidden = !cand;
   }
 
   private ghostForState(): {
@@ -1911,6 +1961,18 @@ export class MapPaneController {
       );
       updateBtn.classList.add("map-cell-menu__update");
       menu.appendChild(updateBtn);
+    }
+
+    // A newly opened exit on the player's own cell, on any confidence: write just
+    // those directions into the cell's exits (the same patch endpoint, add only).
+    const newExit = pos && isCurrentCell(pos, cell) ? this.currentNewExit() : null;
+    if (newExit && pos) {
+      const addBtn = this.menuButton(
+        newExitAddLabel(newExit.dirs, this.i18n),
+        () => void this.addNewExitIfStillCurrent(cell, newExit.dirs),
+      );
+      addBtn.classList.add("map-cell-menu__update");
+      menu.appendChild(addBtn);
     }
 
     if (room) {
@@ -3278,6 +3340,30 @@ export class MapPaneController {
       return;
     }
     const { add_exits, remove_exits } = cellPatchPayload(pos);
+    await this.postCellPatch(pos, add_exits, remove_exits);
+  }
+
+  // The menu was built from an older position. Re-derive at click time and write
+  // only directions that are STILL new on the cell the player still stands in
+  // (with a block that describes it, so never on 🔴 or an ambiguous hold). A stale
+  // offer does nothing: the menu has already closed, as every item click does.
+  private async addNewExitIfStillCurrent(
+    cell: { z: string; x: number; y: number; l: number },
+    offered: string[],
+  ): Promise<void> {
+    const pos = this.lastPosition;
+    if (!pos || !isCurrentCell(pos, cell) || pos.confidence === 'red') return;
+    const now = this.currentNewExit();
+    const dirs = now ? offered.filter((d) => now.dirs.includes(d)) : [];
+    if (dirs.length === 0) return;
+    await this.postCellPatch(pos, dirs, []);
+  }
+
+  private async postCellPatch(pos: PlayerPosition, add_exits: string[], remove_exits: string[]): Promise<void> {
+    if (this.config.sessionID == null) {
+      this.setStatus(this.i18n.t('noSessionUpdate'));
+      return;
+    }
     if (add_exits.length === 0 && remove_exits.length === 0) {
       this.setStatus(this.i18n.t('noChanges'));
       return;

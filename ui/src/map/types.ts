@@ -143,6 +143,10 @@ export interface PlayerPosition {
   // state" action.
   exitsAddedLive?: string[];
   exitsRemovedMap?: string[];
+  // Exits the live room block prints that the mapped current cell does not store
+  // at all (not in its printed exits, not in its CH bits). Display-only: the pane
+  // highlights them as a newly opened passage while the player stands there.
+  exitsNewLive?: string[];
   // Mirrors mapper.Position.EventDescribesCell: whether the live room block
   // behind this position actually describes the cell at (x,y,l). False while the
   // tracker merely HOLDS a last-known coord (ambiguous match, hint-less event,

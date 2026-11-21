@@ -1421,6 +1421,66 @@ body {
   align-items: flex-start;
   gap: 5px;
 }
+/* "New exit opened: north" — the live room prints an exit the mapped cell does
+   not store. Same cyan as the canvas stub (renderer NEW_EXIT_COLOR), which no
+   other map mark uses. The pulse animates only the opacity of a pseudo-element
+   glow (compositor-only, no canvas repaint), runs a few times and stops, and is
+   off under prefers-reduced-motion. Its own opaque ground keeps it legible
+   whatever is behind it. */
+.map-pane__new-exit {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 4;
+  box-sizing: border-box;
+  max-width: calc(100% - 64px);
+  padding: 4px 10px;
+  border: 1px solid #3fd8ff;
+  border-radius: 6px;
+  background: rgba(3, 18, 24, 0.92);
+  color: #c8f4ff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  /* Pans and clicks over the box reach the map; only the icon takes hover. */
+  pointer-events: none;
+}
+.map-pane__new-exit[hidden] {
+  display: none;
+}
+.map-pane__new-exit::before {
+  content: "➜ ";
+  color: #3fd8ff;
+}
+.map-pane__new-exit-icon {
+  margin-left: 6px;
+  color: #7fe6ff;
+  font-weight: 400;
+  cursor: help;
+  pointer-events: auto;
+}
+.map-pane__new-exit::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  box-shadow: 0 0 10px 2px rgba(63, 216, 255, 0.6);
+  opacity: 0.25;
+  pointer-events: none;
+  animation: map-new-exit-pulse 1.2s ease-in-out 6 alternate;
+}
+@keyframes map-new-exit-pulse {
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-pane__new-exit::after {
+    animation: none;
+    opacity: 0.6;
+  }
+}
 .map-pane__status-text {
   min-width: 0;
   overflow-wrap: anywhere;

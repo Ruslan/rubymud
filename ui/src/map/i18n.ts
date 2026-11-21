@@ -50,6 +50,8 @@ const en = {
   noRoomMatch: 'No room matches "{query}"', searchFailed: 'Search failed: {error}', foundRoom: 'Found "{room}" in "{zone}"', noSessionAnchor: 'No session — cannot anchor', anchored: 'Anchored at "{room}" — awaiting confirmation', anchorFailed: 'Anchor failed: {error}',
   corridor: 'corridor', tipDetails: 'tag {tag} · L{level} · exits {exits}', tipDeathTrap: '⚠ death trap', tipSeams: '◈ {count} {seams} (click to {action})',
   dirN: 'north', dirS: 'south', dirE: 'east', dirW: 'west', dirU: 'up', dirD: 'down',
+  newExitTitle: 'Nothing has been written to the map. Walk through it, or add it to this cell from the cell menu.',
+  newExitIcon: 'About the new exit',
 } as const;
 
 export type MapperMessageKey = keyof typeof en;
@@ -71,6 +73,8 @@ const ru = {
   edgeMarkFailed: 'Не удалось разметить ребро: {reason}', edgeMarkError: 'Не удалось разметить ребро: {error}', markHidden: 'скрытый проход размечен', markBlocked: 'проход отрицён', markAuto: 'ручная пометка снята — грань снова решает текст комнаты (если он о проходе молчит, прохода не будет)', mapForked: '(набор карт форкнут в редактируемую копию)', undoHint: '«Отменить» в меню клетки вернёт как было', noSessionRoute: 'Нет сессии — маршрут нельзя построить', routeStartFailed: 'Не удалось начать маршрут', routeToProgress: 'Маршрут к «{room}»: {current}/{total}', targetDeathTrap: 'цель — death trap', routeMissing: 'маршрут не найден', noRouteColon: 'Нет маршрута к «{room}»: {reason}', noRouteDash: 'Нет маршрута к «{room}» — {reason}', alreadyAt: 'Вы уже в комнате «{room}»', routeInput: 'Маршрут к «{room}»: {summary} → в строку ввода', routePath: 'Маршрут к «{room}»: {path}', deathTrapPath: '⚠ death trap на пути', routeFailed: 'Маршрут не построен: {error}',
   noSessionUpdate: 'Нет сессии — клетку нельзя обновить', noChanges: 'Нет изменений для применения', updateFailedReason: 'Не удалось обновить клетку: {reason}', cellUpdated: 'Клетка обновлена из живого стейта', updateFailed: 'Обновление не удалось: {error}', noSessionRecord: 'Нет сессии — комнату нельзя записать', recordFailed: 'Не удалось записать комнату: {reason}', roomRecorded: 'Комната записана', roomUpdated: 'Комната обновлена', links: 'связи: {links}', oneWay: '(односторонний)', recordError: 'Запись не удалась: {error}', noSessionUndo: 'Нет сессии — отмена недоступна', nothingUndo: 'Нечего отменять на этом наборе карт', undoNotApplied: 'Отмена не применена: {reason}', positionRestored: 'позиция восстановлена', undone: 'Отменено: {change}{at}{position}', lastChange: 'последнее изменение', undoFailed: 'Отмена не удалась: {error}',
   noRoomMatch: 'Нет комнаты по запросу «{query}»', searchFailed: 'Поиск не удался: {error}', foundRoom: 'Найдена «{room}» в зоне «{zone}»', noSessionAnchor: 'Нет сессии — позицию нельзя привязать', anchored: 'Позиция привязана к «{room}» — ждём подтверждения', anchorFailed: 'Привязка не удалась: {error}', corridor: 'коридор', tipDetails: 'метка {tag} · L{level} · выходы {exits}', tipDeathTrap: '⚠ death trap', tipSeams: '◈ {count} {seams} (нажмите, чтобы {action})', dirN: 'север', dirS: 'юг', dirE: 'восток', dirW: 'запад', dirU: 'вверх', dirD: 'вниз',
+  newExitTitle: 'На карту ничего не записано. Пройдите в него или добавьте его в клетку через меню клетки.',
+  newExitIcon: 'О новом выходе',
 } as const satisfies Catalog;
 
 const catalogs: Readonly<Record<Locale, Catalog>> = { en, ru };
@@ -78,6 +82,8 @@ const catalogs: Readonly<Record<Locale, Catalog>> = { en, ru };
 const pluralEn = {
   step: { one: 'step', few: 'steps', many: 'steps' }, door: { one: 'door is', few: 'doors are', many: 'doors are' },
   unconfirmedMove: { one: '{count} unconfirmed move', few: '{count} unconfirmed moves', many: '{count} unconfirmed moves' },
+  newExitOpened: { one: 'New exit opened: {directions}', few: 'New exits opened: {directions}', many: 'New exits opened: {directions}' },
+  addNewExit: { one: 'Add exit to this cell: {directions}', few: 'Add exits to this cell: {directions}', many: 'Add exits to this cell: {directions}' },
   lockedWarning: { one: '⚠ {count} door is marked locked — a key is required', few: '⚠ {count} doors are marked locked — a key is required', many: '⚠ {count} doors are marked locked — a key is required' },
   room: { one: '{count} room', few: '{count} rooms', many: '{count} rooms' }, component: { one: '{count} connected component', few: '{count} connected components', many: '{count} connected components' },
   internalEdge: { one: '{count} internal grid edge', few: '{count} internal grid edges', many: '{count} internal grid edges' }, boundaryEdge: { one: '{count} boundary grid edge', few: '{count} boundary grid edges', many: '{count} boundary grid edges' },
@@ -89,6 +95,8 @@ type PluralCatalog = Readonly<Record<MapperPluralKey, Forms>>;
 const pluralRu = {
   step: { one: 'шаг', few: 'шага', many: 'шагов' }, door: { one: 'дверь', few: 'двери', many: 'дверей' },
   unconfirmedMove: { one: '{count} неподтверждённый шаг', few: '{count} неподтверждённых шага', many: '{count} неподтверждённых шагов' },
+  newExitOpened: { one: 'Открылся новый выход: {directions}', few: 'Открылись новые выходы: {directions}', many: 'Открылись новые выходы: {directions}' },
+  addNewExit: { one: 'Добавить выход в клетку: {directions}', few: 'Добавить выходы в клетку: {directions}', many: 'Добавить выходы в клетку: {directions}' },
   lockedWarning: { one: '⚠ {count} дверь помечена запертой — нужен ключ', few: '⚠ {count} двери помечены запертыми — нужен ключ', many: '⚠ {count} дверей помечены запертыми — нужен ключ' },
   room: { one: '{count} комната', few: '{count} комнаты', many: '{count} комнат' }, component: { one: '{count} связная компонента', few: '{count} связные компоненты', many: '{count} связных компонент' }, internalEdge: { one: '{count} внутреннее ребро сетки', few: '{count} внутренних ребра сетки', many: '{count} внутренних рёбер сетки' }, boundaryEdge: { one: '{count} граничное ребро сетки', few: '{count} граничных ребра сетки', many: '{count} граничных рёбер сетки' }, portal: { one: '{count} портал', few: '{count} портала', many: '{count} порталов' }, contact: { one: '{count} межзонный контакт', few: '{count} межзонных контакта', many: '{count} межзонных контактов' }, annotation: { one: '{count} аннотация', few: '{count} аннотации', many: '{count} аннотаций' }, inhabitant: { one: '{count} размещение обитателя', few: '{count} размещения обитателей', many: '{count} размещений обитателей' }, collision: { one: '{count} коллизия', few: '{count} коллизии', many: '{count} коллизий' }, selectedRoom: { one: 'выбрана {count} комната', few: 'выбраны {count} комнаты', many: 'выбрано {count} комнат' }, seam: { one: 'переход', few: 'перехода', many: 'переходов' }, seamAction: { one: 'перейти', few: 'выбрать', many: 'выбрать' },
 } as const satisfies PluralCatalog;

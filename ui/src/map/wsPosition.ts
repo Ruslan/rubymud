@@ -17,6 +17,7 @@ export interface RoomPositionMessage {
   room_hint?: string;
   exits_added_live?: string[];
   exits_removed_map?: string[];
+  exits_new_live?: string[];
   event_describes_cell?: boolean;
 }
 
@@ -42,6 +43,7 @@ export function parseRoomPosition(msg: RoomPositionMessage): PlayerPosition {
     pipe: msg.pipe ?? false,
     exitsAddedLive: msg.exits_added_live ?? [],
     exitsRemovedMap: msg.exits_removed_map ?? [],
+    exitsNewLive: msg.exits_new_live ?? [],
     eventDescribesCell: msg.event_describes_cell ?? false,
   };
 }

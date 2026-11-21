@@ -45,6 +45,10 @@ type ServerMsg struct {
 	// in the map but not the game. Feeds the UI hover-diff / map-patch tool.
 	ExitsAddedLive  []string `json:"exits_added_live,omitempty"`
 	ExitsRemovedMap []string `json:"exits_removed_map,omitempty"`
+	// ExitsNewLive mirrors mapper.Position.ExitsNewLive: exits the live block
+	// prints that the mapped current cell does not store at all. Display-only —
+	// the map pane highlights them as a newly opened passage; nothing is written.
+	ExitsNewLive []string `json:"exits_new_live,omitempty"`
 	// EventDescribesCell mirrors mapper.Position.EventDescribesCell: whether the
 	// room-event behind this position actually describes the cell at the coord.
 	// The map pane uses it to disable «Записать комнату» (the backend re-checks it

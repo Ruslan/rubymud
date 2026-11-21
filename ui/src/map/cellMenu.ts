@@ -85,6 +85,63 @@ export function cellPatchPayload(pos: PlayerPosition | null): {
   };
 }
 
+// --- newly opened exit (display-only) ----------------------------------------
+
+// CH bit per direction (ChN..ChD), mirroring the Go index.
+const CH_BIT: Record<string, number> = { N: 1, S: 2, E: 4, W: 8, U: 16, D: 32 };
+const DIR_KEY = { N: 'dirN', S: 'dirS', E: 'dirE', W: 'dirW', U: 'dirU', D: 'dirD' } as const;
+
+// The player's cell and the exits its live room block prints that the mapped
+// cell does not store: "a new exit opened here". Null unless the position is
+// valid, rests on a block that describes the cell, and that cell is a mapped
+// room of the DISPLAYED zone. The tracker already filtered the directions; they
+// are filtered again against the cached room so a zone refresh that recorded the
+// exit (rooms_changed racing room_position) drops the highlight immediately,
+// using the fields the slim room can tell apart: printed exits `e`, `ch` bits,
+// mutable `me`, manual marks `m`/`mb`, and its own corridors (`co`: any
+// impassable row, or a manual/reconciled/autorecord one). The backend is
+// authoritative for the rest (a reconciled/autorecord GRID row arrives in `g`,
+// indistinguishable from a parsed one, and an impassable reconciled tombstone is
+// not sent to the client at all). A concealed passage the map draws dashed because only
+// the neighbour prints it (`g`) stays eligible: the room printing it is the news.
+export function newExitCandidate(
+  pos: PlayerPosition | null,
+  zone: string,
+  rooms: SlimRoom[],
+): { x: number; y: number; l: number; dirs: string[] } | null {
+  if (!pos || !pos.valid || !pos.eventDescribesCell) return null;
+  const live = pos.exitsNewLive;
+  if (!live || live.length === 0 || !zone || pos.zone !== zone) return null;
+  const room = rooms.find((r) => r.x === pos.x && r.y === pos.y && r.l === pos.l);
+  if (!room) return null;
+  const dirs = live.filter((d) => !slimStoresDir(room, d));
+  return dirs.length > 0 ? { x: pos.x, y: pos.y, l: pos.l, dirs } : null;
+}
+
+function slimStoresDir(room: SlimRoom, d: string): boolean {
+  if (room.e.includes(d) || (room.ch & (CH_BIT[d] ?? 0)) !== 0) return true;
+  if (room.me?.includes(d) || room.m.includes(d) || room.mb.includes(d)) return true;
+  // The cell's own corridor rows: any impassable one (the tracker refuses that
+  // face), or a passable manual/reconciled/autorecord one.
+  return (room.co ?? []).some((c) => c.dir === d && (!c.p || c.r === 'manual' || c.r === 'reconciled' || c.r === 'autorecord'));
+}
+
+function directionNames(dirs: string[], i18n: MapperI18n): string {
+  return dirs
+    .map((d) => (d in DIR_KEY ? i18n.t(DIR_KEY[d as keyof typeof DIR_KEY]) : d))
+    .join(', ');
+}
+
+// "New exit opened: north" / "Открылся новый выход: север".
+export function newExitHintText(dirs: string[], i18n: MapperI18n = mapperI18n): string {
+  return i18n.plural('newExitOpened', dirs.length, { directions: directionNames(dirs, i18n) });
+}
+
+// Cell-menu action: "Add exit to this cell: north".
+export function newExitAddLabel(dirs: string[], i18n: MapperI18n = mapperI18n): string {
+  return i18n.plural('addNewExit', dirs.length, { directions: directionNames(dirs, i18n) });
+}
+
 // --- «Записать комнату» autorecord -----------------------------------------
 
 // The candidate "ghost" cell: the player stands at a valid coord on the DISPLAYED
