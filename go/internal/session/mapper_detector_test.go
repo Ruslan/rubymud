@@ -317,6 +317,9 @@ func TestDetectorPanicDoesNotAffectOtherSessions(t *testing.T) {
 // be free of allocation. If this fails, the likely
 // cause is the deferred closure in feedDetector capturing something that escapes.
 func TestObserveIncomingLineDoesNotAllocate(t *testing.T) {
+	if raceEnabled {
+		t.Skip("under -race sync.Pool drops pooled regexp machines, so allocations are not meaningful")
+	}
 	s, _, _, _, _ := profileHarness(t)
 	s.LoadMapperProfile()
 	// Drop the clients so the measurement is the parse path, not the broadcast

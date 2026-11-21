@@ -263,6 +263,9 @@ func TestZeroProfileAndNonMatchingDetectorRefuseNothing(t *testing.T) {
 
 // The refusal check runs on every incoming line, so it must not allocate.
 func TestRefusalCheckDoesNotAllocate(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector's instrumentation allocates")
+	}
 	det := NewSpecDetector(BuiltinRMUD(), RMUDDetectorInfo())
 	line := "Скороход Ольвен стоит здесь, опираясь на посох."
 	if n := testing.AllocsPerRun(200, func() { DetectorRefuses(det, line) }); n != 0 {
