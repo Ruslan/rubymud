@@ -5,11 +5,11 @@ import { applyAnsiTheme } from "./ansi";
 import { getAppElements, fetchWithToken } from "./dom";
 import {
   applyFontSizeVars,
-  clampFontSize,
   defaultFontSize,
   fontSizeStorageKey,
   maxFontSize,
   minFontSize,
+  parseStoredFontSize,
 } from "./fontSize";
 import { commandHistoryStorageKey, InputHistory } from "./history";
 import { matchHotkey } from "./hotkeys";
@@ -69,12 +69,7 @@ function isWakeLockEnabled(): boolean {
 }
 
 function readFontSize(): number {
-  const stored = Number(localStorage.getItem(fontSizeStorageKey));
-  if (!Number.isFinite(stored)) {
-    return defaultFontSize;
-  }
-
-  return clampFontSize(stored);
+  return parseStoredFontSize(localStorage.getItem(fontSizeStorageKey));
 }
 
 function applyFontSize(value: number) {

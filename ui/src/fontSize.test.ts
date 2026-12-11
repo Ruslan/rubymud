@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { applyFontSizeVars, lineHeightRatio, maxFontSize, minFontSize } from './fontSize';
+import {
+  applyFontSizeVars,
+  defaultFontSize,
+  lineHeightRatio,
+  maxFontSize,
+  minFontSize,
+  parseStoredFontSize,
+} from './fontSize';
 
 describe('font size CSS variables', () => {
   // Glyphs paint on whole physical pixels, so a fractional line-height
@@ -31,5 +38,24 @@ describe('font size CSS variables', () => {
     expect(root.style.getPropertyValue('--app-font-size')).toBe(`${maxFontSize}px`);
 
     expect(applyFontSizeVars(root, 16.4)).toBe(16);
+  });
+});
+
+describe('stored font size', () => {
+  // First launch: localStorage has no key, getItem returns null, and
+  // Number(null) === 0 used to clamp to the 4px minimum.
+  it('uses the default when nothing usable is stored', () => {
+    expect(parseStoredFontSize(null)).toBe(defaultFontSize);
+    expect(parseStoredFontSize('')).toBe(defaultFontSize);
+    expect(parseStoredFontSize('   ')).toBe(defaultFontSize);
+    expect(parseStoredFontSize('abc')).toBe(defaultFontSize);
+    expect(parseStoredFontSize('0')).toBe(defaultFontSize);
+  });
+
+  it('keeps a stored size and clamps it into range', () => {
+    expect(parseStoredFontSize('13')).toBe(13);
+    expect(parseStoredFontSize(String(minFontSize))).toBe(minFontSize);
+    expect(parseStoredFontSize('2')).toBe(minFontSize);
+    expect(parseStoredFontSize('99')).toBe(maxFontSize);
   });
 });
