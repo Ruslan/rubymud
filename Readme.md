@@ -21,7 +21,13 @@ If macOS says that `RubyMUD.app` "is damaged and can't be opened", the download 
 
 The desktop app keeps its data in `~/Library/Application Support/RubyMUD`: `mudhost.db`, the `config/` folder for `.tt` profile files (import them from Settings → Profiles), the log `rubymud.log` (it records the commands you send, so only you can read it), and `desktop-port`. The window's own settings (font size, layout, command history) are kept by macOS WebKit in `~/Library/WebKit/com.rubymud.desktop`, separately for each local address; `desktop-port` is the local port the app reuses so the window finds them again on the next launch. Settings opens in a second window; links and log downloads open in your browser. Closing the main window stops the app and disconnects its game sessions. To play from a phone or another computer, use the server build instead.
 
-**First launch.** With a fresh data folder the app sets itself up for RMUD: a session "RMUD" (`rmud.org:4000`, the builtin `rmud` room format) with the profile "RMUD", the Russian interface, the game on the left and the map on the right, and walking hotkeys. It does not connect by itself: press Connect when you are ready. This happens once; a data folder already in use is left as it is. Maps are not included: import a ZIP of `.mm2` files in Settings → Map Sets (the empty map pane has a button for it).
+**First launch.** With a fresh data folder the window opens with a short setup: pick the interface language (Русский / English; it starts in your system's language) and how to start:
+
+- **RMUD (rmud.org)**: a session "RMUD" (`rmud.org:4000`, the builtin `rmud` room format) with the profile "RMUD" and walking hotkeys, shown in a hint above the command input.
+- **Your own server**: a session for any MUD: name, host and port, optionally commands to send after connecting (one per line; anything written there, a password too, is stored in plain text in `mudhost.db`), MCCP compression (on by default) and the room format for the map.
+- **Empty profile**: no session yet; add one later in Settings → Sessions.
+
+Press Finish and the app opens, the game on the left and the map on the right. It does not connect by itself: press the connect button at the bottom right when you are ready. The setup runs once; a data folder already in use (including one from RubyMUD 0.3.0) never shows it. Everything chosen there can be changed later in Settings. Maps are not included: import a ZIP of `.mm2` files in Settings → Map Sets (the empty map pane has a button for it).
 
 The hotkeys of the RMUD profile, also shown in a hint above the command input:
 
