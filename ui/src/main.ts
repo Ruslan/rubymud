@@ -24,6 +24,7 @@ import { ActiveMapSetRefresh, cowNotificationMapSetID } from "./map/activeMapSet
 import { applyAppLanguageMessage } from './liveLocale';
 import { installDesktopLinkRouting, openAppWindow } from './desktopOpen';
 import { mountFirstRunHint } from './firstRunHint';
+import { markWebKitEngine } from './engine';
 import { readBootLocale as readFirstRunHintLocale } from './i18n';
 
 type WakeLockSentinelLike = {
@@ -975,6 +976,8 @@ elements.groupsToggle.addEventListener("click", () =>
 elements.settingsToggle.addEventListener("click", () =>
   openAppWindow("/settings", "settings"),
 );
+markWebKitEngine(document.documentElement, navigator.userAgent);
+
 // Game-text links are target=_blank anchors; the desktop app's window
 // ignores those, so they go to the system browser there.
 installDesktopLinkRouting(document);
