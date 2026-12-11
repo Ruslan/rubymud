@@ -117,8 +117,12 @@ export function provenanceLabel(state: FaceState, candidate: MapperI18n | unknow
 // Returns null when the toggle asks for the state the face is already in (nothing
 // to write) — the caller skips the request instead of pushing a no-op onto the
 // undo stack.
-export function markFor(state: FaceState, want: boolean): EdgeMark | null {
+// `corridor` says the face is an exact corridor row. A hand mark there keeps the
+// row (now manual), so "auto" has no derivation to fall back to and would leave
+// it passable: a hand-marked corridor is blocked and reopened with explicit marks.
+export function markFor(state: FaceState, want: boolean, corridor = false): EdgeMark | null {
   if (want === passableNow(state)) return null;
+  if (corridor) return want ? "open" : "blocked";
   // Withdrawing one's own mark, in either direction.
   if (state === "open" || state === "blocked") return "auto";
   return want ? "open" : "blocked";
@@ -126,7 +130,8 @@ export function markFor(state: FaceState, want: boolean): EdgeMark | null {
 
 // clearMark is the "let the room's exits decide this face" action, offered only
 // when a hand-drawn row is what is standing in the way.
-export function canClear(state: FaceState): boolean {
+export function canClear(state: FaceState, corridor = false): boolean {
+  if (corridor) return false;
   return state === "open" || state === "blocked";
 }
 
@@ -281,6 +286,8 @@ export interface EdgeSide {
   fromLabel: string;
   toLabel: string;
   state: FaceState;
+  // The face is an exact corridor row (`co`), hand-marked or recorded.
+  corridor: boolean;
   passable: boolean;
   provenance: string;
   // The attribute layer of THIS face. Editable only where there is a passage: the
@@ -331,6 +338,7 @@ export function buildEdgeModel(
         fromLabel: la,
         toLabel: lb,
         state: sa,
+        corridor: !!(roomA && corridorFace(roomA, dir)),
         passable: passableNow(sa),
         provenance: provenanceLabel(sa, i18n),
         attrs: faceAttrs(roomA, dir),
@@ -343,6 +351,7 @@ export function buildEdgeModel(
         fromLabel: lb,
         toLabel: la,
         state: sb,
+        corridor: !!(roomB && corridorFace(roomB, back)),
         passable: passableNow(sb),
         provenance: provenanceLabel(sb, i18n),
         attrs: faceAttrs(roomB, back),

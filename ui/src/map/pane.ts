@@ -2611,7 +2611,7 @@ export class MapPaneController {
     box_.type = "checkbox";
     box_.checked = side.passable;
     box_.addEventListener("change", () => {
-      const mark = markFor(side.state, box_.checked);
+      const mark = markFor(side.state, box_.checked, side.corridor);
       if (mark === null) return;
       void this.writeEdgeMark(side, mark);
     });
@@ -2632,7 +2632,7 @@ export class MapPaneController {
 
     // Only offered when a hand-drawn row is what decides the face: "let the room's
     // own exits decide again" is meaningless where nothing was drawn by hand.
-    if (canClear(side.state)) {
+    if (canClear(side.state, side.corridor)) {
       const clearBtn = this.menuButton(this.i18n.t('clearMark', { direction: dirName(side.dir, this.i18n) }), () =>
         void this.writeEdgeMark(side, "auto"),
       );

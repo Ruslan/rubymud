@@ -104,6 +104,28 @@ describe("corridor faces", () => {
     expect(faceState(r, "S")).toBe("none");
   });
 
+  // A hand mark on a corridor makes it manual but keeps the corridor row, so
+  // "auto" (withdraw the mark) leaves it passable: there is no derivation under
+  // it. Unchecking an unblocked hand-marked corridor must send "blocked", or the
+  // checkbox could never block it again.
+  it("blocks and reopens a hand-marked corridor with explicit marks, never auto", () => {
+    const open = buildEdgeModel({ z: "Z", x: 0, y: 0, l: 0 }, "N", room({ co: [corridor({ r: "manual" })] }), null)!;
+    expect(open.sides[0].state).toBe("open");
+    expect(open.sides[0].corridor).toBe(true);
+    expect(markFor(open.sides[0].state, false, open.sides[0].corridor)).toBe("blocked");
+    expect(canClear(open.sides[0].state, open.sides[0].corridor)).toBe(false);
+
+    const blocked = buildEdgeModel({ z: "Z", x: 0, y: 0, l: 0 }, "N", room({ co: [corridor({ r: "manual", p: false })] }), null)!;
+    expect(blocked.sides[0].state).toBe("blocked");
+    expect(markFor(blocked.sides[0].state, true, blocked.sides[0].corridor)).toBe("open");
+
+    // A grid hand mark still withdraws to the room's own exits.
+    const grid = buildEdgeModel({ z: "Z", x: 0, y: 0, l: 0 }, "N", room({ m: ["N"] }), null)!;
+    expect(grid.sides[0].corridor).toBe(false);
+    expect(markFor(grid.sides[0].state, false, grid.sides[0].corridor)).toBe("auto");
+    expect(canClear(grid.sides[0].state, grid.sides[0].corridor)).toBe(true);
+  });
+
   it("makes a corridor face's attributes editable and reads them from the corridor row", () => {
     const a = room({ h: "A", co: [corridor({ weight: 3, phrase: "climb", door: true, locked: true, open_cmd: "unbar", open_delay_ms: 500, no_route: true })] });
     const model = buildEdgeModel({ z: "Z", x: 0, y: 0, l: 0 }, "N", a, null)!;
