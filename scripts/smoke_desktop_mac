@@ -6,7 +6,9 @@
 #   2. a second launch must hand over to the first and exit;
 #   3. quitting must shut the server down cleanly.
 # It uses the real per-user data directory, so on a developer Mac it opens
-# your own RubyMUD database (read-mostly: the UI only loads).
+# your own RubyMUD database (read-mostly: the UI only loads). The script itself
+# never deletes or edits anything there: it only reads the log, which the app
+# rotates on every launch (rubymud.log -> rubymud.prev.log) as it always does.
 #
 # Usage: scripts/smoke_desktop_mac [path/to/RubyMUD.app]
 set -euo pipefail
@@ -40,17 +42,25 @@ wait_for() {
 }
 
 running_count() { pgrep -f "$BIN" | wc -l | tr -d ' '; }
-log_has() { [ -f "$LOG" ] && grep -q "$1" "$LOG"; }
+# A log left by an earlier run still says "serving"/"stopped"; only the file
+# this launch created counts. Rotation renames the old log, so the new one has
+# a different inode.
+log_inode() { stat -f %i "$LOG" 2>/dev/null || echo none; }
+fresh_log() { [ -f "$LOG" ] && [ "$(log_inode)" != "$old_log_inode" ]; }
+log_has() { fresh_log && grep -q "$1" "$LOG"; }
 not_running() { [ "$(running_count)" = 0 ]; }
 
 [ -x "$BIN" ] || fail "no executable at $BIN"
 not_running || fail "RubyMUD is already running"
-rm -f "$LOG"
+old_log_inode=$(log_inode)
 
 echo "==> launch"
 open "$APP"
 wait_for 30 log_has "RubyMUD desktop serving" || fail "server did not start"
-port=$(tr -d '[:space:]' < "$DATA/desktop-port")
+# The port this run serves on (it differs from desktop-port only when the
+# saved port was busy and the app took a temporary one).
+port=$(sed -n 's|.*RubyMUD desktop serving http://127\.0\.0\.1:\([0-9]*\)/.*|\1|p' "$LOG" | head -1)
+[ -n "$port" ] || fail "no serving port in the log"
 curl -fsS "http://127.0.0.1:$port/" | grep -q "API_TOKEN" || fail "index on 127.0.0.1:$port did not answer"
 wait_for 30 log_has "websocket upgraded" || fail "the window did not load the UI (no WebSocket from WKWebView)"
 echo "server on 127.0.0.1:$port, window connected"
