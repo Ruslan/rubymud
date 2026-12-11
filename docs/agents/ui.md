@@ -57,6 +57,20 @@ are concealed-but-known passages. The canvas draws their adjacent half-stubs in
 dashed green; manual `m` passages remain dashed amber, preserving provenance.
 Legacy narrow-tunnel (`pipe`) cells are not concealed merely because `e` is
 empty: their ordinary directions live in the `ch` bitmask and remain solid.
+A face the player walled by hand is a red bar across that face and suppresses
+the ordinary stub, whether it is a grid negation (`mb`) or an exact corridor
+marked blocked (a `co` row with `r: "manual", p: false`); `blockedFaceDirs`
+is the one rule, and U/D walls count in the corner badge. An impassable
+reconciled/autorecord corridor is reconciliation's tombstone and stays hidden,
+as in the edge editor. Doors do not change the wall.
+
+Two rooms on one display cell get a dashed red ring and a `×N` count. The
+server refuses an explicit placement onto an occupied cell
+(`mapper.layout.display_collision`), but never a room written at its logical
+coordinate, and it never moves rooms, so the marker is how an overlap shows.
+`MapRenderer.paintRecord()` returns the walls and overlaps the last paint drew;
+when a page defines `window.__rubymudMapProbe` (only the live E2E does), each
+paint copies that record into it.
 Directed door attributes may include `open_delay_ms=0..30000` beside an explicit
 `open_cmd`. Map-walk sends the opener, waits on a generation-fenced Go timer
 without blocking the game loop, then sends movement. Cancellation/replacement

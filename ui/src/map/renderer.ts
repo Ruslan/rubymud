@@ -60,6 +60,24 @@ export function pipeAxis(ch: number, neighbours: PipeNeighbours): PipeAxis {
   return null;
 }
 
+// blockedFaceDirs lists the faces the player walled by hand: grid negations
+// (`mb`) and exact corridors they marked blocked (a manual, impassable `co`
+// row). Both are the same statement — "there is NO way here, whatever the exits
+// line says" — and are drawn the same way. An impassable reconciled/autorecord
+// corridor is reconciliation's internal tombstone, not a wall the player drew,
+// so it stays hidden exactly as faceState hides it.
+export function blockedFaceDirs(r: SlimRoom): string[] {
+  const co = r.co;
+  if (!co || co.length === 0) return r.mb;
+  let out: string[] | null = null;
+  for (const c of co) {
+    if (c.p || c.r !== "manual" || r.mb.includes(c.dir)) continue;
+    if (!out) out = [...r.mb];
+    if (!out.includes(c.dir)) out.push(c.dir);
+  }
+  return out ?? r.mb;
+}
+
 // What one paint actually drew that a test cannot read back from pixels: the
 // walled faces (`zone:x,y,l:DIR`, logical coordinates) and the screen cells
 // shown by more than one room (`zone:x,y,l:count`, display coordinates), both
@@ -549,12 +567,14 @@ export class MapRenderer {
       if (displayLevel(r) !== AL) continue;
       const cx = this.sx(r);
       const cy = this.sy(r);
+      const blocked = blockedFaceDirs(r);
       for (const d of r.e) {
         // A face the player has DENIED by hand gets no ordinary stub even though
         // the exits line still names it: the room still prints the exit, the graph
         // no longer has it, and the map must show the graph. The negation marker
-        // below is drawn there instead.
-        if (r.mb.includes(d)) continue;
+        // below is drawn there instead — for a blocked corridor as much as for a
+        // blocked grid face.
+        if (blocked.includes(d)) continue;
         const v = DIR_SCREEN_VEC[d];
         if (!v) continue;
         ctx.beginPath();
@@ -712,9 +732,53 @@ export class MapRenderer {
       }
     }
 
+    this.paintOverlaps(S, half, AL);
     this.paintScannedFrontier(S, half, AL);
     this.paintNewExits(S, half, AL);
     this.paintMarker(S, half, AL);
+    this.paintWalls(S, AL);
+  }
+
+  // Two rooms drawn on one screen cell hide each other completely. The server
+  // refuses a placement that would do it, but a room recorded at its logical
+  // coordinate is never refused for presentation, and older data may already
+  // hold such a pair; nothing moves a player's rooms behind their back. So the
+  // cell says it: a dashed red ring outside the square and the room count in
+  // its top-right corner. Clicking still picks one of them; the count tells the
+  // player there is more under it.
+  private paintOverlaps(S: number, half: number, AL: number): void {
+    const counts = new Map<string, { room: SlimRoom; n: number }>();
+    for (const r of this.rooms) {
+      if (displayLevel(r) !== AL) continue;
+      // Display coordinates in game order (x, y, l); screenY is the display x.
+      const key = `${r.z}:${screenY(r)},${screenX(r)},${AL}`;
+      const hit = counts.get(key);
+      if (hit) hit.n++;
+      else counts.set(key, { room: r, n: 1 });
+    }
+    const ctx = this.ctx;
+    for (const [key, { room, n }] of counts) {
+      if (n < 2) continue;
+      this.record.overlaps.push(`${key}:${n}`);
+      const cx = this.sx(room);
+      const cy = this.sy(room);
+      ctx.save();
+      ctx.lineWidth = Math.max(1.5, 2 * S);
+      ctx.strokeStyle = COL.red;
+      ctx.setLineDash([Math.max(2, 3 * S), Math.max(2, 2 * S)]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, half + 5 * S, 0, 7);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (half > 4) {
+        ctx.fillStyle = COL.red;
+        ctx.font = `bold ${Math.max(8, Math.round(8 * S))}px monospace`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(`×${n}`, cx + half + 1 * S, cy - half + 1 * S);
+      }
+      ctx.restore();
+    }
   }
 
   // The new-exit highlight: from the room's face, a cased cyan shaft with an
@@ -977,7 +1041,8 @@ export class MapRenderer {
   //   hidden exit — a DASHED AMBER stub (the ordinary stubs are solid green, and
   //                 amber already means "hand-made / cross-zone" in this pane);
   //   negation    — a RED BAR across the face, i.e. a wall drawn where the map
-  //                 would otherwise have carried you through.
+  //                 would otherwise have carried you through (painted last, in
+  //                 paintWalls, so the position ring cannot cover it).
   //
   // Both are drawn per OUTGOING face at half a cell, so the two directed halves of
   // one boundary meet in the middle: a passage open one way and walled the other
@@ -993,10 +1058,10 @@ export class MapRenderer {
     ctx.save();
     for (const r of this.rooms) {
       if (displayLevel(r) !== AL) continue;
-      if (r.m.length === 0 && r.mb.length === 0) continue;
+      const blocked = blockedFaceDirs(r);
+      if (r.m.length === 0 && blocked.length === 0) continue;
       const cx = this.sx(r);
       const cy = this.sy(r);
-      for (const d of r.mb) this.record.walls.push(`${r.z}:${r.x},${r.y},${r.l}:${d}`);
 
       ctx.lineWidth = Math.max(2, 3 * S);
       ctx.strokeStyle = COL.amber;
@@ -1010,21 +1075,6 @@ export class MapRenderer {
         ctx.stroke();
       }
       ctx.setLineDash([]);
-
-      ctx.lineWidth = Math.max(2, 3 * S);
-      ctx.strokeStyle = COL.red;
-      for (const d of r.mb) {
-        const v = DIR_SCREEN_VEC[d];
-        if (!v) continue;
-        // The bar sits ON the boundary, across the direction of travel.
-        const bx = cx + v[0] * reach * 0.8;
-        const by = cy + v[1] * reach * 0.8;
-        const half = Math.max(3, ROOM * S * 0.4);
-        ctx.beginPath();
-        ctx.moveTo(bx - v[1] * half, by - v[0] * half);
-        ctx.lineTo(bx + v[1] * half, by + v[0] * half);
-        ctx.stroke();
-      }
 
       // Vertical marks: a badge in the cell's top-left corner, amber when any of
       // them is a passage, red when they are all denials.
@@ -1040,6 +1090,42 @@ export class MapRenderer {
           7,
         );
         ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  // The red wall bars of the hand-drawn layer (see paintHandDrawn), painted LAST
+  // so nothing covers them: the player's own room is where a wall matters most,
+  // and the position ring would otherwise hide the bar on its faces. A blocked
+  // corridor gets the bar on its own face even when the layout drew the target
+  // room far away: the face is where the player stops. Doors are attributes of
+  // the passage, not of the wall, and do not change it.
+  private paintWalls(S: number, AL: number): void {
+    const ctx = this.ctx;
+    const reach = CELL * S * 0.5;
+    const half = Math.max(3, ROOM * S * 0.4);
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.lineWidth = Math.max(2, 3 * S);
+    ctx.strokeStyle = COL.red;
+    for (const r of this.rooms) {
+      if (displayLevel(r) !== AL) continue;
+      const blocked = blockedFaceDirs(r);
+      if (blocked.length === 0) continue;
+      const cx = this.sx(r);
+      const cy = this.sy(r);
+      for (const d of blocked) {
+        this.record.walls.push(`${r.z}:${r.x},${r.y},${r.l}:${d}`);
+        const v = DIR_SCREEN_VEC[d];
+        if (!v) continue;
+        // The bar sits ON the boundary, across the direction of travel.
+        const bx = cx + v[0] * reach * 0.8;
+        const by = cy + v[1] * reach * 0.8;
+        ctx.beginPath();
+        ctx.moveTo(bx - v[1] * half, by - v[0] * half);
+        ctx.lineTo(bx + v[1] * half, by + v[0] * half);
+        ctx.stroke();
       }
     }
     ctx.restore();
@@ -1476,9 +1562,10 @@ export function countVerticalMarks(r: SlimRoom): {
 } {
   let open = 0;
   let blocked = 0;
+  const walls = blockedFaceDirs(r);
   for (const d of ["U", "D"]) {
     if (r.m.includes(d)) open++;
-    if (r.mb.includes(d)) blocked++;
+    if (walls.includes(d)) blocked++;
   }
   return { total: open + blocked, open, blocked };
 }
