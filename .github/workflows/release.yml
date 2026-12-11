@@ -10,6 +10,11 @@ on:
   # Nothing is published to a release.
   workflow_dispatch:
 
+# Read-only by default; only the jobs that publish (release, desktop-publish)
+# get contents: write.
+permissions:
+  contents: read
+
 jobs:
   # Server binaries (mudhost). Publishes the release; the desktop jobs below
   # only add an asset to it afterwards, so a desktop failure never blocks this.
