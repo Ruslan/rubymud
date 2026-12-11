@@ -175,7 +175,7 @@ describe("map pane compact toolbar", () => {
     expect(button.textContent).toBe("STOP OBS");
 
     pane.resetMapRecordingState({ mode: "off", pending: 0, revision: 0 });
-    fetchMock.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ reason: "green confirmed anchor required" }) } as Response);
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ reason: "green confirmed anchor required" }), text: async () => JSON.stringify({ reason: "green confirmed anchor required" }) } as Response);
     button.click();
     await vi.waitFor(() => expect(pane.root.textContent).toContain("Recording control failed: green confirmed anchor required"));
   });
@@ -207,6 +207,35 @@ describe("map pane compact toolbar", () => {
     await vi.waitFor(()=>expect(pane.root.querySelector('[aria-label="Resolve mapper conflict"]')).toBeNull());
     expect(fetchMock.mock.calls.some(([url])=>String(url).endsWith('/map-recording-stop'))).toBe(true);
     expect(pane.root.querySelector<HTMLButtonElement>('.map-pane__recording-toggle')?.textContent).toBe('OBS');
+  });
+
+  function plainTextError(status: number, text: string): Response {
+    return {
+      ok: false, status,
+      text: async () => text,
+      json: async () => { throw new SyntaxError(`Unexpected token '${text[0]}', "${text}" is not valid JSON`); },
+    } as unknown as Response;
+  }
+
+  it("shows the server's plain-text refusal when the recording toggle fails", async () => {
+    await vi.waitFor(() => expect((pane as unknown as { currentZone: string }).currentZone).toBe("A"));
+    fetchMock.mockResolvedValueOnce(plainTextError(409, "session not connected\n"));
+    pane.root.querySelector<HTMLButtonElement>(".map-pane__recording-toggle")!.click();
+    await vi.waitFor(() => expect(pane.root.textContent).toContain("Recording control failed: session not connected"));
+    expect(pane.root.textContent).not.toContain("JSON");
+  });
+
+  it("shows the server's plain-text refusal when Discard observation fails", async () => {
+    await vi.waitFor(() => expect((pane as unknown as { currentZone: string }).currentZone).toBe("A"));
+    const conflict = { id: 93, move: { command: "north", direction: "N", source: "input", from: { zone:"A",x:1,y:0,l:1 }, expected: { zone:"A",x:0,y:0,l:0 } }, expected:{zone:"A",x:0,y:0,l:0}, expected_hint:"Expected", expected_room:{hint:"Expected",desc:"visible",exits:"S"}, observed:{hint:"prompt",desc:"dark",exits:"N S"}, reason:"mismatch" };
+    pane.onMapRecordingState({mode:"conflict",pending:0,revision:40,conflict});
+    const dialog=pane.root.querySelector<HTMLDialogElement>('[aria-label="Resolve mapper conflict"]')!;
+    const discard=[...dialog.querySelectorAll<HTMLButtonElement>("button")].find(button=>button.textContent==="Discard observation and stop OBS")!;
+    fetchMock.mockResolvedValueOnce(plainTextError(409, "session not connected\n"));
+    discard.click();
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Could not stop OBS: session not connected"));
+    expect(dialog.textContent).not.toContain("JSON");
+    expect(discard.disabled).toBe(false);
   });
 
   it("offers an exit-only mutable-room confirmation and resumes OBS", async () => {

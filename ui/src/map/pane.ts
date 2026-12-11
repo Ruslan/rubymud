@@ -209,6 +209,21 @@ export interface MapWalkState {
   revision?: number;
 }
 
+// Message for a failed (non-2xx) response. Recording refusals for a bad body,
+// bad session or disconnected session are plain text; a JSON body's reason is
+// used when present.
+async function failedResponseMessage(res: Response): Promise<string> {
+  const text = (await res.text()).trim();
+  try {
+    const data: unknown = JSON.parse(text);
+    if (data && typeof data === "object" && typeof (data as { reason?: unknown }).reason === "string") {
+      const reason = (data as { reason: string }).reason;
+      if (reason) return reason;
+    }
+  } catch { /* plain-text refusal */ }
+  return text || `HTTP ${res.status}`;
+}
+
 // Server reason code of a walk that reached its target. walk_reason itself is
 // localized, so completion must be recognised by code.
 const WALK_COMPLETED_CODE = "mapper.walk.completed";
@@ -1457,8 +1472,8 @@ export class MapPaneController {
       const res = await fetchWithToken(`/api/sessions/${this.config.sessionID}/${stopping ? "map-recording-stop" : "map-recording-start"}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
       });
+      if (!res.ok) throw new Error(await failedResponseMessage(res));
       const data = await res.json();
-      if (!res.ok) throw new Error(data.reason ?? `HTTP ${res.status}`);
       if (data.state) this.onMapRecordingState(data.state as MapRecordingState);
       if (!data.started && !stopping) this.setStatus(this.i18n.t('recordingStartFailed', { reason: data.reason ?? '?' }), { sticky: true });
     } catch (err) {
@@ -1581,7 +1596,7 @@ export class MapPaneController {
     let token="";const invalidate=()=>{token="";apply.disabled=true};select.addEventListener("change",invalidate);inputs.forEach(i=>i.addEventListener("input",invalidate));
     preview.addEventListener("click",async()=>{try{if(!select.value)throw new Error(this.i18n.t('chooseTarget'));if(inputs.some(input=>input.value.trim()===""||!Number.isSafeInteger(Number(input.value))))throw new Error(this.i18n.t('displayCoordsInteger'));const target=JSON.parse(select.value);const layouts=[{zone:source.zone,x:source.x,y:source.y,l:source.l,display_x:Number(inputs[0].value),display_y:Number(inputs[1].value),display_l:Number(inputs[2].value),pinned:false}];const res=await fetchWithToken(`/api/sessions/${this.config.sessionID}/map-reconciliation/preview`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({conflict_id:conflict.id,target,layouts})});if(!res.ok)throw new Error(await res.text());const data=await res.json();token=data.token;apply.disabled=!token;status.textContent=this.i18n.t('previewReady',{command:data.command,zone:data.target.zone,coords:`${data.target.x}, ${data.target.y}, ${data.target.l}`});}catch(err){invalidate();status.textContent=this.i18n.t('previewFailed',{error:err instanceof Error?err.message:String(err)})}});
     apply.addEventListener("click",async()=>{if(!token)return;apply.disabled=true;try{const res=await fetchWithToken(`/api/sessions/${this.config.sessionID}/map-reconciliation/apply`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({conflict_id:conflict.id,token})});if(!res.ok)throw new Error(await res.text());const data=await res.json();if(data.state)this.onMapRecordingState(data.state);this.closeReconciliationDialog();}catch(err){status.textContent=this.i18n.t('applyFailed',{error:err instanceof Error?err.message:String(err)});token="";apply.disabled=true;}});
-    discard.addEventListener("click",async()=>{discard.disabled=true;try{const res=await fetchWithToken(`/api/sessions/${this.config.sessionID}/map-recording-stop`,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});const data=await res.json();if(!res.ok)throw new Error(data.reason??`HTTP ${res.status}`);if(data.state)this.onMapRecordingState(data.state);else this.closeReconciliationDialog();}catch(err){status.textContent=this.i18n.t('discardObservationFailed',{error:err instanceof Error?err.message:String(err)});discard.disabled=false;}});
+    discard.addEventListener("click",async()=>{discard.disabled=true;try{const res=await fetchWithToken(`/api/sessions/${this.config.sessionID}/map-recording-stop`,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});if(!res.ok)throw new Error(await failedResponseMessage(res));const data=await res.json();if(data.state)this.onMapRecordingState(data.state);else this.closeReconciliationDialog();}catch(err){status.textContent=this.i18n.t('discardObservationFailed',{error:err instanceof Error?err.message:String(err)});discard.disabled=false;}});
     cancel.addEventListener("click",()=>this.closeReconciliationDialog());dialog.addEventListener("cancel",e=>{e.preventDefault();this.closeReconciliationDialog()});dialog.addEventListener("keydown",event=>{if(event.key==="Escape"){event.preventDefault();this.closeReconciliationDialog();return}if(event.key!=="Tab")return;const focusable=[...dialog.querySelectorAll<HTMLElement>("button:not([disabled]), input, select")];if(focusable.length===0)return;const first=focusable[0]!,last=focusable.at(-1)!;if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus()}});backdrop.addEventListener("mousedown",e=>{if(e.target===backdrop)this.closeReconciliationDialog()});this.root.appendChild(backdrop);this.reconciliationDialog=dialog;this.reconciliationDialogRevision=this.recordingState.revision;this.reconciliationDialogConflictID=conflict.id;if(typeof dialog.showModal==="function"){try{dialog.showModal()}catch{}}select.focus();
   }
 
