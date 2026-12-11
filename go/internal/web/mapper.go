@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"path/filepath"
@@ -112,7 +113,9 @@ func bcolorToString(v any) *string {
 
 // importMapSet handles POST /api/map-sets/import — a multipart upload of a .zip
 // in form field "archive". Each upload creates a NEW map set and invalidates
-// all live map-set selectors/panes after it commits.
+// all live map-set selectors/panes after it commits. An optional "session_id"
+// field also makes the new set that session's active set (see
+// activateImportedMapSet).
 func (s *Server) importMapSet(w http.ResponseWriter, r *http.Request) {
 	locale := s.mapperLanguage()
 	if r.ContentLength > maxUploadRequestBytes {
@@ -215,6 +218,9 @@ func (s *Server) importMapSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Activate before announcing the new set: open tabs re-read the session's
+	// active set when they get map_sets_changed.
+	activation := s.activateImportedMapSet(locale, r.FormValue("session_id"), id)
 	s.manager.BroadcastMapSetsChanged()
 
 	// Nil slices are normalised on the typed values: once stored in the map
@@ -235,6 +241,9 @@ func (s *Server) importMapSet(w http.ResponseWriter, r *http.Request) {
 		"seam_count": parsed.Summary.SeamCount,
 		"unresolved": unresolved,
 		"conflicts":  conflicts,
+	}
+	for k, v := range activation {
+		resp[k] = v
 	}
 	writeJSON(w, resp)
 }
@@ -471,13 +480,7 @@ func (s *Server) setActiveMapSet(w http.ResponseWriter, r *http.Request) {
 	if body.MapSetID != nil {
 		setID = *body.MapSetID
 	}
-	var setErr error
-	if sess, ok := s.manager.GetSession(id); ok {
-		setErr = sess.SetActiveMapSet(setID)
-	} else {
-		setErr = s.store.SetActiveMapSetID(id, setID)
-	}
-	if err := setErr; err != nil {
+	if err := s.activateMapSet(id, setID); err != nil {
 		if errors.Is(err, storage.ErrSessionNotFound) {
 			writeMapperTextError(w, http.StatusNotFound, locale, appi18n.MapperAdminSessionNotFound, map[string]any{"id": id})
 			return
@@ -495,6 +498,54 @@ func (s *Server) setActiveMapSet(w http.ResponseWriter, r *http.Request) {
 	} else {
 		writeJSON(w, map[string]any{"active_map_set_id": nil})
 	}
+}
+
+// activateMapSet makes setID (<=0 clears) the session's active map set. A live
+// session switches through Session.SetActiveMapSet, which rebuilds its tracker
+// and broadcasts the reset position; an offline one only updates the column.
+// Both the active-map-set endpoint and the import's "make active" use it.
+func (s *Server) activateMapSet(sessionID, setID int64) error {
+	if sess, ok := s.manager.GetSession(sessionID); ok {
+		return sess.SetActiveMapSet(setID)
+	}
+	return s.store.SetActiveMapSetID(sessionID, setID)
+}
+
+// activateImportedMapSet handles the import's optional session_id form field.
+// It returns nil when no session was named, else the fields to merge into the
+// import response. The import itself is already committed, so a failure here
+// is reported, never turned into an error status.
+func (s *Server) activateImportedMapSet(locale appi18n.Locale, raw string, setID int64) map[string]any {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	failure := func(key appi18n.Key, args map[string]any) map[string]any {
+		out := map[string]any{
+			"activation_error":      renderMapperWireText(locale, string(key), args),
+			"activation_error_code": string(key),
+		}
+		if len(args) > 0 {
+			out["activation_error_args"] = args
+		}
+		return out
+	}
+	sessionID, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || sessionID <= 0 {
+		return failure(appi18n.MapperInvalidSessionID, nil)
+	}
+	if err := s.activateMapSet(sessionID, setID); err != nil {
+		switch {
+		case errors.Is(err, storage.ErrSessionNotFound):
+			return failure(appi18n.MapperAdminSessionNotFound, map[string]any{"id": sessionID})
+		case errors.Is(err, storage.ErrMapSetNotFound):
+			return failure(appi18n.MapperAdminMapSetIDNotFound, map[string]any{"id": setID})
+		default:
+			log.Printf("map set import: activate set %d for session %d: %v", setID, sessionID, err)
+			return failure(appi18n.MapperAdminOperationFailed, map[string]any{"operation": "activate"})
+		}
+	}
+	return map[string]any{"active_session_id": sessionID}
 }
 
 // anchorMapPosition handles POST /api/sessions/{sessionID}/map-anchor with body

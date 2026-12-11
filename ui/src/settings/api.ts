@@ -196,6 +196,11 @@ export type MapImportSummary = {
   unresolved: string[];
   conflicts: MapImportConflict[];
   conflicts_truncated?: boolean;
+  // Set when the import also made the set this session's active one.
+  active_session_id?: number;
+  // Set when that activation failed; the import itself was kept.
+  activation_error?: string;
+  activation_error_code?: string;
 };
 
 export type MapImportFailure = {
@@ -205,9 +210,11 @@ export type MapImportFailure = {
 };
 
 export const fetchMapSets = () => getJSON<MapSet[]>('/api/map-sets');
-export function importMapSet(file: File): Promise<Response> {
+// With a sessionID the server also makes the new set that session's active set.
+export function importMapSet(file: File, sessionID: number | null = null): Promise<Response> {
   const body = new FormData();
   body.append('archive', file);
+  if (sessionID != null) body.append('session_id', String(sessionID));
   return fetch('/api/map-sets/import', { method: 'POST', headers: apiHeaders(), body });
 }
 export const deleteMapSet = (mapSetID: number) => deleteNoBody(`/api/map-sets/${mapSetID}`);

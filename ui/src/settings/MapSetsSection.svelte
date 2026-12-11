@@ -15,6 +15,9 @@
   import { createSettingsMapperI18n } from './mapperI18n';
 
   export let locale: Locale = readBootLocale();
+  // The session Settings is configuring; the import can make the new set its
+  // active one. Null when there is no session: the option is hidden.
+  export let session: { id: number; name: string } | null = null;
   $: i18n = createSettingsMapperI18n(locale);
 
   let mapSets: MapSet[] = [];
@@ -27,6 +30,9 @@
   let cleanupWarning = '';
   let summary: MapImportSummary | null = null;
   let importFailure: MapImportFailure | null = null;
+  let activateForSession = true;
+  // The session the last successful import was asked to activate for.
+  let summarySession: { id: number; name: string } | null = null;
   const listRevision = new MapSetListRevision();
 
   async function load() {
@@ -64,8 +70,9 @@
     error = '';
     summary = null;
     importFailure = null;
+    const target = activateForSession && session ? { id: session.id, name: session.name } : null;
     try {
-      const response = await importMapSet(selectedFile);
+      const response = await importMapSet(selectedFile, target?.id ?? null);
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
         importFailure = {
@@ -76,6 +83,7 @@
         return;
       }
       summary = payload as MapImportSummary;
+      summarySession = target;
       selectedFile = null;
       fileInput.value = '';
       await load();
@@ -124,6 +132,12 @@
         {uploading ? i18n.t('importing') : i18n.t('importZip')}
       </button>
     </div>
+    {#if session}
+      <label class="map-set-activate">
+        <input type="checkbox" bind:checked={activateForSession} disabled={uploading || deletingID !== null} />
+        {i18n.t('activateForSession', { session: session.name })}
+      </label>
+    {/if}
     {#if error}<p class="form-error">{error}</p>{/if}
     {#if cleanupWarning}<p class="map-set-warning">{cleanupWarning}</p>{/if}
   </div>
@@ -134,6 +148,12 @@
       <span>{i18n.plural('zone', summary.zone_count)}</span>
       <span>{i18n.plural('room', summary.room_count)}</span>
       <span>{i18n.plural('seam', summary.seam_count)}</span>
+      {#if summarySession && summary.active_session_id === summarySession.id}
+        <span class="map-import-active">{i18n.t('activeForSession', { session: summarySession.name })}</span>
+      {/if}
+      {#if summarySession && summary.activation_error}
+        <p class="map-import-activation-error">{i18n.t('activationFailed', { session: summarySession.name, error: summary.activation_error })}</p>
+      {/if}
       {#if summary.unresolved.length}<p>{i18n.t('unresolvedSeams', { seams: summary.unresolved.join('; ') })}</p>{/if}
       {#if summary.conflicts.length}
         <p>{i18n.t('conflicts', { conflicts: summary.conflicts.map((conflict) => formatMapImportConflict(conflict, i18n)).join('; ') })}</p>
@@ -185,6 +205,9 @@
   .map-import-result ul { flex-basis: 100%; margin: 0; padding-left: 20px; color: #ffb86c; }
   .map-import-failure { color: #ff7b72; }
   .map-set-warning { color: #ffb86c; margin: 12px 0 0; }
+  .map-set-activate { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: #c9d1d9; }
+  .map-import-active { color: #7ee787; }
+  .map-import-result p.map-import-activation-error { color: #ffb86c; }
   .map-sets-table td:nth-child(3) { white-space: pre-line; }
   @media (max-width: 640px) {
     .map-sets-table th:nth-child(3), .map-sets-table td:nth-child(3) { display: none; }

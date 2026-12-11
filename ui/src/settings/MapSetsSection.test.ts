@@ -116,6 +116,99 @@ describe('MapSetsSection', () => {
     expect(target.textContent).not.toContain('No map sets imported yet.');
   });
 
+  function chooseArchive() {
+    const input = target.querySelector<HTMLInputElement>('input[type=file]')!;
+    Object.defineProperty(input, 'files', { value: [new File(['zip'], 'glade.zip')], configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  const importButton = () => Array.from(target.querySelectorAll('button')).find((button) => button.textContent?.includes('Import ZIP'))!;
+  const activateBox = () => target.querySelector<HTMLInputElement>('input[type=checkbox]');
+  const imported = (extra: Record<string, unknown> = {}) => new Response(JSON.stringify({
+    id: 8, name: 'glade', zone_count: 1, room_count: 2, seam_count: 0, unresolved: [], conflicts: [], ...extra,
+  }), { status: 200 });
+
+  it('offers to make the import active for the configured session, checked by default', async () => {
+    api.fetchMapSets.mockResolvedValue([]);
+    api.importMapSet.mockResolvedValue(imported({ active_session_id: 3 }));
+    target = document.createElement('div');
+    document.body.append(target);
+    component = mount(MapSetsSection, { target, props: { session: { id: 3, name: 'Test Realm' } } });
+    await settle();
+
+    const box = activateBox()!;
+    expect(box.checked).toBe(true);
+    expect(box.closest('label')?.textContent?.trim()).toBe('Make it active for session Test Realm');
+
+    chooseArchive();
+    await tick();
+    importButton().click();
+    await settle();
+    expect(api.importMapSet).toHaveBeenCalledWith(expect.any(File), 3);
+    expect(target.querySelector('.map-import-result')?.textContent).toContain('Active for session Test Realm');
+  });
+
+  it('sends no session when the box is unchecked', async () => {
+    api.fetchMapSets.mockResolvedValue([]);
+    api.importMapSet.mockResolvedValue(imported());
+    target = document.createElement('div');
+    document.body.append(target);
+    component = mount(MapSetsSection, { target, props: { session: { id: 3, name: 'Test Realm' } } });
+    await settle();
+
+    activateBox()!.click();
+    await tick();
+    chooseArchive();
+    await tick();
+    importButton().click();
+    await settle();
+    expect(api.importMapSet).toHaveBeenCalledWith(expect.any(File), null);
+    expect(target.querySelector('.map-import-result')?.textContent).not.toContain('Active for session');
+  });
+
+  it('hides the box when there is no session', async () => {
+    api.fetchMapSets.mockResolvedValue([]);
+    api.importMapSet.mockResolvedValue(imported());
+    target = document.createElement('div');
+    document.body.append(target);
+    component = mount(MapSetsSection, { target, props: { session: null } });
+    await settle();
+
+    expect(activateBox()).toBeNull();
+    chooseArchive();
+    await tick();
+    importButton().click();
+    await settle();
+    expect(api.importMapSet).toHaveBeenCalledWith(expect.any(File), null);
+  });
+
+  it('keeps the import and shows a failed activation', async () => {
+    api.fetchMapSets.mockResolvedValue([]);
+    api.importMapSet.mockResolvedValue(imported({
+      activation_error: 'session 3 not found', activation_error_code: 'mapper.admin.session_not_found',
+    }));
+    target = document.createElement('div');
+    document.body.append(target);
+    component = mount(MapSetsSection, { target, props: { session: { id: 3, name: 'Test Realm' } } });
+    await settle();
+
+    chooseArchive();
+    await tick();
+    importButton().click();
+    await settle();
+    const result = target.querySelector('.map-import-result')?.textContent ?? '';
+    expect(result).toContain('glade');
+    expect(result).toContain('Imported, but not made active for session Test Realm: session 3 not found');
+  });
+
+  it('names the session in Russian', async () => {
+    api.fetchMapSets.mockResolvedValue([]);
+    target = document.createElement('div');
+    document.body.append(target);
+    component = mount(MapSetsSection, { target, props: { locale: 'ru', session: { id: 3, name: 'RMUD' } } });
+    await settle();
+    expect(activateBox()!.closest('label')?.textContent?.trim()).toBe('Сделать активным для сессии RMUD');
+  });
+
   it('renders Russian mapper administration copy without translating map or archive names', async () => {
     api.fetchMapSets.mockResolvedValue([mapSet]);
     target = document.createElement('div');

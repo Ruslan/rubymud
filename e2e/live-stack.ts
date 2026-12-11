@@ -12,6 +12,7 @@ type SeedResult = {
   session_id: number;
   map_set_id: number;
   rooms: Record<string, { zone: string; x: number; y: number; l: number }>;
+  import_archive?: string;
 };
 
 export type LiveStackOptions = {
@@ -22,6 +23,8 @@ export type LiveStackOptions = {
   dynamicCrate?: boolean;
   hiddenHatch?: boolean;
   doorCorridor?: boolean;
+  // Seed no map set at all; the seeder writes a synthetic import ZIP instead.
+  noMapSet?: boolean;
 };
 
 export class LiveStack {
@@ -80,6 +83,7 @@ export class LiveStack {
       if (options.dynamicCrate) seedArgs.push("--dynamic-crate");
       if (options.hiddenHatch) seedArgs.push("--hidden-hatch");
       if (options.doorCorridor) seedArgs.push("--door-corridor");
+      if (options.noMapSet) seedArgs.push("--no-map-set");
       const output = execFileSync(join(repoRoot, "bin", "e2e-mapper-fixture"), seedArgs, { cwd: repoRoot, encoding: "utf8", timeout: 15_000 });
       seed = JSON.parse(output) as SeedResult;
     } catch (error) {

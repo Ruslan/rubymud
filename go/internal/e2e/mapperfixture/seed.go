@@ -26,12 +26,17 @@ type Options struct {
 	// DoorCorridor seeds only the door world's anchor room; OBS records the room
 	// behind the door.
 	DoorCorridor bool
+	// NoMapSet seeds the session without any map set and writes the synthetic
+	// ImportArchiveName ZIP into the run directory for the import E2E.
+	NoMapSet bool
 }
 
 type Result struct {
 	SessionID int64                    `json:"session_id"`
 	MapSetID  int64                    `json:"map_set_id"`
 	Rooms     map[int]storage.EdgeCell `json:"rooms"`
+	// ImportArchive is the absolute path of the synthetic ZIP (NoMapSet only).
+	ImportArchive string `json:"import_archive,omitempty"`
 }
 
 func Seed(opts Options) (Result, error) {
@@ -75,6 +80,14 @@ func Seed(opts Options) (Result, error) {
 	session.MCCPEnabled = 0
 	if err := store.UpdateSession(session); err != nil {
 		return Result{}, fmt.Errorf("disable MCCP for fixture: %w", err)
+	}
+
+	if opts.NoMapSet {
+		archive := filepath.Join(runDir, ImportArchiveName)
+		if err := os.WriteFile(archive, syntheticImportArchive(), 0o600); err != nil {
+			return Result{}, fmt.Errorf("write synthetic import archive: %w", err)
+		}
+		return Result{SessionID: session.ID, Rooms: map[int]storage.EdgeCell{}, ImportArchive: archive}, nil
 	}
 
 	allRooms := fiveRooms()

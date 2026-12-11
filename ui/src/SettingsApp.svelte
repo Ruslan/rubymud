@@ -1792,7 +1792,7 @@
       />
 
     {:else if currentTab === 'map_sets'}
-      <MapSetsSection locale={settingsLocale} />
+      <MapSetsSection locale={settingsLocale} session={currentSession ? { id: currentSession.id, name: currentSession.name } : null} />
 
     {:else if currentTab === 'profiles'}
       <ProfilesSection

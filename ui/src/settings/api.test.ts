@@ -164,6 +164,11 @@ describe('settings api', () => {
     expect(uploadRequest.headers).toEqual({ 'X-Session-Token': '' });
     expect(uploadRequest.body).toBeInstanceOf(FormData);
     expect((uploadRequest.body as FormData).get('archive')).toBe(file);
+    expect((uploadRequest.body as FormData).has('session_id')).toBe(false);
+
+    await importMapSet(file, 3);
+    const [, activatingRequest] = fetchMock.mock.calls[1]!;
+    expect((activatingRequest.body as FormData).get('session_id')).toBe('3');
 
     await deleteMapSet(42);
     expect(fetchMock).toHaveBeenLastCalledWith('/api/map-sets/42', {

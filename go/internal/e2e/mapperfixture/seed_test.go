@@ -1,11 +1,13 @@
 package mapperfixture
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"rubymud/go/internal/e2e/fiveroom"
+	"rubymud/go/internal/mapimport"
 	"rubymud/go/internal/storage"
 )
 
@@ -181,5 +183,45 @@ func TestSeedDoorCorridorSeedsOnlyTheAnchorWithItsDoor(t *testing.T) {
 	}
 	if got := result.Rooms[2]; got.Zone != fiveroom.DoorZone || got.X != 0 || got.Y != 1 || got.L != 0 {
 		t.Fatalf("room behind the door = %+v", got)
+	}
+}
+
+func TestSeedNoMapSetWritesParseableSyntheticArchive(t *testing.T) {
+	runDir := t.TempDir()
+	dbPath := filepath.Join(runDir, "mudhost.db")
+	result, err := Seed(Options{RunDir: runDir, DBPath: dbPath, MUDHost: "127.0.0.1", MUDPort: 40123, NoMapSet: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SessionID <= 0 || result.MapSetID != 0 || result.ImportArchive != filepath.Join(runDir, ImportArchiveName) {
+		t.Fatalf("result = %+v, want a session, no map set and the archive in the run dir", result)
+	}
+	store, err := storage.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if sets, err := store.ListMapSets(); err != nil || len(sets) != 0 {
+		t.Fatalf("map sets = %+v err=%v, want none", sets, err)
+	}
+	if _, ok, err := store.GetActiveMapSetID(result.SessionID); err != nil || ok {
+		t.Fatalf("active ok=%v err=%v, want none", ok, err)
+	}
+
+	data, err := os.ReadFile(result.ImportArchive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := mapimport.ParseZip(data, "synthetic-glade")
+	if err != nil {
+		t.Fatalf("ParseZip: %v", err)
+	}
+	if parsed.Summary.ZoneCount != 1 || parsed.Summary.RoomCount != len(ImportRoomHints) {
+		t.Fatalf("summary = %+v, want 1 zone / %d rooms", parsed.Summary, len(ImportRoomHints))
+	}
+	for i, room := range parsed.Rooms {
+		if room.Zone != ImportZone || room.Hint != ImportRoomHints[i] {
+			t.Fatalf("room %d = zone %q hint %q, want %q/%q", i, room.Zone, room.Hint, ImportZone, ImportRoomHints[i])
+		}
 	}
 }

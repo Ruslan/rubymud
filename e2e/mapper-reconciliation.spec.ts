@@ -577,6 +577,82 @@ async function toggleEdgeFace(page: Page, dx: number, side: string, want: { chec
   await expect(menu).toBeHidden();
 }
 
+test("imports a map set in Settings and the open map pane follows it without a reload", async ({ page }) => {
+  stack = await startStack({ noMapSet: true });
+  const archive = stack.seed.import_archive;
+  expect(archive).toBeTruthy();
+  const session = stack.seed.session_id;
+  const activeSetID = () => stack.query<{ id: number | null }>(
+    `SELECT active_map_set_id AS id FROM sessions WHERE id=${session}`,
+  )[0]?.id ?? null;
+  const latestSetID = () => stack.query<{ id: number }>("SELECT max(id) AS id FROM map_sets")[0]?.id ?? 0;
+
+  const consolePath = join(stack.artifactsDir, "browser.log");
+  const logPage = (target: Page, tag: string) => {
+    target.on("console", (message) => appendFileSync(consolePath, `[${tag}:${message.type()}] ${message.text()}\n`));
+    target.on("pageerror", (error) => appendFileSync(consolePath, `[${tag}:pageerror] ${error.stack ?? error.message}\n`));
+  };
+  logPage(page, "main");
+  await installMapLayout(page);
+  await page.goto(`${stack.baseURL}/?session_id=${session}`);
+  // Any reload would drop this marker.
+  await page.evaluate(() => { (window as Window & { e2eNoReload?: boolean }).e2eNoReload = true; });
+  await expect(page.locator("#connection-status")).toHaveText("disconnected");
+  await page.locator("#connection-status").click();
+  await expect(page.locator("#connection-status")).toHaveText("connected");
+  const empty = page.locator(".map-pane__empty");
+  await expect(empty).toBeVisible();
+  await expect(empty).toContainText("No maps yet");
+  expect(stack.query<{ n: number }>("SELECT count(*) AS n FROM map_sets")).toEqual([{ n: 0 }]);
+
+  // The empty state's own button opens Settings on Map Sets in a second tab.
+  const [settings] = await Promise.all([
+    page.context().waitForEvent("page"),
+    empty.getByRole("button", { name: "Open Map Sets" }).click(),
+  ]);
+  logPage(settings, "settings");
+  await settings.waitForLoadState();
+  const activate = settings.getByRole("checkbox", { name: "Make it active for session default" });
+  await expect(activate).toBeChecked();
+
+  const importArchive = async () => {
+    const [chooser] = await Promise.all([
+      settings.waitForEvent("filechooser"),
+      settings.getByLabel("Map ZIP archive").click(),
+    ]);
+    await chooser.setFiles(archive!);
+    await settings.getByRole("button", { name: "Import ZIP" }).click();
+    await expect(settings.getByRole("button", { name: "Import ZIP" })).toBeDisabled();
+    await expect(settings.locator(".map-import-result")).toContainText("synthetic-glade");
+  };
+
+  // Unchecked: the set is imported but not activated; the pane leaves the
+  // "no maps" state for the "none active" status without a reload.
+  await activate.uncheck();
+  await importArchive();
+  const inactiveSet = latestSetID();
+  expect(inactiveSet).toBeGreaterThan(0);
+  await expect(empty).toBeHidden();
+  await expect(page.locator(".map-pane__status-text")).toHaveText("No active map set. Select one in session settings.");
+  expect(activeSetID()).toBeNull();
+
+  // Checked: the new set becomes the session's active set and the open pane
+  // loads its zone.
+  await activate.check();
+  await importArchive();
+  await expect(page.locator(".map-pane__zone")).toHaveValue("Synthetic Glade");
+  await expect(page.locator(".map-pane__zone option", { hasText: "Synthetic Glade (2)" })).toHaveCount(1);
+  await expect(empty).toBeHidden();
+  await expect(page.locator(".map-pane__status-text")).not.toHaveText("No active map set. Select one in session settings.");
+  const activeSet = latestSetID();
+  expect(activeSet).toBeGreaterThan(inactiveSet);
+  expect(activeSetID()).toBe(activeSet);
+  await expect(settings.locator(".map-import-result")).toContainText("Active for session default");
+  expect(await page.evaluate(() => (window as Window & { e2eNoReload?: boolean }).e2eNoReload)).toBe(true);
+  await page.locator(".map-pane").screenshot({ path: join(stack.artifactsDir, "imported-map-set.png") });
+  await settings.close();
+});
+
 // Open Settings through the client's own button; it opens a named window.
 async function openSettings(page: Page): Promise<Page> {
   const [settings] = await Promise.all([

@@ -6,6 +6,7 @@ vi.mock("../dom", () => ({
 }));
 
 import { MapPaneController } from "./pane";
+import { ActiveMapSetRefresh } from "./activeMapSetRefresh";
 
 function jsonRes(body: unknown): Response {
   return { ok: true, json: async () => body, text: async () => JSON.stringify(body) } as unknown as Response;
@@ -71,6 +72,77 @@ describe("map pane without maps", () => {
     mount([{ id: 3, name: "World" }], "en");
     await settle();
     expect(pane.root.querySelector<HTMLElement>(".map-pane__empty")?.hidden ?? true).toBe(true);
+    expect(pane.root.querySelector(".map-pane__status-text")?.textContent).toContain("No active map set");
+  });
+});
+
+// main.ts answers every map_sets_changed WS event by re-reading the session's
+// active set (ActiveMapSetRefresh) and reloading the map panes. An import in
+// another tab must therefore move an open pane out of the empty state live.
+describe("map pane after a map set import (map_sets_changed)", () => {
+  let pane: MapPaneController;
+  let mapSets: unknown[];
+  let active: number | null;
+  let shown: number | null;
+  let refresh: ActiveMapSetRefresh;
+
+  beforeEach(() => {
+    stubCanvas();
+    fetchMock.mockReset();
+    vi.stubGlobal("open", vi.fn());
+    mapSets = [];
+    active = null;
+    shown = null;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === "/api/map-sets") return jsonRes(mapSets);
+      if (url === "/api/map-sets/5/zones") return jsonRes([{ zone: "Test Glade", room_count: 2 }]);
+      if (url.startsWith("/api/rooms")) return jsonRes([]);
+      return jsonRes({ seen: false });
+    });
+    pane = new MapPaneController({ sessionID: 7, getActiveMapSetID: () => shown, locale: "en" });
+    document.body.appendChild(pane.root);
+    refresh = new ActiveMapSetRefresh(
+      async () => active,
+      () => shown,
+      (next) => { shown = next; },
+      (preserveView) => void pane.reload({ preserveView: preserveView === true }),
+    );
+  });
+
+  afterEach(() => {
+    pane.dispose();
+    pane.root.remove();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const empty = () => pane.root.querySelector<HTMLElement>(".map-pane__empty")!;
+
+  it("loads the newly active set's zones", async () => {
+    await settle();
+    expect(empty().hidden).toBe(false);
+
+    mapSets = [{ id: 5, name: "glade" }];
+    active = 5;
+    await refresh.refresh(true);
+    await settle();
+
+    expect(empty().hidden).toBe(true);
+    const zone = pane.root.querySelector<HTMLSelectElement>(".map-pane__zone")!;
+    expect(Array.from(zone.options).map((o) => o.textContent)).toEqual(["Test Glade (2)"]);
+    expect(zone.value).toBe("Test Glade");
+    expect(pane.root.querySelector(".map-pane__status-text")?.textContent ?? "").not.toContain("No active map set");
+  });
+
+  it("switches to the 'none active' status when the set was imported inactive", async () => {
+    await settle();
+    expect(empty().hidden).toBe(false);
+
+    mapSets = [{ id: 5, name: "glade" }];
+    await refresh.refresh(true);
+    await settle();
+
+    expect(empty().hidden).toBe(true);
     expect(pane.root.querySelector(".map-pane__status-text")?.textContent).toContain("No active map set");
   });
 });
