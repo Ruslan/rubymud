@@ -1533,7 +1533,7 @@ func (s *Server) mapZoneMove(w http.ResponseWriter, r *http.Request) {
 	if action == "map-zones/preview" || strings.HasSuffix(action, "/preview") {
 		report, err := s.store.PreviewZoneMove(setID, in)
 		if err != nil {
-			out := mapperReasonBody(locale, false, appi18n.MapperZoneMoveFailed, map[string]any{"detail": err.Error()})
+			out := mapperReasonBody(locale, false, zoneMoveFailureKey(err), map[string]any{"detail": err.Error()})
 			out["reason_detail"] = err.Error()
 			writeJSON(w, out)
 			return
@@ -1557,7 +1557,7 @@ func (s *Server) mapZoneMove(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, mapperReasonBody(locale, false, appi18n.MapperNoActiveMapSet, nil))
 			return
 		}
-		out := mapperReasonBody(locale, false, appi18n.MapperZoneMoveFailed, map[string]any{"detail": err.Error()})
+		out := mapperReasonBody(locale, false, zoneMoveFailureKey(err), map[string]any{"detail": err.Error()})
 		out["reason_detail"] = err.Error()
 		writeJSON(w, out)
 		return

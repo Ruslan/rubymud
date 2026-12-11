@@ -66,6 +66,17 @@ func addMapperReason(out map[string]any, locale appi18n.Locale, key appi18n.Key,
 	return out
 }
 
+// zoneMoveFailureKey gives the optimistic-concurrency refusal of a zone
+// move/rename its own reason code. The storage and session layers report it as
+// a plain "stale topology revision" error; the browser must branch on the code
+// because the localized reason no longer carries the English diagnostic.
+func zoneMoveFailureKey(err error) appi18n.Key {
+	if err != nil && strings.Contains(err.Error(), "stale topology revision") {
+		return appi18n.MapperZoneStaleRevision
+	}
+	return appi18n.MapperZoneMoveFailed
+}
+
 func mapperReasonBody(locale appi18n.Locale, ok bool, key appi18n.Key, args map[string]any) map[string]any {
 	return addMapperReason(map[string]any{"ok": ok}, locale, key, args)
 }
@@ -216,6 +227,11 @@ func renderMapperWireText(locale appi18n.Locale, code string, args map[string]an
 				return detail
 			}
 			return "не удалось перенести зону"
+		case appi18n.MapperZoneStaleRevision:
+			if locale == appi18n.English {
+				return detail
+			}
+			return "топология карты изменилась; повторите предпросмотр"
 		case appi18n.MapperReconciliationFailed:
 			if locale == appi18n.English {
 				return detail

@@ -30,6 +30,7 @@ export interface ZoneMovePreview {
 export interface ZoneMoveResponse {
   ok: boolean;
   reason?: string;
+  reason_code?: string;
   active_map_set?: number | null;
   forked_to?: number | null;
   preview?: ZoneMovePreview | null;
@@ -76,6 +77,9 @@ export function previewSummary(preview: ZoneMovePreview, i18n: MapperI18n = mapp
   if (preview.disconnected) parts.push(i18n.t('disconnected'));
   return parts.join(" · ");
 }
+
+/** Server reason code for an apply whose expected topology revision is stale. */
+export const ZONE_STALE_REVISION_CODE = "mapper.zone.stale_revision";
 
 export async function postZoneMove(
   sessionID: number,

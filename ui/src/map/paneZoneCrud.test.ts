@@ -95,7 +95,7 @@ describe("map pane zone CRUD dialog", () => {
     const select = dialog.querySelector<HTMLSelectElement>("select")!;
     select.value = "B"; select.dispatchEvent(new Event("change"));
     fetchMock.mockImplementation((url: string) => {
-      if (url.includes("map-zones/preview")) return Promise.resolve(json({ ok: false, reason: "stale topology revision: expected 7, current 8" }));
+      if (url.includes("map-zones/preview")) return Promise.resolve(json({ ok: false, reason: "stale topology revision: expected 7, current 8", reason_code: "mapper.zone.stale_revision" }));
       if (url.includes("zone=A")) return Promise.resolve(json([room(), room({ x: 2, y: 1 })]));
       if (url.includes("map-live-room")) return Promise.resolve(json({ seen: false }));
       throw new Error(`unexpected ${url}`);
@@ -104,6 +104,33 @@ describe("map pane zone CRUD dialog", () => {
     await vi.waitFor(() => expect(dialog.textContent).toContain("Topology changed; preview again."));
     expect(select.value).toBe("B");
     expect(pane.root.querySelector(".map-pane__selection-count")?.textContent).toBe("1");
+  });
+
+  it("recognises a stale revision by reason_code in Russian and refetches the zone", async () => {
+    pane.dispose(); pane.root.remove();
+    pane = new MapPaneController({ sessionID: 7, getActiveMapSetID: () => 1, locale: "ru" });
+    document.body.appendChild(pane.root);
+    await vi.waitFor(() => expect((pane as unknown as { currentZone: string }).currentZone).toBe("A"));
+    (pane as unknown as { renameZoneButton: HTMLButtonElement }).renameZoneButton.click();
+    const dialog = pane.root.querySelector<HTMLElement>(".map-zone-dialog")!;
+    const input = [...dialog.querySelectorAll<HTMLInputElement>("input")].find((el) => el.type === "text")!;
+    input.value = "Renamed"; input.dispatchEvent(new Event("input"));
+    fetchMock.mockClear();
+    fetchMock.mockImplementation((url: string) => {
+      if (url.includes("rename/preview")) return Promise.resolve(json({
+        ok: false,
+        reason: "топология карты изменилась; повторите предпросмотр",
+        reason_code: "mapper.zone.stale_revision",
+        reason_detail: "stale topology revision: expected 7, current 8",
+      }));
+      if (url.includes("zone=A")) return Promise.resolve(json([room(), room({ x: 2, y: 1 })]));
+      if (url.includes("map-live-room")) return Promise.resolve(json({ seen: false }));
+      throw new Error(`unexpected ${url}`);
+    });
+    [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Предпросмотр")!.click();
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Топология изменилась; повторите предпросмотр."));
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("zone=A"))).toBe(true));
+    expect(input.value).toBe("Renamed");
   });
 
   it("clears selection on the first Escape and exits selection mode on the second", async () => {

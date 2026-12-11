@@ -129,6 +129,7 @@ const (
 	MapperZoneExpectedRevision         Key = "mapper.zone.expected_revision"
 	MapperZoneMoveNotApplied           Key = "mapper.zone.not_applied"
 	MapperZoneMoveFailed               Key = "mapper.zone.failed"
+	MapperZoneStaleRevision            Key = "mapper.zone.stale_revision"
 	MapperReconciliationConflictToken  Key = "mapper.reconciliation.conflict_token_required"
 	MapperReconciliationFailed         Key = "mapper.reconciliation.failed"
 	MapperAdminInvalidMapSetID         Key = "mapper.admin.invalid_map_set_id"
@@ -263,6 +264,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperZoneExpectedRevision:         "expected_revision is required for apply",
 		MapperZoneMoveNotApplied:           "zone move did not apply",
 		MapperZoneMoveFailed:               "{detail}",
+		MapperZoneStaleRevision:            "{detail}",
 		MapperReconciliationConflictToken:  "conflict_id and token are required",
 		MapperReconciliationFailed:         "{detail}",
 		MapperAdminInvalidMapSetID:         "invalid map set id",
@@ -395,6 +397,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperZoneExpectedRevision:         "для применения нужна expected_revision",
 		MapperZoneMoveNotApplied:           "перенос зоны не применён",
 		MapperZoneMoveFailed:               "не удалось перенести зону: {detail}",
+		MapperZoneStaleRevision:            "топология карты изменилась: {detail}",
 		MapperReconciliationConflictToken:  "нужны conflict_id и token",
 		MapperReconciliationFailed:         "не удалось выполнить сверку карты: {detail}",
 		MapperAdminInvalidMapSetID:         "неверный идентификатор набора карт",

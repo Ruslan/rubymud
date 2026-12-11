@@ -48,6 +48,7 @@ import {
   canonicalZoneName,
   canonicalCoords,
   postZoneMove,
+  ZONE_STALE_REVISION_CODE,
   previewSummary,
   type ZoneCoord,
   type ZoneMovePreview,
@@ -1221,7 +1222,7 @@ export class MapPaneController {
         if (!latest(generation)) return;
         if (!response.ok || !response.preview) {
           const reason = response.reason ?? this.i18n.t('operationRefused');
-          if (/stale topology revision/i.test(reason)) await this.handleStaleZoneOperation(source, setError);
+          if (response.reason_code === ZONE_STALE_REVISION_CODE) await this.handleStaleZoneOperation(source, setError);
           else setError(reason);
           return;
         }
@@ -1252,9 +1253,7 @@ export class MapPaneController {
         }
       } catch (err) {
         if (controller.signal.aborted || !latest(generation)) return;
-        const message = err instanceof Error ? err.message : String(err);
-        if (/stale topology revision/i.test(message)) await this.handleStaleZoneOperation(source, setError);
-        else setError(message);
+        setError(err instanceof Error ? err.message : String(err));
       } finally {
         if (!latest(generation)) return;
         applying = false;
