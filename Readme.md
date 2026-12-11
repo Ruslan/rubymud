@@ -74,6 +74,10 @@ Notes:
 - `data/config/` is created automatically on first start
 - exported profiles are also written back into `data/config/`
 
+### Maps
+
+The map pane works with `.mm2` maps. Import them in Settings → Map Sets as a ZIP archive. The repository ships no maps. The RMUD maps come from the `rmud.rar` archive (81 zones, 565 KB) posted in the RMUD chat on 2021-08-30: https://t.me/rmudchat/66454. Repack it as a ZIP before you import it.
+
 Install frontend dependencies once after cloning:
 
 ```bash
