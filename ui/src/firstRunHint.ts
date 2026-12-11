@@ -7,10 +7,13 @@ import type { Locale } from './i18n';
 
 export const FIRST_RUN_HINT_DISMISSED_KEY = 'first-run-hint-dismissed';
 
-const labels: Record<Locale, { keyMap: string; dismiss: string }> = {
-  en: { keyMap: 'key map', dismiss: 'Hide hint' },
-  ru: { keyMap: 'схема клавиш', dismiss: 'Скрыть подсказку' },
+const labels: Record<Locale, { keyMap: string; dismiss: string; changeOrAdd: string }> = {
+  en: { keyMap: 'key map', dismiss: 'Hide hint', changeOrAdd: 'change or add:' },
+  ru: { keyMap: 'схема клавиш', dismiss: 'Скрыть подсказку', changeOrAdd: 'изменить или добавить:' },
 };
+
+// The Settings sidebar is not localized yet, so the link names it as shown.
+const hotkeySettingsLabel = 'Settings → Hotkeys';
 
 export interface FirstRunHintOptions {
   container: HTMLElement;
@@ -19,6 +22,7 @@ export interface FirstRunHintOptions {
   keyMapURL?: string | undefined;
   locale: Locale;
   openKeyMap: (url: string) => void;
+  openHotkeySettings: () => void;
 }
 
 export function mountFirstRunHint(opts: FirstRunHintOptions): HTMLElement | null {
@@ -30,7 +34,13 @@ export function mountFirstRunHint(opts: FirstRunHintOptions): HTMLElement | null
 
   const text = document.createElement('span');
   text.className = 'first-run-hint__text';
-  text.textContent = opts.text;
+  text.append(opts.text, ` · ${label.changeOrAdd} `);
+  const settings = document.createElement('button');
+  settings.type = 'button';
+  settings.className = 'first-run-hint__settings';
+  settings.textContent = hotkeySettingsLabel;
+  settings.addEventListener('click', () => opts.openHotkeySettings());
+  text.appendChild(settings);
   el.appendChild(text);
 
   const keyMapURL = opts.keyMapURL;

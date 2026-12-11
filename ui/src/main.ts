@@ -994,6 +994,7 @@ installDesktopLinkRouting(document);
       keyMapURL: boot.APP_FIRST_RUN_KEY_MAP,
       locale: readFirstRunHintLocale(),
       openKeyMap: (url) => openAppWindow(url, "keymap"),
+      openHotkeySettings: () => openAppWindow("/settings#hotkeys", "settings"),
     });
   }
 }

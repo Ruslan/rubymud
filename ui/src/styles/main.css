@@ -2129,6 +2129,7 @@ body {
   min-width: 0;
 }
 
+.first-run-hint__settings,
 .first-run-hint__keymap {
   background: none;
   border: none;
