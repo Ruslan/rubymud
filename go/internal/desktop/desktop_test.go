@@ -362,3 +362,46 @@ func TestStartWiresDesktopOpener(t *testing.T) {
 		t.Fatalf("windows = %q, want %q", opener.windows, want)
 	}
 }
+
+// The log records sent commands, which can include typed passwords: only the
+// user may read it, including a previous run's log written before this rule.
+func TestOpenLogIsPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permissions")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, LogFileName), []byte("older run\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := OpenLog(dir)
+	if err != nil {
+		t.Fatalf("OpenLog: %v", err)
+	}
+	f.Close()
+	for _, name := range []string{LogFileName, PrevLogFileName} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("%s mode = %o, want 600", name, perm)
+		}
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("stderr closed") }
+
+// An app started from Finder may have no usable stderr; the log file must
+// still get every line.
+func TestLogOutputWritesFileEvenWhenConsoleFails(t *testing.T) {
+	var file strings.Builder
+	out := LogOutput(&file, failingWriter{})
+	if _, err := out.Write([]byte("line\n")); err != nil {
+		t.Logf("write reported %v (ignored by log)", err)
+	}
+	if file.String() != "line\n" {
+		t.Fatalf("log file got %q", file.String())
+	}
+}

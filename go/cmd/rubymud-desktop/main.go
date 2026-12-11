@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -130,7 +129,7 @@ func startServer(opener *opener) (*desktop.Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	log.SetOutput(io.MultiWriter(os.Stderr, logFile))
+	log.SetOutput(desktop.LogOutput(logFile, os.Stderr))
 	log.Printf("RubyMUD %s, data in %s", buildinfo.Version, dataDir)
 	return desktop.Start(dataDir, opener)
 }

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math/rand/v2"
 	"net"
@@ -150,16 +151,36 @@ func writePort(path string, port int) error {
 
 // OpenLog starts this run's log file in dataDir, keeping the previous run's
 // log as PrevLogFileName. A desktop app started from Finder has no terminal,
-// so this file is where server messages can be read.
+// so this file is where server messages can be read. Both files are private
+// (0600): the log records sent commands, which can include typed passwords.
 func OpenLog(dataDir string) (*os.File, error) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create data directory %s: %w", dataDir, err)
 	}
 	current := filepath.Join(dataDir, LogFileName)
-	if err := os.Rename(current, filepath.Join(dataDir, PrevLogFileName)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	prev := filepath.Join(dataDir, PrevLogFileName)
+	if err := os.Rename(current, prev); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("rotate log: %w", err)
+	} else if err == nil {
+		// A log from a build that created it world-readable.
+		_ = os.Chmod(prev, 0o600)
 	}
-	return os.OpenFile(current, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	f, err := os.OpenFile(current, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("restrict log permissions: %w", err)
+	}
+	return f, nil
+}
+
+// LogOutput is where the desktop app's log goes: the log file first, then the
+// console. io.MultiWriter stops at the first failing writer, and an app
+// started from Finder may have no usable stderr, so the file must come first.
+func LogOutput(file, console io.Writer) io.Writer {
+	return io.MultiWriter(file, console)
 }
 
 // Server is the in-process mudhost of the desktop app.
