@@ -13,4 +13,8 @@
 xattr -dr com.apple.quarantine RubyMUD.app
 ```
 
-Данные приложения / App data: `~/Library/Application Support/RubyMUD` (`mudhost.db`, `config/`).
+Если macOS пишет, что `RubyMUD.app` «повреждено и не может быть открыто», файл в порядке: так macOS показывает карантин неподписанного приложения, и та же команда `xattr` это исправляет.
+
+If macOS says that `RubyMUD.app` "is damaged and can't be opened", the download is fine: that is the quarantine flag on an unsigned app, and the same `xattr` command fixes it.
+
+Данные приложения / App data: `~/Library/Application Support/RubyMUD` (`mudhost.db`, `config/`, `rubymud.log`). Настройки окна (шрифт, раскладка, история команд) / Window settings (font, layout, command history): `~/Library/WebKit/com.rubymud.desktop`.

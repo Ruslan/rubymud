@@ -17,7 +17,9 @@ Each [release](../../releases) has two kinds of download:
 xattr -dr com.apple.quarantine RubyMUD.app
 ```
 
-The desktop app keeps its data in `~/Library/Application Support/RubyMUD`: `mudhost.db`, the `config/` folder for `.tt` profile files (import them from Settings → Profiles), the log `rubymud.log`, and `desktop-port`, the local port it reuses so that the window keeps its font size, layout and command history between launches. Closing the window stops the app and disconnects its game sessions. To play from a phone or another computer, use the server build instead.
+If macOS says that `RubyMUD.app` "is damaged and can't be opened", the download is fine: that is how macOS reports the quarantine flag on an unsigned app, and the same `xattr` command fixes it.
+
+The desktop app keeps its data in `~/Library/Application Support/RubyMUD`: `mudhost.db`, the `config/` folder for `.tt` profile files (import them from Settings → Profiles), the log `rubymud.log` (it records the commands you send, so only you can read it), and `desktop-port`. The window's own settings (font size, layout, command history) are kept by macOS WebKit in `~/Library/WebKit/com.rubymud.desktop`, separately for each local address; `desktop-port` is the local port the app reuses so the window finds them again on the next launch. Settings opens in a second window; links and log downloads open in your browser. Closing the main window stops the app and disconnects its game sessions. To play from a phone or another computer, use the server build instead.
 
 If you downloaded a ready-made binary (`mudhost.exe` on Windows), the most important folders are:
 
