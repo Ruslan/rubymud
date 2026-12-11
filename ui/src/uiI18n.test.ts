@@ -65,8 +65,7 @@ describe('main window chrome catalog', () => {
         if (value && /[A-Za-z]{2}/.test(value) && !el.dataset[data]) unbound.push(`${attr}=${value}`);
       }
     }
-    // The ticker and connection pills are rewritten from state by the renderer.
-    expect(unbound.sort()).toEqual(['connecting', 'tick off']);
+    expect(unbound).toEqual([]);
   });
 
   it('relabels the static chrome, pane menus and status pills live without rebuilding panes', () => {
@@ -110,6 +109,13 @@ describe('main window chrome catalog', () => {
     expect(document.querySelector('#connection-status')?.getAttribute('title')).toBe('Переподключиться');
     expect(document.querySelector('#ticker')?.textContent).toBe('тик выкл');
     expect(document.querySelector('#groups-list')?.textContent).toBe('В активных профилях нет групп.');
+  });
+
+  it('shows the boot placeholders of the status pills in the boot language', () => {
+    mountIndexBody();
+    applyUiLocale(document, createUiI18n('ru'));
+    expect(document.querySelector('#ticker')?.textContent).toBe('тик выкл');
+    expect(document.querySelector('#connection-status')?.textContent).toBe('подключение');
   });
 
   it('applies bound labels with the given catalog and keeps their keys for later switches', () => {

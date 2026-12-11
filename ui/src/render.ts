@@ -1868,6 +1868,8 @@ export function createRenderer({
     // The label may be rewritten (first-connect prompt); data-state is always
     // the raw status.
     elements.connectionStatus.dataset.state = status;
+    // index.html binds the boot placeholder; from now on the label follows state.
+    delete elements.connectionStatus.dataset["i18n"];
     elements.connectionStatus.textContent = connectionStatusLabel(status);
     elements.connectionStatus.classList.toggle(
       "status-connected",
@@ -1940,6 +1942,7 @@ export function createRenderer({
   }
 
   function updateTickerUI() {
+    delete elements.ticker.dataset["i18n"];
     const primary = activeTimers.find((t) => t.name === "ticker");
     const secondary = activeTimers.filter(
       (t) => t.name !== "ticker" && t.enabled,
