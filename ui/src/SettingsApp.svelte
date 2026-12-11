@@ -1318,23 +1318,30 @@
     api.setAPIToken(appSettings.api_token);
   }
 
-  async function saveAppCommandSetting(key: 'allow_exec_command' | 'allow_webfetch_command', enabled: boolean) {
+  // On a failed save the bound value is unchanged, so Svelte skips the DOM write
+  // and the native control would keep showing the unsaved value. Reset it here.
+  async function saveAppCommandSetting(key: 'allow_exec_command' | 'allow_webfetch_command', control: HTMLInputElement) {
     if (appSettingsBusy) return;
     appSettingsBusy = true;
-    const result = await persistAppSetting(appSettings, key, enabled, 'Failed to save app settings.');
+    const result = await persistAppSetting(appSettings, key, control.checked, 'Failed to save app settings.');
     appSettings = result.settings;
     formError = result.error;
     appSettingsBusy = false;
+    if (!result.saved) control.checked = appSettings[key];
   }
 
-  async function saveAppLanguage(language: AppSettings['language']) {
+  async function saveAppLanguage(control: HTMLSelectElement) {
+    const language = control.value as AppSettings['language'];
     if (appSettingsBusy || language === appSettings.language) return;
     appSettingsBusy = true;
     const result = await persistAppSetting(appSettings, 'language', language, 'Failed to save interface language. Reload the page to verify the current language.');
     appSettings = result.settings;
     formError = result.error;
     appSettingsBusy = false;
-    if (!result.saved) return;
+    if (!result.saved) {
+      control.value = appSettings.language;
+      return;
+    }
     // The locale is injected into both HTML entry points at boot, keeping the
     // game loop fetch-free. Reload this view; other open tabs apply it on reload.
     window.location.reload();
@@ -2029,7 +2036,7 @@
             <p class="description">Applies to RubyMUD interface text after reload. MUD output, map names and commands are never translated. Other open tabs update when reloaded.</p>
             <label>
                 Language
-                <select value={appSettings.language} disabled={appSettingsBusy} on:change={(event) => saveAppLanguage((event.currentTarget as HTMLSelectElement).value as AppSettings['language'])}>
+                <select value={appSettings.language} disabled={appSettingsBusy} on:change={(event) => saveAppLanguage(event.currentTarget as HTMLSelectElement)}>
                     <option value="en">English</option>
                     <option value="ru">Русский</option>
                 </select>
@@ -2047,11 +2054,11 @@
             <h3>Local Command Hooks</h3>
             <p class="description">Power-user local commands are disabled by default. Enable only if you trust your profiles and triggers.</p>
             <label class="checkbox-label">
-                <input type="checkbox" checked={appSettings.allow_exec_command} disabled={appSettingsBusy} on:change={(event) => saveAppCommandSetting('allow_exec_command', (event.currentTarget as HTMLInputElement).checked)} />
+                <input type="checkbox" checked={appSettings.allow_exec_command} disabled={appSettingsBusy} on:change={(event) => saveAppCommandSetting('allow_exec_command', event.currentTarget as HTMLInputElement)} />
                 Allow #exec
             </label>
             <label class="checkbox-label">
-                <input type="checkbox" checked={appSettings.allow_webfetch_command} disabled={appSettingsBusy} on:change={(event) => saveAppCommandSetting('allow_webfetch_command', (event.currentTarget as HTMLInputElement).checked)} />
+                <input type="checkbox" checked={appSettings.allow_webfetch_command} disabled={appSettingsBusy} on:change={(event) => saveAppCommandSetting('allow_webfetch_command', event.currentTarget as HTMLInputElement)} />
                 Allow #webfetch
             </label>
         </div>
