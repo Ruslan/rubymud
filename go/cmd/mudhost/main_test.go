@@ -3,7 +3,6 @@ package main
 import (
 	"flag"
 	"io"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -108,28 +107,5 @@ func TestMCPTokenFlagDoesNotExposeSecretThroughValueString(t *testing.T) {
 	}
 	if got := token.String(); strings.Contains(got, "top-secret") {
 		t.Fatalf("String exposed MCP token: %q", got)
-	}
-}
-
-func TestRuntimeDataDirUsesResolvedSQLitePath(t *testing.T) {
-	dir := t.TempDir()
-	for _, tc := range []struct {
-		name string
-		db   string
-		want string
-	}{
-		{name: "disk file URI", db: "file:" + filepath.Join(dir, "mudhost.db") + "?cache=shared", want: dir},
-		{name: "memory URI fallback", db: "file:volatile?mode=memory&cache=shared", want: "."},
-		{name: "encoded memory URI fallback", db: "file:%3Amemory%3A?cache=shared", want: "."},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := runtimeDataDir(tc.db)
-			if err != nil {
-				t.Fatalf("runtimeDataDir(%q): %v", tc.db, err)
-			}
-			if got != tc.want {
-				t.Fatalf("runtimeDataDir = %q, want %q", got, tc.want)
-			}
-		})
 	}
 }

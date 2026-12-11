@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"embed"
@@ -606,6 +607,14 @@ func (s *Server) ListenAndServe() error {
 	if err != nil {
 		return err
 	}
+	return s.Serve(listener)
+}
+
+// Serve runs the server on an already bound listener (the desktop app binds
+// its persisted loopback port itself). The exposure checks run against the
+// listener's real address exactly as for ListenAndServe, and the listener is
+// closed when they refuse it.
+func (s *Server) Serve(listener net.Listener) error {
 	if err := validateWebAuthListenerAddr(listener.Addr(), s.webAuthRuntime.status().EffectiveEnabled); err != nil {
 		_ = listener.Close()
 		return err
@@ -619,11 +628,18 @@ func (s *Server) ListenAndServe() error {
 		_ = listener.Close()
 		return err
 	}
-	err = s.httpServer.Serve(listener)
+	err := s.httpServer.Serve(listener)
 	s.mcpSettingsUnsubscribe()
 	s.webAuthSettingsUnsubscribe()
 	s.mcpSessions.clear()
 	return err
+}
+
+// Shutdown stops accepting connections and waits for in-flight HTTP requests
+// until ctx ends. Hijacked WebSocket connections are not waited for; their
+// game sessions are closed by the session manager.
+func (s *Server) Shutdown(ctx context.Context) error {
+	return s.httpServer.Shutdown(ctx)
 }
 
 // Close releases ephemeral MCP continuity state along with the HTTP listener.

@@ -299,6 +299,25 @@ func (m *Manager) Disconnect(id int64) error {
 	return m.store.MarkSessionDisconnected(id)
 }
 
+// CloseAll closes every live game session the same way Disconnect does (map
+// recording stopped, clients told, session marked disconnected). It is the
+// process-shutdown path of the desktop app; afterwards the manager is empty.
+func (m *Manager) CloseAll() {
+	m.mu.Lock()
+	sessions := make([]*Session, 0, len(m.sessions))
+	for id, sess := range m.sessions {
+		sessions = append(sessions, sess)
+		delete(m.sessions, id)
+	}
+	m.mu.Unlock()
+
+	for _, sess := range sessions {
+		if err := sess.Close(); err != nil {
+			log.Printf("close session %d: %v", sess.sessionID, err)
+		}
+	}
+}
+
 func (m *Manager) CreateSession(name, host string, port int) (storage.SessionRecord, error) {
 	return m.store.CreateSession(name, host, port)
 }

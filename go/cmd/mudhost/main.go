@@ -6,7 +6,6 @@ import (
 	"log"
 	"net"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -18,8 +17,7 @@ import (
 	_ "time/tzdata"
 
 	"rubymud/go/internal/buildinfo"
-	"rubymud/go/internal/session"
-	"rubymud/go/internal/storage"
+	"rubymud/go/internal/hostapp"
 	"rubymud/go/internal/web"
 )
 
@@ -99,21 +97,6 @@ func resolveMCPConfig(lookupEnv func(string) (string, bool), cliEnabled optional
 	return config, nil
 }
 
-// runtimeDataDir resolves --db before creating runtime directories. SQLite
-// file: DSNs need their physical target parsed first; memory DSNs intentionally
-// fall back to the current directory for config exports rather than creating a
-// literal directory named "file:".
-func runtimeDataDir(db string) (string, error) {
-	_, physicalPath, err := storage.ResolveSQLitePath(db)
-	if err != nil {
-		return "", err
-	}
-	if physicalPath == "" {
-		return ".", nil
-	}
-	return filepath.Dir(physicalPath), nil
-}
-
 func main() {
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	mudAddr := flag.String("mud", "", "Optional: initial MUD server address in host:port format")
@@ -138,29 +121,16 @@ func main() {
 	if err != nil {
 		log.Fatalf("MCP configuration: %v", err)
 	}
-	// Ensure data directory exists. Resolve a SQLite URI before taking its
-	// directory; filepath.Dir("file:...") would create the wrong path.
-	dataDir, err := runtimeDataDir(*dbPath)
+	// Ensure the data directory and the profile export directory (default:
+	// config/ next to the DB file) exist.
+	configDir, err := hostapp.PrepareDirs(*dbPath, *configDirPath)
 	if err != nil {
-		log.Fatalf("resolve database path: %v", err)
-	}
-	if err := os.MkdirAll(dataDir, 0755); err != nil {
-		log.Fatalf("failed to create data directory %s: %v", dataDir, err)
+		log.Fatal(err)
 	}
 
-	// Default config-dir is sibling of the DB file
-	if *configDirPath == "" {
-		*configDirPath = filepath.Join(dataDir, "config")
-	}
-
-	// Ensure config directory exists
-	if err := os.MkdirAll(*configDirPath, 0755); err != nil {
-		log.Fatalf("failed to create config directory %s: %v", *configDirPath, err)
-	}
-
-	store, err := storage.Open(*dbPath)
+	store, err := hostapp.OpenStore(*dbPath)
 	if err != nil {
-		log.Fatalf("open storage: %v", err)
+		log.Fatal(err)
 	}
 	defer store.Close()
 
@@ -187,46 +157,23 @@ func main() {
 		return
 	}
 
-	persistedWebAuth, err := store.GetWebAuthSettings()
-	if err != nil {
-		log.Fatalf("load Web Access settings: %v", err)
-	}
-	listenerConfig, err := web.ResolveWebListenerConfig(persistedWebAuth.ListenAddr, listenAddr.value, listenAddr.set)
-	if err != nil {
-		log.Fatalf("Web Access listener configuration: %v", err)
-	}
-	if err := web.ValidateMCPConfig(listenerConfig.CurrentAddr, mcpConfig); err != nil {
-		log.Fatalf("MCP configuration: %v", err)
-	}
-
-	manager := session.NewManager(store)
-
-	// If --mud is provided, ensure a default session exists and connect to it
-	if *mudAddr != "" {
-		host, port, err := splitMudAddr(*mudAddr)
-		if err != nil {
-			log.Fatalf("invalid mud address: %v", err)
-		}
-
-		record, err := store.EnsureDefaultSession(host, port)
-		if err != nil {
-			log.Fatalf("ensure default session: %v", err)
-		}
-
-		if _, err := manager.Connect(record.ID); err != nil {
-			log.Printf("failed to connect to initial mud session: %v", err)
-		}
-	}
-
 	basicAuth := web.BasicAuth{
 		User: os.Getenv("MUDHOST_BASIC_AUTH_USER"),
 		Pass: os.Getenv("MUDHOST_BASIC_AUTH_PASS"),
 	}
 
-	server, err := web.NewWithWebListenerConfig(listenerConfig, manager, store, *configDirPath, basicAuth, mcpConfig)
+	host, err := hostapp.New(store, hostapp.Options{
+		ConfigDir:  configDir,
+		ListenAddr: listenAddr.value,
+		ListenSet:  listenAddr.set,
+		MUDAddr:    *mudAddr,
+		BasicAuth:  basicAuth,
+		MCP:        mcpConfig,
+	})
 	if err != nil {
-		log.Fatalf("create web server: %v", err)
+		log.Fatal(err)
 	}
+	listenerConfig := host.Listener
 	if basicAuth.User != "" && basicAuth.Pass != "" {
 		log.Printf("HTTP basic auth enabled for user %q", basicAuth.User)
 	}
@@ -238,7 +185,7 @@ func main() {
 	}
 	log.Printf("mudhost listening on %s using db %s", listenerConfig.CurrentAddr, *dbPath)
 	log.Printf("open in browser: http://%s", listenURL(listenerConfig.CurrentAddr))
-	if err := server.ListenAndServe(); err != nil {
+	if err := host.ListenAndServe(); err != nil {
 		log.Fatalf("web server failed: %v", err)
 	}
 }
@@ -256,18 +203,4 @@ func listenURL(addr string) string {
 		host = "localhost"
 	}
 	return net.JoinHostPort(host, port)
-}
-
-func splitMudAddr(mudAddr string) (string, int, error) {
-	host, portStr, err := net.SplitHostPort(mudAddr)
-	if err != nil {
-		return "", 0, err
-	}
-
-	port, err := strconv.Atoi(portStr)
-	if err != nil {
-		return "", 0, err
-	}
-
-	return host, port, nil
 }
