@@ -218,7 +218,11 @@ func (s *Store) ApplyReconciliation(mapSetID int64, in ReconciliationInput) (bef
 					}
 				}
 			}
-			if e = validateEffectiveLayoutTx(tx, mapSetID); e != nil {
+			placed := make([]EdgeCell, 0, len(in.Layouts))
+			for _, m := range in.Layouts {
+				placed = append(placed, m.Cell)
+			}
+			if e = validateLayoutChangesTx(tx, mapSetID, placed); e != nil {
 				return e
 			}
 			return advanceTopologyRevisionTx(tx, mapSetID, rev)
@@ -237,7 +241,13 @@ func (s *Store) ApplyReconciliation(mapSetID int64, in ReconciliationInput) (bef
 	return before, nil
 }
 
-func validateEffectiveLayoutTx(tx *gorm.DB, mapSetID int64) error {
+// validateLayoutChangesTx refuses the write when a room whose placement it
+// changed now shares its display cell with another room (see
+// findDisplayCollision for why only changed rooms are judged).
+func validateLayoutChangesTx(tx *gorm.DB, mapSetID int64, changedCells []EdgeCell) error {
+	if len(changedCells) == 0 {
+		return nil
+	}
 	var rooms []Room
 	if err := tx.Where("map_set_id=?", mapSetID).Find(&rooms).Error; err != nil {
 		return err
@@ -246,21 +256,16 @@ func validateEffectiveLayoutTx(tx *gorm.DB, mapSetID int64) error {
 	if err := tx.Where("map_set_id=?", mapSetID).Find(&layouts).Error; err != nil {
 		return err
 	}
-	by := map[EdgeCell]RoomLayout{}
+	by := make(map[EdgeCell]RoomLayout, len(layouts))
 	for _, l := range layouts {
 		by[EdgeCell{l.Zone, l.X, l.Y, l.L}] = l
 	}
-	used := map[EdgeCell]EdgeCell{}
-	for _, r := range rooms {
-		logical := EdgeCell{r.Zone, r.X, r.Y, r.L}
-		display := logical
-		if l, ok := by[logical]; ok {
-			display = EdgeCell{r.Zone, l.DisplayX, l.DisplayY, l.DisplayL}
-		}
-		if p, ok := used[display]; ok && p != logical {
-			return fmt.Errorf("display collision")
-		}
-		used[display] = logical
+	changed := make(map[EdgeCell]bool, len(changedCells))
+	for _, c := range changedCells {
+		changed[c] = true
+	}
+	if hit := findDisplayCollision(rooms, by, changed); hit != nil {
+		return hit
 	}
 	return nil
 }
@@ -327,17 +332,12 @@ func (s *Store) ValidateReconciliationPreview(mapSetID int64, target EdgeCell, l
 			v.L = m.Cell.L
 			by[m.Cell] = v
 		}
-		used := map[EdgeCell]bool{}
-		for _, r := range rooms {
-			c := EdgeCell{r.Zone, r.X, r.Y, r.L}
-			d := c
-			if l, ok := by[c]; ok {
-				d = EdgeCell{r.Zone, l.DisplayX, l.DisplayY, l.DisplayL}
-			}
-			if used[d] {
-				return fmt.Errorf("display collision")
-			}
-			used[d] = true
+		changed := make(map[EdgeCell]bool, len(layouts))
+		for _, m := range layouts {
+			changed[m.Cell] = true
+		}
+		if hit := findDisplayCollision(rooms, by, changed); hit != nil {
+			return hit
 		}
 		return nil
 	})

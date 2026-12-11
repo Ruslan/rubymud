@@ -2416,9 +2416,6 @@ func (s *Store) restoreTopologyBeforeUnfenced(mapSetID int64, before TopologyBef
 			}
 			applied = true
 		}
-		if !applied {
-			return nil
-		}
 		// Restoring the rooms restores the DERIVED topology: every derived edge is
 		// produced from them by one rule, so re-deriving the restored neighbourhoods
 		// reproduces exactly the derived rows that existed before the undone write —
@@ -2426,9 +2423,11 @@ func (s *Store) restoreTopologyBeforeUnfenced(mapSetID int64, before TopologyBef
 		// It runs AFTER the manual restore so the freshly restored manual rows own
 		// their faces here (dropFacesTakenByManual), instead of colliding with a
 		// derived row on the partial UNIQUE index and rolling the undo back.
-		if len(before.Faces) > 0 || len(before.Layouts) > 0 {
-			return validateEffectiveLayoutTx(tx, mapSetID)
-		}
+		//
+		// No display-collision check here: undo restores the literal prior
+		// state under the revision fence, so it cannot introduce an overlap that
+		// was not already there, and refusing it would leave the player unable
+		// to take a write back.
 		return nil
 	})
 	if err != nil {

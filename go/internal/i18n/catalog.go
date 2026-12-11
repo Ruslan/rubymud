@@ -149,6 +149,7 @@ const (
 	MapperInvalidSessionID             Key = "mapper.invalid_session_id"
 	MapperTrailingData                 Key = "mapper.trailing_data"
 	MapperReconciliationDisconnected   Key = "mapper.reconciliation.session_not_connected"
+	MapperLayoutDisplayCollision       Key = "mapper.layout.display_collision"
 
 	WebAuthDesktopLocalOnly Key = "web_auth.desktop_local_only"
 	DesktopWindowSettings   Key = "desktop.window.settings"
@@ -287,6 +288,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperInvalidSessionID:             "invalid session id",
 		MapperTrailingData:                 "trailing data",
 		MapperReconciliationDisconnected:   "session not connected",
+		MapperLayoutDisplayCollision:       "screen cell ({x}, {y}, {l}) is already occupied by {room} — choose a free cell",
 		WebAuthDesktopLocalOnly:            "Web Access is not available here: the desktop app is local-only. Use the mudhost server build for network access.",
 		DesktopWindowSettings:              "Settings",
 	},
@@ -422,6 +424,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperInvalidSessionID:             "неверный идентификатор сессии",
 		MapperTrailingData:                 "лишние данные после JSON",
 		MapperReconciliationDisconnected:   "сессия не подключена",
+		MapperLayoutDisplayCollision:       "экранная клетка ({x}, {y}, {l}) уже занята комнатой {room} — выберите свободную клетку",
 		WebAuthDesktopLocalOnly:            "Веб-доступ здесь недоступен: настольное приложение работает только локально. Для доступа по сети используйте серверную сборку mudhost.",
 		DesktopWindowSettings:              "Настройки",
 	},

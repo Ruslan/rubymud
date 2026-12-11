@@ -2,11 +2,14 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 
 	appi18n "rubymud/go/internal/i18n"
 	"rubymud/go/internal/session"
+	"rubymud/go/internal/storage"
 )
 
 const mapRecordingBodyLimit = 1024
@@ -60,7 +63,7 @@ func (s *Server) mapReconciliationPreview(w http.ResponseWriter, r *http.Request
 	}
 	p, err := sess.PreviewMapReconciliation(in)
 	if err != nil {
-		writeMapperTextError(w, http.StatusConflict, locale, appi18n.MapperReconciliationFailed, map[string]any{"detail": err.Error()})
+		writeMapReconciliationError(w, locale, err)
 		return
 	}
 	writeJSON(w, p)
@@ -90,10 +93,29 @@ func (s *Server) mapReconciliationApply(w http.ResponseWriter, r *http.Request) 
 	}
 	state, _, err := sess.ApplyMapReconciliation(in.ConflictID, in.Token)
 	if err != nil {
-		writeMapperTextError(w, http.StatusConflict, locale, appi18n.MapperReconciliationFailed, map[string]any{"detail": err.Error()})
+		writeMapReconciliationError(w, locale, err)
 		return
 	}
 	writeJSON(w, map[string]any{"applied": true, "state": state})
+}
+
+// writeMapReconciliationError answers a refused conflict-dialog preview/apply.
+// A screen placement onto an occupied cell is the player's own choice being
+// refused, so it gets an authored message naming the cell and the room already
+// there; anything else keeps the generic wrapper around the diagnostic.
+func writeMapReconciliationError(w http.ResponseWriter, locale appi18n.Locale, err error) {
+	var collision *storage.DisplayCollisionError
+	if errors.As(err, &collision) {
+		room := collision.OccupantHint
+		if room == "" {
+			room = fmt.Sprintf("(%d, %d, %d)", collision.Occupant.X, collision.Occupant.Y, collision.Occupant.L)
+		}
+		writeMapperTextError(w, http.StatusConflict, locale, appi18n.MapperLayoutDisplayCollision, map[string]any{
+			"x": collision.Display.X, "y": collision.Display.Y, "l": collision.Display.L, "room": room,
+		})
+		return
+	}
+	writeMapperTextError(w, http.StatusConflict, locale, appi18n.MapperReconciliationFailed, map[string]any{"detail": err.Error()})
 }
 
 func (s *Server) mapReconciliationAcceptMutableExits(w http.ResponseWriter, r *http.Request) {

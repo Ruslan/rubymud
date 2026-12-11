@@ -24,6 +24,69 @@ type RoomLayout struct {
 
 func (RoomLayout) TableName() string { return "room_layouts" }
 
+// DisplayCollisionError refuses an explicit screen placement that would put a
+// room on a display cell another room already shows on. Display carries the
+// zone and the display coordinate; Occupant is the logical cell of the room
+// already shown there, and OccupantHint its name (an opaque value for messages).
+type DisplayCollisionError struct {
+	Display      EdgeCell
+	Room         EdgeCell
+	Occupant     EdgeCell
+	OccupantHint string
+}
+
+func (e *DisplayCollisionError) Error() string {
+	return fmt.Sprintf("display collision at (%d, %d, %d) with room at (%d, %d, %d)",
+		e.Display.X, e.Display.Y, e.Display.L, e.Occupant.X, e.Occupant.Y, e.Occupant.L)
+}
+
+// findDisplayCollision checks the rooms whose placement a write CHANGES against
+// the effective display of every room in the set (a layout row, else the
+// logical cell). Only changed rooms are judged: a room recorded at its logical
+// coordinate is never refused because something is drawn there (presentation
+// must not stop mapping), so a set can already contain an overlap, and that
+// overlap must not block an unrelated placement elsewhere. The canvas marks it.
+func findDisplayCollision(rooms []Room, effective map[EdgeCell]RoomLayout, changed map[EdgeCell]bool) *DisplayCollisionError {
+	if len(changed) == 0 {
+		return nil
+	}
+	displays := make([]EdgeCell, len(rooms))
+	owners := make(map[EdgeCell][]int, len(rooms))
+	for i, r := range rooms {
+		logical := EdgeCell{r.Zone, r.X, r.Y, r.L}
+		display := logical
+		if l, ok := effective[logical]; ok {
+			display = EdgeCell{r.Zone, l.DisplayX, l.DisplayY, l.DisplayL}
+		}
+		displays[i] = display
+		owners[display] = append(owners[display], i)
+	}
+	for i, r := range rooms {
+		logical := EdgeCell{r.Zone, r.X, r.Y, r.L}
+		if !changed[logical] {
+			continue
+		}
+		var hit *DisplayCollisionError
+		for _, j := range owners[displays[i]] {
+			if j == i {
+				continue
+			}
+			other := rooms[j]
+			otherCell := EdgeCell{other.Zone, other.X, other.Y, other.L}
+			candidate := &DisplayCollisionError{Display: displays[i], Room: logical, Occupant: otherCell, OccupantHint: other.Hint}
+			// Name the room that is already there rather than another room moved by
+			// the same batch, when there is one.
+			if hit == nil || (changed[hit.Occupant] && !changed[otherCell]) {
+				hit = candidate
+			}
+		}
+		if hit != nil {
+			return hit
+		}
+	}
+	return nil
+}
+
 func (s *Store) ListRoomLayouts(mapSetID int64, zone string) ([]RoomLayout, error) {
 	var out []RoomLayout
 	q := s.db.Where("map_set_id = ?", mapSetID)
@@ -85,25 +148,18 @@ func (s *Store) UpsertRoomLayouts(mapSetID int64, layouts []RoomLayout) error {
 		if err := tx.Where("map_set_id=?", mapSetID).Find(&existing).Error; err != nil {
 			return err
 		}
-		effective := make(map[string]RoomLayout, len(existing)+len(proposed))
+		effective := make(map[EdgeCell]RoomLayout, len(existing)+len(proposed))
 		for _, l := range existing {
-			effective[logicalKey(l.Zone, l.X, l.Y, l.L)] = l
+			effective[EdgeCell{l.Zone, l.X, l.Y, l.L}] = l
 		}
-		for key, l := range proposed {
-			effective[key] = l
+		changed := make(map[EdgeCell]bool, len(proposed))
+		for _, l := range proposed {
+			cell := EdgeCell{l.Zone, l.X, l.Y, l.L}
+			effective[cell] = l
+			changed[cell] = true
 		}
-		displays := make(map[string]string, len(rooms))
-		for _, room := range rooms {
-			logical := logicalKey(room.Zone, room.X, room.Y, room.L)
-			dx, dy, dl := room.X, room.Y, room.L
-			if l, ok := effective[logical]; ok {
-				dx, dy, dl = l.DisplayX, l.DisplayY, l.DisplayL
-			}
-			display := logicalKey(room.Zone, dx, dy, dl)
-			if prior, ok := displays[display]; ok && prior != logical {
-				return fmt.Errorf("display collision")
-			}
-			displays[display] = logical
+		if hit := findDisplayCollision(rooms, effective, changed); hit != nil {
+			return hit
 		}
 		for start := 0; start < len(layouts); start += 500 {
 			end := start + 500
