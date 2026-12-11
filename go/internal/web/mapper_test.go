@@ -210,6 +210,43 @@ func TestRESTImportListZonesRooms(t *testing.T) {
 	}
 }
 
+// An archive with no unresolved seams and no conflicts must still answer with
+// JSON arrays: the Settings summary reads their length.
+func TestRESTImportSummaryListsAreNeverNull(t *testing.T) {
+	s, _ := setupTestServer(t)
+	ts := httptest.NewServer(s.httpServer.Handler)
+	defer ts.Close()
+
+	zipData := buildTestZip(t, map[string][]byte{"Test Glade.mm2": buildMinimalTPF0Room(t, 1, "Glade Gate")})
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("archive", "glade.zip")
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	fw.Write(zipData)
+	mw.Close()
+	req, err := newAuthenticatedRequest(http.MethodPost, ts.URL+"/api/map-sets/import", &body, s.apiToken)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST import: %v", err)
+	}
+	defer resp.Body.Close()
+	var raw map[string]json.RawMessage
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	for _, key := range []string{"unresolved", "conflicts"} {
+		if got := string(raw[key]); got != "[]" {
+			t.Errorf("%s = %s, want []", key, got)
+		}
+	}
+}
+
 func TestRESTImportRejectsInvalidArchiveAtomicallyWithConflictReport(t *testing.T) {
 	s, _ := setupTestServer(t)
 	ts := httptest.NewServer(s.httpServer.Handler)

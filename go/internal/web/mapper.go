@@ -217,20 +217,24 @@ func (s *Server) importMapSet(w http.ResponseWriter, r *http.Request) {
 
 	s.manager.BroadcastMapSetsChanged()
 
+	// Nil slices are normalised on the typed values: once stored in the map
+	// they are non-nil interfaces and would marshal as null.
+	unresolved := parsed.Summary.Unresolved
+	if unresolved == nil {
+		unresolved = []string{}
+	}
+	conflicts := parsed.Summary.Conflicts
+	if conflicts == nil {
+		conflicts = []mapimport.ImportConflict{}
+	}
 	resp := map[string]any{
 		"id":         id,
 		"name":       name,
 		"zone_count": parsed.Summary.ZoneCount,
 		"room_count": parsed.Summary.RoomCount,
 		"seam_count": parsed.Summary.SeamCount,
-		"unresolved": parsed.Summary.Unresolved,
-		"conflicts":  parsed.Summary.Conflicts,
-	}
-	if resp["unresolved"] == nil {
-		resp["unresolved"] = []string{}
-	}
-	if resp["conflicts"] == nil {
-		resp["conflicts"] = []mapimport.ImportConflict{}
+		"unresolved": unresolved,
+		"conflicts":  conflicts,
 	}
 	writeJSON(w, resp)
 }
