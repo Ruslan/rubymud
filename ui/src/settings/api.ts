@@ -39,6 +39,9 @@ export type WebAuthSettings = {
   configured_exposure: 'loopback' | 'network';
   listener_externally_managed: boolean;
   restart_required: boolean;
+  // Desktop app: local-only, Web Access cannot be changed (reason is localized).
+  desktop_mode?: boolean;
+  desktop_mode_reason?: string;
 };
 
 export type WebAuthSettingsUpdate = {

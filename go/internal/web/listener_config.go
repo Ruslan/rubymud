@@ -18,6 +18,12 @@ type WebListenerConfig struct {
 	CurrentAddr       string
 	ConfiguredAddr    string
 	ExternallyManaged bool
+	// DesktopMode marks the desktop app's in-process server: it serves only
+	// its own loopback port and its window (a WebView) cannot answer a Basic
+	// Auth challenge. A saved Web Access gate is therefore off for this
+	// process only, and Settings may not change Web Access or the listener.
+	// Nothing is written: the saved settings still apply under mudhost.
+	DesktopMode bool
 }
 
 // ResolveWebListenerConfig applies the explicit --listen override after the

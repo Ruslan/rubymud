@@ -18,7 +18,7 @@ func TestWebAuthCachesSuccessfulAdaptiveHashCheck(t *testing.T) {
 		Enabled:      true,
 		Username:     "operator",
 		PasswordHash: string(hash),
-	}, BasicAuth{})
+	}, BasicAuth{}, false)
 	if err != nil {
 		t.Fatalf("new runtime: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestWebAuthRejectsAnonymousAndWrongUserWithoutBcryptOrQueueing(t *testing.T
 	hash, _ := bcrypt.GenerateFromPassword([]byte("correct horse battery staple"), bcrypt.MinCost)
 	runtime, err := newWebAuthRuntime(storage.WebAuthSettings{
 		Enabled: true, Username: "operator", PasswordHash: string(hash),
-	}, BasicAuth{})
+	}, BasicAuth{}, false)
 	if err != nil {
 		t.Fatalf("new runtime: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestWebAuthCredentialUpdateInvalidatesFastCache(t *testing.T) {
 		Username:     "operator",
 		PasswordHash: string(firstHash),
 		Revision:     1,
-	}, BasicAuth{})
+	}, BasicAuth{}, false)
 	if err != nil {
 		t.Fatalf("new runtime: %v", err)
 	}

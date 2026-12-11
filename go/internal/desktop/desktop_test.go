@@ -205,9 +205,12 @@ func TestStartCreatesDataDirAndRelaunchKeepsOrigin(t *testing.T) {
 	}
 }
 
-// A Web Access gate saved in the desktop database would make the webview
-// answer 401 forever; Start must switch it off.
-func TestStartDisablesSavedWebAccess(t *testing.T) {
+// A Web Access gate saved in the database (for example by the mudhost build
+// pointed at the same file) would make the webview answer 401 forever. The
+// desktop run must switch it off for this process only: the saved settings,
+// including a network listener that requires the gate, stay exactly as they
+// were, so the database still starts under mudhost with its protection.
+func TestStartLeavesSavedWebAccessUntouched(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, DBFileName)
 	store, err := hostapp.OpenStore(dbPath)
@@ -223,7 +226,9 @@ func TestStartDisablesSavedWebAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings.Enabled, settings.Username, settings.PasswordHash = true, "player", string(hash)
-	if _, err := store.SaveWebAuthSettings(settings); err != nil {
+	settings.ListenAddr = "0.0.0.0:8080"
+	saved, err := store.SaveWebAuthSettings(settings)
+	if err != nil {
 		t.Fatalf("seed Web Access: %v", err)
 	}
 	store.Close()
@@ -232,8 +237,22 @@ func TestStartDisablesSavedWebAccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	defer shutdown(t, s)
 	if code := get(t, s.URL); code == http.StatusUnauthorized {
-		t.Fatal("desktop window would get 401: Web Access still enabled")
+		t.Fatal("desktop window would get 401: Web Access gate still active")
+	}
+	shutdown(t, s)
+
+	store, err = hostapp.OpenStore(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	after, err := store.GetWebAuthSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Enabled != saved.Enabled || after.Username != saved.Username || after.PasswordHash != saved.PasswordHash ||
+		after.ListenAddr != saved.ListenAddr || after.Revision != saved.Revision {
+		t.Fatalf("desktop run changed saved Web Access settings:\n got %+v\nwant %+v", after, saved)
 	}
 }

@@ -35,6 +35,10 @@ type Options struct {
 	MUDAddr   string
 	BasicAuth web.BasicAuth
 	MCP       web.MCPConfig
+	// DesktopMode is the desktop app's local-only server: a saved Web Access
+	// gate is off for this process (nothing is written) and Settings cannot
+	// change Web Access or the listener. See web.WebListenerConfig.
+	DesktopMode bool
 }
 
 // RuntimeDataDir resolves the database path before runtime directories are
@@ -105,6 +109,7 @@ func New(store *storage.Store, opts Options) (*Host, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Web Access listener configuration: %w", err)
 	}
+	listenerConfig.DesktopMode = opts.DesktopMode
 	if err := web.ValidateMCPConfig(listenerConfig.CurrentAddr, opts.MCP); err != nil {
 		return nil, fmt.Errorf("MCP configuration: %w", err)
 	}

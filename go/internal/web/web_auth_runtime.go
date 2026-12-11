@@ -18,6 +18,7 @@ type webAuthRuntime struct {
 	mu              sync.RWMutex
 	authMu          sync.Mutex
 	external        bool
+	forcedOff       bool // desktop mode: the gate is off whatever is saved
 	persisted       storage.WebAuthSettings
 	snapshot        webAuthSnapshot
 	comparePassword func([]byte, []byte) error
@@ -31,11 +32,14 @@ type webAuthSnapshot struct {
 	hasCache     bool
 }
 
-func newWebAuthRuntime(persisted storage.WebAuthSettings, external BasicAuth) (*webAuthRuntime, error) {
+func newWebAuthRuntime(persisted storage.WebAuthSettings, external BasicAuth, forcedOff bool) (*webAuthRuntime, error) {
 	if err := external.validate(); err != nil {
 		return nil, err
 	}
-	runtime := &webAuthRuntime{persisted: persisted, external: external.enabled(), comparePassword: bcrypt.CompareHashAndPassword}
+	if forcedOff && external.enabled() {
+		return nil, errors.New("web access credentials cannot be used by the desktop app")
+	}
+	runtime := &webAuthRuntime{persisted: persisted, external: external.enabled(), forcedOff: forcedOff, comparePassword: bcrypt.CompareHashAndPassword}
 	if runtime.external {
 		hash, err := bcrypt.GenerateFromPassword([]byte(external.Pass), bcrypt.DefaultCost)
 		if err != nil {
@@ -51,6 +55,10 @@ func newWebAuthRuntime(persisted storage.WebAuthSettings, external BasicAuth) (*
 }
 
 func (r *webAuthRuntime) rebuildLocked() error {
+	if r.forcedOff {
+		r.snapshot = webAuthSnapshot{}
+		return nil
+	}
 	state := webAuthSnapshot{
 		enabled:      r.persisted.Enabled,
 		username:     r.persisted.Username,

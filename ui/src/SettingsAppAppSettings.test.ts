@@ -112,4 +112,32 @@ describe('SettingsApp App tab', () => {
     expect(target.textContent).toContain('settings store unavailable');
     expect(select.value).toBe('en');
   });
+
+  function webAccessBox(): HTMLElement {
+    return [...target.querySelectorAll<HTMLElement>('.editor-box')].find((el) => el.querySelector('h3')?.textContent === 'Web Access')!;
+  }
+
+  it('shows the Web Access controls in the server build', async () => {
+    app = mount(SettingsApp, { target });
+    await settle();
+    const box = webAccessBox();
+    expect(box.querySelector('input[type="checkbox"]')).not.toBeNull();
+    expect(box.querySelector('.listener-form')).not.toBeNull();
+  });
+
+  it('replaces the Web Access controls with the server explanation in the desktop app', async () => {
+    const reason = 'Web Access is not available here: the desktop app is local-only. Use the mudhost server build for network access.';
+    api.fetchWebAuthSettings.mockResolvedValue({
+      enabled: true, requested_enabled: true, effective_enabled: false, username: 'operator',
+      credential_configured: true, externally_managed: false, current_listener: '127.0.0.1:24680',
+      current_exposure: 'loopback', configured_listener: '0.0.0.0:8080', configured_exposure: 'network',
+      listener_externally_managed: true, restart_required: false, desktop_mode: true, desktop_mode_reason: reason,
+    });
+    app = mount(SettingsApp, { target });
+    await settle();
+    const box = webAccessBox();
+    expect(box.textContent).toContain(reason);
+    expect(box.querySelector('input, button')).toBeNull();
+    expect(box.querySelector('.listener-form')).toBeNull();
+  });
 });

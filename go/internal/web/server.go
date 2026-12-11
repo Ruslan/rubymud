@@ -218,7 +218,7 @@ func newServer(listener WebListenerConfig, manager *session.Manager, store *stor
 	if err != nil {
 		return nil, fmt.Errorf("load web access settings: %w", err)
 	}
-	webAuthRuntime, err := newWebAuthRuntime(persistedWebAuth, basicAuth)
+	webAuthRuntime, err := newWebAuthRuntime(persistedWebAuth, basicAuth, listener.DesktopMode)
 	if err != nil {
 		return nil, fmt.Errorf("web access configuration: %w", err)
 	}
@@ -826,6 +826,10 @@ type webAuthSettingsJSON struct {
 	ConfiguredExposure        string `json:"configured_exposure"`
 	ListenerExternallyManaged bool   `json:"listener_externally_managed"`
 	RestartRequired           bool   `json:"restart_required"`
+	// DesktopMode: this is the desktop app, which is local-only; Web Access
+	// cannot be changed here and DesktopModeReason says why (localized).
+	DesktopMode       bool   `json:"desktop_mode"`
+	DesktopModeReason string `json:"desktop_mode_reason,omitempty"`
 }
 
 type webAuthSettingsUpdateJSON struct {
@@ -856,6 +860,13 @@ func (s *Server) webAuthSettingsStatus() webAuthSettingsJSON {
 	status.ConfiguredExposure = WebListenerExposure(configured)
 	status.ListenerExternallyManaged = s.webListener.ExternallyManaged
 	status.RestartRequired = status.CurrentListener != status.ConfiguredListener
+	if s.webListener.DesktopMode {
+		status.DesktopMode = true
+		status.DesktopModeReason = appi18n.Message(s.appLanguage(), appi18n.WebAuthDesktopLocalOnly, nil)
+		// The saved listener only applies to a mudhost start; this process
+		// never moves off its loopback port.
+		status.RestartRequired = false
+	}
 	return status
 }
 
@@ -913,6 +924,13 @@ func (s *Server) updateWebAuthSettings(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !validateMCPAdminOrigin(r) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	if s.webListener.DesktopMode {
+		// The desktop window cannot answer a Basic Auth challenge and the app
+		// never opens a network listener, so nothing here may be changed;
+		// the saved settings are left for the mudhost build.
+		http.Error(w, appi18n.Message(s.appLanguage(), appi18n.WebAuthDesktopLocalOnly, nil), http.StatusConflict)
 		return
 	}
 	var update webAuthSettingsUpdateJSON

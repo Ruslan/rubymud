@@ -2073,6 +2073,9 @@
         </div>
         <div class="editor-box integration-settings">
             <h3>Web Access</h3>
+            {#if webAuthSettings.desktop_mode}
+              <p class="integration-note">{webAuthSettings.desktop_mode_reason}</p>
+            {:else}
             <div class="integration-row">
                 <label class="checkbox-label" title={webAuthSettings.externally_managed ? webAuthSettings.externally_managed_reason : ''}>
                     <input
@@ -2135,6 +2138,7 @@
                   <p class="listener-security-warning">Network access sends a reusable Basic Auth password. Use a TLS reverse proxy outside a trusted local network.</p>
                 {/if}
             </div>
+            {/if}
         </div>
         <div class="editor-box integration-settings">
             <h3>Integration: MCP</h3>

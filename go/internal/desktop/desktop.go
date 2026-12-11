@@ -17,7 +17,6 @@ import (
 	"strings"
 
 	"rubymud/go/internal/hostapp"
-	"rubymud/go/internal/storage"
 )
 
 const (
@@ -125,7 +124,8 @@ type Server struct {
 
 // Start creates dataDir if needed, opens its database and serves mudhost on
 // loopback. Network access is never opened: the listener is always
-// 127.0.0.1, whatever Web Access listener the database has saved.
+// 127.0.0.1, whatever Web Access listener the database has saved, and a saved
+// Web Access gate is ignored for this run without being rewritten.
 func Start(dataDir string) (*Server, error) {
 	dbPath := filepath.Join(dataDir, DBFileName)
 	configDir, err := hostapp.PrepareDirs(dbPath, "")
@@ -134,10 +134,6 @@ func Start(dataDir string) (*Server, error) {
 	}
 	store, err := hostapp.OpenStore(dbPath)
 	if err != nil {
-		return nil, err
-	}
-	if err := disableWebAccess(store); err != nil {
-		_ = store.Close()
 		return nil, err
 	}
 	ln, err := ListenLoopback(dataDir)
@@ -150,6 +146,11 @@ func Start(dataDir string) (*Server, error) {
 		ConfigDir:  configDir,
 		ListenAddr: addr,
 		ListenSet:  true,
+		// The window cannot answer a Basic Auth challenge: a saved Web Access
+		// gate is off for this run only and Settings cannot turn it on. The
+		// saved settings are not touched, so the same database still starts
+		// under mudhost with its protection.
+		DesktopMode: true,
 	})
 	if err != nil {
 		_ = ln.Close()
@@ -168,27 +169,6 @@ func Start(dataDir string) (*Server, error) {
 	}()
 	log.Printf("RubyMUD desktop serving %s using db %s", s.URL, dbPath)
 	return s, nil
-}
-
-// disableWebAccess turns off a Web Access (Basic Auth) gate saved in the
-// desktop database. The desktop window cannot answer a Basic Auth challenge,
-// so a gate enabled from Settings would lock the window out; switching it off
-// at launch means a restart always recovers. The desktop app only listens on
-// loopback, where the gate is not needed; network use is the mudhost build.
-func disableWebAccess(store *storage.Store) error {
-	settings, err := store.GetWebAuthSettings()
-	if err != nil {
-		return fmt.Errorf("load Web Access settings: %w", err)
-	}
-	if !settings.Enabled {
-		return nil
-	}
-	settings.Enabled = false
-	if _, err := store.SaveWebAuthSettings(settings); err != nil {
-		return fmt.Errorf("disable Web Access: %w", err)
-	}
-	log.Printf("Web Access was enabled in this database; disabled it, the desktop app is loopback-only")
-	return nil
 }
 
 // Done is closed when the server stops serving; Err then tells why.
