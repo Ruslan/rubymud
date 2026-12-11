@@ -155,6 +155,20 @@ describe("rooms sharing a screen cell", () => {
     expect(marks.some((m) => m.style === RED && m.points.length === 0 && m.op === "stroke")).toBe(true);
   });
 
+  it("follows a zone refresh and marks only the active floor", () => {
+    const gate = slim({ h: "Gate" });
+    const quay = slim({ h: "Quay", x: 4, y: 4, px: 0, py: 0 });
+    const { renderer } = paint([gate, quay], gate);
+    expect(renderer.paintRecord().overlaps).toEqual(["Test Hamlet:0,0,0:2"]);
+    // The refresh moved the quay to a floor of its own: nothing overlaps now.
+    renderer.replaceRooms([gate, slim({ h: "Quay", x: 4, y: 4, px: 0, py: 0, pl: 1 })]);
+    (renderer as unknown as { paint(): void }).paint();
+    expect(renderer.paintRecord().overlaps).toEqual([]);
+    renderer.replaceRooms([gate, slim({ h: "Quay", l: 1, x: 4, y: 4, px: 0, py: 0, pl: 0 })]);
+    (renderer as unknown as { paint(): void }).paint();
+    expect(renderer.paintRecord().overlaps).toEqual(["Test Hamlet:0,0,0:2"]);
+  });
+
   it("records nothing when every room has its own cell", () => {
     const { renderer } = paint([slim({ h: "Gate" }), slim({ h: "Mill", y: 1 })], slim());
     expect(renderer.paintRecord().overlaps).toEqual([]);

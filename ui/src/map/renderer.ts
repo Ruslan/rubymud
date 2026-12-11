@@ -87,6 +87,26 @@ export interface PaintRecord {
   overlaps: string[];
 }
 
+interface DisplayOverlap {
+  room: SlimRoom; // the first room drawn there: where the marker goes
+  key: string; // zone:x,y,l in display coordinates (game order)
+  level: number;
+  n: number;
+}
+
+function displayOverlaps(rooms: SlimRoom[]): DisplayOverlap[] {
+  const cells = new Map<string, DisplayOverlap>();
+  for (const r of rooms) {
+    const level = displayLevel(r);
+    // screenY is the display x and screenX the display y (see geometry).
+    const key = `${r.z}:${screenY(r)},${screenX(r)},${level}`;
+    const hit = cells.get(key);
+    if (hit) hit.n++;
+    else cells.set(key, { room: r, key, level, n: 1 });
+  }
+  return [...cells.values()].filter((cell) => cell.n > 1);
+}
+
 // imageindex to emoji glyph mapping used by map room markers.
 const EMOJI: Record<number, string> = {
   1: "🌑",
@@ -222,6 +242,9 @@ export class MapRenderer {
   // in destroy().
   private resizeObserver: ResizeObserver | null = null;
   private record: PaintRecord = { walls: [], overlaps: [] };
+  // Display cells shown by more than one room, recomputed only when the room
+  // list changes (a pan or zoom paint just filters them by floor).
+  private overlaps: DisplayOverlap[] = [];
 
   // Callbacks the pane controller wires up.
   onRoomClick?: (room: SlimRoom, clientX: number, clientY: number) => void;
@@ -275,6 +298,7 @@ export class MapRenderer {
     this.coords = new Set(rooms.map((r) => this.key(r)));
     this.bounds = computeBounds(rooms);
     this.levels = levelsOf(rooms);
+    this.overlaps = displayOverlaps(rooms);
     this.level = defaultLevel(rooms);
     this.clearSelection(false);
     this.focusDefault();
@@ -290,6 +314,7 @@ export class MapRenderer {
     this.coords = new Set(rooms.map((r) => this.key(r)));
     this.bounds = computeBounds(rooms);
     this.levels = levelsOf(rooms);
+    this.overlaps = displayOverlaps(rooms);
     this.level = this.levels.includes(previousLevel)
       ? previousLevel
       : defaultLevel(rooms);
@@ -305,6 +330,7 @@ export class MapRenderer {
     this.coords.clear();
     this.bounds = { minx: 0, miny: 0, maxx: 0, maxy: 0 };
     this.levels = [];
+    this.overlaps = [];
     this.level = 0;
     this.marker = null;
     this.ghost = null;
@@ -747,18 +773,9 @@ export class MapRenderer {
   // its top-right corner. Clicking still picks one of them; the count tells the
   // player there is more under it.
   private paintOverlaps(S: number, half: number, AL: number): void {
-    const counts = new Map<string, { room: SlimRoom; n: number }>();
-    for (const r of this.rooms) {
-      if (displayLevel(r) !== AL) continue;
-      // Display coordinates in game order (x, y, l); screenY is the display x.
-      const key = `${r.z}:${screenY(r)},${screenX(r)},${AL}`;
-      const hit = counts.get(key);
-      if (hit) hit.n++;
-      else counts.set(key, { room: r, n: 1 });
-    }
     const ctx = this.ctx;
-    for (const [key, { room, n }] of counts) {
-      if (n < 2) continue;
+    for (const { room, key, level, n } of this.overlaps) {
+      if (level !== AL) continue;
       this.record.overlaps.push(`${key}:${n}`);
       const cx = this.sx(room);
       const cy = this.sy(room);
