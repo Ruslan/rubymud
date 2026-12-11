@@ -9,10 +9,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -650,5 +652,92 @@ func TestRESTDeleteMapSetRejectsMissingAndInvalidIDs(t *testing.T) {
 		if got := resp.Header.Get("Content-Type"); got != "application/json" {
 			t.Errorf("DELETE %s Content-Type = %q, want application/json", tc.path, got)
 		}
+	}
+}
+
+// A session topology writer takes the session's reconcile lock and then waits
+// for the set's topology lock. DELETE must not reload that session (which needs
+// the reconcile lock) while it still holds the topology lock, or both wait
+// forever and the request never answers.
+func TestRESTDeleteMapSetDoesNotDeadlockWithPendingSessionTopologyWrite(t *testing.T) {
+	s, sess := setupTestServer(t)
+	ts := httptest.NewServer(s.httpServer.Handler)
+	defer func() {
+		if !t.Failed() { // a deadlocked handler would make Close wait forever
+			ts.Close()
+		}
+	}()
+	sourceID, err := s.store.CreateMapSet(storage.MapSetInput{Name: "source", Rooms: []storage.Room{{Zone: "A", X: 0, Y: 0, L: 0, EDirs: "[]", Doors: "[]"}}})
+	if err != nil {
+		t.Fatalf("CreateMapSet: %v", err)
+	}
+	setID, err := s.store.ForkMapSet(sourceID)
+	if err != nil {
+		t.Fatalf("ForkMapSet: %v", err)
+	}
+	if err := s.store.SetActiveMapSetID(sess.SessionID(), setID); err != nil {
+		t.Fatalf("SetActiveMapSetID: %v", err)
+	}
+	sess.LoadActiveMapSet()
+
+	writeDone := make(chan error, 1)
+	s.mapSetDeleteAfterLock = func() {
+		go func() {
+			_, err := sess.WriteTopology(storage.TopologyOp{Kind: storage.TopoPatchExits, Zone: "A", X: 0, Y: 0, L: 0, AddExits: []string{"N"}})
+			writeDone <- err
+		}()
+		waitGoroutineParkedIn(t, "(*Session).writeTopologyLocked")
+	}
+
+	deleteDone := make(chan int, 1)
+	go func() {
+		req, _ := newAuthenticatedRequest(http.MethodDelete, ts.URL+"/api/map-sets/"+strconv.FormatInt(setID, 10), nil, s.apiToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			deleteDone <- 0
+			return
+		}
+		deleteDone <- resp.StatusCode
+		resp.Body.Close()
+	}()
+	select {
+	case status := <-deleteDone:
+		if status != http.StatusOK {
+			t.Fatalf("DELETE status = %d, want 200", status)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("DELETE deadlocked against a pending session topology write")
+	}
+	select {
+	case err := <-writeDone:
+		if err == nil {
+			t.Fatal("topology write on a deleted set succeeded")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("session topology write never finished after DELETE")
+	}
+	if _, ok, err := s.store.GetActiveMapSetID(sess.SessionID()); err != nil || ok {
+		t.Fatalf("active map set after delete = ok:%v err:%v, want cleared", ok, err)
+	}
+}
+
+// waitGoroutineParkedIn waits until some goroutine is blocked on a mutex with
+// frame in its stack, so a test can order itself after a lock wait without
+// sleeping.
+func waitGoroutineParkedIn(t *testing.T, frame string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		for _, g := range strings.Split(string(buf[:n]), "\n\n") {
+			if strings.Contains(g, frame) && strings.Contains(g, "sync.(*Mutex).Lock") && strings.Contains(g, "[sync.Mutex.Lock") {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no goroutine parked on a mutex in %s", frame)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

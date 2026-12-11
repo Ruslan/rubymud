@@ -266,50 +266,14 @@ func (s *Server) deleteMapSet(w http.ResponseWriter, r *http.Request) {
 		writeMapSetJSONError(w, http.StatusBadRequest, locale, appi18n.MapperAdminInvalidMapSetID, nil)
 		return
 	}
-	topologyLock := s.store.TopologyLock(id)
-	topologyLock.Lock()
-	defer topologyLock.Unlock()
-	if s.mapSetDeleteAfterLock != nil {
-		s.mapSetDeleteAfterLock()
-	}
-	if err := s.store.PreflightMapSetDelete(id); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			writeMapSetJSONError(w, http.StatusNotFound, locale, appi18n.MapperAdminMapSetNotFound, nil)
-			return
-		}
-		if errors.Is(err, storage.ErrMapSetHasForks) {
-			writeMapSetJSONError(w, http.StatusConflict, locale, appi18n.MapperAdminDeleteForksFirst, nil)
-			return
-		}
-		writeMapSetJSONError(w, http.StatusInternalServerError, locale, appi18n.MapperAdminOperationFailed, map[string]any{"operation": "check_delete"})
-		return
-	}
-	staged, err := s.stageMapSetImageDir(id)
-	if err != nil {
-		writeMapSetJSONError(w, http.StatusInternalServerError, locale, appi18n.MapperAdminOperationFailed, map[string]any{"operation": "stage_images"})
-		return
-	}
-	if s.mapSetDeleteBeforeStoreDelete != nil {
-		s.mapSetDeleteBeforeStoreDelete()
-	}
-	affected, err := s.store.DeleteMapSetWithAffectedSessions(id)
-	if err != nil {
-		if rollbackErr := staged.rollback(); rollbackErr != nil {
-			writeMapSetJSONError(w, http.StatusInternalServerError, locale, appi18n.MapperAdminOperationFailed, map[string]any{"operation": "restore_images"})
-			return
-		}
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			writeMapSetJSONError(w, http.StatusNotFound, locale, appi18n.MapperAdminMapSetNotFound, nil)
-			return
-		}
-		if errors.Is(err, storage.ErrMapSetHasForks) {
-			writeMapSetJSONError(w, http.StatusConflict, locale, appi18n.MapperAdminDeleteForksFirst, nil)
-			return
-		}
-		writeMapSetJSONError(w, http.StatusInternalServerError, locale, appi18n.MapperAdminOperationFailed, map[string]any{"operation": "delete"})
+	affected, staged, ok := s.deleteMapSetUnderTopologyLock(w, locale, id)
+	if !ok {
 		return
 	}
 
+	// The topology lock is released before the live sessions reload: a session
+	// reload takes the session's reconcile lock, and every session-side topology
+	// writer holds that lock while it waits for this set's topology lock.
 	s.manager.ReloadDeletedMapSetSessions(affected)
 	s.manager.BroadcastMapSetsChanged()
 	response := map[string]any{"deleted": true}
@@ -321,6 +285,56 @@ func (s *Server) deleteMapSet(w http.ResponseWriter, r *http.Request) {
 		response["image_cleanup_error_detail"] = err.Error()
 	}
 	writeJSON(w, response)
+}
+
+// deleteMapSetUnderTopologyLock preflights, stages the image directory, and
+// commits the DB delete while holding the set's topology lock. It writes the
+// error response itself and returns ok=false on failure.
+func (s *Server) deleteMapSetUnderTopologyLock(w http.ResponseWriter, locale appi18n.Locale, id int64) ([]int64, stagedMapSetImageDir, bool) {
+	topologyLock := s.store.TopologyLock(id)
+	topologyLock.Lock()
+	defer topologyLock.Unlock()
+	if s.mapSetDeleteAfterLock != nil {
+		s.mapSetDeleteAfterLock()
+	}
+	if err := s.store.PreflightMapSetDelete(id); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			writeMapSetJSONError(w, http.StatusNotFound, locale, appi18n.MapperAdminMapSetNotFound, nil)
+			return nil, stagedMapSetImageDir{}, false
+		}
+		if errors.Is(err, storage.ErrMapSetHasForks) {
+			writeMapSetJSONError(w, http.StatusConflict, locale, appi18n.MapperAdminDeleteForksFirst, nil)
+			return nil, stagedMapSetImageDir{}, false
+		}
+		writeMapSetJSONError(w, http.StatusInternalServerError, locale, appi18n.MapperAdminOperationFailed, map[string]any{"operation": "check_delete"})
+		return nil, stagedMapSetImageDir{}, false
+	}
+	staged, err := s.stageMapSetImageDir(id)
+	if err != nil {
+		writeMapSetJSONError(w, http.StatusInternalServerError, locale, appi18n.MapperAdminOperationFailed, map[string]any{"operation": "stage_images"})
+		return nil, stagedMapSetImageDir{}, false
+	}
+	if s.mapSetDeleteBeforeStoreDelete != nil {
+		s.mapSetDeleteBeforeStoreDelete()
+	}
+	affected, err := s.store.DeleteMapSetWithAffectedSessions(id)
+	if err != nil {
+		if rollbackErr := staged.rollback(); rollbackErr != nil {
+			writeMapSetJSONError(w, http.StatusInternalServerError, locale, appi18n.MapperAdminOperationFailed, map[string]any{"operation": "restore_images"})
+			return nil, stagedMapSetImageDir{}, false
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			writeMapSetJSONError(w, http.StatusNotFound, locale, appi18n.MapperAdminMapSetNotFound, nil)
+			return nil, stagedMapSetImageDir{}, false
+		}
+		if errors.Is(err, storage.ErrMapSetHasForks) {
+			writeMapSetJSONError(w, http.StatusConflict, locale, appi18n.MapperAdminDeleteForksFirst, nil)
+			return nil, stagedMapSetImageDir{}, false
+		}
+		writeMapSetJSONError(w, http.StatusInternalServerError, locale, appi18n.MapperAdminOperationFailed, map[string]any{"operation": "delete"})
+		return nil, stagedMapSetImageDir{}, false
+	}
+	return affected, staged, true
 }
 
 func writeMapSetJSONError(w http.ResponseWriter, status int, locale appi18n.Locale, key appi18n.Key, args map[string]any) {
