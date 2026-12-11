@@ -265,6 +265,93 @@ body {
   cursor: pointer;
 }
 
+/* First connect (src/firstConnectCoach.ts): until the session has connected
+   once the pill is an inviting action, not an error, and pulses a few times. */
+#connection-status.status-first-connect {
+  background: #1f2d45;
+  color: #9ab8ff;
+  box-shadow: 0 0 0 1px #3d5a8c;
+}
+
+#connection-status.status-first-connect_pulse {
+  animation: first-connect-pulse 1.6s ease-in-out 3;
+}
+
+@keyframes first-connect-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 1px #3d5a8c;
+  }
+  50% {
+    background: #2a3d5e;
+    box-shadow: 0 0 0 1px #7aa2f7, 0 0 10px 2px rgba(122, 162, 247, 0.45);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #connection-status.status-first-connect_pulse {
+    animation: none;
+  }
+}
+
+/* A speech bubble left of the pill, in the toolbar row, so it never covers
+   the command input or the first-run hint above it. */
+.first-connect-hint {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-right: 6px;
+  padding: 2px 4px 2px 10px;
+  border: 1px solid #3d5a8c;
+  border-radius: 8px;
+  background: #18202b;
+  color: #c0caf5;
+  font-size: 12px;
+}
+
+.first-connect-hint::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -6px;
+  width: 9px;
+  height: 9px;
+  border-top: 1px solid #3d5a8c;
+  border-right: 1px solid #3d5a8c;
+  background: #18202b;
+  transform: translateY(-50%) rotate(45deg);
+}
+
+.first-connect-hint__text {
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.first-connect-hint__close {
+  position: relative;
+  z-index: 1;
+  padding: 0 4px;
+  border: none;
+  background: none;
+  color: #8a93a6;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.first-connect-hint__close:hover {
+  color: #c0caf5;
+}
+
 .ticker {
   font-size: 12px;
   padding: 2px 8px;
@@ -603,6 +690,18 @@ body {
     min-height: 24px;
     display: inline-flex;
     align-items: center;
+  }
+
+  /* Keep the first-connect bubble beside the pill: it shrinks and wraps
+     instead of taking a line of its own. */
+  .first-connect-hint {
+    flex: 1 1 0;
+  }
+
+  .first-connect-hint__text {
+    white-space: normal;
+    text-align: left;
+    line-height: 1.35;
   }
 
   .pane-header {

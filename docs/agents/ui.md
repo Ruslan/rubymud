@@ -16,6 +16,7 @@ The frontend is split into two main parts:
     - **Overlays**: Renders buttons and highlights layered on top of canonical text.
     - **Desktop app** (`window.APP_DESKTOP` in the boot data): new windows, links and downloads go through `ui/src/desktopOpen.ts` (POST `/api/desktop/open`), because the app's WebView ignores `window.open`/`target=_blank`; with no stored layout the map gets a right-hand column (`ui/src/defaultLayout.ts`).
     - **First-run hint**: `window.APP_FIRST_RUN_HINT` / `APP_FIRST_RUN_KEY_MAP` (saved by the desktop preset, `go/internal/desktop/presets/`) show a closable key hint above the input (`ui/src/firstRunHint.ts`). `ui/public/rmud-keys-mac.svg` is a copy of `docs/images/rmud-keys-mac.svg`: edit the docs file and copy it over (`ui/src/keyMapAsset.test.ts` fails when they differ).
+    - **First-connect prompt** (`ui/src/firstConnectCoach.ts`): while the page's session has `last_connected_at: null` in `/api/sessions` (a DB fact, not localStorage) and is disconnected, the status pill reads "▶ connect", pulses a finite number of times (none under `prefers-reduced-motion`) and a closable bubble left of it names the game. The first WS `status: connected` ends it for good; closing the bubble (localStorage, per session) hides only the bubble. `app_language_changed` reaches only connected sessions, so a never-connected page picks up a new language on reload.
 
 ### 2. Settings App (`ui/src/SettingsApp.svelte`)
 - **Tech**: Svelte 5 + Vite.

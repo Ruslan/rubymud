@@ -26,6 +26,7 @@ import { installDesktopLinkRouting, openAppWindow } from './desktopOpen';
 import { mountFirstRunHint } from './firstRunHint';
 import { markWebKitEngine } from './engine';
 import { readBootLocale as readFirstRunHintLocale } from './i18n';
+import { createFirstConnectCoach } from './firstConnectCoach';
 
 type WakeLockSentinelLike = {
   release(): Promise<void>;
@@ -174,6 +175,7 @@ type SessionSummary = {
   mud_host: string;
   mud_port: number;
   ansi_theme?: string;
+  last_connected_at?: string | null;
 };
 
 function sessionTitle(session: SessionSummary): string {
@@ -225,6 +227,13 @@ let reconnectTimer: number | null = null;
 let reconnectAttempts = 0;
 let lastHotkeysViewportWidth = currentHotkeysViewportWidth();
 let connectionStatus = "connecting";
+// Until this page's session has connected once, the status pill invites the
+// player to click it (src/firstConnectCoach.ts).
+const firstConnectCoach = createFirstConnectCoach({
+  pill: elements.connectionStatus,
+  locale: readFirstRunHintLocale,
+  connect: () => void connectMudSession(),
+});
 let logCatchupInFlight = false;
 let logCatchupQueued = false;
 let restoreCursor = 0;
@@ -566,6 +575,7 @@ fetchWithToken("/api/sessions")
   .then((res) => res.json())
   .then((sessions: SessionSummary[]) => {
     applyCurrentSessionSettings(sessions);
+    firstConnectCoach.setSession(sessions.find((session) => session.id === sessionID));
     renderer.refreshAnsiTheme();
   })
   .catch((err) => console.error("Failed to load sessions for settings:", err));
@@ -582,6 +592,7 @@ function clearReconnectTimer() {
 function updateConnectionStatus(status: string) {
   connectionStatus = status;
   renderer.updateConnectionStatus(status);
+  firstConnectCoach.setStatus(status);
 }
 
 async function connectMudSession() {
@@ -650,7 +661,9 @@ function attachSocketHandlers(target: WebSocket) {
     const message: ServerMessage = JSON.parse(event.data);
     logBoot("socket message parsed", { type: message.type });
 
-    applyAppLanguageMessage(message, renderer);
+    if (applyAppLanguageMessage(message, renderer)) {
+      firstConnectCoach.refresh();
+    }
 
     if (message.type === "status") {
       updateConnectionStatus(message.status || "connected");
