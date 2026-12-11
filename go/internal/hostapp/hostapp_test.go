@@ -154,6 +154,15 @@ func TestHostServesBoundListenerAndShutdownClosesSessions(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Serve did not return after Shutdown")
 	}
+	// Serve started the update check loop; Shutdown stopped it before closing the store.
+	if host.updatesDone == nil {
+		t.Fatal("Serve did not start the update check loop")
+	}
+	select {
+	case <-host.updatesDone:
+	default:
+		t.Fatal("update check loop still running after Shutdown")
+	}
 	select {
 	case <-mudClosed:
 	case <-time.After(5 * time.Second):

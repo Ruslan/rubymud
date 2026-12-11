@@ -111,9 +111,10 @@ type Host struct {
 	// on by default in the desktop app and off for mudhost.
 	Updates *updatecheck.Checker
 
-	stopUpdates  context.CancelFunc
-	startUpdates func()
-	updatesOnce  sync.Once
+	updatesCtx  context.Context
+	stopUpdates context.CancelFunc
+	updatesOnce sync.Once     // starts Updates.Run with the first Serve, or never after Shutdown
+	updatesDone chan struct{} // closed when Updates.Run returns; nil if never started
 }
 
 // New resolves the listener and MCP configuration, creates the session
@@ -171,9 +172,10 @@ func New(store *storage.Store, opts Options) (*Host, error) {
 	})
 	server.SetUpdateChecker(updates)
 	updatesCtx, stopUpdates := context.WithCancel(context.Background())
-	host := &Host{Store: store, Manager: manager, Server: server, Listener: listenerConfig, Updates: updates, stopUpdates: stopUpdates}
-	host.startUpdates = func() { go updates.Run(updatesCtx) }
-	return host, nil
+	return &Host{
+		Store: store, Manager: manager, Server: server, Listener: listenerConfig,
+		Updates: updates, updatesCtx: updatesCtx, stopUpdates: stopUpdates,
+	}, nil
 }
 
 // ListenAndServe binds the resolved listener address and serves until the
@@ -194,7 +196,28 @@ func (h *Host) Serve(listener net.Listener) error {
 // startUpdatesOnce starts the periodic update check with the first Serve; it
 // waits StartupDelay and makes no request while the check is turned off.
 func (h *Host) startUpdatesOnce() {
-	h.updatesOnce.Do(h.startUpdates)
+	h.updatesOnce.Do(func() {
+		done := make(chan struct{})
+		h.updatesDone = done
+		go func() {
+			defer close(done)
+			h.Updates.Run(h.updatesCtx)
+		}()
+	})
+}
+
+// stopUpdatesAndWait ends the update check before the store closes: a check
+// in flight is cancelled and its result is not written after Close.
+func (h *Host) stopUpdatesAndWait(ctx context.Context) {
+	h.stopUpdates()
+	h.updatesOnce.Do(func() {}) // a Serve after Shutdown must not start it
+	if h.updatesDone == nil {
+		return
+	}
+	select {
+	case <-h.updatesDone:
+	case <-ctx.Done():
+	}
 }
 
 // Shutdown stops accepting HTTP requests, waits for in-flight ones (bounded
@@ -203,7 +226,7 @@ func (h *Host) startUpdatesOnce() {
 // store. It returns the first error; every step runs regardless.
 func (h *Host) Shutdown(ctx context.Context) error {
 	var first error
-	h.stopUpdates()
+	h.stopUpdatesAndWait(ctx)
 	if err := h.Server.Shutdown(ctx); err != nil {
 		first = fmt.Errorf("shut down web server: %w", err)
 	}
