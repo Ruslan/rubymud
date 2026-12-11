@@ -42,6 +42,10 @@ type Options struct {
 	// DesktopOpener opens new windows and the system browser for the desktop
 	// app's UI (POST /api/desktop/open); used only with DesktopMode.
 	DesktopOpener web.DesktopOpener
+	// FirstRunWizard offers the first-run wizard on a fresh database
+	// (web.Server.EnableFirstRunWizard). The desktop app sets it; mudhost
+	// could opt in here later.
+	FirstRunWizard bool
 }
 
 // RuntimeDataDir resolves the database path before runtime directories are
@@ -142,6 +146,9 @@ func New(store *storage.Store, opts Options) (*Host, error) {
 	}
 	if opts.DesktopOpener != nil {
 		server.SetDesktopOpener(opts.DesktopOpener)
+	}
+	if opts.FirstRunWizard {
+		server.EnableFirstRunWizard()
 	}
 	return &Host{Store: store, Manager: manager, Server: server, Listener: listenerConfig}, nil
 }

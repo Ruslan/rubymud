@@ -236,11 +236,11 @@ async function reserveLoopbackPort(): Promise<number> {
   });
 }
 
-async function readJSONLine(child: ChildProcess, timeoutMS: number): Promise<unknown> {
+export async function readJSONLine(child: ChildProcess, timeoutMS: number, label = "emulator"): Promise<unknown> {
   return await new Promise((resolveLine, reject) => {
     let buffer = "";
-    const timer = setTimeout(() => reject(new Error("emulator readiness timed out")), timeoutMS);
-    child.once("exit", (code) => reject(new Error(`emulator exited before readiness (${code})`)));
+    const timer = setTimeout(() => reject(new Error(`${label} readiness timed out`)), timeoutMS);
+    child.once("exit", (code) => reject(new Error(`${label} exited before readiness (${code})`)));
     child.stdout!.on("data", (chunk: Buffer) => {
       buffer += chunk.toString("utf8");
       const newline = buffer.indexOf("\n");
@@ -252,7 +252,7 @@ async function readJSONLine(child: ChildProcess, timeoutMS: number): Promise<unk
   });
 }
 
-async function waitForHTTP(url: string, child: ChildProcess, timeoutMS: number): Promise<void> {
+export async function waitForHTTP(url: string, child: ChildProcess, timeoutMS: number): Promise<void> {
   const deadline = Date.now() + timeoutMS;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`mudhost exited before readiness (${child.exitCode})`);
@@ -265,7 +265,7 @@ async function waitForHTTP(url: string, child: ChildProcess, timeoutMS: number):
   throw new Error(`mudhost readiness timed out: ${url}`);
 }
 
-async function stopChild(child: ChildProcess): Promise<void> {
+export async function stopChild(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
   child.kill("SIGTERM");
   const exited = new Promise<void>((resolveExit) => child.once("exit", () => resolveExit()));

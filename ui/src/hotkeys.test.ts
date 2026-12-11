@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { matchHotkey } from './hotkeys';
 import type { Hotkey } from './types';
-import preset from '../../go/internal/desktop/presets/rmud.json';
+import preset from '../../go/internal/firstrun/presets/rmud.json';
 
 // The keyboard events a Mac sends for the desktop rmud preset's hotkeys.
 // fn+⇧+arrows arrive as Shift+PageUp/PageDown/Home/End (WebKit may report the

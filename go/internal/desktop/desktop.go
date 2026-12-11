@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"rubymud/go/internal/firstrun"
 	"rubymud/go/internal/hostapp"
 	"rubymud/go/internal/web"
 )
@@ -211,14 +212,15 @@ func Start(dataDir string, opener web.DesktopOpener) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	// First launch on a fresh database: set it up for RMUD (session, room
-	// format, Russian interface, walking hotkeys). Never repeats; mudhost
-	// never does this.
-	if applied, err := ApplyFirstRunPreset(store, DefaultPreset); err != nil {
+	// First launch on a fresh database: nothing is set up here; the window
+	// shows the first-run wizard (FirstRunWizard below). A database already in
+	// use (opened from mudhost, say) is marked done so it never gets the
+	// wizard. mudhost does neither.
+	if skipped, err := firstrun.SkipIfUsed(store); err != nil {
 		_ = store.Close()
 		return nil, err
-	} else if applied {
-		log.Printf("first launch: applied the %q preset", DefaultPreset)
+	} else if skipped {
+		log.Printf("first launch on a database in use: no first-run setup")
 	}
 	ln, err := ListenLoopback(dataDir)
 	if err != nil {
@@ -234,8 +236,9 @@ func Start(dataDir string, opener web.DesktopOpener) (*Server, error) {
 		// gate is off for this run only and Settings cannot turn it on. The
 		// saved settings are not touched, so the same database still starts
 		// under mudhost with its protection.
-		DesktopMode:   true,
-		DesktopOpener: opener,
+		DesktopMode:    true,
+		DesktopOpener:  opener,
+		FirstRunWizard: true,
 	})
 	if err != nil {
 		_ = ln.Close()

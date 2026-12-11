@@ -8,7 +8,7 @@ import (
 )
 
 // FirstRunSetup is what a first-run preset (the desktop app's, see
-// internal/desktop/presets) creates in a fresh database: app settings,
+// internal/firstrun/presets) creates in a fresh database: app settings,
 // profiles with hotkeys, and sessions linked to those profiles by name.
 type FirstRunSetup struct {
 	Settings map[string]string
@@ -63,14 +63,11 @@ func (s *Store) ApplyFirstRun(markerKey, appliedValue string, setup FirstRunSetu
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		var sessions, profiles int64
-		if err := tx.Model(&SessionRecord{}).Count(&sessions).Error; err != nil {
+		fresh, err := firstRunFresh(tx)
+		if err != nil {
 			return err
 		}
-		if err := tx.Model(&Profile{}).Count(&profiles).Error; err != nil {
-			return err
-		}
-		if sessions > 0 || profiles > 0 {
+		if !fresh {
 			return tx.Save(&AppSetting{Key: markerKey, Value: FirstRunSkipped}).Error
 		}
 
@@ -98,9 +95,13 @@ func (s *Store) ApplyFirstRun(markerKey, appliedValue string, setup FirstRunSetu
 				InitialCommands: sess.InitialCommands,
 				AnsiTheme:       "classic", Timezone: "UTC", TZFollow: 1, MCCPEnabled: mccp,
 			}
-			// MCCPEnabled has a gorm default of 1, so a zero would be dropped.
-			if err := tx.Select("*").Omit("id").Create(&row).Error; err != nil {
+			if err := tx.Create(&row).Error; err != nil {
 				return fmt.Errorf("create session %q: %w", sess.Name, err)
+			}
+			// MCCPEnabled has a gorm default of 1: Create drops a zero and the
+			// column default turns it back on, so write it explicitly.
+			if err := tx.Model(&SessionRecord{}).Where("id = ?", row.ID).Update("mccp_enabled", mccp).Error; err != nil {
+				return fmt.Errorf("set MCCP of %q: %w", sess.Name, err)
 			}
 			if sess.MapperFormat != "" {
 				if err := tx.Model(&SessionRecord{}).Where("id = ?", row.ID).Update("mapper_format", sess.MapperFormat).Error; err != nil {
@@ -129,4 +130,66 @@ func (s *Store) ApplyFirstRun(markerKey, appliedValue string, setup FirstRunSetu
 		return nil
 	})
 	return applied, err
+}
+
+// firstRunFresh reports whether the database is what migrations leave: no
+// sessions and no profiles.
+func firstRunFresh(tx *gorm.DB) (bool, error) {
+	var sessions, profiles int64
+	if err := tx.Model(&SessionRecord{}).Count(&sessions).Error; err != nil {
+		return false, err
+	}
+	if err := tx.Model(&Profile{}).Count(&profiles).Error; err != nil {
+		return false, err
+	}
+	return sessions == 0 && profiles == 0, nil
+}
+
+// FirstRunPending reports whether first-run setup is still to be chosen:
+// markerKey is not set and the database is fresh. It writes nothing.
+func (s *Store) FirstRunPending(markerKey string) (bool, error) {
+	if markerKey == "" {
+		return false, errors.New("first run: marker key is required")
+	}
+	pending := false
+	err := s.readSnapshot(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&AppSetting{}).Where("key = ?", markerKey).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return nil
+		}
+		fresh, err := firstRunFresh(tx)
+		pending = fresh
+		return err
+	})
+	return pending, err
+}
+
+// SkipFirstRunIfUsed records markerKey=FirstRunSkipped when the marker is not
+// set and the database is not fresh, so a database the user already set up
+// never sees first-run setup, not even after it is emptied later. A fresh
+// database is left as it is. It reports whether it wrote the marker.
+func (s *Store) SkipFirstRunIfUsed(markerKey string) (bool, error) {
+	if markerKey == "" {
+		return false, errors.New("first run: marker key is required")
+	}
+	skipped := false
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&AppSetting{}).Where("key = ?", markerKey).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return nil
+		}
+		fresh, err := firstRunFresh(tx)
+		if err != nil || fresh {
+			return err
+		}
+		skipped = true
+		return tx.Save(&AppSetting{Key: markerKey, Value: FirstRunSkipped}).Error
+	})
+	return skipped, err
 }

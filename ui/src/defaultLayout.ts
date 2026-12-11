@@ -1,7 +1,7 @@
 // The pane layout used when none is stored (localStorage "pane-layout").
-// In the browser it is one game pane. In the desktop app, where a new player
-// starts with the RMUD preset and a map, the game is on the left and the map
-// is a narrow column on the right.
+// In the browser it is one game pane. In the desktop app, a new player's
+// first window, the game is on the left and the map is a narrow column on the
+// right (with no map yet it shows how to import one).
 
 import { MAP_BUFFER } from './map/pane';
 

@@ -8,6 +8,7 @@ make -C "$repo_dir" build
   cd "$repo_dir/go"
   go build -tags=e2e -o ../bin/e2e-five-room-mud ./cmd/e2e-five-room-mud
   go build -tags=e2e -o ../bin/e2e-mapper-fixture ./cmd/e2e-mapper-fixture
+  go build -tags=e2e -o ../bin/e2e-desktop-host ./cmd/e2e-desktop-host
 )
 
 if [[ ! -d "$repo_dir/e2e/node_modules" ]]; then

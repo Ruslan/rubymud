@@ -28,6 +28,7 @@ import { markWebKitEngine } from './engine';
 import { readBootLocale } from './i18n';
 import { applyUiLocale, bindUiText, connectionStatusLabel, setUiLocale, uiI18n } from './uiI18n';
 import { createFirstConnectCoach } from './firstConnectCoach';
+import { mountFirstRunWizard, wizardLocale } from './firstRunWizard';
 
 // Label the static chrome in index.html in the boot language before anything
 // else renders; app_language_changed relabels it live later.
@@ -487,6 +488,32 @@ const renderer = createRenderer({
   setInputText,
 });
 renderer.loadLayout();
+
+// A fresh desktop database: the first-run wizard covers the (inert) app until
+// the player has chosen, then the page reloads into the chosen setup.
+if (window.APP_FIRST_RUN_WIZARD) {
+  mountFirstRunWizard({
+    container: document.body,
+    app: document.querySelector<HTMLElement>(".app"),
+    locale: wizardLocale(navigator.languages?.length ? navigator.languages : [navigator.language]),
+    submit: (choice) => fetchWithToken("/api/first-run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(choice),
+    }),
+    loadFormats: async () => {
+      const res = await fetchWithToken("/api/mapper-profiles");
+      if (!res.ok) throw new Error(res.statusText);
+      const formats = (await res.json()) as { ref: string; title: string; builtin: boolean }[];
+      return formats.filter((format) => format.builtin);
+    },
+    // The page behind follows the wizard's language, map panes included.
+    onLocaleChange: (locale) => {
+      applyAppLanguageMessage({ type: "app_language_changed", app_language: locale } as ServerMessage, renderer);
+    },
+    onDone: () => window.location.replace("/"),
+  });
+}
 
 // Fetch the active map set so any mounted `~map` pane can load its data, then
 // tell map panes to (re)load.

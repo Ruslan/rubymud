@@ -1,40 +1,54 @@
-package desktop
+// Package firstrun is the one-time setup of a fresh database: the presets
+// (data in presets/<name>.json) and the player's own server, applied in one
+// transaction by storage.Store.ApplyFirstRun.
+//
+// The desktop app offers them in a first-run wizard on the main page (the web
+// server's POST /api/first-run, enabled by web.Server.EnableFirstRunWizard).
+// The server build (mudhost) does not enable it, so it never sets anything up.
+//
+// Adding a preset is adding presets/<name>.json and a wizard entry
+// (ui/src/firstRunWizard.ts). Presets are public: generic settings only, never
+// characters, passwords or personal triggers.
+package firstrun
 
 import (
 	"bytes"
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
 
 	"rubymud/go/internal/mapref"
 	"rubymud/go/internal/storage"
-	"rubymud/go/internal/web"
 )
-
-// Presets are what the desktop app can set up in a fresh database: data in
-// presets/<name>.json, applied once by ApplyFirstRunPreset. v0.3.0 applies
-// "rmud" silently on the first launch; a later first-run wizard can offer a
-// choice between presets. The server build (mudhost) never applies them.
-//
-// Presets are public: generic settings only, never characters, passwords,
-// initial commands or personal triggers.
 
 //go:embed presets/*.json
 var presetFiles embed.FS
 
 const (
-	// DefaultPreset is the preset the desktop app applies on first launch.
-	DefaultPreset = "rmud"
-	// FirstRunMarkerSetting records, in app_settings, that first-run setup
-	// ran: the applied preset's name, or storage.FirstRunSkipped when the
-	// database was not fresh. Once set, no preset is ever applied again.
-	FirstRunMarkerSetting = "desktop.first_run_preset"
-	// FirstRunHintSetting holds the preset's key hint as {"en": ..., "ru": ...};
-	// the web UI shows it to new users (web.FirstRunHintSetting).
-	FirstRunHintSetting = web.FirstRunHintSetting
-	// FirstRunKeyMapSetting is the path of a picture of the hinted keys.
-	FirstRunKeyMapSetting = web.FirstRunKeyMapSetting
+	// MarkerSetting records, in app_settings, that first-run setup is done:
+	// the chosen preset's name, Custom, or storage.FirstRunSkipped when the
+	// database was already in use. Once set, setup is never offered again.
+	// v0.3.0 wrote the same key ("rmud" or "skipped"), so databases from it
+	// stay as they are.
+	MarkerSetting = "desktop.first_run_preset"
+	// HintSetting holds a preset's key hint as {"en": ..., "ru": ...}; the
+	// desktop page shows it to new players (web.FirstRunHintSetting).
+	HintSetting = "first_run_hint"
+	// KeyMapSetting is the path of a picture of the hinted keys.
+	KeyMapSetting = "first_run_key_map"
+	// LanguageSetting is the instance's interface language.
+	LanguageSetting = "language"
+	// Custom is the wizard's own-server choice and the marker it leaves; no
+	// preset may use the name.
+	Custom = "custom"
 )
+
+var presetName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // Preset is the JSON shape of presets/<name>.json.
 type Preset struct {
@@ -65,8 +79,25 @@ type Preset struct {
 	} `json:"sessions"`
 }
 
+// PresetNames lists the embedded presets, sorted.
+func PresetNames() []string {
+	entries, err := fs.Glob(presetFiles, "presets/*.json")
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, strings.TrimSuffix(path.Base(entry), ".json"))
+	}
+	sort.Strings(names)
+	return names
+}
+
 // LoadPreset reads and checks an embedded preset.
 func LoadPreset(name string) (Preset, error) {
+	if !presetName.MatchString(name) || name == Custom || name == storage.FirstRunSkipped {
+		return Preset{}, fmt.Errorf("preset %q: invalid name", name)
+	}
 	raw, err := presetFiles.ReadFile("presets/" + name + ".json")
 	if err != nil {
 		return Preset{}, fmt.Errorf("preset %q: %w", name, err)
@@ -101,10 +132,10 @@ func (p Preset) setup() (storage.FirstRunSetup, error) {
 		if err != nil {
 			return setup, err
 		}
-		setup.Settings[FirstRunHintSetting] = string(hint)
+		setup.Settings[HintSetting] = string(hint)
 	}
 	if p.KeyMap != "" {
-		setup.Settings[FirstRunKeyMapSetting] = p.KeyMap
+		setup.Settings[KeyMapSetting] = p.KeyMap
 	}
 	for _, prof := range p.Profiles {
 		out := storage.FirstRunProfile{Name: prof.Name}
@@ -121,23 +152,4 @@ func (p Preset) setup() (storage.FirstRunSetup, error) {
 		})
 	}
 	return setup, nil
-}
-
-// ApplyFirstRunPreset applies the named preset if this database has never
-// been through first-run setup and is fresh (no sessions, no profiles). It
-// reports whether the preset was applied; see storage.Store.ApplyFirstRun.
-func ApplyFirstRunPreset(store *storage.Store, name string) (bool, error) {
-	p, err := LoadPreset(name)
-	if err != nil {
-		return false, err
-	}
-	setup, err := p.setup()
-	if err != nil {
-		return false, err
-	}
-	applied, err := store.ApplyFirstRun(FirstRunMarkerSetting, p.Name, setup)
-	if err != nil {
-		return false, fmt.Errorf("first-run preset %q: %w", name, err)
-	}
-	return applied, nil
 }

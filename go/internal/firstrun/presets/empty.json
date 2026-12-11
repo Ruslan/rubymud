@@ -1,0 +1,5 @@
+{
+  "name": "empty",
+  "description": "Nothing to start with: no session and no profile; the player adds a server in Settings later.",
+  "settings": {}
+}

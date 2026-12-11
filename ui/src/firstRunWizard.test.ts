@@ -1,0 +1,223 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  buildChoice,
+  checkCustomForm,
+  mountFirstRunWizard,
+  wizardLocale,
+  type FirstRunChoice,
+  type FirstRunWizardOptions,
+} from './firstRunWizard';
+import type { Locale } from './i18n';
+
+function jsonResponse(status: number, body?: unknown): Response {
+  return new Response(body === undefined ? null : JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function setup(overrides: Partial<FirstRunWizardOptions> = {}) {
+  const app = document.createElement('div');
+  app.className = 'app';
+  const input = document.createElement('input');
+  app.appendChild(input);
+  document.body.appendChild(app);
+  const submit = vi.fn<(choice: FirstRunChoice) => Promise<Response>>(async () => jsonResponse(204));
+  const onDone = vi.fn();
+  const onLocaleChange = vi.fn<(locale: Locale) => void>();
+  const wizard = mountFirstRunWizard({
+    container: document.body,
+    app,
+    locale: 'en',
+    submit,
+    onDone,
+    onLocaleChange,
+    loadFormats: async () => [
+      { ref: 'builtin:rmud', title: 'RMUD' },
+      { ref: 'builtin:diku-en', title: 'Diku-family (English) — starter' },
+    ],
+    ...overrides,
+  });
+  const q = <T extends Element = HTMLElement>(selector: string) => wizard.root.querySelector<T>(selector as never)! as unknown as T;
+  const dialog = q('[role="dialog"]');
+  const byLabel = (text: string) => {
+    const label = [...wizard.root.querySelectorAll('label')].find((l) => l.textContent === text) as HTMLLabelElement | undefined;
+    if (!label) throw new Error(`no label ${text}`);
+    return document.getElementById(label.htmlFor) as HTMLInputElement;
+  };
+  const choose = (id: string) => {
+    const radio = q<HTMLInputElement>(`[data-choice="${id}"] input`);
+    radio.checked = true;
+    radio.dispatchEvent(new Event('change'));
+  };
+  const finish = () => q<HTMLButtonElement>('.first-run-wizard__finish');
+  const alert = () => q('[role="alert"]');
+  const title = () => wizard.root.querySelector('h1')!.textContent;
+  return { wizard, app, input, submit, onDone, onLocaleChange, dialog, byLabel, choose, finish, alert, title, q };
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe('first-run wizard', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('starts in the system language: ru* is Russian, anything else English', () => {
+    expect(wizardLocale(['ru-RU', 'en-US'])).toBe('ru');
+    expect(wizardLocale(['ru'])).toBe('ru');
+    expect(wizardLocale(['en-US', 'ru-RU'])).toBe('en');
+    expect(wizardLocale(['de-DE'])).toBe('en');
+    expect(wizardLocale([])).toBe('en');
+    expect(wizardLocale(undefined)).toBe('en');
+  });
+
+  it('is a modal dialog over an inert app, and nothing is chosen yet', () => {
+    const { dialog, app, finish, title, q, wizard } = setup();
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent).toBe('Welcome to RubyMUD');
+    expect(title()).toBe('Welcome to RubyMUD');
+    expect(app.inert).toBe(true);
+    expect(finish().disabled).toBe(true);
+    expect(q('.first-run-wizard__form').hidden).toBe(true);
+    expect([...wizard.root.querySelectorAll('.first-run-wizard__choice-title')].map((el) => el.textContent))
+      .toEqual(['RMUD (rmud.org)', 'Your own server', 'Empty profile']);
+    wizard.destroy();
+    expect(app.inert).toBe(false);
+    expect(document.querySelector('.first-run-wizard')).toBeNull();
+  });
+
+  it('switches its language live without losing what was typed', () => {
+    const { q, choose, byLabel, title, onLocaleChange, wizard } = setup();
+    choose('custom');
+    byLabel('Host').value = 'test.invalid';
+    const ru = [...wizard.root.querySelectorAll<HTMLButtonElement>('.first-run-wizard__language')].find((b) => b.lang === 'ru')!;
+    expect(ru.textContent).toBe('Русский');
+    expect(ru.getAttribute('aria-pressed')).toBe('false');
+    ru.click();
+    expect(title()).toBe('Добро пожаловать в RubyMUD');
+    expect(ru.getAttribute('aria-pressed')).toBe('true');
+    expect(wizard.locale()).toBe('ru');
+    expect(onLocaleChange).toHaveBeenLastCalledWith('ru');
+    expect(byLabel('Адрес').value).toBe('test.invalid');
+    expect(q('.first-run-wizard__finish').textContent).toBe('Готово');
+    expect(q('[data-choice="custom"] .first-run-wizard__choice-title').textContent).toBe('Свой сервер');
+    expect(q('.first-run-wizard__note').textContent).toContain('открытым текстом');
+  });
+
+  it('applies RMUD in the chosen language and hands over to the app', async () => {
+    const { choose, finish, submit, onDone, wizard } = setup({ locale: 'ru' });
+    choose('rmud');
+    expect(finish().disabled).toBe(false);
+    finish().click();
+    await flush();
+    expect(submit).toHaveBeenCalledWith({ preset: 'rmud', language: 'ru' });
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(wizard.root.isConnected).toBe(true);
+  });
+
+  it('applies an empty profile', async () => {
+    const { choose, finish, submit, onDone } = setup();
+    choose('empty');
+    finish().click();
+    await flush();
+    expect(submit).toHaveBeenCalledWith({ preset: 'empty', language: 'en' });
+    expect(onDone).toHaveBeenCalled();
+  });
+
+  it('checks the own-server form before sending and sends it as typed', async () => {
+    const { choose, finish, submit, alert, byLabel, q } = setup();
+    choose('custom');
+    expect(q('.first-run-wizard__form').hidden).toBe(false);
+    byLabel('Name').value = '  Test Location ';
+    finish().click();
+    await flush();
+    expect(submit).not.toHaveBeenCalled();
+    expect(alert().textContent).toBe('Enter the server address.');
+    expect(byLabel('Host').getAttribute('aria-invalid')).toBe('true');
+
+    byLabel('Host').value = ' 127.0.0.1 ';
+    byLabel('Port').value = '70000';
+    finish().click();
+    await flush();
+    expect(submit).not.toHaveBeenCalled();
+    expect(alert().textContent).toBe('The port is a number from 1 to 65535.');
+
+    byLabel('Port').value = '4000';
+    (byLabel('Send after connecting') as unknown as HTMLTextAreaElement).value = 'scan\nlook';
+    (q('.first-run-wizard__checkbox') as HTMLInputElement).checked = false;
+    const format = byLabel('Room format') as unknown as HTMLSelectElement;
+    expect([...format.options].map((o) => [o.value, o.textContent]))
+      .toEqual([['', 'Default (RMUD)'], ['builtin:diku-en', 'Diku-family (English) — starter']]);
+    format.value = 'builtin:diku-en';
+    finish().click();
+    await flush();
+    expect(submit).toHaveBeenCalledWith({
+      preset: 'custom',
+      language: 'en',
+      server: {
+        name: 'Test Location', host: '127.0.0.1', port: 4000,
+        initial_commands: 'scan\nlook', mccp: false, mapper_format: 'builtin:diku-en',
+      },
+    });
+    expect(alert().hidden).toBe(true);
+  });
+
+  it('shows a refused field in the current language and lets the player retry', async () => {
+    const submit = vi.fn(async () => jsonResponse(400, { error: 'host_invalid', field: 'host' }));
+    const { choose, finish, alert, byLabel, onDone, wizard } = setup({ submit, locale: 'ru' });
+    choose('custom');
+    byLabel('Название').value = 'Test Location';
+    byLabel('Адрес').value = 'test.invalid';
+    finish().click();
+    await flush();
+    expect(onDone).not.toHaveBeenCalled();
+    expect(alert().textContent).toBe('Введите имя хоста или IP-адрес, без порта и протокола.');
+    expect(byLabel('Адрес').getAttribute('aria-invalid')).toBe('true');
+    expect(finish().disabled).toBe(false);
+    expect(finish().textContent).toBe('Готово');
+    [...wizard.root.querySelectorAll<HTMLButtonElement>('.first-run-wizard__language')].find((b) => b.lang === 'en')!.click();
+    expect(alert().textContent).toBe('Enter a host name or IP address, without a port or protocol.');
+  });
+
+  it('goes on to the app when setup was already done elsewhere (409)', async () => {
+    const { choose, finish, onDone } = setup({ submit: vi.fn(async () => jsonResponse(409, { error: 'first_run_done' })) });
+    choose('empty');
+    finish().click();
+    await flush();
+    expect(onDone).toHaveBeenCalled();
+  });
+
+  it('reports a failed request', async () => {
+    const { choose, finish, alert } = setup({ submit: vi.fn(async () => { throw new Error('offline'); }) });
+    choose('rmud');
+    finish().click();
+    await flush();
+    expect(alert().textContent).toBe('Setup failed: offline');
+  });
+
+  it('keeps typed keys away from the app behind it', () => {
+    const { byLabel, choose } = setup();
+    choose('custom');
+    const seen = vi.fn();
+    window.addEventListener('keydown', seen);
+    try {
+      byLabel('Name').dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+      expect(seen).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('keydown', seen);
+    }
+  });
+
+  it('checks the form like the server does', () => {
+    const base = { name: 'Test Location', host: 'test.invalid', port: '4000', commands: '', mccp: true, format: '' };
+    expect(checkCustomForm(base)).toBeNull();
+    expect(checkCustomForm({ ...base, name: ' ' })?.key).toBe('wizardErrorNameRequired');
+    expect(checkCustomForm({ ...base, name: 'ж'.repeat(65) })?.key).toBe('wizardErrorNameTooLong');
+    expect(checkCustomForm({ ...base, name: 'ж'.repeat(64) })).toBeNull();
+    expect(checkCustomForm({ ...base, host: '' })?.field).toBe('host');
+    for (const port of ['0', '65536', '', '40a0', '-1']) expect(checkCustomForm({ ...base, port })?.key, port).toBe('wizardErrorPortRange');
+    expect(buildChoice('rmud', 'en', base)).toEqual({ preset: 'rmud', language: 'en' });
+  });
+});

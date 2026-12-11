@@ -31,7 +31,7 @@ help:
 	@printf "  make docker-build                        Build Docker image\n"
 	@printf "  make docker-run                          Run protected local Docker container (requires inherited MUDHOST_BASIC_AUTH_* env)\n"
 	@printf "  make smoke-tzdata                        Verify timezones persist in the alpine runtime image\n"
-	@printf "  make e2e-mapper-reconciliation           Run isolated five-room mapper live E2E\n"
+	@printf "  make e2e-mapper-reconciliation           Run isolated live E2E (five-room mapper, desktop first run)\n"
 	@printf "  make release-check                       Every pre-tag gate: UI tests, Go vet/tests, build, live E2E\n"
 	@printf "  make service-install                     Install and enable the systemd --user unit\n"
 	@printf "  make deploy                              Build, install to DEPLOY_BIN, restart the live service\n"
@@ -120,7 +120,8 @@ smoke-tzdata:
 	scripts/tzdata_smoke_test
 
 # Build and run the loopback-only five-room MUD + isolated SQLite/mudhost +
-# headless Chromium reconciliation scenario. The script owns process cleanup and
+# headless Chromium reconciliation scenario, plus the desktop first-run wizard
+# (bin/e2e-desktop-host on a fresh temp data dir). The script owns process cleanup and
 # never uses data/mudhost.db.
 e2e-mapper-reconciliation:
 	scripts/e2e_mapper_reconciliation

@@ -28,6 +28,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"rubymud/go/internal/colorreg"
+	"rubymud/go/internal/firstrun"
 	appi18n "rubymud/go/internal/i18n"
 	"rubymud/go/internal/session"
 	"rubymud/go/internal/storage"
@@ -53,6 +54,8 @@ type Server struct {
 	mcpSettingsUnsubscribe        func()
 	webAuthSettingsUnsubscribe    func()
 	desktopOpener                 DesktopOpener
+	firstRunWizard                bool        // EnableFirstRunWizard; see first_run.go
+	firstRunDone                  atomic.Bool // a marker exists: the wizard never comes back
 	configDir                     string
 	roomImagesRoot                string
 	mapSetDeleteMu                sync.Mutex
@@ -396,6 +399,7 @@ func newServer(listener WebListenerConfig, manager *session.Manager, store *stor
 
 	r.Route("/api", func(r chi.Router) {
 		r.Post("/desktop/open", s.handleDesktopOpen)
+		r.Post("/first-run", s.handleFirstRun)
 		r.Route("/sessions", func(r chi.Router) {
 			r.Get("/", s.listSessions)
 			r.Post("/", s.createSession)
@@ -725,14 +729,14 @@ func (s *Server) setMapperLanguage(locale appi18n.Locale) {
 }
 
 // FirstRunHintSetting is an app setting holding a short key hint for new
-// users as {"en": ..., "ru": ...}; the desktop app's first-run preset saves
-// it. The page gets it in the app language (English fallback).
-const FirstRunHintSetting = "first_run_hint"
+// users as {"en": ..., "ru": ...}; a first-run preset saves it. The page gets
+// it in the app language (English fallback).
+const FirstRunHintSetting = firstrun.HintSetting
 
 // FirstRunKeyMapSetting optionally names a picture of the hinted keys, as a
 // path on this server (e.g. /rmud-keys-mac.svg, a UI asset); the hint links
 // to it. Anything but a same-origin path is ignored.
-const FirstRunKeyMapSetting = "first_run_key_map"
+const FirstRunKeyMapSetting = firstrun.KeyMapSetting
 
 func (s *Server) injectAppBoot(html string) string {
 	locale := s.appLanguage()
@@ -745,7 +749,7 @@ func (s *Server) injectAppBoot(html string) string {
 	if hint != "" {
 		keyMap = s.firstRunKeyMap()
 	}
-	return injectAppBoot(html, s.apiToken, locale, s.webListener.DesktopMode, hint, keyMap)
+	return injectAppBoot(html, s.apiToken, locale, s.webListener.DesktopMode, hint, keyMap, s.firstRunWizardPending())
 }
 
 func (s *Server) firstRunKeyMap() string {
@@ -771,7 +775,7 @@ func (s *Server) firstRunHint(locale appi18n.Locale) string {
 	return texts[string(appi18n.English)]
 }
 
-func injectAppBoot(html, apiToken string, locale appi18n.Locale, desktop bool, firstRunHint, firstRunKeyMap string) string {
+func injectAppBoot(html, apiToken string, locale appi18n.Locale, desktop bool, firstRunHint, firstRunKeyMap string, firstRunWizard bool) string {
 	tokenJSON, _ := json.Marshal(apiToken)
 	localeJSON, _ := json.Marshal(string(locale))
 	boot := "<script>window.API_TOKEN=" + string(tokenJSON) + ";window.APP_LANGUAGE=" + string(localeJSON)
@@ -788,6 +792,11 @@ func injectAppBoot(html, apiToken string, locale appi18n.Locale, desktop bool, f
 	if firstRunKeyMap != "" {
 		keyMapJSON, _ := json.Marshal(firstRunKeyMap)
 		boot += ";window.APP_FIRST_RUN_KEY_MAP=" + string(keyMapJSON)
+	}
+	if firstRunWizard {
+		// A fresh database: the page shows the first-run wizard
+		// (ui/src/firstRunWizard.ts, POST /api/first-run).
+		boot += ";window.APP_FIRST_RUN_WIZARD=true"
 	}
 	boot += "</script>"
 	html = strings.Replace(html, "<!-- %TOKEN% -->", boot, 1)
