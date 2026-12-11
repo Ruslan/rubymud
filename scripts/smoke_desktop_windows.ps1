@@ -20,6 +20,9 @@ $appData = Join-Path $scratch 'AppData'
 New-Item -ItemType Directory -Force -Path $appData | Out-Null
 # Inherited by the processes started below.
 $env:APPDATA = $appData
+# The new-version check (15s after start) goes to a closed loopback port
+# instead of api.github.com: the smoke test never leaves the runner.
+$env:MUDHOST_TEST_UPDATE_CHECK_URL = 'http://127.0.0.1:9'
 $data = Join-Path $appData 'RubyMUD'
 $log = Join-Path $data 'rubymud.log'
 $app = $null

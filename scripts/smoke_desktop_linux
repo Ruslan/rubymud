@@ -14,6 +14,8 @@
 # Needs xvfb-run (Debian/Ubuntu: xvfb), dbus-run-session (dbus), curl and the
 # WebKitGTK 4.1 runtime.
 #
+# The update check is pointed at a closed loopback port (no network).
+#
 # Usage: scripts/smoke_desktop_linux [path/to/rubymud]
 set -euo pipefail
 
@@ -42,6 +44,9 @@ mkdir -p "$scratch/bin"
 printf '#!/bin/sh\necho "$@" >> "%s/xdg-open.log"\n' "$scratch" > "$scratch/bin/xdg-open"
 chmod +x "$scratch/bin/xdg-open"
 export PATH="$scratch/bin:$PATH"
+# The new-version check (15s after start) goes to a closed loopback port
+# instead of api.github.com: the smoke test never leaves this machine.
+export MUDHOST_TEST_UPDATE_CHECK_URL=http://127.0.0.1:9
 
 DATA="$XDG_CONFIG_HOME/RubyMUD"
 LOG="$DATA/rubymud.log"
