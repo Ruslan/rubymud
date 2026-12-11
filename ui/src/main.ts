@@ -22,6 +22,7 @@ import { parseRoomPosition, type RoomPositionMessage } from "./map/wsPosition";
 import { parseMapWalk } from "./map/wsWalk";
 import { ActiveMapSetRefresh, cowNotificationMapSetID } from "./map/activeMapSetRefresh";
 import { applyAppLanguageMessage } from './liveLocale';
+import { installDesktopLinkRouting, openAppWindow } from './desktopOpen';
 
 type WakeLockSentinelLike = {
   release(): Promise<void>;
@@ -970,8 +971,11 @@ elements.groupsToggle.addEventListener("click", () =>
   renderer.setActivePanel("groups"),
 );
 elements.settingsToggle.addEventListener("click", () =>
-  window.open("/settings", "settings"),
+  openAppWindow("/settings", "settings"),
 );
+// Game-text links are target=_blank anchors; the desktop app's window
+// ignores those, so they go to the system browser there.
+installDesktopLinkRouting(document);
 elements.historyUp.addEventListener("click", () => {
   reverseSearchController.reset();
   applyHistoryValue(history.up(elements.input.value));

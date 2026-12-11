@@ -3,10 +3,12 @@ package desktop
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -175,7 +177,7 @@ func shutdown(t *testing.T, s *Server) {
 func TestStartCreatesDataDirAndRelaunchKeepsOrigin(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "RubyMUD")
 
-	first, err := Start(dir)
+	first, err := Start(dir, nil)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -195,7 +197,7 @@ func TestStartCreatesDataDirAndRelaunchKeepsOrigin(t *testing.T) {
 		t.Fatal("server still answering after Shutdown")
 	}
 
-	second, err := Start(dir)
+	second, err := Start(dir, nil)
 	if err != nil {
 		t.Fatalf("relaunch Start: %v", err)
 	}
@@ -233,7 +235,7 @@ func TestStartLeavesSavedWebAccessUntouched(t *testing.T) {
 	}
 	store.Close()
 
-	s, err := Start(dir)
+	s, err := Start(dir, nil)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -254,5 +256,57 @@ func TestStartLeavesSavedWebAccessUntouched(t *testing.T) {
 	if after.Enabled != saved.Enabled || after.Username != saved.Username || after.PasswordHash != saved.PasswordHash ||
 		after.ListenAddr != saved.ListenAddr || after.Revision != saved.Revision {
 		t.Fatalf("desktop run changed saved Web Access settings:\n got %+v\nwant %+v", after, saved)
+	}
+}
+
+type recordingOpener struct{ windows, browser []string }
+
+func (o *recordingOpener) OpenWindow(name, title, url string) error {
+	o.windows = append(o.windows, name+"|"+title+"|"+url)
+	return nil
+}
+
+func (o *recordingOpener) OpenBrowser(url string) error {
+	o.browser = append(o.browser, url)
+	return nil
+}
+
+// The served page announces desktop mode and the UI's open requests reach
+// the opener the app passed to Start.
+func TestStartWiresDesktopOpener(t *testing.T) {
+	opener := &recordingOpener{}
+	s, err := Start(t.TempDir(), opener)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer shutdown(t, s)
+
+	resp, err := http.Get(s.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(page), "window.APP_DESKTOP=true") {
+		t.Fatal("served page does not announce desktop mode")
+	}
+	match := regexp.MustCompile(`window\.API_TOKEN="([0-9a-f]+)"`).FindSubmatch(page)
+	if match == nil {
+		t.Fatal("no API token in boot data")
+	}
+
+	req, _ := http.NewRequest(http.MethodPost, s.URL+"api/desktop/open", strings.NewReader(`{"url":"/settings","name":"settings","target":"window"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Session-Token", string(match[1]))
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("open status = %d", resp.StatusCode)
+	}
+	if want := "settings|RubyMUD — Settings|" + s.URL + "settings"; len(opener.windows) != 1 || opener.windows[0] != want {
+		t.Fatalf("windows = %q, want %q", opener.windows, want)
 	}
 }

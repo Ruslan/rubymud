@@ -52,6 +52,7 @@ type Server struct {
 	mcpTokenRandom                io.Reader
 	mcpSettingsUnsubscribe        func()
 	webAuthSettingsUnsubscribe    func()
+	desktopOpener                 DesktopOpener
 	configDir                     string
 	roomImagesRoot                string
 	mapSetDeleteMu                sync.Mutex
@@ -386,6 +387,7 @@ func newServer(listener WebListenerConfig, manager *session.Manager, store *stor
 	r.Get("/settings/*", s.handleSettingsIndex)
 
 	r.Route("/api", func(r chi.Router) {
+		r.Post("/desktop/open", s.handleDesktopOpen)
 		r.Route("/sessions", func(r chi.Router) {
 			r.Get("/", s.listSessions)
 			r.Post("/", s.createSession)
@@ -670,7 +672,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 
 	if strings.HasSuffix(path, ".html") {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		html := injectAppBoot(string(content), s.apiToken, s.appLanguage())
+		html := injectAppBoot(string(content), s.apiToken, s.appLanguage(), s.webListener.DesktopMode)
 		w.Write([]byte(html))
 		return
 	}
@@ -684,7 +686,7 @@ func (s *Server) handleSettingsIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	html := injectAppBoot(string(content), s.apiToken, s.appLanguage())
+	html := injectAppBoot(string(content), s.apiToken, s.appLanguage(), s.webListener.DesktopMode)
 	w.Write([]byte(html))
 }
 
@@ -713,10 +715,16 @@ func (s *Server) setMapperLanguage(locale appi18n.Locale) {
 	s.mapperLanguageCode.Store(0)
 }
 
-func injectAppBoot(html, apiToken string, locale appi18n.Locale) string {
+func injectAppBoot(html, apiToken string, locale appi18n.Locale, desktop bool) string {
 	tokenJSON, _ := json.Marshal(apiToken)
 	localeJSON, _ := json.Marshal(string(locale))
-	boot := "<script>window.API_TOKEN=" + string(tokenJSON) + ";window.APP_LANGUAGE=" + string(localeJSON) + "</script>"
+	boot := "<script>window.API_TOKEN=" + string(tokenJSON) + ";window.APP_LANGUAGE=" + string(localeJSON)
+	if desktop {
+		// The desktop WebView ignores window.open/_blank; the UI routes them
+		// through POST /api/desktop/open instead (ui/src/desktopOpen.ts).
+		boot += ";window.APP_DESKTOP=true"
+	}
+	boot += "</script>"
 	html = strings.Replace(html, "<!-- %TOKEN% -->", boot, 1)
 	return strings.Replace(html, `<html lang="en">`, `<html lang="`+string(locale)+`">`, 1)
 }

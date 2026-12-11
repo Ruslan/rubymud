@@ -39,6 +39,9 @@ type Options struct {
 	// gate is off for this process (nothing is written) and Settings cannot
 	// change Web Access or the listener. See web.WebListenerConfig.
 	DesktopMode bool
+	// DesktopOpener opens new windows and the system browser for the desktop
+	// app's UI (POST /api/desktop/open); used only with DesktopMode.
+	DesktopOpener web.DesktopOpener
 }
 
 // RuntimeDataDir resolves the database path before runtime directories are
@@ -136,6 +139,9 @@ func New(store *storage.Store, opts Options) (*Host, error) {
 	server, err := web.NewWithWebListenerConfig(listenerConfig, manager, store, opts.ConfigDir, opts.BasicAuth, opts.MCP)
 	if err != nil {
 		return nil, fmt.Errorf("create web server: %w", err)
+	}
+	if opts.DesktopOpener != nil {
+		server.SetDesktopOpener(opts.DesktopOpener)
 	}
 	return &Host{Store: store, Manager: manager, Server: server, Listener: listenerConfig}, nil
 }

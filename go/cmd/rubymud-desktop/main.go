@@ -18,6 +18,8 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,6 +27,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"rubymud/go/internal/buildinfo"
 	"rubymud/go/internal/desktop"
@@ -36,7 +39,12 @@ var appIcon []byte
 const (
 	bundleID       = "com.rubymud.desktop"
 	shutdownWindow = 5 * time.Second
+	// mainWindowName keeps the game window apart from the names the UI
+	// gives the windows it opens (e.g. "settings").
+	mainWindowName = "main"
 )
+
+var windowBackground = application.NewRGB(0x15, 0x19, 0x1e)
 
 func main() {
 	var window atomic.Pointer[application.WebviewWindow]
@@ -65,15 +73,16 @@ func main() {
 	})
 
 	windowOptions := application.WebviewWindowOptions{
+		Name:             mainWindowName,
 		Title:            desktop.AppName,
 		Width:            1280,
 		Height:           820,
 		MinWidth:         640,
 		MinHeight:        420,
-		BackgroundColour: application.NewRGB(0x15, 0x19, 0x1e),
+		BackgroundColour: windowBackground,
 	}
 
-	server, err := startServer()
+	server, err := startServer(&opener{app: app, urls: map[string]string{}})
 	if err != nil {
 		log.Printf("RubyMUD failed to start: %v", err)
 		windowOptions.HTML = startupErrorPage(err)
@@ -96,7 +105,13 @@ func main() {
 		}()
 	}
 
-	window.Store(app.Window.NewWithOptions(windowOptions))
+	mainWindow := app.Window.NewWithOptions(windowOptions)
+	window.Store(mainWindow)
+	// Closing the game window ends the app even when Settings is still open:
+	// a Settings window alone has no way back to the game.
+	mainWindow.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
+		app.Quit()
+	})
 
 	if err := app.Run(); err != nil {
 		log.Printf("RubyMUD: %v", err)
@@ -106,7 +121,7 @@ func main() {
 
 // startServer sends the log to the data directory (an app started from
 // Finder has no terminal) and starts the in-process mudhost.
-func startServer() (*desktop.Server, error) {
+func startServer(opener *opener) (*desktop.Server, error) {
 	dataDir, err := desktop.DataDir()
 	if err != nil {
 		return nil, err
@@ -117,7 +132,60 @@ func startServer() (*desktop.Server, error) {
 	}
 	log.SetOutput(io.MultiWriter(os.Stderr, logFile))
 	log.Printf("RubyMUD %s, data in %s", buildinfo.Version, dataDir)
-	return desktop.Start(dataDir)
+	return desktop.Start(dataDir, opener)
+}
+
+// opener opens what a browser would open in a new tab; the WebView ignores
+// window.open and target=_blank, so the UI asks the server
+// (POST /api/desktop/open), which validates the URL and calls this.
+type opener struct {
+	app  *application.App
+	mu   sync.Mutex
+	urls map[string]string // named window -> the URL it was opened on
+}
+
+// OpenWindow shows a RubyMUD page in a native window. Like window.open with a
+// name, a window of that name that is already open is reused and focused
+// (navigated only when asked for a different URL, so unsaved edits survive a
+// second click); an empty or "_..." name always opens a new window.
+func (o *opener) OpenWindow(name, title, url string) error {
+	named := name != "" && !strings.HasPrefix(name, "_")
+	if named {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if w, ok := o.app.Window.GetByName(name); ok {
+			if o.urls[name] != url {
+				w.SetURL(url)
+				o.urls[name] = url
+			}
+			w.Restore()
+			w.Show()
+			w.Focus()
+			return nil
+		}
+	} else {
+		name = ""
+	}
+	o.app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:             name,
+		Title:            title,
+		URL:              url,
+		Width:            1180,
+		Height:           800,
+		MinWidth:         640,
+		MinHeight:        420,
+		BackgroundColour: windowBackground,
+	})
+	if named {
+		o.urls[name] = url
+	}
+	return nil
+}
+
+// OpenBrowser hands an http(s) URL (an external link or a log download on
+// this loopback server) to the system browser.
+func (o *opener) OpenBrowser(url string) error {
+	return o.app.Browser.OpenURL(url)
 }
 
 func startupErrorPage(err error) string {

@@ -151,6 +151,7 @@ const (
 	MapperReconciliationDisconnected   Key = "mapper.reconciliation.session_not_connected"
 
 	WebAuthDesktopLocalOnly Key = "web_auth.desktop_local_only"
+	DesktopWindowSettings   Key = "desktop.window.settings"
 )
 
 var catalogs = map[Locale]map[Key]string{
@@ -287,6 +288,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperTrailingData:                 "trailing data",
 		MapperReconciliationDisconnected:   "session not connected",
 		WebAuthDesktopLocalOnly:            "Web Access is not available here: the desktop app is local-only. Use the mudhost server build for network access.",
+		DesktopWindowSettings:              "Settings",
 	},
 	Russian: {
 		MapperNoPosition:                   "нет позиции",
@@ -421,6 +423,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperTrailingData:                 "лишние данные после JSON",
 		MapperReconciliationDisconnected:   "сессия не подключена",
 		WebAuthDesktopLocalOnly:            "Веб-доступ здесь недоступен: настольное приложение работает только локально. Для доступа по сети используйте серверную сборку mudhost.",
+		DesktopWindowSettings:              "Настройки",
 	},
 }
 

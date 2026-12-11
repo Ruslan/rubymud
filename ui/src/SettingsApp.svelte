@@ -28,6 +28,7 @@
   import { localDateTimeISO } from './settings/logRange';
   import { normalizeAnsiTheme } from './ansi';
   import { readBootLocale } from './i18n';
+  import { openInNewTab } from './desktopOpen';
   import { createSettingsMapperI18n } from './settings/mapperI18n';
   import { duplicateHotkeyShortcutError } from './settings/hotkeyValidation';
   import type {
@@ -1204,7 +1205,7 @@
     if (!selectedSessionID) return;
     const from = localDateTimeISO(logFrom);
     const to = localDateTimeISO(logTo);
-    window.open(api.buildLogDownloadURL(selectedSessionID, from, to), '_blank');
+    openInNewTab(api.buildLogDownloadURL(selectedSessionID, from, to));
   }
 
   // Opens the server-side streaming colored-HTML export in a new tab, which
@@ -1224,7 +1225,7 @@
       // buffers would otherwise leak into the export. main = the game screen.
       buffer: 'main',
     });
-    window.open(url, '_blank');
+    openInNewTab(url);
   }
 
   async function addProfileToSession(profileID: number) {

@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"rubymud/go/internal/hostapp"
+	"rubymud/go/internal/web"
 )
 
 const (
@@ -126,7 +127,10 @@ type Server struct {
 // loopback. Network access is never opened: the listener is always
 // 127.0.0.1, whatever Web Access listener the database has saved, and a saved
 // Web Access gate is ignored for this run without being rewritten.
-func Start(dataDir string) (*Server, error) {
+//
+// opener opens the native windows and system browser that the UI asks for
+// (its WebView ignores window.open and target=_blank); nil disables that.
+func Start(dataDir string, opener web.DesktopOpener) (*Server, error) {
 	dbPath := filepath.Join(dataDir, DBFileName)
 	configDir, err := hostapp.PrepareDirs(dbPath, "")
 	if err != nil {
@@ -150,7 +154,8 @@ func Start(dataDir string) (*Server, error) {
 		// gate is off for this run only and Settings cannot turn it on. The
 		// saved settings are not touched, so the same database still starts
 		// under mudhost with its protection.
-		DesktopMode: true,
+		DesktopMode:   true,
+		DesktopOpener: opener,
 	})
 	if err != nil {
 		_ = ln.Close()
