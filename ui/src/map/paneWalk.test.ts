@@ -6,6 +6,7 @@ vi.mock("../dom", () => ({
 }));
 
 import { MapPaneController } from "./pane";
+import { parseMapWalk } from "./wsWalk";
 import type { SlimRoom } from "./types";
 
 function jsonRes(body: unknown): Response {
@@ -148,6 +149,18 @@ describe("map pane server walk", () => {
     pane.onMapWalk({ active: true, job_id: 12, current: 0, total: 1, state: "running" });
 
     expect(pane.root.querySelector<HTMLButtonElement>(".map-pane__walk-stop")?.hidden).toBe(true);
+  });
+
+  it("does not leave a localized completed reason in the status line (Russian)", () => {
+    pane.dispose(); pane.root.remove();
+    pane = new MapPaneController({ sessionID: 7, getActiveMapSetID: () => null, locale: "ru" });
+    document.body.appendChild(pane.root);
+    pane.onMapWalk({ active: true, job_id: 3, current: 0, total: 1, state: "running" });
+    pane.onMapWalk(parseMapWalk({
+      walk_active: false, walk_job_id: 3, walk_current: 1, walk_total: 1, walk_state: "stopped",
+      walk_reason: "завершено", walk_reason_code: "mapper.walk.completed",
+    }));
+    expect(pane.root.querySelector(".map-pane__status-text")?.textContent ?? "").not.toContain("завершено");
   });
 
   it("accepts a reused job id from a newer MUD session epoch", () => {

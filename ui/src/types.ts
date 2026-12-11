@@ -113,6 +113,7 @@ export interface ServerMessage {
   walk_current?: number;
   walk_total?: number;
   walk_reason?: string;
+  walk_reason_code?: string;
   walk_state?: string;
   walk_can_resume?: boolean;
   walk_revision?: number;

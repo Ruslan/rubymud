@@ -203,10 +203,15 @@ export interface MapWalkState {
   current: number;
   total: number;
   reason?: string;
+  reason_code?: string;
   state: string;
   can_resume?: boolean;
   revision?: number;
 }
+
+// Server reason code of a walk that reached its target. walk_reason itself is
+// localized, so completion must be recognised by code.
+const WALK_COMPLETED_CODE = "mapper.walk.completed";
 
 // MapPaneController owns one map pane: its canvas renderer plus the surrounding
 // controls (zone selector, floor stack, follow toggle, confidence badge). It
@@ -1620,7 +1625,8 @@ export class MapPaneController {
     }
     this.walk = next;
     this.renderWalkControl(next);
-    if (!next.active && next.reason && next.reason !== "completed") this.setStatus(next.reason);
+    const completed = next.reason_code === WALK_COMPLETED_CODE || (next.reason_code === undefined && next.reason === "completed");
+    if (!next.active && next.reason && !completed) this.setStatus(next.reason);
   }
 
   private renderWalkControl(next: MapWalkState, useSnapshotReason = true): void {

@@ -19,6 +19,7 @@ import { createRenderer } from "./render";
 import { createSocket, sendSocketCommand } from "./socket";
 import type { Hotkey, LogEntry, ServerMessage } from "./types";
 import { parseRoomPosition, type RoomPositionMessage } from "./map/wsPosition";
+import { parseMapWalk } from "./map/wsWalk";
 import { ActiveMapSetRefresh, cowNotificationMapSetID } from "./map/activeMapSetRefresh";
 import { applyAppLanguageMessage } from './liveLocale';
 
@@ -828,17 +829,7 @@ function attachSocketHandlers(target: WebSocket) {
     }
 
     if (message.type === "map_walk") {
-      renderer.handleMapWalk({
-        active: message.walk_active ?? false,
-        epoch: message.walk_epoch,
-        job_id: message.walk_job_id,
-        current: message.walk_current ?? 0,
-        total: message.walk_total ?? 0,
-        reason: message.walk_reason,
-        state: message.walk_state ?? "stopped",
-        can_resume: message.walk_can_resume ?? false,
-        revision: message.walk_revision ?? 0,
-      });
+      renderer.handleMapWalk(parseMapWalk(message));
     }
 
     // Active corpus changes can invalidate every cached zone. An editor write
