@@ -43,3 +43,17 @@ jobs:
       - name: Vet Go
         run: go vet ./...
         working-directory: go
+
+      # The desktop app (go/cmd/rubymud-desktop) is a separate Go module that
+      # the steps above never see, and its release build needs a Mac. Compile
+      # it for macOS here without cgo (Wails' purego tag) so a change in the
+      # shared packages that breaks it shows up on every push. This setup-go
+      # comes after the server steps so they keep using go/go.mod.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/cmd/rubymud-desktop/go.mod
+          cache-dependency-path: go/cmd/rubymud-desktop/go.sum
+
+      - name: Vet desktop app (macOS, no cgo)
+        run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet -tags production,purego .
+        working-directory: go/cmd/rubymud-desktop
