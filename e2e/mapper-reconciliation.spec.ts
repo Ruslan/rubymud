@@ -551,6 +551,197 @@ test("records a room behind a door via OBS and auto-walks through the door, open
 // Open the edge popup on the boundary `dx` CSS px east of the followed player.
 // The pane refreshes its rooms after a write, so a fresh popup is retried until
 // it describes the expected face state.
+const SCREENSHOT_DIR = process.env.MAP_DEBTS_SCREENSHOT_DIR ?? "";
+
+test("refuses a screen placement onto an occupied cell with a localized message; a legacy overlap is marked, not moved", async ({ page }) => {
+  stack = await startStack({ mapDebts: true });
+  await installMapLayout(page);
+  await installMapProbe(page);
+  await page.goto(`${stack.baseURL}/?session_id=${stack.seed.session_id}`);
+  await connectAnchorAndArm(page);
+
+  // Older data can already draw two rooms on one cell. The canvas marks it and
+  // nothing moves the player's rooms.
+  await expect.poll(async () => (await mapProbe(page)).overlaps).toEqual(["Five Room Loop:1,2,0:2"]);
+  expect(stack.query(`SELECT x,y,display_x,display_y FROM room_layouts WHERE map_set_id=${stack.seed.map_set_id} AND x=-3 AND y=3`))
+    .toEqual([{ x: -3, y: 3, display_x: 1, display_y: 2 }]);
+
+  await walkLoop(page);
+  const dialog = page.getByRole("dialog", { name: "Resolve mapper conflict" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Existing target room").selectOption({ label: "Loop Room 1 — (0, 0, 0)" });
+  const apply = dialog.getByRole("button", { name: "Apply" });
+
+  // Room 5's new screen position would sit exactly on Loop Room 2.
+  await dialog.getByLabel("Display X").fill("0");
+  await dialog.getByLabel("Display Y").fill("1");
+  await dialog.getByLabel("Display L").fill("0");
+  await dialog.getByRole("button", { name: "Preview" }).click();
+  await expect(dialog).toContainText("Preview failed: screen cell (0, 1, 0) is already occupied by Loop Room 2 — choose a free cell");
+  await expect(apply).toBeDisabled();
+  expect(stack.query(`SELECT 1 AS n FROM room_layouts WHERE map_set_id=${stack.seed.map_set_id} AND x=1 AND y=1`)).toEqual([]);
+
+  // A free cell previews and applies although the set still holds the
+  // unrelated legacy overlap on Room 4's cell.
+  await dialog.getByLabel("Display X").fill("1");
+  await dialog.getByLabel("Display Y").fill("0");
+  await dialog.getByRole("button", { name: "Preview" }).click();
+  await expect(dialog).toContainText("Preview ready: N");
+  await expect(apply).toBeEnabled();
+  await apply.click();
+  await expect(dialog).toBeHidden();
+  expect(stack.query(`SELECT display_x,display_y,display_l FROM room_layouts WHERE map_set_id=${stack.seed.map_set_id} AND x=1 AND y=1`))
+    .toEqual([{ display_x: 1, display_y: 0, display_l: 0 }]);
+  await expect.poll(async () => (await mapProbe(page)).overlaps).toEqual(["Five Room Loop:1,2,0:2"]);
+});
+
+test("draws a corridor face blocked in the edge editor as a wall, from both rooms", async ({ page }) => {
+  stack = await startStack({ mapDebts: true });
+  await installMapLayout(page);
+  await installMapProbe(page);
+  await page.goto(`${stack.baseURL}/?session_id=${stack.seed.session_id}`);
+  await connectAnchorAndArm(page, "Loop Room 1", false);
+  await expect.poll(async () => (await mapProbe(page)).zone).toBe("Five Room Loop");
+  const corridorFace = () => stack.query<Record<string, unknown>>(
+    `SELECT kind,source,passable,to_x,to_y FROM map_edges WHERE map_set_id=${stack.seed.map_set_id} AND from_zone='Five Room Loop' AND from_x=0 AND from_y=0 AND from_l=0 AND dir='E'`,
+  );
+  expect(corridorFace()).toEqual([{ kind: "corridor", source: "reconciled", passable: 1, to_x: 0, to_y: 1 }]);
+  const canvas = page.locator(".map-pane__canvas");
+  const centre = await cellPoint(page, { x: 0, y: 0 });
+  await canvas.hover({ position: centre });
+  for (let i = 0; i < 6; i += 1) await page.mouse.wheel(0, -120);
+  await expect.poll(async () => (await mapProbe(page)).view?.s ?? 0).toBeGreaterThan(2);
+  expect((await mapProbe(page)).walls).toEqual([]);
+  expect(await redPixelsEastOf(page, { x: 0, y: 0 })).toBe(0);
+  await saveMapShot(page, "corridor-open.png");
+
+  // The real edge editor on the Room 1 | Room 2 boundary.
+  const boundary = await cellPoint(page, { x: 0, y: 0.5 });
+  await toggleEdgeFaceAt(page, boundary, "from 'Loop Room 1' to 'Loop Room 2' (east)", { checked: true, provenance: "passage recorded on the map as an exact corridor" });
+  await expect.poll(corridorFace).toEqual([{ kind: "corridor", source: "manual", passable: 0, to_x: 0, to_y: 1 }]);
+  await expect(page.locator(".map-pane__status")).toContainText("Loop Room 1 → Loop Room 2: passage blocked");
+  await page.waitForLoadState("networkidle");
+  await page.waitForTimeout(300);
+  await saveMapShot(page, "corridor-blocked.png");
+  await expect.poll(async () => (await mapProbe(page)).walls).toEqual(["Five Room Loop:0,0,0:E"]);
+  await expect.poll(() => redPixelsEastOf(page, { x: 0, y: 0 })).toBeGreaterThan(10);
+  await expectEdgeFaceAt(page, boundary, "from 'Loop Room 1' to 'Loop Room 2' (east)", { checked: false, provenance: "passage blocked manually (the room text lists it)" });
+  await page.keyboard.press("Escape");
+
+  // The reverse face from Room 2's side joins it: both rooms show the wall.
+  await toggleEdgeFaceAt(page, boundary, "from 'Loop Room 2' to 'Loop Room 1' (west)", { checked: true, provenance: "passage parsed from the room text" });
+  await expect.poll(async () => (await mapProbe(page)).walls).toEqual(["Five Room Loop:0,0,0:E", "Five Room Loop:0,1,0:W"]);
+  await saveMapShot(page, "corridor-blocked-both-faces.png");
+});
+
+test("deletes a placed leaf room together with its screen position and Undo restores both", async ({ page }) => {
+  stack = await startStack({ mapDebts: true });
+  await installMapLayout(page);
+  await installMapProbe(page);
+  await page.goto(`${stack.baseURL}/?session_id=${stack.seed.session_id}`);
+  await connectAnchorAndArm(page, "Loop Room 1", false);
+  await expect.poll(async () => (await mapProbe(page)).zone).toBe("Five Room Loop");
+  const annex = () => stack.query<Record<string, unknown>>(
+    `SELECT r.hint, lo.display_x, lo.display_y, lo.display_l FROM rooms r LEFT JOIN room_layouts lo ON lo.map_set_id=r.map_set_id AND lo.zone=r.zone AND lo.x=r.x AND lo.y=r.y AND lo.l=r.l WHERE r.map_set_id=${stack.seed.map_set_id} AND r.x=-1 AND r.y=0 AND r.l=0`,
+  );
+  const annexLayout = () => stack.query<Record<string, unknown>>(
+    `SELECT display_x,display_y,display_l FROM room_layouts WHERE map_set_id=${stack.seed.map_set_id} AND x=-1 AND y=0 AND l=0`,
+  );
+  expect(annex()).toEqual([{ hint: "Loop Annex", display_x: -1, display_y: -1, display_l: 0 }]);
+
+  // The annex is drawn at its screen position (-1,-1), not at its logical cell.
+  const canvas = page.locator(".map-pane__canvas");
+  await canvas.click({ position: await cellPoint(page, { x: -1, y: -1 }) });
+  const menu = page.locator(".map-cell-menu");
+  await expect(menu).toBeVisible();
+  await menu.locator(".map-cell-menu__room-properties > summary").click();
+  page.once("dialog", (dialog) => void dialog.accept());
+  await menu.getByRole("button", { name: "Delete leaf room" }).click();
+  await expect(page.locator(".map-pane__status")).toContainText("Room deleted; Undo is available");
+  await expect.poll(annex).toEqual([]);
+  expect(annexLayout()).toEqual([]);
+
+  await canvas.click({ position: await cellPoint(page, { x: 0, y: 0 }) });
+  await expect(menu).toBeVisible();
+  await menu.getByRole("button", { name: "Undo last map change" }).click();
+  await expect.poll(annex).toEqual([{ hint: "Loop Annex", display_x: -1, display_y: -1, display_l: 0 }]);
+  expect(annexLayout()).toEqual([{ display_x: -1, display_y: -1, display_l: 0 }]);
+});
+
+type MapProbe = {
+  zone?: string;
+  level?: number;
+  view?: { s: number; ox: number; oy: number };
+  cell?: number;
+  walls?: string[];
+  overlaps?: string[];
+};
+
+// The renderer copies what each paint drew into this object when the page
+// defines it; production pages never do.
+async function installMapProbe(page: Page): Promise<void> {
+  await page.context().addInitScript(() => {
+    (window as Window & { __rubymudMapProbe?: object }).__rubymudMapProbe = {};
+  });
+}
+
+async function mapProbe(page: Page): Promise<MapProbe> {
+  return await page.evaluate(() => JSON.parse(JSON.stringify((window as Window & { __rubymudMapProbe?: object }).__rubymudMapProbe ?? {})) as MapProbe);
+}
+
+// Canvas-relative CSS position of a DISPLAY cell (fractions address faces).
+async function cellPoint(page: Page, display: { x: number; y: number }): Promise<{ x: number; y: number }> {
+  const probe = await mapProbe(page);
+  if (!probe.view || !probe.cell) throw new Error("map probe has no view yet");
+  const step = probe.cell * probe.view.s;
+  return { x: probe.view.ox + display.y * step, y: probe.view.oy + display.x * step };
+}
+
+// Wall-red pixels in the gutter east of a display cell.
+async function redPixelsEastOf(page: Page, display: { x: number; y: number }): Promise<number> {
+  const probe = await mapProbe(page);
+  if (!probe.view || !probe.cell) return 0;
+  const step = probe.cell * probe.view.s;
+  const centre = { x: probe.view.ox + display.y * step, y: probe.view.oy + display.x * step };
+  return await page.locator(".map-pane__canvas").evaluate((canvas: HTMLCanvasElement, box: { x: number; y: number; w: number; h: number }) => {
+    const ctx = canvas.getContext("2d");
+    if (!ctx || canvas.clientWidth === 0) return 0;
+    const sx = canvas.width / canvas.clientWidth;
+    const sy = canvas.height / canvas.clientHeight;
+    const data = ctx.getImageData(Math.floor(box.x * sx), Math.floor(box.y * sy), Math.max(1, Math.floor(box.w * sx)), Math.max(1, Math.floor(box.h * sy))).data;
+    let red = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] < 130 && data[i + 2] < 130 && data[i + 3] > 100) red++;
+    return red;
+  }, { x: centre.x + step * 0.25, y: centre.y - step * 0.3, w: step * 0.3, h: step * 0.6 });
+}
+
+async function saveMapShot(page: Page, name: string): Promise<void> {
+  await page.locator(".map-pane__bar").hover();
+  await page.locator(".map-pane").screenshot({ path: join(stack.artifactsDir, name) });
+  if (SCREENSHOT_DIR) await page.locator(".map-pane").screenshot({ path: join(SCREENSHOT_DIR, name) });
+}
+
+async function expectEdgeFaceAt(page: Page, at: { x: number; y: number }, side: string, want: { checked: boolean; provenance: string }) {
+  const menu = page.locator(".map-edge-menu");
+  const face = menu.locator(".map-edge-menu__side", { hasText: side });
+  await expect(async () => {
+    if (await menu.isVisible()) await page.keyboard.press("Escape");
+    await page.locator(".map-pane__canvas").click({ position: at });
+    await expect(face).toBeVisible({ timeout: 1_000 });
+    await expect(face.locator(".map-edge-menu__prov")).toHaveText(want.provenance, { timeout: 1_000 });
+    const box = face.getByRole("checkbox", { name: "passage exists" });
+    if (want.checked) await expect(box).toBeChecked({ timeout: 1_000 });
+    else await expect(box).not.toBeChecked({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
+  return { menu, face };
+}
+
+async function toggleEdgeFaceAt(page: Page, at: { x: number; y: number }, side: string, want: { checked: boolean; provenance: string }) {
+  const { menu, face } = await expectEdgeFaceAt(page, at, side, want);
+  await face.getByRole("checkbox", { name: "passage exists" }).click();
+  await expect(menu).toBeHidden();
+}
+
 async function expectEdgeFace(page: Page, dx: number, side: string, want: { checked: boolean; provenance: string; noClear?: boolean }) {
   const menu = page.locator(".map-edge-menu");
   const face = menu.locator(".map-edge-menu__side", { hasText: side });
@@ -883,7 +1074,7 @@ function mapLayoutInit(): void {
   }));
 }
 
-async function connectAnchorAndArm(page: Page, expectedRoom = "Loop Room 1"): Promise<void> {
+async function connectAnchorAndArm(page: Page, expectedRoom = "Loop Room 1", arm = true): Promise<void> {
   const session = stack.seed.session_id;
   await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "disconnected");
   await page.locator("#connection-status").click();
@@ -901,6 +1092,7 @@ async function connectAnchorAndArm(page: Page, expectedRoom = "Loop Room 1"): Pr
   expect((await anchor.json()).exact).toBe(true);
   await expect(page.locator(".map-pane")).toBeVisible();
   await expect(page.locator(".map-pane__confidence")).toHaveAttribute("title", /Confidence: green/);
+  if (!arm) return;
   await obsButton(page).click();
   await expect(obsButton(page)).toHaveText("STOP OBS");
 }

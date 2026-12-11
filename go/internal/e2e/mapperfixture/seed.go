@@ -29,7 +29,20 @@ type Options struct {
 	// NoMapSet seeds the session without any map set and writes the synthetic
 	// ImportArchiveName ZIP into the run directory for the import E2E.
 	NoMapSet bool
+	// MapDebts seeds the five-room loop plus what the blocked-corridor,
+	// screen-position and screen-overlap E2E need: an exact corridor Room 1 →E
+	// Room 2, a map-only leaf (Loop Annex) with its own screen position, and a
+	// legacy overlap (Loop Outpost drawn on Room 4's cell) written the way older
+	// data could hold it.
+	MapDebts bool
 }
+
+// Map-only rooms of the MapDebts fixture. The fake MUD never leads there.
+var (
+	AnnexCell   = storage.EdgeCell{Zone: Zone, X: -1, Y: 0, L: 0}
+	AnnexScreen = storage.EdgeCell{Zone: Zone, X: -1, Y: -1, L: 0}
+	OutpostCell = storage.EdgeCell{Zone: Zone, X: -3, Y: 3, L: 0}
+)
 
 type Result struct {
 	SessionID int64                    `json:"session_id"`
@@ -105,6 +118,12 @@ func Seed(opts Options) (Result, error) {
 	} else if opts.DoorCorridor {
 		rooms = doorRooms()
 		archive = "e2e-door-corridor-unseeded-target"
+	} else if opts.MapDebts {
+		rooms = append(append([]storage.Room(nil), allRooms...),
+			roomAt(Zone, 6, AnnexCell.X, AnnexCell.Y, AnnexCell.L, "Loop Annex", "A cramped annex stores spare compass needles.", "S", []string{"S"}, 1<<1),
+			roomAt(Zone, 7, OutpostCell.X, OutpostCell.Y, OutpostCell.L, "Loop Outpost", "A lonely outpost faces nowhere in particular.", "", nil, 0),
+		)
+		archive = "e2e-five-room-map-debts"
 	} else if opts.Autorecord {
 		// Keep the physical world unchanged but seed only the confirmed anchor.
 		// The first E movement therefore lands in a real, complete room that is
@@ -150,6 +169,12 @@ func Seed(opts Options) (Result, error) {
 		}
 	}
 
+	if opts.MapDebts {
+		if err := seedMapDebts(store, mapSetID); err != nil {
+			return Result{}, err
+		}
+	}
+
 	resultRooms := map[int]storage.EdgeCell{
 		1: {Zone: Zone, X: 0, Y: 0, L: 0},
 		2: {Zone: Zone, X: 0, Y: 1, L: 0},
@@ -191,6 +216,34 @@ func Seed(opts Options) (Result, error) {
 		MapSetID:  mapSetID,
 		Rooms:     resultRooms,
 	}, nil
+}
+
+func seedMapDebts(store *storage.Store, mapSetID int64) error {
+	set, err := store.GetMapSet(mapSetID)
+	if err != nil {
+		return fmt.Errorf("read fixture revision: %w", err)
+	}
+	// The exact corridor the map would record for Room 1 →E Room 2.
+	if _, err := store.ApplyReconciliation(mapSetID, storage.ReconciliationInput{
+		Source: storage.EdgeCell{Zone: Zone, X: 0, Y: 0, L: 0}, Dir: "E",
+		Target: storage.EdgeCell{Zone: Zone, X: 0, Y: 1, L: 0}, Command: "E",
+		ExpectedRevision: set.TopologyRevision,
+	}); err != nil {
+		return fmt.Errorf("seed Room 1 corridor: %w", err)
+	}
+	if err := store.UpsertRoomLayouts(mapSetID, []storage.RoomLayout{{
+		Zone: Zone, X: AnnexCell.X, Y: AnnexCell.Y, L: AnnexCell.L,
+		DisplayX: AnnexScreen.X, DisplayY: AnnexScreen.Y, DisplayL: AnnexScreen.L,
+	}}); err != nil {
+		return fmt.Errorf("seed annex screen position: %w", err)
+	}
+	// Placement validation refuses this today, so write it the way earlier
+	// versions could leave it: a row drawing the outpost on Room 4's cell.
+	if err := store.DB().Exec(`INSERT INTO room_layouts (map_set_id,zone,x,y,l,display_x,display_y,display_l,pinned,updated_at)
+		VALUES (?,?,?,?,?,1,2,0,0,'2026-01-01T00:00:00Z')`, mapSetID, Zone, OutpostCell.X, OutpostCell.Y, OutpostCell.L).Error; err != nil {
+		return fmt.Errorf("seed legacy screen overlap: %w", err)
+	}
+	return nil
 }
 
 func fiveRooms() []storage.Room {

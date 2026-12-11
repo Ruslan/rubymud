@@ -186,6 +186,55 @@ func TestSeedDoorCorridorSeedsOnlyTheAnchorWithItsDoor(t *testing.T) {
 	}
 }
 
+func TestSeedMapDebtsHasCorridorPlacedLeafAndLegacyOverlap(t *testing.T) {
+	runDir := t.TempDir()
+	result, err := Seed(Options{RunDir: runDir, DBPath: filepath.Join(runDir, "mudhost.db"), MUDHost: "127.0.0.1", MUDPort: 40123, MapDebts: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(filepath.Join(runDir, "mudhost.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var corridor storage.MapEdge
+	if err := store.DB().Where("map_set_id=? AND kind=? AND from_x=0 AND from_y=0 AND dir='E'", result.MapSetID, storage.EdgeKindCorridor).First(&corridor).Error; err != nil {
+		t.Fatalf("Room 1 corridor: %v", err)
+	}
+	if to, ok := corridor.To(); !ok || to != result.Rooms[2] || !corridor.Passable {
+		t.Fatalf("corridor=%+v", corridor)
+	}
+	layouts, err := store.ListRoomLayouts(result.MapSetID, Zone)
+	if err != nil || len(layouts) != 2 {
+		t.Fatalf("layouts=%+v err=%v", layouts, err)
+	}
+	// The annex is a leaf: the browser's delete accepts it.
+	before, found, err := store.ApplyTopologyOp(result.MapSetID, storage.TopologyOp{Kind: storage.TopoDeleteLeafRoom, Zone: Zone, X: AnnexCell.X, Y: AnnexCell.Y, L: AnnexCell.L})
+	if err != nil || !found {
+		t.Fatalf("annex leaf delete found=%v err=%v", found, err)
+	}
+	if _, err := store.RestoreTopologyBefore(result.MapSetID, before); err != nil {
+		t.Fatal(err)
+	}
+	slim, err := store.ListSlimRooms(result.MapSetID, Zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	onRoomFour := 0
+	for _, r := range slim {
+		x, y := r.X, r.Y
+		if r.PX != nil {
+			x, y = *r.PX, *r.PY
+		}
+		if x == 1 && y == 2 {
+			onRoomFour++
+		}
+	}
+	if onRoomFour != 2 {
+		t.Fatalf("rooms drawn on Room 4's cell=%d, want the legacy overlap", onRoomFour)
+	}
+}
+
 func TestSeedNoMapSetWritesParseableSyntheticArchive(t *testing.T) {
 	runDir := t.TempDir()
 	dbPath := filepath.Join(runDir, "mudhost.db")

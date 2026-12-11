@@ -25,6 +25,9 @@ export type LiveStackOptions = {
   doorCorridor?: boolean;
   // Seed no map set at all; the seeder writes a synthetic import ZIP instead.
   noMapSet?: boolean;
+  // Five-room loop plus a Room 1 corridor, a placed leaf annex and a legacy
+  // screen overlap (see mapperfixture.Options.MapDebts).
+  mapDebts?: boolean;
 };
 
 export class LiveStack {
@@ -33,21 +36,26 @@ export class LiveStack {
   readonly dbPath: string;
   readonly tracePath: string;
   readonly seed: SeedResult;
-  readonly baseURL: string;
 
   private emulator: ChildProcess;
+  // The fake MUD holds this port for the whole run, so no concurrent run can
+  // have it: it is what tells our mudhost apart from another worktree's.
+  private readonly mudPort: number;
   private mudhost: ChildProcess | null = null;
-  private webPort: number;
+  private webPort = 0;
 
-  private constructor(runDir: string, emulator: ChildProcess, seed: SeedResult, webPort: number) {
+  private constructor(runDir: string, emulator: ChildProcess, seed: SeedResult, mudPort: number) {
     this.runDir = runDir;
     this.artifactsDir = join(runDir, "artifacts");
     this.dbPath = join(runDir, "mudhost.db");
     this.tracePath = join(runDir, "mud-trace.jsonl");
     this.emulator = emulator;
     this.seed = seed;
-    this.webPort = webPort;
-    this.baseURL = `http://127.0.0.1:${webPort}`;
+    this.mudPort = mudPort;
+  }
+
+  get baseURL(): string {
+    return `http://127.0.0.1:${this.webPort}`;
   }
 
   static async start(options: LiveStackOptions = {}): Promise<LiveStack> {
@@ -84,6 +92,7 @@ export class LiveStack {
       if (options.hiddenHatch) seedArgs.push("--hidden-hatch");
       if (options.doorCorridor) seedArgs.push("--door-corridor");
       if (options.noMapSet) seedArgs.push("--no-map-set");
+      if (options.mapDebts) seedArgs.push("--map-debts");
       const output = execFileSync(join(repoRoot, "bin", "e2e-mapper-fixture"), seedArgs, { cwd: repoRoot, encoding: "utf8", timeout: 15_000 });
       seed = JSON.parse(output) as SeedResult;
     } catch (error) {
@@ -91,9 +100,13 @@ export class LiveStack {
       throw error;
     }
 
-    const webPort = await reserveLoopbackPort();
-    const stack = new LiveStack(runDir, emulator, seed, webPort);
-    await stack.startMudhost();
+    const stack = new LiveStack(runDir, emulator, seed, ready.port);
+    try {
+      await stack.startMudhost();
+    } catch (error) {
+      await stopChild(emulator);
+      throw error;
+    }
     return stack;
   }
 
@@ -156,18 +169,50 @@ export class LiveStack {
 		].join("\n"), { mode: 0o600 });
 	}
 
+  // The web port is reserved by binding :0 and releasing it, so another E2E run
+  // (other worktrees run the suite concurrently) can take it before mudhost
+  // binds. Readiness therefore means "this port serves OUR database", proven by
+  // our session pointing at our fake MUD's port; on a lost race mudhost exits or
+  // the check fails, and the start is retried on a fresh port.
   private async startMudhost(): Promise<void> {
     if (!existsSync(join(repoRoot, "bin", "mudhost"))) throw new Error("bin/mudhost is missing; run the E2E wrapper");
-    const out = createWriteStream(join(this.artifactsDir, "mudhost.log"), { flags: "a" });
-    this.mudhost = spawn(join(repoRoot, "bin", "mudhost"), [
-      "--db", this.dbPath,
-      "--config-dir", join(this.runDir, "config"),
-      "--listen", `127.0.0.1:${this.webPort}`,
-	  "--mcp",
-    ], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] });
-    this.mudhost.stdout!.pipe(out, { end: false });
-    this.mudhost.stderr!.pipe(out, { end: false });
-    await waitForHTTP(`${this.baseURL}/`, this.mudhost, 15_000);
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      // A restart keeps its origin (and the browser's per-origin storage) when
+      // the old port is still free.
+      if (attempt > 0 || this.webPort === 0) this.webPort = await reserveLoopbackPort();
+      const out = createWriteStream(join(this.artifactsDir, "mudhost.log"), { flags: "a" });
+      const child = spawn(join(repoRoot, "bin", "mudhost"), [
+        "--db", this.dbPath,
+        "--config-dir", join(this.runDir, "config"),
+        "--listen", `127.0.0.1:${this.webPort}`,
+        "--mcp",
+      ], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] });
+      child.stdout!.pipe(out, { end: false });
+      child.stderr!.pipe(out, { end: false });
+      try {
+        await waitForOwnServer(this.baseURL, this.mudPort, child, 15_000);
+        this.mudhost = child;
+        return;
+      } catch (error) {
+        lastError = error;
+        await stopChild(child);
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(String(lastError));
+  }
+}
+
+async function waitForOwnServer(baseURL: string, mudPort: number, child: ChildProcess, timeoutMS: number): Promise<void> {
+  await waitForHTTP(`${baseURL}/`, child, timeoutMS);
+  const boot = await (await fetch(`${baseURL}/`)).text();
+  const token = /window\.API_TOKEN=("(?:[^"\\]|\\.)*")/.exec(boot)?.[1];
+  if (!token) throw new Error(`no API token on ${baseURL}`);
+  const response = await fetch(`${baseURL}/api/sessions`, { headers: { "X-Session-Token": JSON.parse(token) as string } });
+  const sessions = response.ok ? await response.json() as Array<{ mud_port?: number }> : [];
+  if (child.exitCode !== null || child.signalCode !== null) throw new Error("mudhost exited after readiness");
+  if (!sessions.some((session) => session.mud_port === mudPort)) {
+    throw new Error(`${baseURL} is not this run's mudhost (no session for MUD port ${mudPort})`);
   }
 }
 
