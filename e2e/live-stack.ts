@@ -28,6 +28,9 @@ export type LiveStackOptions = {
   // Five-room loop plus a Room 1 corridor, a placed leaf annex and a legacy
   // screen overlap (see mapperfixture.Options.MapDebts).
   mapDebts?: boolean;
+  // Extra environment for the mudhost process (e.g. the test-only release
+  // feed MUDHOST_TEST_UPDATE_CHECK_URL).
+  mudhostEnv?: Record<string, string>;
 };
 
 export class LiveStack {
@@ -43,8 +46,9 @@ export class LiveStack {
   private readonly mudPort: number;
   private mudhost: ChildProcess | null = null;
   private webPort = 0;
+  private readonly mudhostEnv: Record<string, string>;
 
-  private constructor(runDir: string, emulator: ChildProcess, seed: SeedResult, mudPort: number) {
+  private constructor(runDir: string, emulator: ChildProcess, seed: SeedResult, mudPort: number, mudhostEnv: Record<string, string>) {
     this.runDir = runDir;
     this.artifactsDir = join(runDir, "artifacts");
     this.dbPath = join(runDir, "mudhost.db");
@@ -52,6 +56,7 @@ export class LiveStack {
     this.emulator = emulator;
     this.seed = seed;
     this.mudPort = mudPort;
+    this.mudhostEnv = mudhostEnv;
   }
 
   get baseURL(): string {
@@ -100,7 +105,7 @@ export class LiveStack {
       throw error;
     }
 
-    const stack = new LiveStack(runDir, emulator, seed, ready.port);
+    const stack = new LiveStack(runDir, emulator, seed, ready.port, options.mudhostEnv ?? {});
     try {
       await stack.startMudhost();
     } catch (error) {
@@ -187,7 +192,7 @@ export class LiveStack {
         "--config-dir", join(this.runDir, "config"),
         "--listen", `127.0.0.1:${this.webPort}`,
         "--mcp",
-      ], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] });
+      ], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...this.mudhostEnv } });
       child.stdout!.pipe(out, { end: false });
       child.stderr!.pipe(out, { end: false });
       try {

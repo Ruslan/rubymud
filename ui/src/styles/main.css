@@ -352,6 +352,48 @@ body {
   color: #c0caf5;
 }
 
+/* "Version X is out" (src/updateNotice.ts): a slim pill first in the status
+   row, quieter than the first-connect prompt and never above the input. */
+.update-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 1px 2px 1px 8px;
+  border: 1px solid #2f4a3a;
+  border-radius: 999px;
+  background: #18241d;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.update-notice__link {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #9ece6a;
+  text-decoration: none;
+}
+
+.update-notice__link:hover,
+.update-notice__link:focus-visible {
+  text-decoration: underline;
+}
+
+.update-notice__close {
+  padding: 0 5px;
+  border: none;
+  background: none;
+  color: #8a93a6;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.update-notice__close:hover {
+  color: #c0caf5;
+}
+
 .ticker {
   font-size: 12px;
   padding: 2px 8px;

@@ -55,6 +55,8 @@ export interface ServerMessage {
   type: string;
   // Instance-wide UI locale pushed live after an administrator changes it.
   app_language?: string;
+  // update_notice: a newer release to show; absent means show none.
+  update?: { version?: unknown; url?: unknown } | null;
   // Room-format status. `mapper_format` is the reference the session actually
   // honoured ("builtin:rmud", "db:7"); `mapper_profile_id` is the row id when
   // that reference is a db: one, and 0/absent for a compiled-in detector.

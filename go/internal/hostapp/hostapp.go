@@ -15,9 +15,12 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 
+	"rubymud/go/internal/buildinfo"
 	"rubymud/go/internal/session"
 	"rubymud/go/internal/storage"
+	"rubymud/go/internal/updatecheck"
 	"rubymud/go/internal/web"
 )
 
@@ -46,6 +49,9 @@ type Options struct {
 	// (web.Server.EnableFirstRunWizard). The desktop app sets it; mudhost
 	// could opt in here later.
 	FirstRunWizard bool
+	// UpdateCheckBaseURL replaces the GitHub API for the new-version check.
+	// Tests only (updatecheck.TestFeedURL); empty means GitHub.
+	UpdateCheckBaseURL string
 }
 
 // RuntimeDataDir resolves the database path before runtime directories are
@@ -101,6 +107,13 @@ type Host struct {
 	Manager  *session.Manager
 	Server   *web.Server
 	Listener web.WebListenerConfig
+	// Updates checks GitHub for a newer release while the host serves; it is
+	// on by default in the desktop app and off for mudhost.
+	Updates *updatecheck.Checker
+
+	stopUpdates  context.CancelFunc
+	startUpdates func()
+	updatesOnce  sync.Once
 }
 
 // New resolves the listener and MCP configuration, creates the session
@@ -150,12 +163,23 @@ func New(store *storage.Store, opts Options) (*Host, error) {
 	if opts.FirstRunWizard {
 		server.EnableFirstRunWizard()
 	}
-	return &Host{Store: store, Manager: manager, Server: server, Listener: listenerConfig}, nil
+	updates := updatecheck.New(updatecheck.Config{
+		Store:          store,
+		CurrentVersion: buildinfo.Version,
+		DefaultEnabled: opts.DesktopMode,
+		BaseURL:        opts.UpdateCheckBaseURL,
+	})
+	server.SetUpdateChecker(updates)
+	updatesCtx, stopUpdates := context.WithCancel(context.Background())
+	host := &Host{Store: store, Manager: manager, Server: server, Listener: listenerConfig, Updates: updates, stopUpdates: stopUpdates}
+	host.startUpdates = func() { go updates.Run(updatesCtx) }
+	return host, nil
 }
 
 // ListenAndServe binds the resolved listener address and serves until the
 // server is shut down.
 func (h *Host) ListenAndServe() error {
+	h.startUpdatesOnce()
 	return h.Server.ListenAndServe()
 }
 
@@ -163,7 +187,14 @@ func (h *Host) ListenAndServe() error {
 // the one New resolved (an explicit ListenAddr), so the exposure checks and
 // the Settings status describe the socket that is really serving.
 func (h *Host) Serve(listener net.Listener) error {
+	h.startUpdatesOnce()
 	return h.Server.Serve(listener)
+}
+
+// startUpdatesOnce starts the periodic update check with the first Serve; it
+// waits StartupDelay and makes no request while the check is turned off.
+func (h *Host) startUpdatesOnce() {
+	h.updatesOnce.Do(h.startUpdates)
 }
 
 // Shutdown stops accepting HTTP requests, waits for in-flight ones (bounded
@@ -172,6 +203,7 @@ func (h *Host) Serve(listener net.Listener) error {
 // store. It returns the first error; every step runs regardless.
 func (h *Host) Shutdown(ctx context.Context) error {
 	var first error
+	h.stopUpdates()
 	if err := h.Server.Shutdown(ctx); err != nil {
 		first = fmt.Errorf("shut down web server: %w", err)
 	}

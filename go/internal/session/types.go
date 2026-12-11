@@ -108,6 +108,16 @@ type ServerMsg struct {
 	// Instance-wide UI locale notification. This changes presentation only; it
 	// never reloads the VM, parser, tracker, or transport.
 	AppLanguage string `json:"app_language,omitempty"`
+
+	// Update is the "a new version is out" notice of an update_notice event;
+	// absent means there is nothing to show (any shown notice goes away).
+	Update *UpdateNotice `json:"update,omitempty"`
+}
+
+// UpdateNotice names a newer RubyMUD release and its page on github.com.
+type UpdateNotice struct {
+	Version string `json:"version"`
+	URL     string `json:"url"`
 }
 
 type RoomScanHint struct {

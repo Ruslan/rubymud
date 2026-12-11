@@ -14,7 +14,8 @@
   import MapperProfilesSection from './settings/MapperProfilesSection.svelte';
   import MapSetsSection from './settings/MapSetsSection.svelte';
   import * as api from './settings/api';
-  import type { AppSettings, MCPSettings, MCPSettingsWriteResponse, WebAuthSettings } from './settings/api';
+  import type { AppSettings, MCPSettings, MCPSettingsWriteResponse, UpdateStatus, WebAuthSettings } from './settings/api';
+  import { displayVersion } from './updateNotice';
   import { persistAppSetting } from './settings/appSettingsSave';
   import {
     copyOfMapperProfile,
@@ -64,8 +65,10 @@
   let selectedSessionID: number | null = null;
   let selectedProfileID: number | null = null;
 
-  let appSettings: AppSettings = { api_token: '', allow_exec_command: false, allow_webfetch_command: false, language: 'en' };
+  let appSettings: AppSettings = { api_token: '', allow_exec_command: false, allow_webfetch_command: false, language: 'en', check_updates: false };
   let appSettingsBusy = false;
+  let updateInfo: UpdateStatus | null = null;
+  let updateChecking = false;
   let mcpSettings: MCPSettings = { enabled: false, requested_enabled: false, effective_enabled: false, token_configured: false, externally_managed: false, enabled_externally_managed: false, token_externally_managed: false, listener_exposure: 'loopback' };
   let mcpOneTimeToken = '';
   let mcpBusy = false;
@@ -394,6 +397,7 @@
 
       if (currentTab === 'app') {
         const revision = mcpRevision;
+        void loadUpdateInfo();
         const [nextAppSettings, nextMCPSettings, nextWebAuthSettings] = await Promise.all([api.fetchAppSettings(), api.fetchMCPSettings(), api.fetchWebAuthSettings()]);
         appSettings = nextAppSettings;
         if (revision === mcpRevision) mcpSettings = nextMCPSettings;
@@ -1348,6 +1352,49 @@
     if (!result.saved) control.checked = appSettings[key];
   }
 
+  // "Check for updates" (go/internal/updatecheck). Turning it on asks GitHub
+  // only if the daily check is due; Check now always asks.
+  async function saveCheckUpdates(control: HTMLInputElement) {
+    if (appSettingsBusy) return;
+    appSettingsBusy = true;
+    const result = await persistAppSetting(appSettings, 'check_updates', control.checked, i18n.t('saveAppSettingsFailed'));
+    appSettings = result.settings;
+    formError = result.error;
+    appSettingsBusy = false;
+    if (!result.saved) {
+      control.checked = appSettings.check_updates;
+      return;
+    }
+    if (appSettings.check_updates) await runUpdateCheck(true);
+    else await loadUpdateInfo();
+  }
+
+  async function loadUpdateInfo() {
+    try {
+      updateInfo = await api.fetchUpdateStatus();
+    } catch {
+      updateInfo = null;
+    }
+  }
+
+  async function runUpdateCheck(onlyIfDue: boolean) {
+    updateChecking = true;
+    try {
+      const res = await api.checkForUpdateRequest(onlyIfDue);
+      if (res.ok) updateInfo = await res.json() as UpdateStatus;
+      else await loadUpdateInfo();
+    } catch {
+      await loadUpdateInfo();
+    } finally {
+      updateChecking = false;
+    }
+  }
+
+  function formatCheckedAt(iso: string): string {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(i18n.locale);
+  }
+
   async function saveAppLanguage(control: HTMLSelectElement) {
     const language = control.value as AppSettings['language'];
     if (appSettingsBusy || language === appSettings.language) return;
@@ -2070,6 +2117,38 @@
                 </select>
             </label>
         </div>
+        <div class="editor-box update-settings">
+            <h3>{i18n.t('updatesTitle')}</h3>
+            <p class="description">{i18n.t('updatesDescription')}</p>
+            <label class="checkbox-label">
+                <input type="checkbox" checked={appSettings.check_updates} disabled={appSettingsBusy} on:change={(event) => saveCheckUpdates(event.currentTarget as HTMLInputElement)} />
+                {i18n.t('checkForUpdates')}
+            </label>
+            {#if updateInfo}
+              <div class="update-status" role="status">
+                <span>{i18n.t('updateCurrentVersion', { version: updateInfo.current_version })}</span>
+                {#if updateInfo.development_build}
+                  <span>{i18n.t('updateDevelopmentBuild')}</span>
+                {:else if updateInfo.update_available && updateInfo.latest_version && updateInfo.release_url}
+                  <span class="update-status__available">
+                    {i18n.t('updateAvailable', { version: displayVersion(updateInfo.latest_version) })} —
+                    <a href={updateInfo.release_url} target="_blank" rel="noopener noreferrer">{i18n.t('updateDownload')}</a>
+                  </span>
+                {:else if updateInfo.latest_version}
+                  <span>{i18n.t('updateUpToDate', { version: displayVersion(updateInfo.latest_version) })}</span>
+                {/if}
+                <span class="update-status__checked">{updateInfo.checked_at ? i18n.t('updateLastChecked', { time: formatCheckedAt(updateInfo.checked_at) }) : i18n.t('updateNotChecked')}</span>
+                {#if updateInfo.enabled && updateInfo.last_check_failed}
+                  <span class="update-status__failed">{i18n.t('updateCheckFailed')}</span>
+                {/if}
+              </div>
+            {/if}
+            <div class="form-row">
+                <button class="btn-secondary update-check-now" disabled={!appSettings.check_updates || updateChecking || Boolean(updateInfo?.development_build)} on:click={() => runUpdateCheck(false)}>
+                    {updateChecking ? i18n.t('updateChecking') : i18n.t('updateCheckNow')}
+                </button>
+            </div>
+        </div>
         <div class="editor-box">
             <h3>{i18n.t('wakeLockTitle')}</h3>
             <p class="description">{i18n.t('wakeLockDescription')}</p>
@@ -2257,6 +2336,11 @@
   .integration-status { color: #9ba3af; font-size: 0.82rem; border-left: 1px solid #30363d; padding-left: 10px; }
   .status-active { color: #56d364; }
   .integration-note { color: #9ba3af; font-size: 0.85rem; margin: 0; }
+  .update-status { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; color: #cbd5e1; font-size: 0.88rem; }
+  .update-status__available { color: #9ece6a; }
+  .update-status__available a { color: inherit; }
+  .update-status__checked { color: #9ba3af; }
+  .update-status__failed { color: #e0af68; }
   .credential-form { display: grid; grid-template-columns: repeat(3, minmax(160px, 260px)); gap: 12px; align-items: end; }
   .credential-form label { display: flex; flex-direction: column; gap: 5px; color: #9ba3af; font-size: 0.8rem; }
   .credential-form input { box-sizing: border-box; width: 100%; min-width: 0; background: #0d1117; border: 1px solid #30363d; color: #e8edf2; padding: 8px 12px; border-radius: 6px; font: inherit; }

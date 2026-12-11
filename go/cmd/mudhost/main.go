@@ -18,6 +18,7 @@ import (
 
 	"rubymud/go/internal/buildinfo"
 	"rubymud/go/internal/hostapp"
+	"rubymud/go/internal/updatecheck"
 	"rubymud/go/internal/web"
 )
 
@@ -162,13 +163,20 @@ func main() {
 		Pass: os.Getenv("MUDHOST_BASIC_AUTH_PASS"),
 	}
 
+	// Tests point the new-version check at a fake feed; loopback only.
+	updateFeed, err := updatecheck.TestFeedURL(os.LookupEnv)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	host, err := hostapp.New(store, hostapp.Options{
-		ConfigDir:  configDir,
-		ListenAddr: listenAddr.value,
-		ListenSet:  listenAddr.set,
-		MUDAddr:    *mudAddr,
-		BasicAuth:  basicAuth,
-		MCP:        mcpConfig,
+		ConfigDir:          configDir,
+		ListenAddr:         listenAddr.value,
+		ListenSet:          listenAddr.set,
+		MUDAddr:            *mudAddr,
+		BasicAuth:          basicAuth,
+		MCP:                mcpConfig,
+		UpdateCheckBaseURL: updateFeed,
 	})
 	if err != nil {
 		log.Fatal(err)

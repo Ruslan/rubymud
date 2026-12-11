@@ -6,10 +6,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"rubymud/go/internal/buildinfo"
 )
 
 func TestRuntimeDataDirUsesResolvedSQLitePath(t *testing.T) {
@@ -207,5 +211,50 @@ func TestNewDoesNotApplyPresets(t *testing.T) {
 	marker, _ := store.GetSetting("desktop.first_run_preset")
 	if len(sessions) != 0 || len(profiles) != 0 || lang != "en" || marker != "" {
 		t.Fatalf("server build changed a fresh DB: sessions=%d profiles=%d language=%q marker=%q", len(sessions), len(profiles), lang, marker)
+	}
+}
+
+// The new-version check is on by default in the desktop app and off for
+// mudhost, and a test feed address replaces GitHub.
+func TestNewWiresUpdateCheckPerMode(t *testing.T) {
+	previous := buildinfo.Version
+	buildinfo.Version = "v0.3.0" // a test binary is "dev", which never checks
+	defer func() { buildinfo.Version = previous }()
+	var requests atomic.Int32
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"tag_name":"v99.0.0","html_url":"https://github.com/Ruslan/rubymud/releases/tag/v99.0.0"}`)
+	}))
+	defer feed.Close()
+
+	for _, desktop := range []bool{false, true} {
+		store, err := OpenStore(filepath.Join(t.TempDir(), "mudhost.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		host, err := New(store, Options{ConfigDir: t.TempDir(), DesktopMode: desktop, UpdateCheckBaseURL: feed.URL})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if got := host.Updates.Enabled(); got != desktop {
+			t.Fatalf("desktop=%t: update check enabled = %t", desktop, got)
+		}
+		err = host.Updates.Check(context.Background(), false)
+		if desktop && err != nil {
+			t.Fatalf("desktop check against the test feed: %v", err)
+		}
+		if !desktop && err == nil {
+			t.Fatal("mudhost checked although its default is off")
+		}
+		if desktop && host.Updates.Notice() == nil {
+			t.Fatal("desktop: no notice for v99.0.0")
+		}
+		if err := host.Shutdown(context.Background()); err != nil {
+			t.Fatalf("Shutdown: %v", err)
+		}
+	}
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("feed requests = %d, want 1 (desktop only)", got)
 	}
 }

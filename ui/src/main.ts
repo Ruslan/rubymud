@@ -29,6 +29,7 @@ import { readBootLocale } from './i18n';
 import { applyUiLocale, bindUiText, connectionStatusLabel, setUiLocale, uiI18n } from './uiI18n';
 import { createFirstConnectCoach } from './firstConnectCoach';
 import { mountFirstRunWizard, wizardLocale } from './firstRunWizard';
+import { createUpdateNotice, dismissUpdateRequest, parseUpdateRelease } from './updateNotice';
 
 // Label the static chrome in index.html in the boot language before anything
 // else renders; app_language_changed relabels it live later.
@@ -240,6 +241,14 @@ const firstConnectCoach = createFirstConnectCoach({
   locale: () => uiI18n().locale,
   connect: () => void connectMudSession(),
 });
+// "Version X is out": first in the status row (src/updateNotice.ts).
+const statusRow = elements.connectionStatus.parentElement!;
+const updateNotice = createUpdateNotice({
+  container: statusRow,
+  before: statusRow.firstChild,
+  dismiss: dismissUpdateRequest(fetchWithToken),
+});
+updateNotice.set(parseUpdateRelease(window.APP_UPDATE));
 let logCatchupInFlight = false;
 let logCatchupQueued = false;
 let restoreCursor = 0;
@@ -695,6 +704,11 @@ function attachSocketHandlers(target: WebSocket) {
 
     if (applyAppLanguageMessage(message, renderer)) {
       firstConnectCoach.refresh();
+      updateNotice.refresh();
+    }
+
+    if (message.type === "update_notice") {
+      updateNotice.set(parseUpdateRelease(message.update));
     }
 
     if (message.type === "status") {

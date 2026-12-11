@@ -9,7 +9,18 @@ const api = vi.hoisted(() => ({
   fetchMCPSettings: vi.fn(),
   fetchWebAuthSettings: vi.fn(),
   saveAppSettingRequest: vi.fn(),
+  fetchUpdateStatus: vi.fn(),
+  checkForUpdateRequest: vi.fn(),
 }));
+
+const upToDate = {
+  enabled: false, current_version: 'v0.3.0', development_build: false, update_available: false,
+  dismissed: false, last_check_failed: false,
+};
+const newer = {
+  ...upToDate, enabled: true, latest_version: 'v0.3.1', release_url: 'https://github.com/Ruslan/rubymud/releases/tag/v0.3.1',
+  checked_at: '2026-12-11T10:00:00Z', update_available: true,
+};
 
 vi.mock('./settings/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./settings/api')>()),
@@ -49,6 +60,8 @@ describe('SettingsApp App tab', () => {
       listener_externally_managed: false, restart_required: false,
     });
     api.saveAppSettingRequest.mockResolvedValue(new Response('settings store unavailable', { status: 500 }));
+    api.fetchUpdateStatus.mockResolvedValue(upToDate);
+    api.checkForUpdateRequest.mockResolvedValue(new Response(JSON.stringify(newer), { status: 200 }));
     target = document.createElement('div');
     document.body.appendChild(target);
   });
@@ -111,6 +124,92 @@ describe('SettingsApp App tab', () => {
     expect(api.saveAppSettingRequest).toHaveBeenCalledWith('language', 'ru');
     expect(target.textContent).toContain('settings store unavailable');
     expect(select.value).toBe('en');
+  });
+
+  function updatesBox(): HTMLElement {
+    return target.querySelector<HTMLElement>('.update-settings')!;
+  }
+
+  it('turning on Check for updates saves it, then checks only if due and shows the result', async () => {
+    api.saveAppSettingRequest.mockResolvedValue(new Response(JSON.stringify({
+      api_token: 'token', allow_exec_command: false, allow_webfetch_command: false, language: 'en', check_updates: true,
+    }), { status: 200 }));
+    app = mount(SettingsApp, { target });
+    await settle();
+    const box = updatesBox();
+    const checkbox = box.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const checkNow = box.querySelector<HTMLButtonElement>('.update-check-now')!;
+    expect(box.querySelector('label')?.textContent).toContain('Check for updates');
+    expect(box.textContent).toContain('api.github.com');
+    expect(checkbox.checked).toBe(false);
+    expect(checkNow.disabled).toBe(true);
+    expect(box.querySelector('.update-status')?.textContent).toContain('This version: v0.3.0');
+    expect(box.querySelector('.update-status')?.textContent).toContain('Not checked yet');
+
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    flushSync();
+
+    expect(api.saveAppSettingRequest).toHaveBeenCalledWith('check_updates', true);
+    expect(api.checkForUpdateRequest).toHaveBeenCalledWith(true);
+    expect(checkbox.checked).toBe(true);
+    expect(checkNow.disabled).toBe(false);
+    const status = box.querySelector('.update-status')!;
+    expect(status.textContent).toContain('Version 0.3.1 is out');
+    expect(status.querySelector('a')?.getAttribute('href')).toBe('https://github.com/Ruslan/rubymud/releases/tag/v0.3.1');
+    expect(status.querySelector('a')?.getAttribute('target')).toBe('_blank');
+    expect(status.textContent).toContain('Last checked:');
+  });
+
+  it('Check now asks regardless of the daily cadence and reports up to date', async () => {
+    api.fetchAppSettings.mockResolvedValue({
+      api_token: 'token', allow_exec_command: false, allow_webfetch_command: false, language: 'en', check_updates: true,
+    });
+    api.checkForUpdateRequest.mockResolvedValue(new Response(JSON.stringify({
+      ...upToDate, enabled: true, latest_version: 'v0.3.0', release_url: 'https://github.com/Ruslan/rubymud/releases/tag/v0.3.0',
+      checked_at: '2026-12-11T10:00:00Z',
+    }), { status: 200 }));
+    app = mount(SettingsApp, { target });
+    await settle();
+    const checkNow = updatesBox().querySelector<HTMLButtonElement>('.update-check-now')!;
+    expect(checkNow.disabled).toBe(false);
+    checkNow.click();
+    await settle();
+    flushSync();
+    expect(api.checkForUpdateRequest).toHaveBeenCalledWith(false);
+    expect(updatesBox().querySelector('.update-status')?.textContent).toContain('Up to date (latest: 0.3.0)');
+  });
+
+  it('says when the last check failed and that a development build has nothing to compare', async () => {
+    api.fetchAppSettings.mockResolvedValue({
+      api_token: 'token', allow_exec_command: false, allow_webfetch_command: false, language: 'en', check_updates: true,
+    });
+    api.fetchUpdateStatus.mockResolvedValue({ ...newer, last_check_failed: true });
+    app = mount(SettingsApp, { target });
+    await settle();
+    expect(updatesBox().textContent).toContain('Could not reach GitHub');
+    unmount(app);
+    app = null;
+
+    api.fetchUpdateStatus.mockResolvedValue({ ...upToDate, enabled: true, current_version: 'dev', development_build: true });
+    app = mount(SettingsApp, { target });
+    await settle();
+    expect(updatesBox().textContent).toContain('Development build');
+    expect(updatesBox().querySelector<HTMLButtonElement>('.update-check-now')!.disabled).toBe(true);
+  });
+
+  it('reverts Check for updates when its save fails and makes no check', async () => {
+    app = mount(SettingsApp, { target });
+    await settle();
+    const checkbox = updatesBox().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    flushSync();
+    expect(api.saveAppSettingRequest).toHaveBeenCalledWith('check_updates', true);
+    expect(checkbox.checked).toBe(false);
+    expect(api.checkForUpdateRequest).not.toHaveBeenCalled();
   });
 
   function webAccessBox(): HTMLElement {

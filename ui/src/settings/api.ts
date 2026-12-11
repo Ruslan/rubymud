@@ -7,9 +7,23 @@ export type AppSettings = {
   allow_exec_command: boolean;
   allow_webfetch_command: boolean;
   language: 'en' | 'ru';
+  check_updates: boolean;
 };
 
-export type MutableAppSettingKey = 'allow_exec_command' | 'allow_webfetch_command' | 'language';
+export type MutableAppSettingKey = 'allow_exec_command' | 'allow_webfetch_command' | 'language' | 'check_updates';
+
+// The new-version check (go/internal/updatecheck).
+export type UpdateStatus = {
+  enabled: boolean;
+  current_version: string;
+  development_build: boolean;
+  latest_version?: string;
+  release_url?: string;
+  checked_at?: string;
+  update_available: boolean;
+  dismissed: boolean;
+  last_check_failed: boolean;
+};
 
 export type MCPSettings = {
   enabled: boolean;
@@ -99,6 +113,9 @@ export const fetchAppSettings = () => getJSON<AppSettings>('/api/app/settings');
 export function saveAppSettingRequest<K extends MutableAppSettingKey>(key: K, value: AppSettings[K]) {
   return putJSON('/api/app/settings', { [key]: value });
 }
+export const fetchUpdateStatus = () => getJSON<UpdateStatus>('/api/app/update');
+/** Check now; onlyIfDue asks only when the daily check is due (just turned on). */
+export const checkForUpdateRequest = (onlyIfDue = false) => postJSON('/api/app/update/check', { only_if_due: onlyIfDue });
 export const fetchMCPSettings = () => getJSON<MCPSettings>('/api/mcp/settings');
 export const saveMCPSettingsRequest = (enabled: boolean) => fetch('/api/mcp/settings', { method: 'PATCH', headers: apiHeaders(true), body: JSON.stringify({ enabled }) });
 export const rotateMCPTokenRequest = () => postNoBody('/api/mcp/settings/token');

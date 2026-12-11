@@ -90,6 +90,13 @@ func (m *Manager) BroadcastAppLanguageChanged(locale string) {
 
 func anySession(int64) bool { return true }
 
+// BroadcastUpdateNotice tells every tab, connected or not, which newer
+// release to show (nil: none), so an open window follows a periodic check,
+// Check now, the opt-out and a dismissal without a reload.
+func (m *Manager) BroadcastUpdateNotice(notice *UpdateNotice) {
+	m.broadcastAppEvent(ServerMsg{Type: "update_notice", Update: notice}, anySession)
+}
+
 // BroadcastRoomKnowledgeChanged invalidates only the lazy knowledge view for
 // one logical room. It deliberately does not reload mapper indexes or rooms:
 // inhabitants are a non-topological overlay, and a full zone/tracker refresh

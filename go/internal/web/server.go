@@ -27,11 +27,13 @@ import (
 	"github.com/gorilla/websocket"
 	"golang.org/x/crypto/bcrypt"
 
+	"rubymud/go/internal/buildinfo"
 	"rubymud/go/internal/colorreg"
 	"rubymud/go/internal/firstrun"
 	appi18n "rubymud/go/internal/i18n"
 	"rubymud/go/internal/session"
 	"rubymud/go/internal/storage"
+	"rubymud/go/internal/updatecheck"
 )
 
 const restoreChunkSize = 100
@@ -68,6 +70,7 @@ type Server struct {
 	mapperLanguageCode            atomic.Uint32
 	hostGuardPort                 atomic.Pointer[string] // set by Serve; see host_guard.go
 	downloadLinks                 downloadLinkStore      // one-time links for the system browser
+	updates                       *updatecheck.Checker   // "a new version is out"; see SetUpdateChecker
 }
 
 // MCPConfig holds command-line/environment overrides for MCP. Enabled and Token
@@ -274,6 +277,11 @@ func newServer(listener WebListenerConfig, manager *session.Manager, store *stor
 		},
 	}
 	s.setMapperLanguage(s.appLanguage())
+	// A checker that only answers Settings and the boot data; the host
+	// replaces it with the one it runs (SetUpdateChecker).
+	s.SetUpdateChecker(updatecheck.New(updatecheck.Config{
+		Store: store, CurrentVersion: buildinfo.Version, DefaultEnabled: listener.DesktopMode,
+	}))
 	s.mcpSettingsUnsubscribe = store.SubscribeMCPSettings(func(settings storage.MCPSettings) {
 		_ = s.applyPersistedMCPSettings(settings)
 	})
@@ -588,6 +596,9 @@ func newServer(listener WebListenerConfig, manager *session.Manager, store *stor
 			r.Get("/settings", s.getAppSettings)
 			r.Put("/settings", s.updateAppSettings)
 			r.Post("/settings/rotate-api-token", s.rotateAPIToken)
+			r.Get("/update", s.getUpdateStatus)
+			r.Post("/update/check", s.checkForUpdate)
+			r.Post("/update/dismiss", s.dismissUpdate)
 		})
 		r.Route("/mcp", func(r chi.Router) {
 			r.Get("/settings", s.getMCPSettings)
@@ -749,7 +760,7 @@ func (s *Server) injectAppBoot(html string) string {
 	if hint != "" {
 		keyMap = s.firstRunKeyMap()
 	}
-	return injectAppBoot(html, s.apiToken, locale, s.webListener.DesktopMode, hint, keyMap, s.firstRunWizardPending())
+	return injectAppBoot(html, s.apiToken, locale, s.webListener.DesktopMode, hint, keyMap, s.firstRunWizardPending(), s.updates.Notice())
 }
 
 func (s *Server) firstRunKeyMap() string {
@@ -775,7 +786,7 @@ func (s *Server) firstRunHint(locale appi18n.Locale) string {
 	return texts[string(appi18n.English)]
 }
 
-func injectAppBoot(html, apiToken string, locale appi18n.Locale, desktop bool, firstRunHint, firstRunKeyMap string, firstRunWizard bool) string {
+func injectAppBoot(html, apiToken string, locale appi18n.Locale, desktop bool, firstRunHint, firstRunKeyMap string, firstRunWizard bool, update *updatecheck.Notice) string {
 	tokenJSON, _ := json.Marshal(apiToken)
 	localeJSON, _ := json.Marshal(string(locale))
 	boot := "<script>window.API_TOKEN=" + string(tokenJSON) + ";window.APP_LANGUAGE=" + string(localeJSON)
@@ -797,6 +808,11 @@ func injectAppBoot(html, apiToken string, locale appi18n.Locale, desktop bool, f
 		// A fresh database: the page shows the first-run wizard
 		// (ui/src/firstRunWizard.ts, POST /api/first-run).
 		boot += ";window.APP_FIRST_RUN_WIZARD=true"
+	}
+	if update != nil {
+		// A newer release the user has not hidden (src/updateNotice.ts).
+		updateJSON, _ := json.Marshal(session.UpdateNotice{Version: update.Version, URL: update.URL})
+		boot += ";window.APP_UPDATE=" + string(updateJSON)
 	}
 	boot += "</script>"
 	html = strings.Replace(html, "<!-- %TOKEN% -->", boot, 1)
@@ -869,12 +885,14 @@ type appSettingsJSON struct {
 	AllowExecCommand     bool   `json:"allow_exec_command"`
 	AllowWebFetchCommand bool   `json:"allow_webfetch_command"`
 	Language             string `json:"language"`
+	CheckUpdates         bool   `json:"check_updates"`
 }
 
 type appSettingsUpdateJSON struct {
 	AllowExecCommand     *bool   `json:"allow_exec_command"`
 	AllowWebFetchCommand *bool   `json:"allow_webfetch_command"`
 	Language             *string `json:"language"`
+	CheckUpdates         *bool   `json:"check_updates"`
 }
 
 type mcpSettingsJSON struct {
@@ -1258,6 +1276,7 @@ func (s *Server) appSettingsPayload() appSettingsJSON {
 		AllowExecCommand:     parseSettingBool(allowExec),
 		AllowWebFetchCommand: parseSettingBool(allowWebFetch),
 		Language:             string(s.appLanguage()),
+		CheckUpdates:         s.updates.Enabled(),
 	}
 }
 
@@ -1287,7 +1306,7 @@ func (s *Server) updateAppSettings(w http.ResponseWriter, r *http.Request) {
 	s.appSettingsMu.Lock()
 	defer s.appSettingsMu.Unlock()
 	previousLanguage := s.mapperLanguage()
-	updates := make(map[string]string, 3)
+	updates := make(map[string]string, 4)
 	if payload.AllowExecCommand != nil {
 		updates["allow_exec_command"] = boolSettingValue(*payload.AllowExecCommand)
 	}
@@ -1297,9 +1316,15 @@ func (s *Server) updateAppSettings(w http.ResponseWriter, r *http.Request) {
 	if payload.Language != nil {
 		updates["language"] = string(language)
 	}
+	if payload.CheckUpdates != nil {
+		updates[updatecheck.SettingEnabled] = boolSettingValue(*payload.CheckUpdates)
+	}
 	if err := s.store.SetSettings(updates); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if payload.CheckUpdates != nil {
+		s.updates.EnabledChanged()
 	}
 	if payload.Language != nil && s.appSettingsAfterCommit != nil {
 		s.appSettingsAfterCommit(language)
@@ -1312,6 +1337,68 @@ func (s *Server) updateAppSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(s.appSettingsPayload())
+}
+
+// SetUpdateChecker installs the host's update checker: Settings → App and the
+// boot data read it, and its notices reach every open tab.
+func (s *Server) SetUpdateChecker(checker *updatecheck.Checker) {
+	s.updates = checker
+	checker.OnNotice(func(notice *updatecheck.Notice) {
+		if notice == nil {
+			s.manager.BroadcastUpdateNotice(nil)
+			return
+		}
+		s.manager.BroadcastUpdateNotice(&session.UpdateNotice{Version: notice.Version, URL: notice.URL})
+	})
+}
+
+func (s *Server) writeUpdateStatus(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s.updates.Status())
+}
+
+func (s *Server) getUpdateStatus(w http.ResponseWriter, r *http.Request) {
+	s.writeUpdateStatus(w)
+}
+
+// checkForUpdate is Settings' "Check now" ({"only_if_due": true} when the
+// user has just turned the check on: ask only if the daily check is due). A
+// failed check is not an HTTP error: the status says last_check_failed.
+func (s *Server) checkForUpdate(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		OnlyIfDue bool `json:"only_if_due"`
+	}
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	if err := s.updates.Check(r.Context(), payload.OnlyIfDue); errors.Is(err, updatecheck.ErrDisabled) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	s.writeUpdateStatus(w)
+}
+
+// dismissUpdate hides one release's notice (the × in the main window).
+func (s *Server) dismissUpdate(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		Version string `json:"version"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if _, ok := updatecheck.ParseRelease(payload.Version); !ok {
+		http.Error(w, "version must be a release tag such as v1.2.3", http.StatusBadRequest)
+		return
+	}
+	if err := s.updates.Dismiss(payload.Version); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.writeUpdateStatus(w)
 }
 
 func (s *Server) rotateAPIToken(w http.ResponseWriter, r *http.Request) {

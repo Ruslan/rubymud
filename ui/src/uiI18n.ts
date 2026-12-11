@@ -1,7 +1,7 @@
 // Catalog for the main game window chrome: the input bar, bottom toolbar,
 // status pills, pane headers/menus, scrollback search, the side panels, the
-// first-run hint and the desktop first-run wizard. The canvas mapper keeps its
-// own catalog (map/i18n.ts).
+// first-run hint, the desktop first-run wizard and the new-version notice. The
+// canvas mapper keeps its own catalog (map/i18n.ts).
 //
 // The game page switches language live (app_language_changed). Static nodes
 // carry their catalog keys in data-i18n* attributes, so applyUiLocale() can
@@ -103,6 +103,9 @@ const en = {
   wizardErrorCommandsTooLong: 'Too much text to send after connecting.',
   wizardErrorFormatUnknown: 'Unknown room format.',
   wizardErrorFailed: 'Setup failed: {error}',
+  updateNotice: 'Version {version} is out — download',
+  updateNoticeTitle: 'Open the release page',
+  updateNoticeHide: 'Hide this version',
 } as const;
 
 export type UiMessageKey = keyof typeof en;
@@ -190,6 +193,9 @@ const ru = {
   wizardErrorCommandsTooLong: 'Слишком много текста для отправки после подключения.',
   wizardErrorFormatUnknown: 'Неизвестный формат комнат.',
   wizardErrorFailed: 'Не удалось настроить: {error}',
+  updateNotice: 'Вышла версия {version} — скачать',
+  updateNoticeTitle: 'Открыть страницу выпуска',
+  updateNoticeHide: 'Скрыть эту версию',
 } as const satisfies Catalog;
 
 const catalogs: Readonly<Record<Locale, Catalog>> = { en, ru };
