@@ -148,9 +148,7 @@ describe('first-run wizard', () => {
     (byLabel('Send after connecting') as unknown as HTMLTextAreaElement).value = 'scan\nlook';
     (q('.first-run-wizard__checkbox') as HTMLInputElement).checked = false;
     const format = byLabel('Room format') as unknown as HTMLSelectElement;
-    expect([...format.options].map((o) => [o.value, o.textContent]))
-      .toEqual([['', 'Default (RMUD)'], ['builtin:diku-en', 'Diku-family (English) — starter']]);
-    format.value = 'builtin:diku-en';
+    format.value = 'builtin:rmud';
     finish().click();
     await flush();
     expect(submit).toHaveBeenCalledWith({
@@ -158,10 +156,66 @@ describe('first-run wizard', () => {
       language: 'en',
       server: {
         name: 'Test Location', host: '127.0.0.1', port: 4000,
-        initial_commands: 'scan\nlook', mccp: false, mapper_format: 'builtin:diku-en',
+        initial_commands: 'scan\nlook', mccp: false, mapper_format: 'builtin:rmud',
       },
     });
     expect(alert().hidden).toBe(true);
+  });
+
+  it('clears a field\'s error as soon as that field changes', async () => {
+    const { choose, finish, alert, byLabel } = setup();
+    choose('custom');
+    byLabel('Name').value = 'Test Location';
+    finish().click();
+    await flush();
+    expect(byLabel('Host').getAttribute('aria-invalid')).toBe('true');
+    expect(alert().hidden).toBe(false);
+
+    // Another field changing leaves the host error alone.
+    byLabel('Port').value = '4001';
+    byLabel('Port').dispatchEvent(new Event('input', { bubbles: true }));
+    expect(byLabel('Host').getAttribute('aria-invalid')).toBe('true');
+    expect(alert().hidden).toBe(false);
+
+    byLabel('Host').value = '1';
+    byLabel('Host').dispatchEvent(new Event('input', { bubbles: true }));
+    expect(byLabel('Host').hasAttribute('aria-invalid')).toBe(false);
+    expect(alert().hidden).toBe(true);
+    expect(alert().textContent).toBe('');
+  });
+
+  it('clears a server-refused field when it changes', async () => {
+    const submit = vi.fn(async () => jsonResponse(400, { error: 'format_unknown', field: 'mapper_format' }));
+    const { choose, finish, alert, byLabel } = setup({ submit });
+    choose('custom');
+    byLabel('Name').value = 'Test Location';
+    byLabel('Host').value = 'test.invalid';
+    await flush();
+    finish().click();
+    await flush();
+    const format = byLabel('Room format') as unknown as HTMLSelectElement;
+    expect(format.getAttribute('aria-invalid')).toBe('true');
+    format.value = 'builtin:rmud';
+    format.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(format.hasAttribute('aria-invalid')).toBe(false);
+    expect(alert().hidden).toBe(true);
+  });
+
+  it('defaults an own server to the generic room format and names every format', async () => {
+    const { choose, byLabel, finish, submit } = setup();
+    choose('custom');
+    await flush();
+    const format = byLabel('Room format') as unknown as HTMLSelectElement;
+    // No "Default (RMUD)": an arbitrary MUD starts with the generic Diku
+    // format; RMUD's own format is offered under its name.
+    expect([...format.options].map((o) => [o.value, o.textContent]))
+      .toEqual([['builtin:diku-en', 'Diku-family (English) — starter'], ['builtin:rmud', 'RMUD']]);
+    expect(format.value).toBe('builtin:diku-en');
+    byLabel('Name').value = 'Test Location';
+    byLabel('Host').value = 'test.invalid';
+    finish().click();
+    await flush();
+    expect(submit.mock.calls[0]![0].server?.mapper_format).toBe('builtin:diku-en');
   });
 
   it('shows a refused field in the current language and lets the player retry', async () => {

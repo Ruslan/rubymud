@@ -56,6 +56,10 @@ export interface FirstRunWizard {
 
 // Must match go/internal/firstrun (MaxNameRunes); the server checks again.
 export const MAX_NAME_CHARS = 64;
+// The room format an own server starts with. A session cannot go without one
+// (an empty reference means RMUD's, mapref.DefaultDetectorKey), so an
+// arbitrary MUD gets the generic Diku-family builtin rather than RMUD's.
+export const GENERIC_FORMAT_REF = 'builtin:diku-en';
 export const CUSTOM_CHOICE = 'custom';
 
 interface ChoiceEntry {
@@ -249,11 +253,9 @@ export function mountFirstRunWizard(opts: FirstRunWizardOptions): FirstRunWizard
   mccpInput.id = uid('mccp');
   const mccpLabel = el('label', 'first-run-wizard__check');
   mccpLabel.append(mccpInput, bindUiText(el('span', ''), { text: 'wizardMccp' }, i18n));
+  // Filled by loadFormats; until then (or if it fails) the select is empty and
+  // the server's default applies.
   const formatSelect = el('select', 'first-run-wizard__input');
-  const defaultFormat = el('option', '');
-  defaultFormat.value = '';
-  formatSelect.appendChild(defaultFormat);
-  let defaultFormatTitle = '';
 
   const serverRow = el('div', 'first-run-wizard__row');
   serverRow.append(labelled('wizardHost', hostInput, i18n), labelled('wizardPort', portInput, i18n));
@@ -279,12 +281,6 @@ export function mountFirstRunWizard(opts: FirstRunWizardOptions): FirstRunWizard
   footer.append(error, finish);
   dialog.appendChild(footer);
 
-  function renderDefaultFormat() {
-    defaultFormat.textContent = defaultFormatTitle
-      ? i18n.t('wizardFormatDefaultNamed', { name: defaultFormatTitle })
-      : i18n.t('wizardFormatDefault');
-  }
-
   function renderError() {
     error.hidden = errorKey === null;
     error.textContent = errorKey ? i18n.t(errorKey, errorValues) : '';
@@ -302,12 +298,18 @@ export function mountFirstRunWizard(opts: FirstRunWizardOptions): FirstRunWizard
     renderError();
   }
 
+  // A field marked invalid stops being so, with the message, once it changes.
+  for (const control of [nameInput, hostInput, portInput, commandsInput, formatSelect]) {
+    const clear = () => { if (control.getAttribute('aria-invalid') === 'true') setError(null); };
+    control.addEventListener('input', clear);
+    control.addEventListener('change', clear);
+  }
+
   function setLocale(next: Locale) {
     locale = next;
     i18n = createUiI18n(next);
     root.lang = next;
     applyUiLocale(root, i18n);
-    renderDefaultFormat();
     renderError();
     for (const [code, button] of languageButtons) button.setAttribute('aria-pressed', String(code === next));
     opts.onLocaleChange?.(next);
@@ -364,16 +366,20 @@ export function mountFirstRunWizard(opts: FirstRunWizardOptions): FirstRunWizard
 
   if (opts.loadFormats) {
     opts.loadFormats().then((formats) => {
-      const [first, ...rest] = formats;
-      defaultFormatTitle = first?.title ?? '';
-      renderDefaultFormat();
-      for (const format of rest) {
+      // The generic format first and selected; every format under its own
+      // name (data, not translated).
+      const ordered = [
+        ...formats.filter((format) => format.ref === GENERIC_FORMAT_REF),
+        ...formats.filter((format) => format.ref !== GENERIC_FORMAT_REF),
+      ];
+      for (const format of ordered) {
         const option = el('option', '');
         option.value = format.ref;
-        option.textContent = format.title; // a format's own name, not translated
+        option.textContent = format.title;
         formatSelect.appendChild(option);
       }
-    }).catch(() => { /* the default format is always offered */ });
+      if (ordered[0]) formatSelect.value = ordered[0].ref;
+    }).catch(() => { /* no list: the server's default format applies */ });
   }
 
   if (opts.app) opts.app.inert = true;

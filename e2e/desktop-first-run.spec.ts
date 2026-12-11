@@ -62,13 +62,16 @@ test("custom server: wizard → session on the five-room MUD → connect via the
   expect(marker(stack)).toBe("");
 
   await dialog.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  // Typing into the refused field clears its error at once.
+  await expect(dialog.getByRole("alert")).toBeHidden();
+  await expect(dialog.getByLabel("Host", { exact: true })).not.toHaveAttribute("aria-invalid", "true");
   await page.screenshot({ path: join(stack.artifactsDir, "wizard-custom.png") });
   await dialog.getByRole("button", { name: "Finish" }).click();
 
   await expect(page).toHaveURL(/[?&]session_id=\d+/);
   await expect(page.locator(".first-run-wizard")).toHaveCount(0);
-  expect(stack.query("SELECT name, mud_host, mud_port, initial_commands, mccp_enabled FROM sessions")).toEqual([
-    { name: "Test Location", mud_host: "127.0.0.1", mud_port: stack.mudPort, initial_commands: "scan", mccp_enabled: 1 },
+  expect(stack.query("SELECT name, mud_host, mud_port, initial_commands, mccp_enabled, mapper_format FROM sessions")).toEqual([
+    { name: "Test Location", mud_host: "127.0.0.1", mud_port: stack.mudPort, initial_commands: "scan", mccp_enabled: 1, mapper_format: "builtin:diku-en" },
   ]);
   expect(marker(stack)).toBe("custom");
   // The custom session gets the coach, not the RMUD key hint.
