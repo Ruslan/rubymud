@@ -94,6 +94,12 @@ ORDER BY sp.order_index, sr.position, sr.id;
 
 ## Interpretation notes
 
+- `storage.Open` adds `_txlock=immediate`: every transaction the app begins
+  takes the write lock up front and waits under `busy_timeout`. A deferred one
+  that already read could not upgrade (`SQLITE_BUSY` at once) and dropped log
+  lines. Read-only snapshot transactions use `Store.readSnapshot` (pinned
+  connection, `BEGIN DEFERRED`, rolled back) so they never take the write lock.
+
 - `log_entries.raw_text` is stored incoming text.
 - `log_overlays` stores metadata (substitutions/gag/overlays), not final rendered highlight output.
 - Final client-visible text may differ after highlight/render pipeline.

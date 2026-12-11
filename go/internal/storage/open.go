@@ -21,7 +21,7 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{
+	db, err := gorm.Open(sqlite.Open(withImmediateTxLock(dsn)), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {
@@ -85,6 +85,45 @@ func Open(path string) (*Store, error) {
 // DSNs deliberately return an empty physical path. Callers that create sibling
 // directories must use this instead of filepath.Dir(raw): a file: URI is not a
 // filesystem path.
+// withImmediateTxLock makes every transaction this store begins take the
+// write lock up front (BEGIN IMMEDIATE). A deferred transaction that already
+// holds a read snapshot cannot wait for the write lock: SQLite fails its
+// upgrade with SQLITE_BUSY at once, busy_timeout notwithstanding, so a log
+// line written while another write committed was dropped. BEGIN IMMEDIATE
+// waits under busy_timeout instead. Plain reads run outside transactions and
+// stay lock-free; read-only snapshots use readSnapshot. An explicit _txlock
+// in the path is kept.
+func withImmediateTxLock(dsn string) string {
+	query := ""
+	if i := strings.IndexByte(dsn, '?'); i >= 0 {
+		query = dsn[i+1:]
+	}
+	if values, err := url.ParseQuery(query); err == nil && values.Has("_txlock") {
+		return dsn
+	}
+	if query == "" {
+		return strings.TrimSuffix(dsn, "?") + "?_txlock=immediate"
+	}
+	return dsn + "&_txlock=immediate"
+}
+
+// readSnapshot runs fn in a deferred, read-only transaction on one pinned
+// connection: a consistent snapshot without the write lock that every
+// Transaction takes (BEGIN IMMEDIATE, see withImmediateTxLock). The driver
+// cannot begin a ReadOnly sql.Tx, hence the explicit BEGIN. fn must not
+// write; whatever it does is rolled back.
+func (s *Store) readSnapshot(fn func(tx *gorm.DB) error) error {
+	return s.db.Connection(func(conn *gorm.DB) error {
+		if err := conn.Exec("BEGIN DEFERRED").Error; err != nil {
+			return err
+		}
+		defer conn.Exec("ROLLBACK")
+		// NewDB, as Transaction does: chained conditions must not pile up
+		// across fn's queries. The session keeps the pinned connection.
+		return fn(conn.Session(&gorm.Session{NewDB: true}))
+	})
+}
+
 func ResolveSQLitePath(raw string) (dsn, dbPath string, err error) {
 	if raw == ":memory:" {
 		return raw, "", nil

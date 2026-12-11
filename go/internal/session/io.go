@@ -184,7 +184,12 @@ func (s *Session) processLine(line string) {
 	id, err := s.store.AppendLogEntryWithOverlays(s.sessionID, routing.TargetBuffer, processed, plainText, overlays)
 	dbMainDuration += time.Since(dbStartedAt)
 	if err != nil {
-		log.Printf("append log entry failed: %v", err)
+		// A storage hiccup must never hide game output: show the line anyway,
+		// without a stored id (as echoes are). Triggers stay off for a line
+		// that has no log entry to hang their commands and buttons on.
+		log.Printf("append log entry failed, line shown unstored: %v", err)
+		unstored := storage.LogEntry{Buffer: routing.TargetBuffer, RawText: processed, PlainText: plainText, DisplayRaw: displayRaw, DisplayPlain: displayPlain, Overlays: overlays}
+		s.broadcastEntryWithTextAt(unstored, s.renderHighlightedForBuffer(routing.TargetBuffer, displayRaw, processed), lineStartedAt)
 		s.finishLineLatency("append_error", len(line), mudRTT, parseDuration, vmGagDuration, vmTriggersDuration, vmSubsDuration, dbMainDuration, dbExtraDuration, effectsDuration, highlightDuration, wsQueueDuration, time.Since(lineStartedAt))
 		return
 	}

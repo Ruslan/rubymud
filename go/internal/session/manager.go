@@ -258,14 +258,18 @@ func (m *Manager) Connect(id int64) (*Session, error) {
 	// buffers those bytes while the cheap DB-backed mapper setup runs. Starting
 	// the read loop earlier loses that first room for mapping even though it is
 	// still shown in the output log.
+	//
+	// Mark the session connected (the TCP dial has succeeded) before the read
+	// loop starts: that write then cannot contend with the MUD's first line,
+	// and a MUD that hangs up at once cannot have the read loop's
+	// "disconnected" overwritten by a late "connected".
+	if err := m.store.MarkSessionConnected(id); err != nil {
+		log.Printf("failed to mark session connected in db: %v", err)
+	}
 	m.sessions[id] = sess
 	go sess.RunReadLoop()
 
 	sess.QueueStartupCommands()
-
-	if err := m.store.MarkSessionConnected(id); err != nil {
-		log.Printf("failed to mark session connected in db: %v", err)
-	}
 
 	return sess, nil
 }

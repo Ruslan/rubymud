@@ -278,7 +278,7 @@ func (s *Store) ValidateReconciliationPreview(mapSetID int64, target EdgeCell, l
 			return err
 		}
 	}
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	return s.readSnapshot(func(tx *gorm.DB) error {
 		var n int64
 		if err := tx.Model(&Room{}).Where("map_set_id=? AND zone=? AND x=? AND y=? AND l=?", mapSetID, target.Zone, target.X, target.Y, target.L).Count(&n).Error; err != nil {
 			return err

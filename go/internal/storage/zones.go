@@ -544,7 +544,7 @@ func (s *Store) PreviewZoneMove(mapSetID int64, input ZoneMoveInput) (ZoneMovePr
 		return ZoneMovePreview{}, err
 	}
 	var out ZoneMovePreview
-	err = s.db.Transaction(func(tx *gorm.DB) error {
+	err = s.readSnapshot(func(tx *gorm.DB) error {
 		var e error
 		out, _, _, _, _, e = zoneMovePreviewTx(tx, mapSetID, in)
 		return e
