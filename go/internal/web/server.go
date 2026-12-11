@@ -64,6 +64,7 @@ type Server struct {
 	appSettingsAfterCommit        func(appi18n.Locale) // test seam; called under appSettingsMu
 	mapperLanguageCode            atomic.Uint32
 	hostGuardPort                 atomic.Pointer[string] // set by Serve; see host_guard.go
+	downloadLinks                 downloadLinkStore      // one-time links for the system browser
 }
 
 // MCPConfig holds command-line/environment overrides for MCP. Enabled and Token
@@ -369,6 +370,10 @@ func newServer(listener WebListenerConfig, manager *session.Manager, store *stor
 			token := r.Header.Get("X-Session-Token")
 			if token == "" {
 				token = r.URL.Query().Get("token")
+			}
+			if token == "" && s.downloadLinks.consume(r) {
+				next.ServeHTTP(w, r)
+				return
 			}
 			if token != s.apiToken {
 				http.Error(w, "Unauthorized: Invalid or missing session token", http.StatusUnauthorized)

@@ -58,8 +58,6 @@ func TestDesktopOpenRoutesAppPagesExternalLinksAndDownloads(t *testing.T) {
 			openCall{kind: "browser", url: "https://example.com/wiki?q=1"}},
 		{`{"url":"http://example.org/","target":"browser"}`,
 			openCall{kind: "browser", url: "http://example.org/"}},
-		{`{"url":"/api/sessions/1/logs/download?from=a&token=t","target":"browser"}`,
-			openCall{kind: "browser", url: "http://127.0.0.1:9000/api/sessions/1/logs/download?from=a&token=t"}},
 	} {
 		opener.calls = nil
 		w := webAuthAdminRequest(t, s, http.MethodPost, "/api/desktop/open", tc.body, "", "")

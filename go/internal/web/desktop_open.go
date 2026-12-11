@@ -70,6 +70,13 @@ func (s *Server) handleDesktopOpen(w http.ResponseWriter, r *http.Request) {
 		}
 		err = s.desktopOpener.OpenWindow(req.Name, s.desktopWindowTitle(target), target.String())
 	case "browser":
+		if sameOrigin {
+			// The token must not leave for the system browser; see download_links.go.
+			if target, err = s.browserSafeURL(target); err != nil {
+				http.Error(w, "could not open: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
 		err = s.desktopOpener.OpenBrowser(target.String())
 	default:
 		http.Error(w, `target must be "window" or "browser"`, http.StatusBadRequest)

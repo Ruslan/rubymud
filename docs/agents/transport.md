@@ -24,6 +24,10 @@ Use this when you need to understand how `rubymud` communicates with MUD servers
 ### Authentication
 - **Token Protection**: Every WebSocket and API request must include a valid session token.
 - **Token Delivery**: The token is either sent in the `X-Session-Token` header or as a `token` query parameter.
+- **Browser hand-off**: a same-origin URL the desktop app sends to the system
+  browser (`POST /api/desktop/open`, target `browser`) never keeps `token`; an
+  `/api/` URL gets `dl=<nonce>` instead, good for one GET of exactly that path
+  and query within 60s (`go/internal/web/download_links.go`).
 - **Storage**: The token is generated on the first run and stored in the `settings` table of the database.
 - **Web Access**: A first run binds `127.0.0.1:8080` with browser Basic Auth
   disabled. App Settings stores credentials as a bcrypt hash and the desired
