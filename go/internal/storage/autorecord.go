@@ -184,6 +184,18 @@ func (s *Store) autorecordRoomWithSnapshotTx(tx *gorm.DB, mapSetID int64, in Aut
 			}
 		}
 
+		// The replaced derived faces carried the door from rooms.doors, and the
+		// router reads doors from the edge. A corridor owns its face, so derivation
+		// will not put the door back: seed it here, one side per room, exactly as
+		// the derivation does.
+		var sourceRoom, targetRoom Room
+		if e = tx.Where("map_set_id=? AND zone=? AND x=? AND y=? AND l=?", mapSetID, in.Source.Zone, in.Source.X, in.Source.Y, in.Source.L).First(&sourceRoom).Error; e != nil {
+			return e
+		}
+		if e = tx.Where("map_set_id=? AND zone=? AND x=? AND y=? AND l=?", mapSetID, in.Target.Zone, in.Target.X, in.Target.Y, in.Target.L).First(&targetRoom).Error; e != nil {
+			return e
+		}
+
 		toZone, toX, toY, toL := in.Target.Zone, in.Target.X, in.Target.Y, in.Target.L
 		fromZone, fromX, fromY, fromL := in.Source.Zone, in.Source.X, in.Source.Y, in.Source.L
 		rows := []MapEdge{
@@ -191,13 +203,13 @@ func (s *Store) autorecordRoomWithSnapshotTx(tx *gorm.DB, mapSetID int64, in Aut
 				MapSetID: mapSetID, Kind: EdgeKindCorridor, Source: EdgeSourceAutorecord,
 				Passable: true, FromZone: fromZone, FromX: fromX, FromY: fromY, FromL: fromL,
 				Dir: in.Dir, ToZone: &toZone, ToX: &toX, ToY: &toY, ToL: &toL, Command: in.Command,
-				EdgeAttrs: EdgeAttrs{Weight: 1},
+				EdgeAttrs: EdgeAttrs{Weight: 1, Door: roomRecordsDoor(sourceRoom, in.Dir)},
 			},
 			{
 				MapSetID: mapSetID, Kind: EdgeKindCorridor, Source: EdgeSourceAutorecord,
 				Passable: true, FromZone: toZone, FromX: toX, FromY: toY, FromL: toL,
 				Dir: reverseDir, ToZone: &fromZone, ToX: &fromX, ToY: &fromY, ToL: &fromL, Command: strings.ToLower(reverseDir),
-				EdgeAttrs: EdgeAttrs{Weight: 1},
+				EdgeAttrs: EdgeAttrs{Weight: 1, Door: roomRecordsDoor(targetRoom, reverseDir)},
 			},
 		}
 		if e = tx.Create(&rows).Error; e != nil {

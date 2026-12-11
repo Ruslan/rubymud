@@ -1425,6 +1425,21 @@ func (s *Store) linkWithSnapshot(mapSetID int64, zone string, x, y, l int, dir s
 	return before, found, nil
 }
 
+// directionalFaceTx returns the one grid or corridor row on a directed face (the
+// unique face index covers both kinds), with ok=false when the face is empty.
+func directionalFaceTx(tx *gorm.DB, mapSetID int64, cell EdgeCell, dir string) (MapEdge, bool, error) {
+	var row MapEdge
+	err := tx.Where("map_set_id = ? AND kind IN ? AND from_zone = ? AND from_x = ? AND from_y = ? AND from_l = ? AND dir = ?",
+		mapSetID, []string{EdgeKindGrid, EdgeKindCorridor}, cell.Zone, cell.X, cell.Y, cell.L, dir).First(&row).Error
+	if err == gorm.ErrRecordNotFound {
+		return MapEdge{}, false, nil
+	}
+	if err != nil {
+		return MapEdge{}, false, err
+	}
+	return row, true, nil
+}
+
 // roomRecordsDoor reports whether a room's rooms.doors names the given face. It is
 // the same membership test the edge derivation runs (storage.edgeRoom.hasDoor); it
 // takes a whole Room because the manual-edge path already holds one from its
@@ -1493,6 +1508,19 @@ func (s *Store) manualEdgeWithSnapshot(mapSetID int64, zone string, x, y, l int,
 		if serr != nil {
 			return serr
 		}
+		// An exact corridor (autorecord/reconciliation) owns this face and names its
+		// own endpoint, which need not be the grid neighbour: the passage being
+		// marked is the one to that endpoint.
+		forward, hasForward, serr := directionalFaceTx(tx, mapSetID, from, dir)
+		if serr != nil {
+			return serr
+		}
+		forwardCorridor := hasForward && forward.Kind == EdgeKindCorridor
+		if forwardCorridor {
+			if target, ok := forward.To(); ok {
+				to = target
+			}
+		}
 		toSnap, serr := snapshotRoom(tx, mapSetID, to.Zone, to.X, to.Y, to.L)
 		if serr != nil {
 			return serr
@@ -1522,19 +1550,38 @@ func (s *Store) manualEdgeWithSnapshot(mapSetID int64, zone string, x, y, l int,
 		if !oneWay {
 			faces = append(faces, manualFace{to, oppositeDir[dir], from, toSnap.Room})
 		}
-		for _, f := range faces {
+		for i, f := range faces {
 			// What the face says RIGHT NOW, before we clear it. A mark changes whether
 			// there is a way through; it says nothing about how that way is taken, so
 			// everything already recorded about the passage has to survive — see the
 			// EdgeAttrs assignment below.
-			var cur MapEdge
-			hadRow := true
-			ferr := tx.Where("map_set_id = ? AND kind = ? AND from_zone = ? AND from_x = ? AND from_y = ? AND from_l = ? AND dir = ?",
-				mapSetID, EdgeKindGrid, f.cell.Zone, f.cell.X, f.cell.Y, f.cell.L, f.dir).First(&cur).Error
-			if ferr == gorm.ErrRecordNotFound {
-				hadRow = false
-			} else if ferr != nil {
+			cur, hadRow, ferr := directionalFaceTx(tx, mapSetID, f.cell, f.dir)
+			if ferr != nil {
 				return ferr
+			}
+			var curTarget EdgeCell
+			curHasTarget := false
+			if hadRow {
+				curTarget, curHasTarget = cur.To()
+			}
+			if hadRow && cur.Kind == EdgeKindCorridor {
+				// A corridor keeps its exact endpoint, literal command, provenance and
+				// attributes; a mark only says whether it can be walked. "auto" hands it
+				// back to what was recorded, and a corridor is only ever recorded
+				// passable. A corridor to some other room is not this passage.
+				if !curHasTarget || curTarget != f.to {
+					continue
+				}
+				before.Faces = append(before.Faces, DirectionalFaceSnapshot{Cell: f.cell, Dir: f.dir, Existed: true, Edge: cur})
+				if err := tx.Model(&MapEdge{}).Where("id = ?", cur.ID).Update("passable", mark != manualMarkBlocked).Error; err != nil {
+					return err
+				}
+				continue
+			}
+			if i > 0 && forwardCorridor && (!hadRow || !curHasTarget || curTarget != f.to) {
+				// The reverse of a corridor to a non-adjacent room is not a grid face
+				// of this passage; leave whatever that face describes alone.
+				continue
 			}
 			// One row per face (the partial UNIQUE index), so clear the face first —
 			// whatever is on it: a derived row (which the mark REPLACES: the face now
@@ -1642,16 +1689,35 @@ func (s *Store) setEdgeAttrsWithSnapshot(mapSetID int64, zone string, x, y, l in
 		if !fromSnap.Existed {
 			return nil // found stays false — no cell to hang the face on
 		}
-		var cur MapEdge
-		ferr := tx.Where("map_set_id = ? AND kind = ? AND from_zone = ? AND from_x = ? AND from_y = ? AND from_l = ? AND dir = ?",
-			mapSetID, EdgeKindGrid, from.Zone, from.X, from.Y, from.L, dir).First(&cur).Error
-		if ferr == gorm.ErrRecordNotFound {
-			return nil // found stays false — no passage on this face to describe
-		}
+		cur, hasRow, ferr := directionalFaceTx(tx, mapSetID, from, dir)
 		if ferr != nil {
 			return ferr
 		}
+		if !hasRow {
+			return nil // found stays false — no passage on this face to describe
+		}
 		found = true
+		if cur.Kind == EdgeKindCorridor {
+			// A corridor already owns its face outside derivation, so there is
+			// nothing to promote: keep its endpoint, command and provenance, change
+			// only the attributes, and snapshot the literal face for undo.
+			before.Rooms = []RoomSnapshot{fromSnap}
+			before.Faces = []DirectionalFaceSnapshot{{Cell: from, Dir: dir, Existed: true, Edge: cur}}
+			next, changed := patch.Apply(cur.EdgeAttrs)
+			if err := validateEdgeAttrs(next); err != nil {
+				return err
+			}
+			if !changed {
+				return nil
+			}
+			row := cur
+			row.ID = 0
+			row.EdgeAttrs = next
+			if err := tx.Delete(&MapEdge{}, cur.ID).Error; err != nil {
+				return err
+			}
+			return tx.Create(&row).Error
+		}
 
 		// Snapshot the same neighbourhood a manual-edge write does, so undo restores
 		// the hand-drawn layer around both cells whichever op touched it.

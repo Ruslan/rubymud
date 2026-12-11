@@ -185,6 +185,16 @@ func (s *Store) ApplyReconciliation(mapSetID int64, in ReconciliationInput) (bef
 			if attrs.Weight == 0 {
 				attrs.Weight = 1
 			}
+			// A door recorded on the source side stays on the face: the corridor owns
+			// it, so derivation can no longer carry rooms.doors onto it, and the
+			// router reads doors from the edge.
+			var sourceRoom Room
+			if e = tx.Where("map_set_id=? AND zone=? AND x=? AND y=? AND l=?", mapSetID, in.Source.Zone, in.Source.X, in.Source.Y, in.Source.L).First(&sourceRoom).Error; e != nil {
+				return e
+			}
+			if roomRecordsDoor(sourceRoom, in.Dir) {
+				attrs.Door = true
+			}
 			attrs.Phrase = in.Phrase
 			z, x, y, l := in.Target.Zone, in.Target.X, in.Target.Y, in.Target.L
 			edge := MapEdge{MapSetID: mapSetID, Kind: EdgeKindCorridor, Source: in.SourceProvenance, Passable: true, FromZone: in.Source.Zone, FromX: in.Source.X, FromY: in.Source.Y, FromL: in.Source.L, Dir: in.Dir, ToZone: &z, ToX: &x, ToY: &y, ToL: &l, Command: in.Command, EdgeAttrs: attrs}
