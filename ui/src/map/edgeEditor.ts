@@ -1,5 +1,5 @@
 import { stepDelta } from "./geometry";
-import type { SeamTarget, SlimEdgeAttr, SlimRoom, SlimSeam } from "./types";
+import type { SeamTarget, SlimCorridor, SlimEdgeAttr, SlimRoom, SlimSeam } from "./types";
 import { mapperI18n, type MapperI18n } from "./i18n";
 
 // The EDGE EDITOR's pure model: everything the popup on a cell boundary needs,
@@ -30,8 +30,10 @@ export interface Cell {
 //                statement as "derived", and worth its own label: nothing in the
 //                text claims this passage, which makes it the likeliest thing a
 //                player will want to deny.
+//   "corridor" — an exact corridor row (`co`) the map recorded (autorecord or
+//                reconciliation): an existing passage, deniable like "derived"
 //   "none"     — no edge at all
-export type FaceState = "open" | "blocked" | "derived" | "fallback" | "none";
+export type FaceState = "open" | "blocked" | "derived" | "fallback" | "corridor" | "none";
 
 // The mark a write asks for, matching the backend's `mark` argument.
 export type EdgeMark = "open" | "blocked" | "auto";
@@ -42,7 +44,19 @@ export function faceState(room: SlimRoom | null, dir: string): FaceState {
   if (room.mb.includes(dir)) return "blocked";
   if (room.g.includes(dir)) return "derived";
   if (room.gf.includes(dir)) return "fallback";
+  // A face is one stored row of either kind, so a corridor face carries nothing
+  // in m/mb/g/gf. A manual corridor row is the player's own mark; an impassable
+  // reconciled row is an internal tombstone, hidden exactly as for grid rows.
+  const co = corridorFace(room, dir);
+  if (co) {
+    if (co.r === "manual") return co.p ? "open" : "blocked";
+    if (co.p) return "corridor";
+  }
   return "none";
+}
+
+function corridorFace(room: SlimRoom, dir: string): SlimCorridor | undefined {
+  return room.co?.find((c) => c.dir === dir && (c.p || c.r === "manual"));
 }
 
 // passableNow: does the graph let you walk this face right now? This is the
@@ -50,7 +64,7 @@ export function faceState(room: SlimRoom | null, dir: string): FaceState {
 // a negation leaves the exit in the room's printed exits and takes it out of the
 // graph, which is the entire point of the layer.
 export function passableNow(state: FaceState): boolean {
-  return state === "open" || state === "derived" || state === "fallback";
+  return state === "open" || state === "derived" || state === "fallback" || state === "corridor";
 }
 
 // provenanceLabel explains WHERE the current state came from. The player has to
@@ -71,6 +85,8 @@ export function provenanceLabel(state: FaceState, candidate: MapperI18n | unknow
       return i18n.t('provDerived');
     case "fallback":
       return i18n.t('provFallback');
+    case "corridor":
+      return i18n.t('provCorridor');
     default:
       return i18n.t('provNone');
   }
@@ -156,9 +172,11 @@ export const emptyEdgeAttrs: EdgeAttrs = {
   noRoute: false,
 };
 
-// faceAttrs reads one face's attributes off the room's `ea` list.
+// faceAttrs reads one face's attributes off the room's `ea` list (grid rows), or
+// off the corridor row itself, which carries its attributes inline.
 export function faceAttrs(room: SlimRoom | null, dir: string): EdgeAttrs {
-  const hit: SlimEdgeAttr | undefined = room?.ea?.find((a) => a.dir === dir);
+  const hit: SlimEdgeAttr | SlimCorridor | undefined =
+    room?.ea?.find((a) => a.dir === dir) ?? (room ? corridorFace(room, dir) : undefined);
   if (!hit) return { ...emptyEdgeAttrs };
   return {
     weight: hit.weight ?? 1,

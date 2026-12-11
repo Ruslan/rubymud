@@ -85,6 +85,42 @@ describe("edge face state", () => {
   });
 });
 
+describe("corridor faces", () => {
+  // An autorecorded exact corridor lives in `co`, not in m/mb/g/gf. It is still
+  // the face's one stored row, so the editor must show it as a passage whose
+  // marks and attributes are editable through the same (cell, dir) endpoints.
+  const corridor = (over: Partial<NonNullable<SlimRoom["co"]>[number]> = {}) => ({
+    dir: "N", r: "autorecord", p: true, z: "Z", x: 0, y: -3, l: 0, c: "n", ...over,
+  });
+
+  it("treats an autorecorded corridor as an existing, deniable passage", () => {
+    const r = room({ e: ["N"], co: [corridor()] });
+    const state = faceState(r, "N");
+    expect(state).not.toBe("none");
+    expect(passableNow(state)).toBe(true);
+    expect(markFor(state, false)).toBe("blocked");
+    expect(canClear(state)).toBe(false);
+    expect(provenanceLabel(state)).not.toBe(provenanceLabel("none"));
+    expect(faceState(r, "S")).toBe("none");
+  });
+
+  it("makes a corridor face's attributes editable and reads them from the corridor row", () => {
+    const a = room({ h: "A", co: [corridor({ weight: 3, phrase: "climb", door: true, locked: true, open_cmd: "unbar", open_delay_ms: 500, no_route: true })] });
+    const model = buildEdgeModel({ z: "Z", x: 0, y: 0, l: 0 }, "N", a, null)!;
+    expect(model.sides[0].passable).toBe(true);
+    expect(model.sides[0].attrsEditable).toBe(true);
+    expect(model.sides[0].attrs).toEqual({
+      weight: 3, phrase: "climb", door: true, locked: true, openCmd: "unbar", openDelayMS: 500, noRoute: true,
+    });
+  });
+
+  it("maps manual corridor rows to the hand-drawn states and hides reconciled tombstones", () => {
+    expect(faceState(room({ co: [corridor({ r: "manual" })] }), "N")).toBe("open");
+    expect(faceState(room({ co: [corridor({ r: "manual", p: false })] }), "N")).toBe("blocked");
+    expect(faceState(room({ co: [corridor({ r: "reconciled", p: false })] }), "N")).toBe("none");
+  });
+});
+
 describe("what a toggle writes", () => {
   it("denies what the MAP claims", () => {
     expect(markFor("derived", false)).toBe("blocked");
