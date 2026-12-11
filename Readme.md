@@ -29,6 +29,8 @@ The desktop app keeps its data in `~/Library/Application Support/RubyMUD`: `mudh
 
 Press Finish and the app opens, the game on the left and the map on the right. It does not connect by itself: press the connect button at the bottom right when you are ready. The setup runs once; a data folder already in use (including one from RubyMUD 0.3.0) never shows it. Everything chosen there can be changed later in Settings. Maps are not included: import a ZIP of `.mm2` files in Settings → Map Sets (the empty map pane has a button for it).
 
+**New versions.** The app does not update itself. Once a day it asks the public GitHub API (`api.github.com`) for the latest release of this repository and, when a newer one is out, shows "Version X is out — download" next to the connection status; × hides that version. The request carries only the app version in its User-Agent: no cookies, no identifiers, nothing about your games. Turn it off in Settings → App → Check for updates (Check now is there too); when it is off no request is made. The check is on by default in the desktop app and off in the `mudhost` server build.
+
 The hotkeys of the RMUD profile, also shown in a hint above the command input:
 
 | Keys (Mac) | Command |

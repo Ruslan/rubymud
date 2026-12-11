@@ -19,7 +19,9 @@ The frontend is split into two main parts:
     - **First-run hint**: `window.APP_FIRST_RUN_HINT` / `APP_FIRST_RUN_KEY_MAP` (saved by a first-run preset, `go/internal/firstrun/presets/`) show a closable key hint above the input (`ui/src/firstRunHint.ts`). `ui/public/rmud-keys-mac.svg` is a copy of `docs/images/rmud-keys-mac.svg`: edit the docs file and copy it over (`ui/src/keyMapAsset.test.ts` fails when they differ).
     - **First-connect prompt** (`ui/src/firstConnectCoach.ts`): while the page's session has `last_connected_at: null` in `/api/sessions` (a DB fact, not localStorage) and is disconnected, the status pill reads "▶ connect", pulses a finite number of times (none under `prefers-reduced-motion`) and a closable bubble left of it names the game. The first WS `status: connected` ends it for good; closing the bubble (localStorage, per session) hides only the bubble. `app_language_changed` reaches only connected sessions, so a never-connected page picks up a new language on reload.
 
-### 2. Settings App (`ui/src/SettingsApp.svelte`)
+#    - **New-version notice** (`ui/src/updateNotice.ts`): `go/internal/updatecheck` asks the GitHub API for the latest release (Settings → App → Check for updates; default on in the desktop app, off for mudhost; 24h cadence cached in `app_settings`). A newer, not dismissed release reaches the page as `window.APP_UPDATE` and live as the `update_notice` WS app event (no `update` field: hide). It is a pill first in the toolbar's status row; × posts `/api/app/update/dismiss` (stored server-side, survives WebView restarts). Tests point mudhost at a fake feed with the loopback-only `MUDHOST_TEST_UPDATE_CHECK_URL`; a test binary refuses the real API.
+
+## 2. Settings App (`ui/src/SettingsApp.svelte`)
 - **Tech**: Svelte 5 + Vite.
 - **Reason**: Easier management of complex state and forms for configuration.
 - **Features**: Profile management, rule editing (aliases, triggers), and session settings.

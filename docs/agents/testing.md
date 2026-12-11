@@ -31,7 +31,7 @@ This ensures that the bug is truly understood and will not regress.
 - Used to verify that the server starts and basic functions (like DB opening) work in a real environment.
 
 ### 4. Live E2E
-- `make e2e-mapper-reconciliation`: loopback-only fake MUD, its own temp SQLite and a random port.
+- `make e2e-mapper-reconciliation`: loopback-only fake MUD, its own temp SQLite and a random port. It also runs `e2e/update-notice.spec.ts`, which points mudhost at a loopback fake release feed (`MUDHOST_TEST_UPDATE_CHECK_URL`) and answers github.com links with a Playwright route; tests never reach GitHub.
 - Any throwaway mudhost runs from `bin/mudhost` on a non-live port against a DB **copy**. Never restart or stop the live `rubymud` systemd unit for a test; that is `make deploy`'s job only (see `AGENTS.md`, Live Service).
 
 ## Best Practices

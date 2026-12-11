@@ -17,4 +17,8 @@ xattr -dr com.apple.quarantine RubyMUD.app
 
 If macOS says that `RubyMUD.app` "is damaged and can't be opened", the download is fine: that is the quarantine flag on an unsigned app, and the same `xattr` command fixes it.
 
+**Новые версии:** раз в день RubyMUD спрашивает у GitHub (`api.github.com`), какой выпуск последний, и сообщает о новом в окне игры. В запросе только версия приложения: без cookies и идентификаторов. Выключается в «Настройки → Приложение → Проверять обновления»; в приложении для macOS проверка включена по умолчанию, в `mudhost` выключена.
+
+**New versions:** once a day RubyMUD asks GitHub (`api.github.com`) for the latest release and shows a notice in the game window when a newer one is out. The request carries only the app version: no cookies, no identifiers. Turn it off in Settings → App → Check for updates; it is on by default in the macOS app and off in `mudhost`.
+
 Данные приложения / App data: `~/Library/Application Support/RubyMUD` (`mudhost.db`, `config/`, `rubymud.log`). Настройки окна (шрифт, раскладка, история команд) / Window settings (font, layout, command history): `~/Library/WebKit/com.rubymud.desktop`.
