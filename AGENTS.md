@@ -38,6 +38,8 @@ When working on this codebase, you **MUST** follow these rules:
 - A release is a `vX.Y.Z` tag on `main`; pushing it makes `.github/workflows/release.yml` build and publish the binaries. Before 1.0, new features bump the minor version and fix-only releases the patch.
 - **Tag only after `make release-check` passes on the commit being tagged.** It runs the UI tests, Go vet and tests, the build and the live mapper E2E. The E2E is not in CI, so this is the only place it runs.
 - Move the `[Unreleased]` entries of `CHANGELOG.md` under the new version with the date, and add an upgrade note when migrations are added.
+- A release has two kinds of download: the `mudhost-*` server binaries (job `release`, which also writes the release page from `.github/release-body.md` plus generated notes) and the macOS desktop app `RubyMUD-mac.zip` (jobs `desktop-mac` → `desktop-publish`, added to the release afterwards; a desktop failure never blocks the server assets).
+- The desktop app lives in `go/cmd/rubymud-desktop`, a separate Go module (Wails v3, cgo) that the server module's `go test ./...`/`go vet ./...` never see; its GUI-free logic is `go/internal/desktop` and the shared startup is `go/internal/hostapp`. Before tagging a release that changes it, run the Release workflow manually (`workflow_dispatch` on `main`) and try the `RubyMUD-mac` artifact on a Mac.
 
 ## Live Service (systemd --user)
 On the maintainer's machine the live server runs as the `rubymud` systemd **user** unit (`make service-install`, template in `scripts/systemd/rubymud.service.in`). It runs a deployed copy at `~/.local/lib/rubymud/mudhost` against `data/mudhost.db`, and logs go to the journal (`make service-logs`).

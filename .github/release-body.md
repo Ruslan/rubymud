@@ -1,0 +1,16 @@
+## Что скачать / Which file
+
+| Файл / File | Что это / What it is |
+| --- | --- |
+| `RubyMUD-mac.zip` | **Приложение для macOS** (Apple Silicon и Intel): распакуйте и запустите `RubyMUD.app`, игра откроется в окне. Работает только на этом компьютере. <br> **Desktop app for macOS** (Apple Silicon and Intel): unzip and run `RubyMUD.app`; the game opens in its own window. Local to this computer only. |
+| `mudhost.exe`, `mudhost-mac-arm`, `mudhost-mac-intel`, `mudhost-linux-amd64` | **Сервер** для своего компьютера или сервера (Windows, macOS, Linux): запустите и откройте его в браузере, в том числе с телефона или другого компьютера. <br> **Server** for your own machine or server (Windows, macOS, Linux): run it and open it in a browser, including from a phone or another computer. |
+
+**macOS:** приложение не подписано Apple, поэтому первый запуск macOS заблокирует. Щёлкните `RubyMUD.app` правой кнопкой мыши → «Открыть» → «Открыть» (на macOS 15 и новее: «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть») или выполните в Терминале в папке с `RubyMUD.app`:
+
+**macOS:** the app is not signed by Apple, so macOS blocks the first launch. Right-click `RubyMUD.app` → Open → Open (macOS 15 and later: System Settings → Privacy & Security → Open Anyway), or run in Terminal, in the folder that contains `RubyMUD.app`:
+
+```sh
+xattr -dr com.apple.quarantine RubyMUD.app
+```
+
+Данные приложения / App data: `~/Library/Application Support/RubyMUD` (`mudhost.db`, `config/`).

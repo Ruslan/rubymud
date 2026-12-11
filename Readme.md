@@ -2,6 +2,23 @@
 
 Local-first MUD host and browser client.
 
+## Which File To Download
+
+Each [release](../../releases) has two kinds of download:
+
+| File | What it is |
+| --- | --- |
+| `RubyMUD-mac.zip` | **Desktop app for macOS** (Apple Silicon and Intel). Unzip and run `RubyMUD.app`: the game opens in its own window. It only runs on this computer and does not open network access. |
+| `mudhost.exe`, `mudhost-mac-arm`, `mudhost-mac-intel`, `mudhost-linux-amd64` | **Server** for your own machine or server (Windows, macOS, Linux). Run it and open it in a browser, including from a phone or another computer (see [Using A Downloaded Binary](#using-a-downloaded-binary)). |
+
+**macOS:** the app is not signed by Apple, so macOS blocks its first launch. Right-click `RubyMUD.app` → Open → Open (on macOS 15 and later: System Settings → Privacy & Security → Open Anyway), or run this in Terminal, in the folder that contains `RubyMUD.app`:
+
+```sh
+xattr -dr com.apple.quarantine RubyMUD.app
+```
+
+The desktop app keeps its data in `~/Library/Application Support/RubyMUD`: `mudhost.db`, the `config/` folder for `.tt` profile files (import them from Settings → Profiles), the log `rubymud.log`, and `desktop-port`, the local port it reuses so that the window keeps its font size, layout and command history between launches. Closing the window stops the app and disconnects its game sessions. To play from a phone or another computer, use the server build instead.
+
 If you downloaded a ready-made binary (`mudhost.exe` on Windows), the most important folders are:
 
 - `data/mudhost.db` - your local database
@@ -154,6 +171,14 @@ make build
 ```
 
 This writes the compiled binary to `bin/mudhost`.
+
+Build the desktop app (`go/cmd/rubymud-desktop`, a separate Go module using [Wails](https://wails.io) v3):
+
+```bash
+make desktop
+```
+
+On macOS this needs the Xcode Command Line Tools (`xcode-select --install`) and writes `dist/RubyMUD.app` and `dist/RubyMUD-mac.zip`. On Linux it makes an unreleased development build, `bin/rubymud-desktop`, and needs the GTK3 and WebKitGTK 4.1 development packages (`libgtk-3-dev libwebkit2gtk-4.1-dev`).
 
 Build only the frontend assets:
 

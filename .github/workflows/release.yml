@@ -5,9 +5,16 @@ on:
     tags:
       - "v*.*.*"
       - "v*.*.*.*"
+  # Manual run (Actions → Release → Run workflow, e.g. on main): builds the
+  # macOS desktop app as a workflow artifact to smoke-test before tagging.
+  # Nothing is published to a release.
+  workflow_dispatch:
 
 jobs:
+  # Server binaries (mudhost). Publishes the release; the desktop jobs below
+  # only add an asset to it afterwards, so a desktop failure never blocks this.
   release:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
 
     permissions:
@@ -57,4 +64,67 @@ jobs:
             go/dist/mudhost-mac-intel
             go/dist/mudhost-mac-arm
             go/dist/mudhost-linux-amd64
+          # "Which file" block first; the generated notes are appended below it.
+          body_path: .github/release-body.md
           generate_release_notes: true
+
+  # RubyMUD.app for macOS (universal arm64 + x86_64), zipped as RubyMUD-mac.zip.
+  desktop-mac:
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Build UI
+        run: cd ui && npm ci && npm run build
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/cmd/rubymud-desktop/go.mod
+          cache-dependency-path: go/cmd/rubymud-desktop/go.sum
+
+      - name: Build RubyMUD.app
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            export VERSION="${GITHUB_REF_NAME}"
+          else
+            export VERSION="dev-${GITHUB_SHA::7}"
+          fi
+          scripts/build_desktop_mac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RubyMUD-mac
+          path: dist/RubyMUD-mac.zip
+          if-no-files-found: error
+
+      # Launches the app on the runner: server up, WebKit window connected,
+      # second launch handed over, clean shutdown on quit.
+      - name: Smoke-test RubyMUD.app
+        run: scripts/smoke_desktop_mac dist/RubyMUD.app
+
+  # Adds the desktop app to the release the server job created. Runs only when
+  # both succeeded; the server assets are already published either way.
+  desktop-publish:
+    if: github.event_name == 'push'
+    needs: [release, desktop-mac]
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: RubyMUD-mac
+
+      - name: Upload RubyMUD-mac.zip to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" RubyMUD-mac.zip --clobber --repo "${GITHUB_REPOSITORY}"
