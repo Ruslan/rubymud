@@ -8,6 +8,7 @@
     "en": "Walk: fn+⇧+arrows · up/down: ⌃O / ⌃L · look: ⌃I · look around: ⌃P",
     "ru": "Ходьба: fn+⇧+стрелки · вверх/вниз: ⌃O / ⌃L · смотреть: ⌃I · оглянуться: ⌃P"
   },
+  "key_map": "/rmud-keys-mac.svg",
   "profiles": [
     {
       "name": "RMUD",

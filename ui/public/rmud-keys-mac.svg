@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="560" viewBox="0 0 960 560" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif">
+  <defs>
+    <linearGradient id="key" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3d44"/>
+      <stop offset="1" stop-color="#2c2e34"/>
+    </linearGradient>
+    <linearGradient id="hot" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4f8cff"/>
+      <stop offset="1" stop-color="#2f6ae0"/>
+    </linearGradient>
+    <linearGradient id="hot2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3fbf7f"/>
+      <stop offset="1" stop-color="#26995f"/>
+    </linearGradient>
+    <radialGradient id="tip" cx="0.45" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#ffe2c8"/>
+      <stop offset="0.7" stop-color="#f1b98e"/>
+      <stop offset="1" stop-color="#d9946a"/>
+    </radialGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+    <!-- a fingertip seen from above: pad plus nail -->
+    <g id="finger">
+      <ellipse cx="0" cy="0" rx="11" ry="14" fill="url(#tip)" stroke="#b9774f" stroke-width="1.2" filter="url(#shadow)" opacity="0.94"/>
+      <path d="M -6 -7 Q 0 -14 6 -7 L 5 -2 Q 0 1 -5 -2 Z" fill="#fff3ea" stroke="#c98d68" stroke-width="0.8" opacity="0.9"/>
+    </g>
+    <style>
+      .k { fill: url(#key); stroke: #17181c; stroke-width: 1; }
+      .kh { fill: url(#hot); stroke: #1c3f8a; stroke-width: 1.2; }
+      .kg { fill: url(#hot2); stroke: #145c38; stroke-width: 1.2; }
+      .kl { fill: #c9ccd3; font-size: 15px; text-anchor: middle; }
+      .klb { fill: #ffffff; font-size: 17px; font-weight: 600; text-anchor: middle; }
+      .ks { fill: #9aa0ab; font-size: 11px; text-anchor: middle; }
+      .h1 { fill: #f2f3f5; font-size: 22px; font-weight: 700; }
+      .sub { fill: #a9afba; font-size: 14px; }
+      .lab { fill: #f2f3f5; font-size: 15px; font-weight: 600; }
+      .labs { fill: #a9afba; font-size: 13px; }
+      .lead { stroke: #7f8794; stroke-width: 1.2; fill: none; stroke-dasharray: 3 3; }
+    </style>
+  </defs>
+
+  <rect width="960" height="560" rx="18" fill="#1d1f24"/>
+
+  <!-- ===================== Panel 1: walking ===================== -->
+  <text x="32" y="44" class="h1">Ходьба: fn + ⇧ + стрелки</text>
+  <text x="32" y="68" class="sub">Два пальца левой руки держат fn и ⇧, правая рука выбирает направление стрелкой.</text>
+
+  <!-- left block: shift row and bottom row -->
+  <g transform="translate(32,96)">
+    <rect class="kh" x="0" y="0" width="104" height="44" rx="7"/>
+    <text class="klb" x="40" y="22">⇧ shift</text>
+    <rect class="k" x="110" y="0" width="44" height="44" rx="7"/><text class="kl" x="132" y="28">Z</text>
+    <rect class="k" x="160" y="0" width="44" height="44" rx="7"/><text class="kl" x="182" y="28">X</text>
+    <rect class="k" x="210" y="0" width="44" height="44" rx="7"/><text class="kl" x="232" y="28">C</text>
+
+    <rect class="kh" x="0" y="50" width="44" height="44" rx="7"/>
+    <text class="klb" x="22" y="70">fn</text>
+    <rect class="k" x="50" y="50" width="44" height="44" rx="7"/><text class="kl" x="72" y="77">⌃</text><text class="ks" x="72" y="89">control</text>
+    <rect class="k" x="100" y="50" width="44" height="44" rx="7"/><text class="kl" x="122" y="77">⌥</text><text class="ks" x="122" y="89">option</text>
+    <rect class="k" x="150" y="50" width="54" height="44" rx="7"/><text class="kl" x="177" y="77">⌘</text><text class="ks" x="177" y="89">command</text>
+    <rect class="k" x="210" y="50" width="170" height="44" rx="7"/>
+
+    <use href="#finger" x="84" y="36"/>
+    <use href="#finger" x="22" y="88"/>
+  </g>
+
+  <!-- arrow cluster, MacBook style (half-height up/down) -->
+  <g transform="translate(560,118)">
+    <rect class="kg" x="50" y="0" width="44" height="34" rx="6"/><text class="klb" x="72" y="23">↑</text>
+    <rect class="kg" x="0" y="40" width="44" height="34" rx="6"/><text class="klb" x="22" y="63">←</text>
+    <rect class="kg" x="50" y="40" width="44" height="34" rx="6"/><text class="klb" x="72" y="55">↓</text>
+    <rect class="kg" x="100" y="40" width="44" height="34" rx="6"/><text class="klb" x="122" y="63">→</text>
+    <use href="#finger" x="72" y="70"/>
+
+    <path class="lead" d="M 94 14 L 168 -10"/>
+    <text x="174" y="-6" class="lab">↑ север</text>
+    <path class="lead" d="M 144 57 L 168 57"/>
+    <text x="174" y="62" class="lab">→ восток</text>
+    <path class="lead" d="M 90 74 L 90 98 L 160 98"/>
+    <text x="166" y="103" class="lab">↓ юг</text>
+    <path class="lead" d="M 0 57 L -24 57 L -24 98 L -2 98"/>
+    <text x="-120" y="103" class="lab">← запад</text>
+  </g>
+  <text x="32" y="262" class="labs">На маке fn + стрелки — это PgUp / PgDn / Home / End, поэтому в Настройках хоткеи записаны как shift+pageup, shift+pagedown, shift+home, shift+end.</text>
+
+  <line x1="32" y1="286" x2="928" y2="286" stroke="#30333a" stroke-width="1"/>
+
+  <!-- ===================== Panel 2: up/down, look ===================== -->
+  <text x="32" y="324" class="h1">Вверх, вниз, смотреть, оглянуться: ⌃ + буква</text>
+  <text x="32" y="348" class="sub">Мизинец левой руки на ⌃ control, правая рука нажимает букву: I · O · P в верхнем ряду, L под O.</text>
+
+  <g transform="translate(32,370)">
+    <rect class="k" x="0" y="0" width="44" height="44" rx="7"/><text class="kl" x="22" y="28">Q</text>
+    <rect class="k" x="50" y="0" width="44" height="44" rx="7"/><text class="kl" x="72" y="28">W</text>
+    <rect class="k" x="100" y="0" width="44" height="44" rx="7"/><text class="kl" x="122" y="28">E</text>
+    <rect class="k" x="150" y="0" width="44" height="44" rx="7"/><text class="kl" x="172" y="28">R</text>
+    <rect class="k" x="200" y="0" width="44" height="44" rx="7"/><text class="kl" x="222" y="28">T</text>
+    <rect class="k" x="250" y="0" width="44" height="44" rx="7"/><text class="kl" x="272" y="28">Y</text>
+    <rect class="k" x="300" y="0" width="44" height="44" rx="7"/><text class="kl" x="322" y="28">U</text>
+    <rect class="kg" x="350" y="0" width="44" height="44" rx="7"/><text class="klb" x="372" y="28">I</text>
+    <rect class="kg" x="400" y="0" width="44" height="44" rx="7"/><text class="klb" x="422" y="21">O</text>
+    <rect class="kg" x="450" y="0" width="44" height="44" rx="7"/><text class="klb" x="472" y="28">P</text>
+
+    <rect class="k" x="12" y="50" width="44" height="44" rx="7"/><text class="kl" x="34" y="78">A</text>
+    <rect class="k" x="62" y="50" width="44" height="44" rx="7"/><text class="kl" x="84" y="78">S</text>
+    <rect class="k" x="112" y="50" width="44" height="44" rx="7"/><text class="kl" x="134" y="78">D</text>
+    <rect class="k" x="162" y="50" width="44" height="44" rx="7"/><text class="kl" x="184" y="78">F</text>
+    <rect class="k" x="212" y="50" width="44" height="44" rx="7"/><text class="kl" x="234" y="78">G</text>
+    <rect class="k" x="262" y="50" width="44" height="44" rx="7"/><text class="kl" x="284" y="78">H</text>
+    <rect class="k" x="312" y="50" width="44" height="44" rx="7"/><text class="kl" x="334" y="78">J</text>
+    <rect class="k" x="362" y="50" width="44" height="44" rx="7"/><text class="kl" x="384" y="78">K</text>
+    <rect class="kg" x="412" y="50" width="44" height="44" rx="7"/><text class="klb" x="434" y="78">L</text>
+
+    <rect class="k" x="-0" y="100" width="44" height="44" rx="7"/><text class="kl" x="22" y="128">fn</text>
+    <rect class="kh" x="50" y="100" width="44" height="44" rx="7"/><text class="klb" x="72" y="119">⌃</text>
+    <rect class="k" x="100" y="100" width="44" height="44" rx="7"/><text class="kl" x="122" y="127">⌥</text>
+    <rect class="k" x="150" y="100" width="54" height="44" rx="7"/><text class="kl" x="177" y="127">⌘</text>
+
+    <use href="#finger" x="72" y="140"/>
+    <use href="#finger" x="422" y="42"/>
+
+    </g>
+
+  <!-- legend for panel 2 -->
+  <g transform="translate(580,350)">
+    <rect x="0" y="0" width="348" height="150" rx="10" fill="#25282e" stroke="#33363d"/>
+    <text x="18" y="32" class="lab">⌃ I</text><text x="80" y="32" class="lab">смотреть</text>
+    <text x="18" y="64" class="lab">⌃ O</text><text x="80" y="64" class="lab">вверх</text>
+    <text x="18" y="96" class="lab">⌃ L</text><text x="80" y="96" class="lab">вниз</text><text x="140" y="96" class="labs">(L прямо под O)</text>
+    <text x="18" y="128" class="lab">⌃ P</text><text x="80" y="128" class="lab">оглянуться</text>
+  </g>
+
+  <text x="32" y="540" class="labs">Хоткеи можно поменять в Настройки → Профили → RMUD → Hotkeys.</text>
+</svg>

@@ -14,6 +14,8 @@ import { MapPaneController, MAP_BUFFER, type MapWalkState } from "./map/pane";
 import type { LiveRoom, MapRecordingState, PlayerPosition, RoomScan } from "./map/types";
 import { createMapperI18n } from './map/i18n';
 import { readBootLocale, supportedLocale, type Locale } from './i18n';
+import { defaultLayout, type ColumnNode, type Layout, type PaneNode } from './defaultLayout';
+import { isDesktopApp } from './desktopOpen';
 
 interface RendererState {
   activePanel: "keyboard" | "variables" | "groups" | null;
@@ -46,21 +48,6 @@ const httpsUrlPattern = /https:\/\/[^\s<>"']+/g;
 const trailingUrlPunctuation = /[.,;:!?]+$/;
 const ansiEscapePattern = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 
-interface PaneNode {
-  id: string;
-  buffer: string;
-}
-
-interface ColumnNode {
-  id: string;
-  panes: PaneNode[];
-  rowSizes: number[];
-}
-
-interface Layout {
-  columns: ColumnNode[];
-  colSizes: number[];
-}
 
 interface SearchState {
   open: boolean;
@@ -110,16 +97,7 @@ export function createRenderer({
   let nextId = 0;
   const generateId = (prefix: string) => `${prefix}-${++nextId}`;
 
-  let layout: Layout = {
-    columns: [
-      {
-        id: generateId("col"),
-        panes: [{ id: generateId("pane"), buffer: "main" }],
-        rowSizes: [100],
-      },
-    ],
-    colSizes: [100],
-  };
+  let layout: Layout = defaultLayout(false, generateId);
 
   // The reserved `~map` buffer is always selectable so a user can mount the map
   // pane into any split. It carries no text entries.
@@ -250,6 +228,8 @@ export function createRenderer({
       const stored = localStorage.getItem("pane-layout");
       if (stored) {
         layout = JSON.parse(stored);
+      } else if (isDesktopApp()) {
+        layout = defaultLayout(true, generateId);
       }
     } catch (err) {
       console.warn("Failed to load layout", err);

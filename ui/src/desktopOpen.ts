@@ -10,6 +10,11 @@ function desktopMode(): boolean {
   return (window as BootWindow).APP_DESKTOP === true;
 }
 
+// isDesktopApp reports whether this page runs in the desktop app's window.
+export function isDesktopApp(): boolean {
+  return desktopMode();
+}
+
 function requestOpen(url: string, target: 'window' | 'browser', name: string): void {
   void fetch('/api/desktop/open', {
     method: 'POST',

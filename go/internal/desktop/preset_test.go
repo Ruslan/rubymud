@@ -80,6 +80,9 @@ func TestRMUDPresetOnFreshDatabase(t *testing.T) {
 		!strings.Contains(hint["ru"], "⌃I") || !strings.Contains(hint["en"], "⌃I") {
 		t.Fatalf("hint = %v (%v)", hint, err)
 	}
+	if keyMap := setting(t, store, FirstRunKeyMapSetting); keyMap != "/rmud-keys-mac.svg" {
+		t.Fatalf("key map = %q", keyMap)
+	}
 	if marker := setting(t, store, FirstRunMarkerSetting); marker != "rmud" {
 		t.Fatalf("marker = %q", marker)
 	}

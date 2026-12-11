@@ -32,6 +32,8 @@ const (
 	// FirstRunHintSetting holds the preset's key hint as {"en": ..., "ru": ...};
 	// the web UI shows it to new users (web.FirstRunHintSetting).
 	FirstRunHintSetting = web.FirstRunHintSetting
+	// FirstRunKeyMapSetting is the path of a picture of the hinted keys.
+	FirstRunKeyMapSetting = web.FirstRunKeyMapSetting
 )
 
 // Preset is the JSON shape of presets/<name>.json.
@@ -40,7 +42,9 @@ type Preset struct {
 	Description  string            `json:"description"`
 	Settings     map[string]string `json:"settings"`
 	FirstRunHint map[string]string `json:"first_run_hint"`
-	Profiles     []struct {
+	// KeyMap is a UI asset path (ui/public) picturing the hinted keys.
+	KeyMap   string `json:"key_map"`
+	Profiles []struct {
 		Name    string `json:"name"`
 		Hotkeys []struct {
 			Shortcut string `json:"shortcut"`
@@ -94,6 +98,9 @@ func (p Preset) setup() (storage.FirstRunSetup, error) {
 			return setup, err
 		}
 		setup.Settings[FirstRunHintSetting] = string(hint)
+	}
+	if p.KeyMap != "" {
+		setup.Settings[FirstRunKeyMapSetting] = p.KeyMap
 	}
 	for _, prof := range p.Profiles {
 		out := storage.FirstRunProfile{Name: prof.Name}

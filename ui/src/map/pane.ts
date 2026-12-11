@@ -1,4 +1,5 @@
 import { fetchWithToken } from "../dom";
+import { openAppWindow } from "../desktopOpen";
 import { supportedLocale } from '../i18n';
 import { createMapperI18n, type MapperI18n } from './i18n';
 import {
@@ -262,6 +263,9 @@ export class MapPaneController {
   // "New exit opened: north" — one node, shown only while the player's mapped
   // cell prints an exit it does not store (see refreshNewExit).
   private newExitHint: HTMLElement;
+  private emptyState: HTMLElement;
+  private emptyStateText: HTMLElement;
+  private emptyStateButton: HTMLButtonElement;
   private newExitText: HTMLElement;
   private newExitIcon: HTMLElement;
   private statusText: HTMLElement;
@@ -517,6 +521,20 @@ export class MapPaneController {
     this.newExitHint.append(this.newExitText, this.newExitIcon);
     stage.appendChild(this.newExitHint);
 
+    // No map set imported at all: say how to get maps, with a way straight
+    // to Settings → Map Sets (a desktop window in the desktop app).
+    this.emptyState = document.createElement("div");
+    this.emptyState.className = "map-pane__empty";
+    this.emptyState.hidden = true;
+    this.emptyStateText = document.createElement("p");
+    this.emptyStateButton = document.createElement("button");
+    this.emptyStateButton.type = "button";
+    this.emptyStateButton.className = "map-pane__empty-open";
+    this.emptyStateButton.addEventListener("click", () => openAppWindow("/settings#map_sets", "settings"));
+    this.emptyState.append(this.emptyStateText, this.emptyStateButton);
+    this.localizeEmptyState();
+    stage.appendChild(this.emptyState);
+
     this.root.appendChild(stage);
 
     this.renderer = new MapRenderer(canvas);
@@ -609,6 +627,7 @@ export class MapPaneController {
     // reason; the next room_position event restores a reason in the new locale.
     // Replacing the snapshot avoids mutating an object owned by the caller.
     if (this.lastPosition?.reason) this.lastPosition = { ...this.lastPosition, reason: undefined };
+    this.localizeEmptyState();
     this.zoneSelect.title = next.t('zone');
     this.searchButton.title = next.t('findRoom');
     this.searchButton.setAttribute('aria-label', next.t('findRoom'));
@@ -718,6 +737,26 @@ export class MapPaneController {
       : this.isCurrentLoad(generation, mapSetID);
   }
 
+  private localizeEmptyState(): void {
+    this.emptyStateText.textContent = this.i18n.t('noMapsYet');
+    this.emptyStateButton.textContent = this.i18n.t('openMapSets');
+  }
+
+  // With no active map set, tell a player who has no maps at all how to get
+  // them, instead of pointing at a session setting with nothing to choose.
+  private async showEmptyStateIfNoMapSets(generation: number): Promise<void> {
+    try {
+      const res = await fetchWithToken("/api/map-sets");
+      if (!res.ok) return;
+      const sets: unknown = await res.json();
+      if (!this.isCurrentLoad(generation, null) || !Array.isArray(sets) || sets.length > 0) return;
+      this.dismissStatus();
+      this.emptyState.hidden = false;
+    } catch {
+      // Keep the "no active map set" status.
+    }
+  }
+
   private clearMapView(): void {
     this.clearZoneSelection();
     this.zoneCache.clear();
@@ -787,10 +826,12 @@ export class MapPaneController {
     this.mapSetID = id;
     if (!preserveSelection) this.clearZoneSelection();
     void this.fetchLiveRoom(generation, id);
+    this.emptyState.hidden = true;
     if (id == null) {
       if (!this.isCurrentLoad(generation, id)) return;
       this.clearMapView();
       this.setStatus(this.i18n.t('noActiveMapSet'));
+      void this.showEmptyStateIfNoMapSets(generation);
       return;
     }
     try {

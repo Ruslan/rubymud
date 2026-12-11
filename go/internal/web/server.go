@@ -720,9 +720,27 @@ func (s *Server) setMapperLanguage(locale appi18n.Locale) {
 // it. The page gets it in the app language (English fallback).
 const FirstRunHintSetting = "first_run_hint"
 
+// FirstRunKeyMapSetting optionally names a picture of the hinted keys, as a
+// path on this server (e.g. /rmud-keys-mac.svg, a UI asset); the hint links
+// to it. Anything but a same-origin path is ignored.
+const FirstRunKeyMapSetting = "first_run_key_map"
+
 func (s *Server) injectAppBoot(html string) string {
 	locale := s.appLanguage()
-	return injectAppBoot(html, s.apiToken, locale, s.webListener.DesktopMode, s.firstRunHint(locale))
+	hint := s.firstRunHint(locale)
+	keyMap := ""
+	if hint != "" {
+		keyMap = s.firstRunKeyMap()
+	}
+	return injectAppBoot(html, s.apiToken, locale, s.webListener.DesktopMode, hint, keyMap)
+}
+
+func (s *Server) firstRunKeyMap() string {
+	path, err := s.store.GetSetting(FirstRunKeyMapSetting)
+	if err != nil || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.ContainsAny(path, "\\:") {
+		return ""
+	}
+	return path
 }
 
 func (s *Server) firstRunHint(locale appi18n.Locale) string {
@@ -740,7 +758,7 @@ func (s *Server) firstRunHint(locale appi18n.Locale) string {
 	return texts[string(appi18n.English)]
 }
 
-func injectAppBoot(html, apiToken string, locale appi18n.Locale, desktop bool, firstRunHint string) string {
+func injectAppBoot(html, apiToken string, locale appi18n.Locale, desktop bool, firstRunHint, firstRunKeyMap string) string {
 	tokenJSON, _ := json.Marshal(apiToken)
 	localeJSON, _ := json.Marshal(string(locale))
 	boot := "<script>window.API_TOKEN=" + string(tokenJSON) + ";window.APP_LANGUAGE=" + string(localeJSON)
@@ -753,6 +771,10 @@ func injectAppBoot(html, apiToken string, locale appi18n.Locale, desktop bool, f
 		// json.Marshal escapes <, > and & so the text cannot close the script.
 		hintJSON, _ := json.Marshal(firstRunHint)
 		boot += ";window.APP_FIRST_RUN_HINT=" + string(hintJSON)
+	}
+	if firstRunKeyMap != "" {
+		keyMapJSON, _ := json.Marshal(firstRunKeyMap)
+		boot += ";window.APP_FIRST_RUN_KEY_MAP=" + string(keyMapJSON)
 	}
 	boot += "</script>"
 	html = strings.Replace(html, "<!-- %TOKEN% -->", boot, 1)

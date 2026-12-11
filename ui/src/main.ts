@@ -23,6 +23,8 @@ import { parseMapWalk } from "./map/wsWalk";
 import { ActiveMapSetRefresh, cowNotificationMapSetID } from "./map/activeMapSetRefresh";
 import { applyAppLanguageMessage } from './liveLocale';
 import { installDesktopLinkRouting, openAppWindow } from './desktopOpen';
+import { mountFirstRunHint } from './firstRunHint';
+import { readBootLocale as readFirstRunHintLocale } from './i18n';
 
 type WakeLockSentinelLike = {
   release(): Promise<void>;
@@ -976,6 +978,22 @@ elements.settingsToggle.addEventListener("click", () =>
 // Game-text links are target=_blank anchors; the desktop app's window
 // ignores those, so they go to the system browser there.
 installDesktopLinkRouting(document);
+
+// The desktop app's first-run preset leaves a key hint for new players.
+{
+  const boot = window as Window & { APP_FIRST_RUN_HINT?: string; APP_FIRST_RUN_KEY_MAP?: string };
+  const inputBar = document.querySelector<HTMLElement>(".input-bar");
+  if (inputBar?.parentElement) {
+    mountFirstRunHint({
+      container: inputBar.parentElement,
+      before: inputBar,
+      text: boot.APP_FIRST_RUN_HINT,
+      keyMapURL: boot.APP_FIRST_RUN_KEY_MAP,
+      locale: readFirstRunHintLocale(),
+      openKeyMap: (url) => openAppWindow(url, "keymap"),
+    });
+  }
+}
 elements.historyUp.addEventListener("click", () => {
   reverseSearchController.reset();
   applyHistoryValue(history.up(elements.input.value));

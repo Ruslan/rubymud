@@ -2110,3 +2110,75 @@ body {
   font-size: 12px;
   padding: 16px;
 }
+
+/* First-run key hint (desktop RMUD preset), above the command input. */
+.first-run-hint {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  padding: 6px 12px;
+  border-top: 1px solid #232a31;
+  background: #18202b;
+  color: #c0caf5;
+  font-size: 13px;
+}
+
+.first-run-hint__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.first-run-hint__keymap {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #7aa2f7;
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+
+.first-run-hint__close {
+  background: none;
+  border: none;
+  color: #8a93a6;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+
+/* Map pane with no map sets imported yet. */
+.map-pane__empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  color: #a9b1d6;
+  font-size: 14px;
+  pointer-events: none;
+}
+
+.map-pane__empty[hidden] {
+  display: none;
+}
+
+.map-pane__empty p {
+  margin: 0;
+  max-width: 28em;
+}
+
+.map-pane__empty-open {
+  pointer-events: auto;
+  padding: 6px 14px;
+  border: 1px solid #3b4261;
+  border-radius: 6px;
+  background: #1f2335;
+  color: #c0caf5;
+  cursor: pointer;
+}

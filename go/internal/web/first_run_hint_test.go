@@ -31,6 +31,26 @@ func TestBootDataCarriesLocalizedFirstRunHint(t *testing.T) {
 	if got := page(); !strings.Contains(got, `window.APP_FIRST_RUN_HINT="Ходьба: стрелки"`) {
 		t.Fatalf("Russian hint missing: %.400s", got)
 	}
+	if strings.Contains(page(), "APP_FIRST_RUN_KEY_MAP") {
+		t.Fatal("key map in boot data without a saved key map")
+	}
+	for value, want := range map[string]string{
+		"/rmud-keys-mac.svg":           `window.APP_FIRST_RUN_KEY_MAP="/rmud-keys-mac.svg"`,
+		"https://example.com/keys.svg": "",
+		"//example.com/keys.svg":       "",
+		"javascript:alert(1)":          "",
+	} {
+		if err := s.store.SetSetting(FirstRunKeyMapSetting, value); err != nil {
+			t.Fatal(err)
+		}
+		got := page()
+		if want != "" && !strings.Contains(got, want) {
+			t.Fatalf("key map %q missing: %.400s", value, got)
+		}
+		if want == "" && strings.Contains(got, "APP_FIRST_RUN_KEY_MAP") {
+			t.Fatalf("unsafe key map %q reached the page", value)
+		}
+	}
 	if err := s.store.SetSetting(FirstRunHintSetting, `{"en":"Walk"}`); err != nil {
 		t.Fatal(err)
 	}
