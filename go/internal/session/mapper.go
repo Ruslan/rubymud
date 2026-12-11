@@ -61,8 +61,18 @@ func (s *Session) LoadActiveMapSet() {
 
 // SetActiveMapSet serializes a user-visible map switch against reconciliation's
 // off-mapMu storage transaction, so either the switch wins before reservation or
-// the committed reconciliation is finalized before the switch proceeds.
+// the committed reconciliation is finalized before the switch proceeds. The reset
+// position is broadcast after the lifecycle lock is released, as ReloadActiveMapSet
+// does, so open tabs drop the previous set's marker.
 func (s *Session) SetActiveMapSet(id int64) error {
+	if err := s.switchActiveMapSet(id); err != nil {
+		return err
+	}
+	s.BroadcastMapPosition()
+	return nil
+}
+
+func (s *Session) switchActiveMapSet(id int64) error {
 	s.mapReconcileMu.Lock()
 	defer s.mapReconcileMu.Unlock()
 	if err := s.store.SetActiveMapSetID(s.sessionID, id); err != nil {

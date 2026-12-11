@@ -471,3 +471,34 @@ func TestAutorecordPendingMoveExpiresAndLateLookCannotAttach(t *testing.T) {
 		t.Fatalf("expiry did not invalidate tracker: %+v", pos)
 	}
 }
+
+// Switching the active map set resets the tracker; open tabs must be told, or
+// they keep drawing the old green marker on a map that is no longer active.
+func TestSetActiveMapSetBroadcastsResetPosition(t *testing.T) {
+	s, store, _ := persistedRecordingHarness(t)
+	other, err := store.CreateMapSet(storage.MapSetInput{Name: "switch", Rooms: []storage.Room{{Zone: "Q", Hint: "q", EDirs: `[]`, Doors: `[]`}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var positions []ServerMsg
+	s.AttachClient("switch", func(msg ServerMsg) error {
+		if msg.Type == "room_position" {
+			mu.Lock()
+			positions = append(positions, msg)
+			mu.Unlock()
+		}
+		return nil
+	})
+	if err := s.SetActiveMapSet(other); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(positions) == 0 {
+		t.Fatal("active map switch broadcast no room_position")
+	}
+	if last := positions[len(positions)-1]; last.PositionValid {
+		t.Fatalf("position after switch=%+v, want the reset (invalid) position", last)
+	}
+}
