@@ -519,9 +519,9 @@ optional when setting
 attributes only. `open` adds a hand-drawn hidden passage; `blocked` negates one;
 `auto` returns the face to derived room exits and drops its attrs. Marks affect
 both directed sides unless `one_way=true`; both neighboring rooms must exist.
-On a recorded corridor face (autorecord/reconciliation) a mark only toggles
-passability (`auto` re-opens it) and attributes are written onto the corridor:
-its exact target, literal command, provenance and other attrs are kept.
+On a recorded corridor face (autorecord/reconciliation) `open`/`blocked` make the
+corridor hand-drawn (source `manual`) and `auto` re-opens it; attributes are
+written onto the corridor. Its exact target, literal command and other attrs are kept.
 
 Attributes apply to exactly one directed face and persist across re-recording.
 `weight` must be positive and finite (default routing weight is 1); `phrase`

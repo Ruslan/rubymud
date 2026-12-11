@@ -1425,6 +1425,14 @@ func (s *Store) linkWithSnapshot(mapSetID int64, zone string, x, y, l int, dir s
 	return before, found, nil
 }
 
+// isEdgeTombstone reports whether a grid/corridor row is reconciliation's
+// internal tombstone for a disproven reverse (source=reconciled, impassable).
+// It is not a passage and not the player's wall: it only stops derivation from
+// recreating that reverse, and the slim payload hides it.
+func isEdgeTombstone(e MapEdge) bool {
+	return e.Source == EdgeSourceReconciled && !e.Passable
+}
+
 // directionalFaceTx returns the one grid or corridor row on a directed face (the
 // unique face index covers both kinds), with ok=false when the face is empty.
 func directionalFaceTx(tx *gorm.DB, mapSetID int64, cell EdgeCell, dir string) (MapEdge, bool, error) {
@@ -1492,6 +1500,10 @@ const (
 //   - jump links to a non-adjacent room (schema: kind + symbolic target) are not
 //     produced here.
 //
+// An existing corridor face is marked in place (open/blocked make it source=manual;
+// auto re-opens it). Reconciliation's tombstone is no passage: open/blocked replace
+// it like any face, auto keeps it.
+//
 // Idempotent in every mode: re-marking a face rewrites the same row, clearing a
 // face with no row is a no-op. All modes still snapshot, so undo restores the
 // literal prior state either way.
@@ -1510,12 +1522,13 @@ func (s *Store) manualEdgeWithSnapshot(mapSetID int64, zone string, x, y, l int,
 		}
 		// An exact corridor (autorecord/reconciliation) owns this face and names its
 		// own endpoint, which need not be the grid neighbour: the passage being
-		// marked is the one to that endpoint.
+		// marked is the one to that endpoint. A tombstone names no passage, so its
+		// face is marked like an empty one, towards the grid neighbour.
 		forward, hasForward, serr := directionalFaceTx(tx, mapSetID, from, dir)
 		if serr != nil {
 			return serr
 		}
-		forwardCorridor := hasForward && forward.Kind == EdgeKindCorridor
+		forwardCorridor := hasForward && forward.Kind == EdgeKindCorridor && !isEdgeTombstone(forward)
 		if forwardCorridor {
 			if target, ok := forward.To(); ok {
 				to = target
@@ -1564,16 +1577,24 @@ func (s *Store) manualEdgeWithSnapshot(mapSetID int64, zone string, x, y, l int,
 			if hadRow {
 				curTarget, curHasTarget = cur.To()
 			}
-			if hadRow && cur.Kind == EdgeKindCorridor {
-				// A corridor keeps its exact endpoint, literal command, provenance and
-				// attributes; a mark only says whether it can be walked. "auto" hands it
-				// back to what was recorded, and a corridor is only ever recorded
-				// passable. A corridor to some other room is not this passage.
+			tombstone := hadRow && isEdgeTombstone(cur)
+			if hadRow && cur.Kind == EdgeKindCorridor && !tombstone {
+				// A corridor keeps its exact endpoint, literal command and attributes.
+				// open/blocked make it the player's own row (source=manual, which the
+				// pane shows as open/blocked); leaving the source as reconciled would
+				// turn a hand-drawn wall into the hidden tombstone shape. "auto" has no
+				// derivation to fall back to (a corridor is only ever recorded
+				// passable), so it re-opens the corridor and keeps its source. A
+				// corridor to some other room is not this passage.
 				if !curHasTarget || curTarget != f.to {
 					continue
 				}
 				before.Faces = append(before.Faces, DirectionalFaceSnapshot{Cell: f.cell, Dir: f.dir, Existed: true, Edge: cur})
-				if err := tx.Model(&MapEdge{}).Where("id = ?", cur.ID).Update("passable", mark != manualMarkBlocked).Error; err != nil {
+				update := map[string]any{"passable": mark != manualMarkBlocked}
+				if mark != manualMarkCleared {
+					update["source"] = EdgeSourceManual
+				}
+				if err := tx.Model(&MapEdge{}).Where("id = ?", cur.ID).Updates(update).Error; err != nil {
 					return err
 				}
 				continue
@@ -1583,12 +1604,30 @@ func (s *Store) manualEdgeWithSnapshot(mapSetID int64, zone string, x, y, l int,
 				// of this passage; leave whatever that face describes alone.
 				continue
 			}
+			if tombstone {
+				// Reconciliation's tombstone for a disproven reverse is not a passage.
+				// "auto" would hand the face back to the derivation that the tombstone
+				// exists to stop, so it keeps it. open/blocked replace it with an
+				// ordinary manual row below (cleared with the rest of the face); a
+				// manual grid row only joins grid neighbours, so a corridor tombstone
+				// pointing elsewhere (the reverse of a non-adjacent corridor) is left
+				// alone.
+				if mark == manualMarkCleared || f.to != f.cell.step(f.dir) {
+					continue
+				}
+				if cur.Kind == EdgeKindCorridor {
+					// captureManualEdgesTx covers grid tombstones, not corridor rows.
+					before.Faces = append(before.Faces, DirectionalFaceSnapshot{Cell: f.cell, Dir: f.dir, Existed: true, Edge: cur})
+				}
+			}
 			// One row per face (the partial UNIQUE index), so clear the face first —
 			// whatever is on it: a derived row (which the mark REPLACES: the face now
 			// belongs to the hand-drawn layer) or a stale manual row (idempotent re-mark,
 			// or a hidden exit being turned into a negation and back).
-			if err := tx.Where("map_set_id = ? AND kind = ? AND from_zone = ? AND from_x = ? AND from_y = ? AND from_l = ? AND dir = ?",
-				mapSetID, EdgeKindGrid, f.cell.Zone, f.cell.X, f.cell.Y, f.cell.L, f.dir).
+			// A live corridor never reaches this point, so the only corridor row this
+			// can clear is a tombstone being replaced.
+			if err := tx.Where("map_set_id = ? AND kind IN ? AND from_zone = ? AND from_x = ? AND from_y = ? AND from_l = ? AND dir = ?",
+				mapSetID, []string{EdgeKindGrid, EdgeKindCorridor}, f.cell.Zone, f.cell.X, f.cell.Y, f.cell.L, f.dir).
 				Delete(&MapEdge{}).Error; err != nil {
 				return err
 			}
@@ -1615,8 +1654,10 @@ func (s *Store) manualEdgeWithSnapshot(mapSetID int64, zone string, x, y, l int,
 			// the derivation skips it, so without the seed, drawing a hidden exit across a
 			// door deleted that door from the graph and a route that used to open it walked
 			// into it shut.
+			// A tombstone's attrs were wiped with its passage, so it carries nothing
+			// over either.
 			attrs := EdgeAttrs{Weight: 1, Door: roomRecordsDoor(f.room, f.dir)}
-			if hadRow {
+			if hadRow && !tombstone {
 				attrs = cur.EdgeAttrs
 			}
 			row := MapEdge{
@@ -1667,7 +1708,8 @@ func (s *Store) manualEdgeWithSnapshot(mapSetID int64, zone string, x, y, l int,
 //
 // Refusals, both soft (found=false):
 //   - a direction that is not a canonical letter;
-//   - NO EDGE ON THE FACE. Attributes describe how to take a passage; there is no
+//   - NO EDGE ON THE FACE (or only reconciliation's tombstone, a disproven
+//     reverse). Attributes describe how to take a passage; there is no
 //     passage here to take. The way to create one is TopoAddManualEdge, and doing it
 //     implicitly here would let a typo'd direction quietly punch a hole in a wall.
 //
@@ -1693,8 +1735,10 @@ func (s *Store) setEdgeAttrsWithSnapshot(mapSetID int64, zone string, x, y, l in
 		if ferr != nil {
 			return ferr
 		}
-		if !hasRow {
-			return nil // found stays false — no passage on this face to describe
+		if !hasRow || isEdgeTombstone(cur) {
+			// found stays false — no passage on this face to describe. A tombstone
+			// is a disproven reverse, not a passage (and not the player's wall).
+			return nil
 		}
 		found = true
 		if cur.Kind == EdgeKindCorridor {
