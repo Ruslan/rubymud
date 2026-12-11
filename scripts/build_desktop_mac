@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Build the RubyMUD desktop app for macOS: dist/RubyMUD.app (a universal
+# arm64 + x86_64 binary by default) and dist/RubyMUD-mac.zip.
+#
+# Runs on macOS only. Needs:
+#   - Xcode Command Line Tools (clang, lipo, sips, iconutil, codesign, ditto):
+#     xcode-select --install
+#   - Go at the version in go/cmd/rubymud-desktop/go.mod
+#   - the UI built into go/internal/web/static (`make ui`, or
+#     `cd ui && npm ci && npm run build`)
+#
+# Environment:
+#   VERSION  version stamped into the binary and Info.plist
+#            (default: git describe, as for mudhost)
+#   ARCHS    Go architectures to build and merge (default: "arm64 amd64")
+#   OUT      output directory (default: dist/ in the repository)
+#
+# The bundle is ad-hoc signed (codesign -s -), not notarized: macOS shows the
+# "unidentified developer" warning on first open (see Readme.md).
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+APP_SRC="$ROOT/go/cmd/rubymud-desktop"
+VERSION=${VERSION:-$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || printf 'dev')}
+ARCHS=${ARCHS:-"arm64 amd64"}
+OUT=${OUT:-"$ROOT/dist"}
+# Same minimum macOS as Wails v3's own darwin build (and Info.plist).
+export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-12.0}
+export CGO_CFLAGS="${CGO_CFLAGS:-} -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
+export CGO_LDFLAGS="${CGO_LDFLAGS:-} -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
+
+if [ "$(uname -s)" != "Darwin" ]; then
+	echo "build_desktop_mac: macOS only (the app links Cocoa/WebKit through cgo)" >&2
+	exit 1
+fi
+if [ ! -f "$ROOT/go/internal/web/static/index.html" ]; then
+	echo "build_desktop_mac: UI is not built; run 'make ui' (or cd ui && npm ci && npm run build) first" >&2
+	exit 1
+fi
+
+# CFBundleShortVersionString must be numeric: v0.3.0-2-gabc -> 0.3.0.
+short_version=$(printf '%s' "$VERSION" | sed -E 's/^v//; s/[^0-9.].*$//' | cut -d. -f1-3)
+if ! printf '%s' "$short_version" | grep -Eq '^[0-9]+(\.[0-9]+){1,2}$'; then
+	short_version=0.0.0
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+binaries=()
+for arch in $ARCHS; do
+	echo "==> go build darwin/$arch"
+	(
+		cd "$APP_SRC"
+		CGO_ENABLED=1 GOOS=darwin GOARCH="$arch" go build \
+			-trimpath -tags production \
+			-ldflags "-s -w -X rubymud/go/internal/buildinfo.Version=$VERSION" \
+			-o "$work/RubyMUD-$arch" .
+	)
+	binaries+=("$work/RubyMUD-$arch")
+done
+
+app="$OUT/RubyMUD.app"
+echo "==> assemble $app ($VERSION)"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+lipo -create -output "$app/Contents/MacOS/RubyMUD" "${binaries[@]}"
+
+iconset="$work/icons.iconset"
+mkdir "$iconset"
+for size in 16 32 128 256 512; do
+	sips -z "$size" "$size" "$APP_SRC/build/appicon.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+	double=$((size * 2))
+	sips -z "$double" "$double" "$APP_SRC/build/appicon.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$app/Contents/Resources/icons.icns"
+
+sed -e "s/@VERSION@/$short_version/g" -e "s/@BUILD@/$VERSION/g" \
+	"$APP_SRC/build/darwin/Info.plist" > "$app/Contents/Info.plist"
+plutil -lint "$app/Contents/Info.plist"
+
+# Apple Silicon refuses to run unsigned code; an ad-hoc signature over the
+# whole bundle also seals Info.plist and the icon.
+codesign --force --deep --sign - "$app"
+codesign --verify --deep --strict "$app"
+
+echo "==> zip"
+rm -f "$OUT/RubyMUD-mac.zip"
+(cd "$OUT" && ditto -c -k --keepParent RubyMUD.app RubyMUD-mac.zip)
+
+lipo -info "$app/Contents/MacOS/RubyMUD"
+echo "built $app and $OUT/RubyMUD-mac.zip"

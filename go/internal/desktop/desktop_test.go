@@ -1,0 +1,239 @@
+package desktop
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"rubymud/go/internal/hostapp"
+)
+
+func TestDataDirIsPerUserConfigDir(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("XDG_CONFIG_HOME applies to Linux; macOS/Windows use os.UserConfigDir's fixed locations")
+	}
+	base := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", base)
+	got, err := DataDir()
+	if err != nil {
+		t.Fatalf("DataDir: %v", err)
+	}
+	if want := filepath.Join(base, "RubyMUD"); got != want {
+		t.Fatalf("DataDir = %q, want %q", got, want)
+	}
+}
+
+func listenerPort(t *testing.T, ln net.Listener) int {
+	t.Helper()
+	addr := ln.Addr().(*net.TCPAddr)
+	if !addr.IP.Equal(net.IPv4(127, 0, 0, 1)) {
+		t.Fatalf("listener bound to %s, want 127.0.0.1 only", addr)
+	}
+	return addr.Port
+}
+
+func savedPort(t *testing.T, dir string) int {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, PortFileName))
+	if err != nil {
+		t.Fatalf("read port file: %v", err)
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatalf("port file %q: %v", raw, err)
+	}
+	return port
+}
+
+func TestListenLoopbackSavesAndReusesPort(t *testing.T) {
+	dir := t.TempDir()
+
+	first, err := ListenLoopback(dir)
+	if err != nil {
+		t.Fatalf("first ListenLoopback: %v", err)
+	}
+	port := listenerPort(t, first)
+	if got := savedPort(t, dir); got != port {
+		t.Fatalf("saved port = %d, want bound port %d", got, port)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := ListenLoopback(dir)
+	if err != nil {
+		t.Fatalf("second ListenLoopback: %v", err)
+	}
+	defer second.Close()
+	if got := listenerPort(t, second); got != port {
+		t.Fatalf("relaunch bound port %d, want the saved %d (webview origin must stay stable)", got, port)
+	}
+}
+
+func TestListenLoopbackFallsBackWhenSavedPortIsBusy(t *testing.T) {
+	dir := t.TempDir()
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	busyPort := busy.Addr().(*net.TCPAddr).Port
+	if err := os.WriteFile(filepath.Join(dir, PortFileName), []byte(strconv.Itoa(busyPort)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ln, err := ListenLoopback(dir)
+	if err != nil {
+		t.Fatalf("ListenLoopback with busy saved port: %v", err)
+	}
+	defer ln.Close()
+	got := listenerPort(t, ln)
+	if got == busyPort {
+		t.Fatalf("bound the busy port %d", busyPort)
+	}
+	if saved := savedPort(t, dir); saved != got {
+		t.Fatalf("saved port = %d, want the new port %d", saved, got)
+	}
+}
+
+func TestListenLoopbackIgnoresCorruptPortFile(t *testing.T) {
+	for _, content := range []string{"", "not-a-port", "0", "70000", "-1"} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, PortFileName), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ln, err := ListenLoopback(dir)
+		if err != nil {
+			t.Fatalf("ListenLoopback with port file %q: %v", content, err)
+		}
+		if saved := savedPort(t, dir); saved != listenerPort(t, ln) {
+			t.Fatalf("port file %q: saved %d, bound %d", content, saved, listenerPort(t, ln))
+		}
+		ln.Close()
+	}
+}
+
+func TestOpenLogKeepsPreviousRun(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "RubyMUD")
+	for _, line := range []string{"first run\n", "second run\n"} {
+		f, err := OpenLog(dir)
+		if err != nil {
+			t.Fatalf("OpenLog: %v", err)
+		}
+		if _, err := f.WriteString(line); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, LogFileName)); string(got) != "second run\n" {
+		t.Fatalf("current log = %q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, PrevLogFileName)); string(got) != "first run\n" {
+		t.Fatalf("previous log = %q", got)
+	}
+}
+
+func get(t *testing.T, url string) int {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatalf("GET %s: %v", url, err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func shutdown(t *testing.T, s *Server) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	select {
+	case <-s.Done():
+	default:
+		t.Fatal("Done not closed after Shutdown")
+	}
+	if !errors.Is(s.Err(), http.ErrServerClosed) {
+		t.Fatalf("Err = %v, want http.ErrServerClosed", s.Err())
+	}
+}
+
+// First launch creates the data directory, database, config dir and port
+// file; a relaunch serves the same origin from the same database.
+func TestStartCreatesDataDirAndRelaunchKeepsOrigin(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "RubyMUD")
+
+	first, err := Start(dir)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	for _, name := range []string{DBFileName, "config", PortFileName} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("%s not created on first run: %v", name, err)
+		}
+	}
+	if want := "http://127.0.0.1:" + strconv.Itoa(savedPort(t, dir)) + "/"; first.URL != want {
+		t.Fatalf("URL = %q, want %q", first.URL, want)
+	}
+	if code := get(t, first.URL+"favicon.ico"); code != http.StatusNoContent {
+		t.Fatalf("favicon status = %d", code)
+	}
+	shutdown(t, first)
+	if _, err := http.Get(first.URL + "favicon.ico"); err == nil {
+		t.Fatal("server still answering after Shutdown")
+	}
+
+	second, err := Start(dir)
+	if err != nil {
+		t.Fatalf("relaunch Start: %v", err)
+	}
+	defer shutdown(t, second)
+	if second.URL != first.URL {
+		t.Fatalf("relaunch URL = %q, want %q", second.URL, first.URL)
+	}
+}
+
+// A Web Access gate saved in the desktop database would make the webview
+// answer 401 forever; Start must switch it off.
+func TestStartDisablesSavedWebAccess(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, DBFileName)
+	store, err := hostapp.OpenStore(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("correct horse battery"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := store.GetWebAuthSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.Enabled, settings.Username, settings.PasswordHash = true, "player", string(hash)
+	if _, err := store.SaveWebAuthSettings(settings); err != nil {
+		t.Fatalf("seed Web Access: %v", err)
+	}
+	store.Close()
+
+	s, err := Start(dir)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer shutdown(t, s)
+	if code := get(t, s.URL); code == http.StatusUnauthorized {
+		t.Fatal("desktop window would get 401: Web Access still enabled")
+	}
+}

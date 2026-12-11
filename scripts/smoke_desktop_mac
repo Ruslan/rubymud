@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Smoke-test a built RubyMUD.app on macOS (used by the release workflow; safe
+# to run by hand on a Mac without RubyMUD running):
+#   1. launch it; the in-process server must answer on the saved loopback port
+#      and the window's WebKit view must load the UI and open its WebSocket;
+#   2. a second launch must hand over to the first and exit;
+#   3. quitting must shut the server down cleanly.
+# It uses the real per-user data directory, so on a developer Mac it opens
+# your own RubyMUD database (read-mostly: the UI only loads).
+#
+# Usage: scripts/smoke_desktop_mac [path/to/RubyMUD.app]
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+APP=${1:-"$ROOT/dist/RubyMUD.app"}
+DATA="$HOME/Library/Application Support/RubyMUD"
+LOG="$DATA/rubymud.log"
+BIN="$APP/Contents/MacOS/RubyMUD"
+
+fail() {
+	echo "smoke_desktop_mac: FAIL: $*" >&2
+	if [ -f "$LOG" ]; then
+		echo "--- $LOG" >&2
+		cat "$LOG" >&2
+	fi
+	pkill -f "$BIN" 2>/dev/null || true
+	exit 1
+}
+
+# wait_for SECONDS COMMAND...: poll until COMMAND succeeds.
+wait_for() {
+	local seconds=$1
+	shift
+	local i
+	for ((i = 0; i < seconds * 2; i++)); do
+		if "$@"; then return 0; fi
+		sleep 0.5
+	done
+	return 1
+}
+
+running_count() { pgrep -f "$BIN" | wc -l | tr -d ' '; }
+log_has() { [ -f "$LOG" ] && grep -q "$1" "$LOG"; }
+not_running() { [ "$(running_count)" = 0 ]; }
+
+[ -x "$BIN" ] || fail "no executable at $BIN"
+not_running || fail "RubyMUD is already running"
+rm -f "$LOG"
+
+echo "==> launch"
+open "$APP"
+wait_for 30 log_has "RubyMUD desktop serving" || fail "server did not start"
+port=$(tr -d '[:space:]' < "$DATA/desktop-port")
+curl -fsS "http://127.0.0.1:$port/" | grep -q "API_TOKEN" || fail "index on 127.0.0.1:$port did not answer"
+wait_for 30 log_has "websocket upgraded" || fail "the window did not load the UI (no WebSocket from WKWebView)"
+echo "server on 127.0.0.1:$port, window connected"
+
+echo "==> second launch"
+open -n "$APP"
+wait_for 20 log_has "launched again" || fail "second launch did not reach the first instance"
+wait_for 20 eval '[ "$(running_count)" = 1 ]' || fail "second instance is still running"
+echo "second launch handed over and exited"
+
+echo "==> quit"
+osascript -e 'tell application id "com.rubymud.desktop" to quit' >/dev/null 2>&1 || true
+if ! wait_for 15 not_running; then
+	echo "AppleScript quit did not finish; sending SIGTERM (same shutdown path)"
+	pkill -TERM -f "$BIN" || true
+	wait_for 15 not_running || fail "app did not exit"
+fi
+log_has "RubyMUD stopped" || fail "no clean shutdown in the log"
+[ ! -e "$DATA/mudhost.db-wal" ] || fail "database was not closed (WAL left behind)"
+if curl -fsS -o /dev/null "http://127.0.0.1:$port/" 2>/dev/null; then
+	fail "server still answering after quit"
+fi
+
+echo "--- $LOG"
+cat "$LOG"
+echo "smoke_desktop_mac: OK"

@@ -5,6 +5,8 @@ log/
 data/
 bin/*
 !bin/.keep
+# make desktop / scripts/build_desktop_mac output
+dist/
 
 # Ruby artifacts (legacy)
 config.rb

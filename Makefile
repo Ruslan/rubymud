@@ -15,7 +15,7 @@ SERVICE ?= rubymud
 DEPLOY_BIN ?= $(HOME)/.local/lib/rubymud/mudhost
 SERVICE_UNIT := $(HOME)/.config/systemd/user/$(SERVICE).service
 
-.PHONY: help run build go-build test tidy db-init db-schema ui docker-build docker-run smoke-tzdata e2e-mapper-reconciliation release-check service-install deploy service-logs
+.PHONY: help run build go-build desktop test tidy db-init db-schema ui docker-build docker-run smoke-tzdata e2e-mapper-reconciliation release-check service-install deploy service-logs
 
 help:
 	@printf "Targets:\n"
@@ -23,6 +23,7 @@ help:
 	@printf "  make build                               Build ui and $(BIN_DIR)/$(BIN_NAME)\n"
 	@printf "  make ui-install                         Install frontend dependencies\n"
 	@printf "  make ui                                  Build frontend assets\n"
+	@printf "  make desktop                             Build the desktop app (macOS: dist/RubyMUD.app + zip)\n"
 	@printf "  make test                                Run Go tests\n"
 	@printf "  make tidy                                Run go mod tidy\n"
 	@printf "  make db-init                             Initialize or update database schema\n"
@@ -70,6 +71,22 @@ build: ui
 go-build:
 	mkdir -p "$(BIN_DIR)"
 	cd "$(GO_DIR)" && go build -ldflags "$(GO_LDFLAGS)" -o "../$(BIN_DIR)/$(BIN_NAME)" ./cmd/mudhost
+
+# The RubyMUD desktop app (go/cmd/rubymud-desktop, its own Go module so the
+# Wails/cgo dependency stays out of the server module). Not part of
+# release-check: it needs a platform GUI toolchain; CI builds the macOS app.
+#   macOS: Xcode Command Line Tools (xcode-select --install) and Go; writes
+#          dist/RubyMUD.app and dist/RubyMUD-mac.zip (scripts/build_desktop_mac).
+#   Linux: development build only (not released): cgo with the GTK3 and
+#          WebKitGTK 4.1 dev packages (libgtk-3-dev libwebkit2gtk-4.1-dev);
+#          writes bin/rubymud-desktop.
+DESKTOP_DIR := $(GO_DIR)/cmd/rubymud-desktop
+desktop: ui
+	@case "$$(uname -s)" in \
+		Darwin) VERSION="$(VERSION)" scripts/build_desktop_mac ;; \
+		Linux) mkdir -p "$(BIN_DIR)" && cd "$(DESKTOP_DIR)" && CGO_ENABLED=1 go build -tags gtk3 -ldflags "$(GO_LDFLAGS)" -o "$(CURDIR)/$(BIN_DIR)/rubymud-desktop" . ;; \
+		*) echo "make desktop: unsupported OS $$(uname -s)" >&2; exit 1 ;; \
+	esac
 
 test:
 	cd "$(GO_DIR)" && go test ./...
