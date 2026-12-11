@@ -1862,6 +1862,9 @@ export function createRenderer({
   }
 
   function updateConnectionStatus(status: string) {
+    // The label may be rewritten (first-connect prompt); data-state is always
+    // the raw status.
+    elements.connectionStatus.dataset.state = status;
     elements.connectionStatus.textContent = status;
     elements.connectionStatus.classList.toggle(
       "status-connected",

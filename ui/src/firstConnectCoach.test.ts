@@ -10,6 +10,7 @@ import type { Locale } from './i18n';
 // Mirrors what render.ts does to the pill on a status change, so the tests see
 // the pill exactly as the page does.
 function rendererStatus(pill: HTMLElement, status: string) {
+  pill.dataset.state = status;
   pill.textContent = status;
   pill.classList.toggle('status-connected', status === 'connected');
   pill.classList.toggle('status-disconnected', status === 'disconnected');
@@ -78,6 +79,8 @@ describe('first-connect coach', () => {
     expect(pill.classList.contains('status-first-connect')).toBe(true);
     expect(pill.classList.contains('status-first-connect_pulse')).toBe(true);
     expect(pill.classList.contains('status-actionable')).toBe(true);
+    // Scripts and the live E2E read the raw state, never the label.
+    expect(pill.dataset.state).toBe('disconnected');
     const b = bubble();
     expect(b).not.toBeNull();
     expect(b!.textContent).toContain('Click to connect to Test Location (mud.test.invalid)');

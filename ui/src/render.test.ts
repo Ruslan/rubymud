@@ -1042,3 +1042,16 @@ describe('map pane (~map buffer) mount + coexistence', () => {
     expect(document.querySelector('.map-pane__unavailable')?.textContent).toBe('Карта недоступна');
   });
 });
+
+describe('renderer connection status', () => {
+  // The pill's label can be an invitation ("▶ connect") rather than the
+  // status, so the raw state is exposed for scripts and tests.
+  it('mirrors the raw status into data-state', () => {
+    const renderer = createTestRenderer();
+    const pill = document.getElementById('connection-status')!;
+    for (const status of ['connecting', 'disconnected', 'connected', 'no session']) {
+      renderer.updateConnectionStatus(status);
+      expect(pill.dataset.state).toBe(status);
+    }
+  });
+});

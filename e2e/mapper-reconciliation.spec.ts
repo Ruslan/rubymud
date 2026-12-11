@@ -160,7 +160,7 @@ test("handles darkness, then creates one provisional room and a two-way passage"
     response.url().includes("/api/rooms?") && (await response.text()).includes("Loop Room 2"));
   const secondTab = await page.context().newPage();
   await secondTab.goto(`${stack.baseURL}/?session_id=${stack.seed.session_id}`);
-  await expect(secondTab.locator("#connection-status")).toHaveText("connected");
+  await expect(secondTab.locator("#connection-status")).toHaveAttribute("data-state", "connected");
 
   // The second entry is visible and follows the normal autorecord path. No REST
   // topology write is used.
@@ -413,7 +413,7 @@ test("shows the Hillo one-way passage and lets the player block only its reverse
   // With the session disconnected (Settings → Disconnect), the OBS toggle gets
   // the server's plain-text refusal and must show it, not a JSON parse error.
   await settings.getByRole("button", { name: "Disconnect" }).click();
-  await expect(page.locator("#connection-status")).toHaveText("disconnected");
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "disconnected");
   await obsButton(page).click();
   const status = page.locator(".map-pane__status");
   await expect(status).toContainText("Recording control failed: session not connected");
@@ -597,9 +597,9 @@ test("imports a map set in Settings and the open map pane follows it without a r
   await page.goto(`${stack.baseURL}/?session_id=${session}`);
   // Any reload would drop this marker.
   await page.evaluate(() => { (window as Window & { e2eNoReload?: boolean }).e2eNoReload = true; });
-  await expect(page.locator("#connection-status")).toHaveText("disconnected");
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "disconnected");
   await page.locator("#connection-status").click();
-  await expect(page.locator("#connection-status")).toHaveText("connected");
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "connected");
   const empty = page.locator(".map-pane__empty");
   await expect(empty).toBeVisible();
   await expect(empty).toContainText("No maps yet");
@@ -870,9 +870,9 @@ function mapLayoutInit(): void {
 
 async function connectAnchorAndArm(page: Page, expectedRoom = "Loop Room 1"): Promise<void> {
   const session = stack.seed.session_id;
-  await expect(page.locator("#connection-status")).toHaveText("disconnected");
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "disconnected");
   await page.locator("#connection-status").click();
-  await expect(page.locator("#connection-status")).toHaveText("connected");
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "connected");
   const token = await page.evaluate(() => (window as Window & { API_TOKEN?: string }).API_TOKEN ?? "");
   const headers = { "X-Session-Token": token };
   await expect.poll(async () => {
