@@ -129,7 +129,9 @@ e2e-mapper-reconciliation:
 # this target is what keeps it from being skipped: tag only after it passes on
 # the commit being tagged. It never touches the live service or data/mudhost.db
 # (scripts/smoke_test is deliberately absent: it talks to a running server).
-release-check:
+# The UI is built first: the Go web package embeds its output, so go vet and
+# go test fail on a fresh checkout without it.
+release-check: ui
 	cd "$(UI_DIR)" && npm test
 	cd "$(GO_DIR)" && go vet ./...
 	cd "$(GO_DIR)" && go test ./...
