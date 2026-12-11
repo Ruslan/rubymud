@@ -211,6 +211,15 @@ func Start(dataDir string, opener web.DesktopOpener) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	// First launch on a fresh database: set it up for RMUD (session, room
+	// format, Russian interface, walking hotkeys). Never repeats; mudhost
+	// never does this.
+	if applied, err := ApplyFirstRunPreset(store, DefaultPreset); err != nil {
+		_ = store.Close()
+		return nil, err
+	} else if applied {
+		log.Printf("first launch: applied the %q preset", DefaultPreset)
+	}
 	ln, err := ListenLoopback(dataDir)
 	if err != nil {
 		_ = store.Close()

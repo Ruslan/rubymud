@@ -672,7 +672,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 
 	if strings.HasSuffix(path, ".html") {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		html := injectAppBoot(string(content), s.apiToken, s.appLanguage(), s.webListener.DesktopMode)
+		html := s.injectAppBoot(string(content))
 		w.Write([]byte(html))
 		return
 	}
@@ -686,7 +686,7 @@ func (s *Server) handleSettingsIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	html := injectAppBoot(string(content), s.apiToken, s.appLanguage(), s.webListener.DesktopMode)
+	html := s.injectAppBoot(string(content))
 	w.Write([]byte(html))
 }
 
@@ -715,7 +715,32 @@ func (s *Server) setMapperLanguage(locale appi18n.Locale) {
 	s.mapperLanguageCode.Store(0)
 }
 
-func injectAppBoot(html, apiToken string, locale appi18n.Locale, desktop bool) string {
+// FirstRunHintSetting is an app setting holding a short key hint for new
+// users as {"en": ..., "ru": ...}; the desktop app's first-run preset saves
+// it. The page gets it in the app language (English fallback).
+const FirstRunHintSetting = "first_run_hint"
+
+func (s *Server) injectAppBoot(html string) string {
+	locale := s.appLanguage()
+	return injectAppBoot(html, s.apiToken, locale, s.webListener.DesktopMode, s.firstRunHint(locale))
+}
+
+func (s *Server) firstRunHint(locale appi18n.Locale) string {
+	raw, err := s.store.GetSetting(FirstRunHintSetting)
+	if err != nil || raw == "" {
+		return ""
+	}
+	var texts map[string]string
+	if json.Unmarshal([]byte(raw), &texts) != nil {
+		return ""
+	}
+	if text := texts[string(locale)]; text != "" {
+		return text
+	}
+	return texts[string(appi18n.English)]
+}
+
+func injectAppBoot(html, apiToken string, locale appi18n.Locale, desktop bool, firstRunHint string) string {
 	tokenJSON, _ := json.Marshal(apiToken)
 	localeJSON, _ := json.Marshal(string(locale))
 	boot := "<script>window.API_TOKEN=" + string(tokenJSON) + ";window.APP_LANGUAGE=" + string(localeJSON)
@@ -723,6 +748,11 @@ func injectAppBoot(html, apiToken string, locale appi18n.Locale, desktop bool) s
 		// The desktop WebView ignores window.open/_blank; the UI routes them
 		// through POST /api/desktop/open instead (ui/src/desktopOpen.ts).
 		boot += ";window.APP_DESKTOP=true"
+	}
+	if firstRunHint != "" {
+		// json.Marshal escapes <, > and & so the text cannot close the script.
+		hintJSON, _ := json.Marshal(firstRunHint)
+		boot += ";window.APP_FIRST_RUN_HINT=" + string(hintJSON)
 	}
 	boot += "</script>"
 	html = strings.Replace(html, "<!-- %TOKEN% -->", boot, 1)

@@ -1,0 +1,36 @@
+{
+  "name": "rmud",
+  "description": "RMUD (rmud.org:4000): session with the builtin rmud room format, Russian interface, walking hotkeys.",
+  "settings": {
+    "language": "ru"
+  },
+  "first_run_hint": {
+    "en": "Walk: fn+⇧+arrows · up/down: ⌃O / ⌃L · look: ⌃I · look around: ⌃P",
+    "ru": "Ходьба: fn+⇧+стрелки · вверх/вниз: ⌃O / ⌃L · смотреть: ⌃I · оглянуться: ⌃P"
+  },
+  "profiles": [
+    {
+      "name": "RMUD",
+      "hotkeys": [
+        { "shortcut": "shift+pageup", "command": "север" },
+        { "shortcut": "shift+pagedown", "command": "юг" },
+        { "shortcut": "shift+home", "command": "запад" },
+        { "shortcut": "shift+end", "command": "восток" },
+        { "shortcut": "ctrl+o", "command": "вверх" },
+        { "shortcut": "ctrl+l", "command": "вниз" },
+        { "shortcut": "ctrl+i", "command": "смотреть" },
+        { "shortcut": "ctrl+p", "command": "оглянуться" }
+      ]
+    }
+  ],
+  "sessions": [
+    {
+      "name": "RMUD",
+      "host": "rmud.org",
+      "port": 4000,
+      "mccp": true,
+      "mapper_format": "builtin:rmud",
+      "profiles": ["RMUD"]
+    }
+  ]
+}

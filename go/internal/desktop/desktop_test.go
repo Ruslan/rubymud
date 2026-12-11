@@ -358,7 +358,7 @@ func TestStartWiresDesktopOpener(t *testing.T) {
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("open status = %d", resp.StatusCode)
 	}
-	if want := "settings|RubyMUD — Settings|" + s.URL + "settings"; len(opener.windows) != 1 || opener.windows[0] != want {
+	if want := "settings|RubyMUD — Настройки|" + s.URL + "settings"; len(opener.windows) != 1 || opener.windows[0] != want {
 		t.Fatalf("windows = %q, want %q", opener.windows, want)
 	}
 }
