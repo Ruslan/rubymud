@@ -241,12 +241,14 @@ const firstConnectCoach = createFirstConnectCoach({
   locale: () => uiI18n().locale,
   connect: () => void connectMudSession(),
 });
-// "Version X is out": first in the status row (src/updateNotice.ts).
+// "Version X is out": first in the status row (src/updateNotice.ts). Not while
+// the first-run wizard covers the page; finishing it reloads into the app.
 const statusRow = elements.connectionStatus.parentElement!;
 const updateNotice = createUpdateNotice({
   container: statusRow,
   before: statusRow.firstChild,
   dismiss: dismissUpdateRequest(fetchWithToken),
+  suppressed: () => window.APP_FIRST_RUN_WIZARD === true,
 });
 updateNotice.set(parseUpdateRelease(window.APP_UPDATE));
 let logCatchupInFlight = false;

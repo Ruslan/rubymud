@@ -91,6 +91,19 @@ describe('update notice', () => {
     expect(row.querySelector('.update-notice')).toBeNull();
   });
 
+  it('stays hidden while suppressed (the first-run wizard) and keeps the release for later', () => {
+    const row = mountRow();
+    let wizard = true;
+    const notice = createUpdateNotice({ container: row, before: row.firstChild, dismiss: vi.fn(), suppressed: () => wizard });
+    notice.set(release);
+    expect(row.querySelector('.update-notice')).toBeNull();
+    notice.set({ version: 'v0.3.2', url: 'https://github.com/Ruslan/rubymud/releases/tag/v0.3.2' });
+    expect(row.querySelector('.update-notice')).toBeNull();
+    wizard = false;
+    notice.refresh();
+    expect(row.querySelector('.update-notice a')?.textContent).toBe('Version 0.3.2 is out — download');
+  });
+
   it('follows a live language switch', () => {
     const row = mountRow();
     const notice = createUpdateNotice({ container: row, before: row.firstChild, dismiss: vi.fn() });

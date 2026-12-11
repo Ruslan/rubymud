@@ -44,6 +44,12 @@ export interface UpdateNoticeOptions {
   /** Remember on the server that the user hid this version. */
   dismiss: (version: string) => Promise<unknown> | void;
   i18n?: () => UiI18n;
+  /**
+   * While true nothing is shown, e.g. under the desktop first-run wizard,
+   * whose backdrop the pill must not show through. The release is kept;
+   * refresh() shows it once this turns false.
+   */
+  suppressed?: () => boolean;
 }
 
 export interface UpdateNotice {
@@ -97,14 +103,14 @@ export function createUpdateNotice(opts: UpdateNoticeOptions): UpdateNotice {
   }
 
   function render() {
-    if (!release) {
+    if (!release || opts.suppressed?.()) {
       el?.remove();
       el = null;
       link = null;
       return;
     }
     if (!el) el = build();
-    link!.href = release.url;
+    link!.href = release!.url;
     link!.textContent = i18n().t('updateNotice', { version: displayVersion(release.version) });
   }
 
