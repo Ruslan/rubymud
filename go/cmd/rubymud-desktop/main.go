@@ -17,7 +17,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -39,8 +38,8 @@ const (
 	bundleID       = "com.rubymud.desktop"
 	shutdownWindow = 5 * time.Second
 	// mainWindowName keeps the game window apart from the names the UI
-	// gives the windows it opens (e.g. "settings").
-	mainWindowName = "main"
+	// gives the windows it opens (e.g. "settings"); OpenWindow refuses it.
+	mainWindowName = desktop.MainWindowName
 )
 
 var windowBackground = application.NewRGB(0x15, 0x19, 0x1e)
@@ -146,24 +145,23 @@ type opener struct {
 // OpenWindow shows a RubyMUD page in a native window. Like window.open with a
 // name, a window of that name that is already open is reused and focused
 // (navigated only when asked for a different URL, so unsaved edits survive a
-// second click); an empty or "_..." name always opens a new window.
+// second click). Only the names the UI uses are accepted
+// (desktop.CheckWindowName): never the main window, never an unnamed one.
 func (o *opener) OpenWindow(name, title, url string) error {
-	named := name != "" && !strings.HasPrefix(name, "_")
-	if named {
-		o.mu.Lock()
-		defer o.mu.Unlock()
-		if w, ok := o.app.Window.GetByName(name); ok {
-			if o.urls[name] != url {
-				w.SetURL(url)
-				o.urls[name] = url
-			}
-			w.Restore()
-			w.Show()
-			w.Focus()
-			return nil
+	if err := desktop.CheckWindowName(name); err != nil {
+		return err
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if w, ok := o.app.Window.GetByName(name); ok {
+		if o.urls[name] != url {
+			w.SetURL(url)
+			o.urls[name] = url
 		}
-	} else {
-		name = ""
+		w.Restore()
+		w.Show()
+		w.Focus()
+		return nil
 	}
 	o.app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:             name,
@@ -175,9 +173,7 @@ func (o *opener) OpenWindow(name, title, url string) error {
 		MinHeight:        420,
 		BackgroundColour: windowBackground,
 	})
-	if named {
-		o.urls[name] = url
-	}
+	o.urls[name] = url
 	return nil
 }
 
