@@ -9,6 +9,8 @@ Each [release](../../releases) has two kinds of download:
 | File | What it is |
 | --- | --- |
 | `RubyMUD-mac.zip` | **Desktop app for macOS** (Apple Silicon and Intel). Unzip and run `RubyMUD.app`: the game opens in its own window. It only runs on this computer and does not open network access. |
+| `RubyMUD-windows.zip` | **Desktop app for Windows** 10 and 11 (x64). Unzip and run `RubyMUD.exe`. Same app as on macOS. |
+| `RubyMUD-linux-x86_64.tar.gz` | **Desktop app for Linux** (x86_64; Ubuntu 22.04, Debian 12, Fedora 36 or newer). Unpack and run `RubyMUD/rubymud`; needs WebKitGTK 4.1 (see below). Same app as on macOS. |
 | `mudhost.exe`, `mudhost-mac-arm`, `mudhost-mac-intel`, `mudhost-linux-amd64` | **Server** for your own machine or server (Windows, macOS, Linux). Run it and open it in a browser, including from a phone or another computer (see [Using A Downloaded Binary](#using-a-downloaded-binary)). |
 
 **macOS:** the app is not signed by Apple, so macOS blocks its first launch. Right-click `RubyMUD.app` → Open → Open (on macOS 15 and later: System Settings → Privacy & Security → Open Anyway), or run this in Terminal, in the folder that contains `RubyMUD.app`:
@@ -19,7 +21,11 @@ xattr -dr com.apple.quarantine RubyMUD.app
 
 If macOS says that `RubyMUD.app` "is damaged and can't be opened", the download is fine: that is how macOS reports the quarantine flag on an unsigned app, and the same `xattr` command fixes it.
 
-The desktop app keeps its data in `~/Library/Application Support/RubyMUD`: `mudhost.db`, the `config/` folder for `.tt` profile files (import them from Settings → Profiles), the log `rubymud.log` (it records the commands you send, so only you can read it), and `desktop-port`. The window's own settings (font size, layout, command history) are kept by macOS WebKit in `~/Library/WebKit/com.rubymud.desktop`, separately for each local address; `desktop-port` is the local port the app reuses so the window finds them again on the next launch. Settings opens in a second window; links and log downloads open in your browser. Closing the main window stops the app and disconnects its game sessions. To play from a phone or another computer, use the server build instead.
+**Windows:** the app is not code-signed, so on the first launch SmartScreen may say "Windows protected your PC". Click "More info" → "Run anyway" (in Russian: «Подробнее» → «Выполнить в любом случае»). The window needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally have; if it is missing, RubyMUD says so and offers to download Microsoft's installer.
+
+**Linux:** install the WebKitGTK 4.1 runtime once: `sudo apt install libwebkit2gtk-4.1-0` (Ubuntu, Debian, Mint) or `sudo dnf install webkit2gtk4.1` (Fedora). Then run `./rubymud` in the unpacked `RubyMUD` folder, or run `./install.sh` there to put it in your applications menu (it copies the program to `~/.local/bin` and adds a menu entry and icon under `~/.local/share`, no sudo).
+
+The desktop app keeps its data in a per-user folder: `~/Library/Application Support/RubyMUD` on macOS, `%AppData%\RubyMUD` on Windows and `~/.config/RubyMUD` on Linux. It holds `mudhost.db`, the `config/` folder for `.tt` profile files (import them from Settings → Profiles), the log `rubymud.log` (it records the commands you send, so only you can read it), and `desktop-port`. The window's own settings (font size, layout, command history) are kept by the system web view, separately for each local address: in `~/Library/WebKit/com.rubymud.desktop` on macOS, in the `WebView2` folder inside the data folder on Windows and in `~/.local/share/rubymud` on Linux; `desktop-port` is the local port the app reuses so the window finds them again on the next launch. Settings opens in a second window; links and log downloads open in your browser. Closing the main window stops the app and disconnects its game sessions. To play from a phone or another computer, use the server build instead.
 
 **First launch.** With a fresh data folder the window opens with a short setup: pick the interface language (Русский / English; it starts in your system's language) and how to start:
 
@@ -204,10 +210,11 @@ This writes the compiled binary to `bin/mudhost`.
 Build the desktop app (`go/cmd/rubymud-desktop`, a separate Go module using [Wails](https://wails.io) v3):
 
 ```bash
-make desktop
+make desktop          # the app for this OS (macOS or Linux)
+make desktop-windows  # RubyMUD.exe, cross-compiled from any OS
 ```
 
-On macOS this needs the Xcode Command Line Tools (`xcode-select --install`) and writes `dist/RubyMUD.app` and `dist/RubyMUD-mac.zip`. On Linux it makes an unreleased development build, `bin/rubymud-desktop`, and needs the GTK3 and WebKitGTK 4.1 development packages (`libgtk-3-dev libwebkit2gtk-4.1-dev`).
+On macOS `make desktop` needs the Xcode Command Line Tools (`xcode-select --install`) and writes `dist/RubyMUD.app` and `dist/RubyMUD-mac.zip`. On Linux it needs a C compiler and the GTK3 and WebKitGTK 4.1 development packages (`libgtk-3-dev libwebkit2gtk-4.1-dev`) and writes `dist/RubyMUD/` and `dist/RubyMUD-linux-x86_64.tar.gz`. `make desktop-windows` needs only Go and `zip` (Wails talks to WebView2 without cgo) and writes `dist/RubyMUD.exe` and `dist/RubyMUD-windows.zip`, with the app icon and version information built in. `scripts/smoke_desktop_linux` launches the Linux build under Xvfb with scratch data folders and checks startup, the second-launch handover and a clean shutdown; the release workflow runs it and the macOS and Windows counterparts.
 
 Build only the frontend assets:
 
