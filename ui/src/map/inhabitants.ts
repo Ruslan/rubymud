@@ -393,6 +393,23 @@ export class RoomKnowledgeDialog {
     void this.load();
   }
 
+  // The map topology was refreshed (rooms_changed). Close only when the
+  // dialog's room is gone from the refreshed map; a write in flight is never
+  // aborted by a refresh and is followed by the usual authoritative reload.
+  topologyRefreshed(mapSetID: number | null, roomExists: (zone: string, x: number, y: number, l: number) => boolean): void {
+    const room = this.room;
+    if (!room || !this.dialog) return;
+    if (this.writeRequest) {
+      this.pendingRefresh = true;
+      return;
+    }
+    if (room.mapSetID !== mapSetID || !roomExists(room.zone, room.x, room.y, room.l)) {
+      this.close(false);
+      return;
+    }
+    this.changedMapSet(room.mapSetID);
+  }
+
   private async load(reset = true, targetPage = 0, force = false): Promise<RoomListLoadResult> {
     const room = this.room;
     if (!room || !this.dialog) return 'stale';

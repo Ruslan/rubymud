@@ -52,9 +52,11 @@ describe("map room inhabitants knowledge dialog", () => {
   let failNextRoomList = false;
   let legacyCursorFailure = false;
   let catalogItems: unknown[];
+  let zoneRooms: SlimRoom[];
 
   beforeEach(() => {
     stubCanvas();
+    zoneRooms = [room];
     nextRoomList = null;
     roomListResponses = [];
     failNextRoomList = false;
@@ -68,7 +70,7 @@ describe("map room inhabitants knowledge dialog", () => {
       const url = decodeURIComponent(rawURL);
       if (url.includes("map-live-room")) return Promise.resolve(response({ seen: false }));
       if (url.endsWith("/api/map-sets/5/zones")) return Promise.resolve(response([{ zone: "Город", room_count: 1 }]));
-      if (url.includes("/api/rooms?map_set=5&zone=Город")) return Promise.resolve(response([room]));
+      if (url.includes("/api/rooms?map_set=5&zone=Город")) return Promise.resolve(response(zoneRooms));
       if (url.includes("/api/map-sets/5/inhabitants") && (!init?.method || init.method === "GET")) {
 		if (url.includes("/catalog?")) {
 		  return Promise.resolve(response({ items: catalogItems, truncated: false }));
@@ -524,6 +526,58 @@ describe("map room inhabitants knowledge dialog", () => {
     [...dialog.querySelectorAll<HTMLButtonElement>("button")]
       .find((button) => button.textContent === "Back")!.click();
     expect(document.activeElement).toBe(place);
+  });
+
+  async function openAddForm(): Promise<{ dialog: HTMLElement; form: HTMLFormElement }> {
+    await vi.waitFor(() => expect((pane as unknown as { currentZone: string }).currentZone).toBe("Город"));
+    clickRoom();
+    [...pane.root.querySelectorAll<HTMLButtonElement>(".map-cell-menu__item")]
+      .find((button) => button.textContent === "Knowledge…")!.click();
+    const dialog = pane.root.querySelector<HTMLElement>(".map-knowledge-dialog")!;
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Кузнец"));
+    [...dialog.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Add new")!.click();
+    const form = dialog.querySelector<HTMLFormElement>(".map-inhabitant-form")!;
+    (form.elements.namedItem("name") as HTMLInputElement).value = "Несохранённый NPC";
+    return { dialog, form };
+  }
+
+  it("keeps an unsaved form open across a rooms_changed refresh while the room still exists", async () => {
+    const { dialog, form } = await openAddForm();
+    await pane.refreshRooms();
+    expect(pane.root.querySelector(".map-knowledge-dialog")).toBe(dialog);
+    expect(dialog.querySelector(".map-inhabitant-form")).toBe(form);
+    expect((form.elements.namedItem("name") as HTMLInputElement).value).toBe("Несохранённый NPC");
+  });
+
+  it("does not abort an in-flight save when rooms_changed refreshes the map", async () => {
+    const { dialog, form } = await openAddForm();
+    let resolveSave!: (value: Response) => void;
+    let saveSignal: AbortSignal | undefined;
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        saveSignal = init.signal ?? undefined;
+        return new Promise<Response>((resolve) => { resolveSave = resolve; });
+      }
+      return base(url, init);
+    });
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(saveSignal).toBeDefined());
+    await pane.refreshRooms();
+    expect(saveSignal!.aborted).toBe(false);
+    resolveSave(response({ id: 3, placement_id: 13, map_set_id: 5, zone: "Город", x: 3, y: 4, l: 0,
+      name: "Несохранённый NPC", kind: "npc", look_target: "", look_text: "", note: "", strategy: "",
+      presence_text: "", resident: false }, 201));
+    await vi.waitFor(() => expect(dialog.querySelector(".map-inhabitant-form")).toBeNull());
+    expect(pane.root.querySelector(".map-knowledge-dialog")).toBe(dialog);
+  });
+
+  it("closes the Knowledge dialog when a refresh removes its room", async () => {
+    await openAddForm();
+    zoneRooms = [{ ...room, x: 9 }];
+    await pane.refreshRooms();
+    expect(pane.root.querySelector(".map-knowledge-dialog")).toBeNull();
   });
 
   it("refreshes only an open matching room on room_knowledge_changed", async () => {

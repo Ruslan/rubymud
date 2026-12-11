@@ -666,11 +666,12 @@ export class MapPaneController {
   // Refresh rooms within the active corpus after an editor write. This keeps an
   // administrator's selected zone and camera independent from player follow.
   async refreshRooms(): Promise<void> {
-    // A topology edit may remove or move the selected room. Do not leave a
-    // coordinate-bound knowledge editor open against a cell that is no longer
-    // the room the operator selected.
-    this.knowledgeDialog.close(false);
     await this.reload({ preserveView: true, applyPosition: false });
+    // rooms_changed fires on every autorecord commit, so the coordinate-bound
+    // Knowledge dialog closes only when the refresh removed its room; otherwise
+    // it defers its refetch so an unsaved form or in-flight save survives.
+    this.knowledgeDialog.topologyRefreshed(this.mapSetID, (zone, x, y, l) =>
+      this.zoneCache.get(zone)?.some((room) => room.x === x && room.y === y && room.l === l) ?? false);
   }
 
   private nextLoadGeneration(): number { return ++this.loadGeneration; }
