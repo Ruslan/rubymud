@@ -6,8 +6,8 @@ on:
       - "v*.*.*"
       - "v*.*.*.*"
   # Manual run (Actions → Release → Run workflow, e.g. on main): builds the
-  # macOS desktop app as a workflow artifact to smoke-test before tagging.
-  # Nothing is published to a release.
+  # desktop apps (macOS, Windows, Linux) as workflow artifacts to smoke-test
+  # before tagging. Nothing is published to a release.
   workflow_dispatch:
 
 # Read-only by default; only the jobs that publish (release, desktop-publish)
@@ -114,22 +114,160 @@ jobs:
       - name: Smoke-test RubyMUD.app
         run: scripts/smoke_desktop_mac dist/RubyMUD.app
 
-  # Adds the desktop app to the release the server job created. Runs only when
-  # both succeeded; the server assets are already published either way.
+  # RubyMUD.exe for Windows x64, zipped with a README as RubyMUD-windows.zip.
+  # Wails reaches WebView2 without cgo, so it cross-compiles here; only the
+  # smoke test below needs a (costlier) Windows runner.
+  desktop-windows:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Build UI
+        run: cd ui && npm ci && npm run build
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/cmd/rubymud-desktop/go.mod
+          cache-dependency-path: go/cmd/rubymud-desktop/go.sum
+
+      - name: Build RubyMUD.exe
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            export VERSION="${GITHUB_REF_NAME}"
+          else
+            export VERSION="dev-${GITHUB_SHA::7}"
+          fi
+          scripts/build_desktop_windows
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RubyMUD-windows
+          path: dist/RubyMUD-windows.zip
+          if-no-files-found: error
+
+  # Launches the zipped RubyMUD.exe on Windows: server up, WebView2 window
+  # connected (its data in the app's folder), second launch handed over,
+  # clean shutdown when the window is closed.
+  desktop-windows-smoke:
+    needs: desktop-windows
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: RubyMUD-windows
+
+      - name: Smoke-test RubyMUD.exe
+        shell: pwsh
+        run: |
+          Expand-Archive RubyMUD-windows.zip -DestinationPath RubyMUD-windows
+          ./scripts/smoke_desktop_windows.ps1 -Exe RubyMUD-windows/RubyMUD.exe
+
+  # The Linux app (GTK 3 + WebKitGTK 4.1 through cgo) as
+  # RubyMUD-linux-x86_64.tar.gz. Built on the oldest supported Ubuntu so the
+  # binary runs on any distribution with glibc 2.35 or newer.
+  desktop-linux:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install GTK and WebKitGTK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Build UI
+        run: cd ui && npm ci && npm run build
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/cmd/rubymud-desktop/go.mod
+          cache-dependency-path: go/cmd/rubymud-desktop/go.sum
+
+      - name: Build the Linux app
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            export VERSION="${GITHUB_REF_NAME}"
+          else
+            export VERSION="dev-${GITHUB_SHA::7}"
+          fi
+          scripts/build_desktop_linux
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RubyMUD-linux-x86_64
+          path: dist/RubyMUD-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+      # Under Xvfb and a private D-Bus: server up, WebKitGTK window
+      # connected, second launch handed over, clean shutdown on SIGTERM.
+      - name: Smoke-test the Linux app
+        run: scripts/smoke_desktop_linux dist/RubyMUD/rubymud
+
+  # Adds the desktop apps to the release the server job created, each one
+  # whose build and smoke test passed: a failing platform does not hold back
+  # the others, and the server assets are already published either way.
   desktop-publish:
-    if: github.event_name == 'push'
-    needs: [release, desktop-mac]
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.release.result == 'success' }}
+    needs: [release, desktop-mac, desktop-windows-smoke, desktop-linux]
     runs-on: ubuntu-latest
 
     permissions:
       contents: write
 
+    env:
+      GH_TOKEN: ${{ github.token }}
+
     steps:
-      - uses: actions/download-artifact@v4
+      - if: needs.desktop-mac.result == 'success'
+        uses: actions/download-artifact@v4
         with:
           name: RubyMUD-mac
 
       - name: Upload RubyMUD-mac.zip to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
+        if: needs.desktop-mac.result == 'success'
         run: gh release upload "${GITHUB_REF_NAME}" RubyMUD-mac.zip --clobber --repo "${GITHUB_REPOSITORY}"
+
+      - if: needs.desktop-windows-smoke.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: RubyMUD-windows
+
+      - name: Upload RubyMUD-windows.zip to the release
+        if: needs.desktop-windows-smoke.result == 'success'
+        run: gh release upload "${GITHUB_REF_NAME}" RubyMUD-windows.zip --clobber --repo "${GITHUB_REPOSITORY}"
+
+      - if: needs.desktop-linux.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: RubyMUD-linux-x86_64
+
+      - name: Upload RubyMUD-linux-x86_64.tar.gz to the release
+        if: needs.desktop-linux.result == 'success'
+        run: gh release upload "${GITHUB_REF_NAME}" RubyMUD-linux-x86_64.tar.gz --clobber --repo "${GITHUB_REPOSITORY}"
+
+      # The job stays red when a desktop build did not make it, so the
+      # missing download is noticed; the others are uploaded above.
+      - name: Check that every desktop app was published
+        if: needs.desktop-mac.result != 'success' || needs.desktop-windows-smoke.result != 'success' || needs.desktop-linux.result != 'success'
+        run: |
+          echo "not published: mac=${{ needs.desktop-mac.result }} windows=${{ needs.desktop-windows-smoke.result }} linux=${{ needs.desktop-linux.result }}"
+          exit 1

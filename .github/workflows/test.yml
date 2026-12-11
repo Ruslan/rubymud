@@ -57,3 +57,12 @@ jobs:
       - name: Vet desktop app (macOS, no cgo)
         run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet -tags production,purego .
         working-directory: go/cmd/rubymud-desktop
+
+      # Windows needs no cgo at all; the release cross-compiles it the same
+      # way. The build/ tools generate its resources and the Linux icon.
+      - name: Vet desktop app (Windows) and its build tools
+        run: |
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet -tags production .
+          go vet ./build/winres ./build/pngicon
+          go test ./build/winres
+        working-directory: go/cmd/rubymud-desktop
