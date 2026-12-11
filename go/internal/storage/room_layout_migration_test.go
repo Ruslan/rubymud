@@ -15,7 +15,7 @@ func TestMigration029UpgradesSchemaAt028(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY); INSERT INTO schema_migrations(version) VALUES ('029_room_layouts.sql')`).Error; err != nil {
+	if err := db.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY); INSERT INTO schema_migrations(version) VALUES ('029_room_layouts.sql'), ('035_drop_orphan_room_layouts.sql')`).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := runMigrations(db); err != nil {
@@ -24,7 +24,7 @@ func TestMigration029UpgradesSchemaAt028(t *testing.T) {
 	if db.Migrator().HasTable("room_layouts") {
 		t.Fatal("029 unexpectedly applied while fenced")
 	}
-	if err := db.Exec(`DELETE FROM schema_migrations WHERE version='029_room_layouts.sql'`).Error; err != nil {
+	if err := db.Exec(`DELETE FROM schema_migrations WHERE version IN ('029_room_layouts.sql', '035_drop_orphan_room_layouts.sql')`).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := runMigrations(db); err != nil {

@@ -692,6 +692,19 @@ func TestRESTDeleteLeafRoomRefusesCurrentAndInteriorThenDeletesUndoably(t *testi
 	if ok, exact := sess.AnchorMapPosition(mapper.Coord{Zone: "Z", X: 0}); !ok || !exact {
 		t.Fatalf("anchor ok=%v exact=%v", ok, exact)
 	}
+	// The leaf has a screen position of its own; it must leave with the room
+	// and come back with Undo.
+	if err := s.store.UpsertRoomLayouts(setID, []storage.RoomLayout{{Zone: "Z", X: 2, DisplayX: 2, DisplayY: 4}}); err != nil {
+		t.Fatal(err)
+	}
+	leafLayouts := func(setID int64) []storage.RoomLayout {
+		t.Helper()
+		rows, err := s.store.ListRoomLayouts(setID, "Z")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
 
 	post := func(x int) (int, string) {
 		t.Helper()
@@ -722,9 +735,18 @@ func TestRESTDeleteLeafRoomRefusesCurrentAndInteriorThenDeletesUndoably(t *testi
 	if slimRoomAt(t, s, setID, "Z", 2, 0, 0) != nil {
 		t.Fatal("leaf room still exists")
 	}
+	if rows := leafLayouts(setID); len(rows) != 0 {
+		t.Fatalf("leaf screen position survived the delete: %#v", rows)
+	}
 	undo := postMapUndo(t, ts, s.apiToken, sid)
 	if undo["applied"] != true || slimRoomAt(t, s, setID, "Z", 2, 0, 0) == nil {
 		t.Fatalf("undo leaf=%#v", undo)
+	}
+	if rows := leafLayouts(setID); len(rows) != 1 || rows[0].X != 2 || rows[0].DisplayX != 2 || rows[0].DisplayY != 4 {
+		t.Fatalf("undo did not restore the leaf screen position: %#v", rows)
+	}
+	if room := slimRoomAt(t, s, setID, "Z", 2, 0, 0); room.PX == nil || *room.PX != 2 || room.PY == nil || *room.PY != 4 {
+		t.Fatalf("restored leaf slim placement=%+v", room)
 	}
 }
 

@@ -158,8 +158,10 @@ func TestRoomLayoutLifecycleDeleteMapSetAndRoomUndo(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("delete found=%v err=%v", found, err)
 	}
-	if got, _ := store.ListRoomLayouts(id, "Z"); len(got) != 1 {
-		t.Fatalf("room delete should leave undoable layout orphan: %#v", got)
+	// The screen position leaves with its room (no orphan reserving the display
+	// cell) and is journalled, so Undo below restores it exactly.
+	if got, _ := store.ListRoomLayouts(id, "Z"); len(got) != 0 {
+		t.Fatalf("room delete left its layout orphaned: %#v", got)
 	}
 	if ok, err := store.RestoreTopologyBefore(id, before); err != nil || !ok {
 		t.Fatalf("undo ok=%v err=%v", ok, err)

@@ -2212,6 +2212,19 @@ func (s *Store) deleteRoomWithSnapshotMode(mapSetID int64, zone string, x, y, l 
 		if before.Manual, serr = captureManualEdgesTx(tx, mapSetID, cells); serr != nil {
 			return serr
 		}
+		// The screen position is part of the room. Left behind it would keep
+		// reserving its display cell (idx_room_layouts_display) for nobody and be
+		// inherited by any later room at this logical coordinate. Journal it so
+		// Undo puts the room back exactly where the player saw it.
+		var layout RoomLayout
+		if lerr := tx.Where("map_set_id=? AND zone=? AND x=? AND y=? AND l=?", mapSetID, zone, x, y, l).First(&layout).Error; lerr == nil {
+			before.Layouts = []RoomLayoutSnapshot{{Cell: deletedCell, Existed: true, Layout: layout}}
+			if err := tx.Where("map_set_id=? AND zone=? AND x=? AND y=? AND l=?", mapSetID, zone, x, y, l).Delete(&RoomLayout{}).Error; err != nil {
+				return err
+			}
+		} else if lerr != gorm.ErrRecordNotFound {
+			return lerr
+		}
 		if err := tx.Delete(&Room{}, snap.Room.ID).Error; err != nil {
 			return err
 		}
