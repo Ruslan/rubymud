@@ -34,6 +34,11 @@ When working on this codebase, you **MUST** follow these rules:
 - The UI source of truth is in `ui/`. Compiled assets in `go/internal/web/static/` are generated and should not be edited directly.
 - Prefer inspecting `mudhost.db` directly for runtime state.
 
+## Releases
+- A release is a `vX.Y.Z` tag on `main`; pushing it makes `.github/workflows/release.yml` build and publish the binaries. Before 1.0, new features bump the minor version and fix-only releases the patch.
+- **Tag only after `make release-check` passes on the commit being tagged.** It runs the UI tests, Go vet and tests, the build and the live mapper E2E. The E2E is not in CI, so this is the only place it runs.
+- Move the `[Unreleased]` entries of `CHANGELOG.md` under the new version with the date, and add an upgrade note when migrations are added.
+
 ## Live Service (systemd --user)
 On the maintainer's machine the live server runs as the `rubymud` systemd **user** unit (`make service-install`, template in `scripts/systemd/rubymud.service.in`). It runs a deployed copy at `~/.local/lib/rubymud/mudhost` against `data/mudhost.db`, and logs go to the journal (`make service-logs`).
 - **Shipping a new version** = `make deploy` (build, atomic copy to `DEPLOY_BIN`, `systemctl --user restart rubymud`). Deploy only a finished, accepted change, and say so: every restart drops and re-logs the player's game session.

@@ -15,7 +15,7 @@ SERVICE ?= rubymud
 DEPLOY_BIN ?= $(HOME)/.local/lib/rubymud/mudhost
 SERVICE_UNIT := $(HOME)/.config/systemd/user/$(SERVICE).service
 
-.PHONY: help run build go-build test tidy db-init db-schema ui docker-build docker-run smoke-tzdata e2e-mapper-reconciliation service-install deploy service-logs
+.PHONY: help run build go-build test tidy db-init db-schema ui docker-build docker-run smoke-tzdata e2e-mapper-reconciliation release-check service-install deploy service-logs
 
 help:
 	@printf "Targets:\n"
@@ -31,6 +31,7 @@ help:
 	@printf "  make docker-run                          Run protected local Docker container (requires inherited MUDHOST_BASIC_AUTH_* env)\n"
 	@printf "  make smoke-tzdata                        Verify timezones persist in the alpine runtime image\n"
 	@printf "  make e2e-mapper-reconciliation           Run isolated five-room mapper live E2E\n"
+	@printf "  make release-check                       Every pre-tag gate: UI tests, Go vet/tests, build, live E2E\n"
 	@printf "  make service-install                     Install and enable the systemd --user unit\n"
 	@printf "  make deploy                              Build, install to DEPLOY_BIN, restart the live service\n"
 	@printf "  make service-logs                        Follow the live service journal\n"
@@ -106,6 +107,17 @@ smoke-tzdata:
 # never uses data/mudhost.db.
 e2e-mapper-reconciliation:
 	scripts/e2e_mapper_reconciliation
+
+# Every gate a release tag needs, in one command. The live E2E is not in CI, so
+# this target is what keeps it from being skipped: tag only after it passes on
+# the commit being tagged. It never touches the live service or data/mudhost.db
+# (scripts/smoke_test is deliberately absent: it talks to a running server).
+release-check:
+	cd "$(UI_DIR)" && npm test
+	cd "$(GO_DIR)" && go vet ./...
+	cd "$(GO_DIR)" && go test ./...
+	scripts/e2e_mapper_reconciliation
+	@printf "release-check passed for %s\n" "$$(git describe --tags --always --dirty)"
 
 # Writes the systemd --user unit for this checkout and enables it. Does not
 # start or restart anything; `make deploy` ships the binary and (re)starts it.
