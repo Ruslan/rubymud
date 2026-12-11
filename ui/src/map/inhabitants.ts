@@ -57,6 +57,9 @@ let knowledgePanelSequence = 0;
 
 type RoomListLoadResult = 'loaded' | 'stale' | 'failed';
 
+/** Whether a room is on the map: true/false when known, undefined when the map is not loaded. */
+export type KnowledgeRoomPresence = (room: KnowledgeRoom) => boolean | undefined;
+
 function sameRoom(a: KnowledgeRoom | null, mapSetID: number, zone: string, x: number, y: number, l: number): boolean {
   return !!a && a.mapSetID === mapSetID && a.zone === zone && a.x === x && a.y === y && a.l === l;
 }
@@ -128,6 +131,9 @@ export class RoomKnowledgeDialog {
   private generation = 0;
   private disposed = false;
   private pendingRefresh = false;
+  // A deferred topology refresh still owes a room-existence check; the next
+  // list load performs it against the pane's then-current zone cache.
+  private pendingRoomCheck: KnowledgeRoomPresence | null = null;
   private returnFocus: HTMLElement | null = null;
   private i18n: InhabitantsI18n;
 
@@ -355,6 +361,7 @@ export class RoomKnowledgeDialog {
     this.listHasMore = false;
     this.listLoading = false;
     this.pendingRefresh = false;
+    this.pendingRoomCheck = null;
     this.returnFocus = null;
     if (_returnFocus) {
       queueMicrotask(() => {
@@ -393,17 +400,19 @@ export class RoomKnowledgeDialog {
     void this.load();
   }
 
-  // The map topology was refreshed (rooms_changed). Close only when the
-  // dialog's room is gone from the refreshed map; a write in flight is never
-  // aborted by a refresh and is followed by the usual authoritative reload.
-  topologyRefreshed(mapSetID: number | null, roomExists: (zone: string, x: number, y: number, l: number) => boolean): void {
+  // The map topology was refreshed (rooms_changed). Close only when a settled
+  // refresh positively shows the room gone; an unknown answer (superseded or
+  // failed reload) defers. A write in flight is never aborted by a refresh: the
+  // existence check then runs on the reload that follows the write.
+  topologyRefreshed(roomPresence: KnowledgeRoomPresence, settled: boolean): void {
     const room = this.room;
     if (!room || !this.dialog) return;
+    this.pendingRoomCheck = roomPresence;
     if (this.writeRequest) {
       this.pendingRefresh = true;
       return;
     }
-    if (room.mapSetID !== mapSetID || !roomExists(room.zone, room.x, room.y, room.l)) {
+    if (settled && roomPresence(room) === false) {
       this.close(false);
       return;
     }
@@ -413,6 +422,12 @@ export class RoomKnowledgeDialog {
   private async load(reset = true, targetPage = 0, force = false): Promise<RoomListLoadResult> {
     const room = this.room;
     if (!room || !this.dialog) return 'stale';
+    const roomCheck = this.pendingRoomCheck;
+    this.pendingRoomCheck = null;
+    if (roomCheck?.(room) === false) {
+      this.close(false);
+      return 'stale';
+    }
     const page = reset ? 0 : targetPage;
     if (page < 0 || (!reset && !force && page === this.listPage)) return 'stale';
     const cursor = reset ? null : page === this.listPage + 1

@@ -573,6 +573,62 @@ describe("map room inhabitants knowledge dialog", () => {
     expect(pane.root.querySelector(".map-knowledge-dialog")).toBe(dialog);
   });
 
+  it("keeps the form across overlapping rooms_changed refreshes", async () => {
+    const { dialog, form } = await openAddForm();
+    await Promise.all([pane.refreshRooms(), pane.refreshRooms()]);
+    expect(pane.root.querySelector(".map-knowledge-dialog")).toBe(dialog);
+    expect(dialog.querySelector(".map-inhabitant-form")).toBe(form);
+    expect((form.elements.namedItem("name") as HTMLInputElement).value).toBe("Несохранённый NPC");
+  });
+
+  it("keeps the form when the refresh cannot load the room's zone", async () => {
+    const { dialog, form } = await openAddForm();
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      decodeURIComponent(url).includes("/api/rooms?map_set=5&zone=Город")
+        ? Promise.resolve(response("zone unavailable", 500))
+        : base(url, init));
+    await pane.refreshRooms();
+    expect(pane.root.querySelector(".map-knowledge-dialog")).toBe(dialog);
+    expect(dialog.querySelector(".map-inhabitant-form")).toBe(form);
+  });
+
+  it("keeps the form when the refresh fails to load the zone list", async () => {
+    const { dialog, form } = await openAddForm();
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      url.endsWith("/api/map-sets/5/zones")
+        ? Promise.resolve(response("zones unavailable", 500))
+        : base(url, init));
+    await pane.refreshRooms();
+    expect(pane.root.querySelector(".map-knowledge-dialog")).toBe(dialog);
+    expect(dialog.querySelector(".map-inhabitant-form")).toBe(form);
+  });
+
+  it("closes after an in-flight save when the refresh that arrived meanwhile removed the room", async () => {
+    const { dialog, form } = await openAddForm();
+    let resolveSave!: (value: Response) => void;
+    let saveSignal: AbortSignal | undefined;
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        saveSignal = init.signal ?? undefined;
+        return new Promise<Response>((resolve) => { resolveSave = resolve; });
+      }
+      return base(url, init);
+    });
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(saveSignal).toBeDefined());
+    zoneRooms = [{ ...room, x: 9 }];
+    await pane.refreshRooms();
+    expect(saveSignal!.aborted).toBe(false);
+    expect(pane.root.querySelector(".map-knowledge-dialog")).toBe(dialog);
+    resolveSave(response({ id: 3, placement_id: 13, map_set_id: 5, zone: "Город", x: 3, y: 4, l: 0,
+      name: "Несохранённый NPC", kind: "npc", look_target: "", look_text: "", note: "", strategy: "",
+      presence_text: "", resident: false }, 201));
+    await vi.waitFor(() => expect(pane.root.querySelector(".map-knowledge-dialog")).toBeNull());
+  });
+
   it("closes the Knowledge dialog when a refresh removes its room", async () => {
     await openAddForm();
     zoneRooms = [{ ...room, x: 9 }];

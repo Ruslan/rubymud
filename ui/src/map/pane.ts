@@ -43,7 +43,7 @@ import {
   seamsOf,
 } from "./geometry";
 import { MapRenderer } from "./renderer";
-import { RoomKnowledgeDialog } from "./inhabitants";
+import { RoomKnowledgeDialog, type KnowledgeRoom } from "./inhabitants";
 import {
   canonicalZoneName,
   canonicalCoords,
@@ -670,7 +670,9 @@ export class MapPaneController {
   // Reload the active corpus. A COW topology write changes its id but not the
   // administrator's intent to inspect a remote zone, unlike an explicit active
   // map-set selection which keeps the historical reset-to-player behaviour.
-  async reload(opts: { preserveView?: boolean; applyPosition?: boolean } = {}): Promise<void> {
+  // Resolves true when this load is still the current one once it finishes, and
+  // false when a newer load superseded it.
+  async reload(opts: { preserveView?: boolean; applyPosition?: boolean } = {}): Promise<boolean> {
     if (opts.preserveView !== true) this.closeZoneDialog();
     const generation = this.nextLoadGeneration();
     const preserveView = opts.preserveView === true;
@@ -681,18 +683,28 @@ export class MapPaneController {
       preserveView: preferredZone !== undefined,
       applyPosition: opts.applyPosition ?? !preserveView,
     }, generation);
+    return this.isCurrentLoad(generation, this.mapSetID);
   }
 
   // Refresh rooms within the active corpus after an editor write. This keeps an
   // administrator's selected zone and camera independent from player follow.
   async refreshRooms(): Promise<void> {
-    await this.reload({ preserveView: true, applyPosition: false });
-    // rooms_changed fires on every autorecord commit, so the coordinate-bound
-    // Knowledge dialog closes only when the refresh removed its room; otherwise
-    // it defers its refetch so an unsaved form or in-flight save survives.
-    this.knowledgeDialog.topologyRefreshed(this.mapSetID, (zone, x, y, l) =>
-      this.zoneCache.get(zone)?.some((room) => room.x === x && room.y === y && room.l === l) ?? false);
+    const settled = await this.reload({ preserveView: true, applyPosition: false });
+    // rooms_changed fires on every autorecord commit (with no debounce), so the
+    // coordinate-bound Knowledge dialog closes only when a settled refresh shows
+    // its room gone; otherwise it defers so an unsaved form or save survives.
+    this.knowledgeDialog.topologyRefreshed(this.knowledgeRoomPresence, settled);
   }
+
+  // Whether the Knowledge dialog's room is on the map, judged from the zone cache
+  // at call time. Undefined means unknown: the room's zone is not loaded (a
+  // reload in progress or failed), which must never be mistaken for removal.
+  private readonly knowledgeRoomPresence = (room: KnowledgeRoom): boolean | undefined => {
+    if (room.mapSetID !== this.mapSetID) return false;
+    const rooms = this.zoneCache.get(room.zone);
+    if (!rooms) return undefined;
+    return rooms.some((r) => r.x === room.x && r.y === room.y && r.l === room.l);
+  };
 
   private nextLoadGeneration(): number { return ++this.loadGeneration; }
 
