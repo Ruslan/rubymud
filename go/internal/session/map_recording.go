@@ -261,6 +261,16 @@ func (s *Session) StopMapRecording(reason string) MapRecordingState {
 	return s.mapRecordingStateLocked()
 }
 
+// stopMapRecordingNoWait is the internal parser-path stop: it takes only mapMu,
+// never the commit reservation an autorecord worker holds across SQLite. A
+// commit that already won the race is still published by the worker.
+func (s *Session) stopMapRecordingNoWait(reason string) MapRecordingState {
+	s.mapMu.Lock()
+	defer s.mapMu.Unlock()
+	s.stopMapRecordingLocked(reason)
+	return s.mapRecordingStateLocked()
+}
+
 // StopMapRecordingAndWait is the shutdown/user-stop gate for callers that need
 // a hard guarantee that no detached autorecord can commit after the return. It
 // waits on mapReconcileMu and the short commit reservation OUTSIDE mapMu;

@@ -1673,3 +1673,36 @@ func TestMapWalkDTEditInvalidatesJobAndTrackerFIFO(t *testing.T) {
 		t.Fatalf("DT edit dispatched stale tail: %q", got)
 	}
 }
+
+// A walk hop runs on the game read loop. When its write fails after bytes went
+// out, it stops recording; that stop must not wait for an autorecord worker
+// that holds the commit reservation across its SQLite transaction.
+func TestMapWalkAmbiguousWriteDoesNotWaitOnAutorecordCommit(t *testing.T) {
+	s, _ := mapWalkHarness(t)
+	s.conn = &partialWriteConn{n: 1, err: net.ErrClosed}
+	s.mapAutorecordCommitMu.Lock() // an autorecord commit is in flight
+	committing := true
+	defer func() {
+		if committing {
+			s.mapAutorecordCommitMu.Unlock()
+		}
+	}()
+
+	done := make(chan MapWalkState, 1)
+	go func() { done <- s.StartMapWalk(mapper.Coord{Zone: "Z", X: 2, Y: 0, L: 0}) }()
+	var st MapWalkState
+	select {
+	case st = <-done:
+	case <-time.After(2 * time.Second):
+		s.mapAutorecordCommitMu.Unlock()
+		committing = false
+		<-done
+		t.Fatal("walk dispatch blocked on the autorecord commit reservation")
+	}
+	if !st.Active || st.State != "paused" || st.CanResume {
+		t.Fatalf("ambiguous hop state=%+v, want paused without resume", st)
+	}
+	if rec := s.MapRecordingState(); rec.Mode != MapRecordingOff {
+		t.Fatalf("recording after ambiguous hop=%+v, want off", rec)
+	}
+}

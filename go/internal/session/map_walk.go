@@ -596,7 +596,7 @@ func (s *Session) dispatchMapWalk(id uint64) (MapWalkState, bool) {
 	if err != nil {
 		s.mapWalkIOMu.Unlock()
 		if sent {
-			state := s.StopMapRecording("map walk command outcome unknown")
+			state := s.stopMapRecordingNoWait("map walk command outcome unknown")
 			s.broadcastMsg(mapRecordingMsg(state))
 		}
 		return s.finishMapWalkDispatch(id, "failed to send step: "+err.Error(), sent)
@@ -608,7 +608,7 @@ func (s *Session) dispatchMapWalk(id uint64) (MapWalkState, bool) {
 	if s.mapWalk == nil || s.mapWalk.id != id || !s.mapWalk.dispatching {
 		s.mapWalkMu.Unlock()
 		msg := s.invalidateMapPositionLocked("walk command completed after route was invalidated")
-		recordingState := s.StopMapRecording("map walk command outcome unknown")
+		recordingState := s.stopMapRecordingNoWait("map walk command outcome unknown")
 		s.mapWalkIOMu.Unlock()
 		if msg.Type != "" {
 			s.broadcastMsg(msg)
@@ -621,7 +621,7 @@ func (s *Session) dispatchMapWalk(id uint64) (MapWalkState, bool) {
 		s.mapMu.Unlock()
 		s.mapWalkMu.Unlock()
 		msg := s.invalidateMapPositionLocked("walk command conflicted with another pending move")
-		recordingState := s.StopMapRecording("map walk command outcome unknown")
+		recordingState := s.stopMapRecordingNoWait("map walk command outcome unknown")
 		s.mapWalkIOMu.Unlock()
 		st, failed := s.finishMapWalkDispatch(id, "movement confirmation already pending", false)
 		if msg.Type != "" {
