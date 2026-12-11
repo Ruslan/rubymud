@@ -1,4 +1,5 @@
 import { appendReverseSearchHintContent } from './historyHint';
+import { uiI18n } from './uiI18n';
 import { eventToShortcut, normalizeShortcut } from './hotkeys';
 import type { ReverseSearchState } from './history';
 
@@ -145,7 +146,9 @@ export class ReverseSearchController {
   private render(state: ReverseSearchState) {
     appendReverseSearchHintContent(this.hint, state.query, state.match);
     this.hint.disabled = !state.match;
-    this.hint.title = state.match ? `Accept history match: ${state.match}` : 'No history match';
+    this.hint.title = state.match
+      ? uiI18n().t('acceptHistoryMatch', { match: state.match })
+      : uiI18n().t('noHistoryMatch');
     this.hint.hidden = false;
     this.inputWrap?.classList.add('input-wrap_reverse-search-active');
     this.positionHint();

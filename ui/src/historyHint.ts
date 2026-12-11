@@ -1,3 +1,5 @@
+import { uiI18n } from './uiI18n';
+
 export type MatchSegments = {
   before: string;
   match: string;
@@ -43,7 +45,7 @@ export function appendReverseSearchHintContent(target: HTMLElement, query: strin
 
   const prefix = document.createElement('span');
   prefix.className = 'reverse-search-prefix';
-  prefix.textContent = 'reverse-i-search: ';
+  prefix.textContent = uiI18n().t('reverseSearchPrefix');
   target.appendChild(prefix);
 
   const queryEl = document.createElement('span');
@@ -56,7 +58,7 @@ export function appendReverseSearchHintContent(target: HTMLElement, query: strin
   if (!match) {
     const empty = document.createElement('span');
     empty.className = 'reverse-search-empty';
-    empty.textContent = 'No history match';
+    empty.textContent = uiI18n().t('noHistoryMatch');
     target.appendChild(empty);
     return;
   }

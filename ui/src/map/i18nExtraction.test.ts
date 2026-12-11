@@ -11,17 +11,9 @@ const parserAllowlist: Readonly<Record<string, readonly string[]>> = {
   ],
   'edgeEditor.ts': ['вверх', 'вниз', 'восток', 'запад', 'север', 'юг'],
 };
-// These are terminal-shell controls owned by render.ts rather than mapper copy.
-// Keeping the list exact means any newly-authored literal still fails the audit.
-const authoredSinkAllowlist: Readonly<Record<string, readonly string[]>> = {
-  '../render.ts': [
-    'Clear override', 'Close', 'Close search', 'Newer match',
-    'No groups defined in active profiles.', 'No variables defined yet.',
-    'Older match', 'Reconnect', 'Scroll to bottom', 'Search buffer',
-    'Search this buffer', 'Split Down', 'Split Right',
-    'Toggle scrollback split', 'tick', 'tick off',
-  ],
-};
+// render.ts's terminal-shell controls now go through ui/src/uiI18n.ts, so no
+// file keeps an English literal at a UI sink.
+const authoredSinkAllowlist: Readonly<Record<string, readonly string[]>> = {};
 
 function cyrillicRuntimeTokens(filename: string): string[] {
   const path = resolve(process.cwd(), 'src/map', filename);

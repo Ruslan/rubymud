@@ -15,30 +15,30 @@
     <div id="panes-container" class="panes-container"></div>
     <div class="input-bar">
       <div class="input-wrap">
-        <input id="input" type="text" placeholder="Type a command and press Enter" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
+        <input id="input" type="text" placeholder="Type a command and press Enter" data-i18n-placeholder="inputPlaceholder" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
         <div id="history-suggestions" class="history-suggestions" hidden></div>
       </div>
-      <button id="history-up" class="input-bar__button" type="button" title="Previous command">↑</button>
-      <button id="history-down" class="input-bar__button" type="button" title="Next command">↓</button>
+      <button id="history-up" class="input-bar__button" type="button" title="Previous command" data-i18n-title="historyPrevious">↑</button>
+      <button id="history-down" class="input-bar__button" type="button" title="Next command" data-i18n-title="historyNext">↓</button>
     </div>
     <div id="bottom-dock" class="bottom-dock">
       <div class="bottom-toolbar">
         <div class="bottom-toolbar__tabs">
-          <button id="panel-toggle-groups" class="panel-tab" type="button" title="Groups panel">
+          <button id="panel-toggle-groups" class="panel-tab" type="button" title="Groups panel" data-i18n-title="panelGroupsTitle">
             <span class="panel-tab__icon">☰</span>
-            <span class="panel-tab__label">Groups</span>
+            <span class="panel-tab__label" data-i18n="panelGroups">Groups</span>
           </button>
-          <button id="panel-toggle-keyboard" class="panel-tab" type="button" title="Keyboard panel">
+          <button id="panel-toggle-keyboard" class="panel-tab" type="button" title="Keyboard panel" data-i18n-title="panelKeyboardTitle">
             <span class="panel-tab__icon">⌨</span>
-            <span class="panel-tab__label">Keyboard</span>
+            <span class="panel-tab__label" data-i18n="panelKeyboard">Keyboard</span>
           </button>
-          <button id="panel-toggle-variables" class="panel-tab" type="button" title="Variables panel">
+          <button id="panel-toggle-variables" class="panel-tab" type="button" title="Variables panel" data-i18n-title="panelVariablesTitle">
             <span class="panel-tab__icon">$</span>
-            <span class="panel-tab__label">Variables</span>
+            <span class="panel-tab__label" data-i18n="panelVariables">Variables</span>
           </button>
-          <button id="btn-open-settings" class="panel-tab" type="button" title="Open Settings">
+          <button id="btn-open-settings" class="panel-tab" type="button" title="Open Settings" data-i18n-title="panelSettingsTitle">
             <span class="panel-tab__icon">⚙</span>
-            <span class="panel-tab__label">Settings</span>
+            <span class="panel-tab__label" data-i18n="panelSettings">Settings</span>
           </button>
         </div>
         <div class="bottom-toolbar__meta">

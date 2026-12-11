@@ -1036,9 +1036,9 @@ describe('map pane (~map buffer) mount + coexistence', () => {
     const renderer = createTestRenderer();
     renderer.loadLayout();
     expect(document.querySelector('.map-pane__unavailable')?.textContent).toBe('Map unavailable');
-    expect(renderer.setMapperLocale('ru')).toBe('ru');
+    expect(renderer.setLocale('ru')).toBe('ru');
     expect(document.querySelector('.map-pane__unavailable')?.textContent).toBe('Карта недоступна');
-    expect(renderer.setMapperLocale('unsupported')).toBeNull();
+    expect(renderer.setLocale('unsupported')).toBeNull();
     expect(document.querySelector('.map-pane__unavailable')?.textContent).toBe('Карта недоступна');
   });
 });

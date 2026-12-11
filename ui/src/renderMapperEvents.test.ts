@@ -209,7 +209,7 @@ describe('renderer mapper event delivery', () => {
       valid: true, zone: 'A', x: 0, y: 0, l: 0, confidence: 'yellow', pendingMoves: 0,
       reason: 'old locale reason',
     });
-    renderer.setMapperLocale('ru');
+    renderer.setLocale('ru');
     await Promise.resolve();
     expect(document.querySelector('.map-pane__confidence')?.getAttribute('title')).not.toContain('old locale reason');
   });
@@ -224,7 +224,7 @@ describe('renderer mapper event delivery', () => {
     expect(document.querySelector('.map-pane__recording-toggle')?.getAttribute('title')).toContain('old recording locale reason');
     expect(document.querySelector('.map-pane__status')?.textContent).toContain('old walk locale reason');
 
-    renderer.setMapperLocale('ru');
+    renderer.setLocale('ru');
     renderer.loadLayout();
     expect(document.querySelector('.map-pane__recording-toggle')?.getAttribute('title')).not.toContain('old recording locale reason');
     expect(document.querySelector('.map-pane__status')?.textContent).not.toContain('old walk locale reason');

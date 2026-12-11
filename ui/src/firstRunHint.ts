@@ -4,16 +4,9 @@
 // window.APP_FIRST_RUN_KEY_MAP). It stays until the player closes it.
 
 import type { Locale } from './i18n';
+import { bindUiText, createUiI18n, type UiI18n } from './uiI18n';
 
 export const FIRST_RUN_HINT_DISMISSED_KEY = 'first-run-hint-dismissed';
-
-const labels: Record<Locale, { keyMap: string; dismiss: string; changeOrAdd: string }> = {
-  en: { keyMap: 'key map', dismiss: 'Hide hint', changeOrAdd: 'change or add:' },
-  ru: { keyMap: 'схема клавиш', dismiss: 'Скрыть подсказку', changeOrAdd: 'изменить или добавить:' },
-};
-
-// The Settings sidebar is not localized yet, so the link names it as shown.
-const hotkeySettingsLabel = 'Settings → Hotkeys';
 
 export interface FirstRunHintOptions {
   container: HTMLElement;
@@ -26,31 +19,32 @@ export interface FirstRunHintOptions {
 
 export function mountFirstRunHint(opts: FirstRunHintOptions): HTMLElement | null {
   if (!opts.text || localStorage.getItem(FIRST_RUN_HINT_DISMISSED_KEY) === '1') return null;
-  const label = labels[opts.locale] ?? labels.en;
+  const i18n = createUiI18n(opts.locale);
   const el = document.createElement('div');
   el.className = 'first-run-hint';
   el.setAttribute('role', 'note');
 
+  // The hint text itself is saved by the preset and shown as is; only the
+  // RubyMUD-authored parts around it follow the interface language.
   const text = document.createElement('span');
   text.className = 'first-run-hint__text';
-  text.append(opts.text, ` · ${label.changeOrAdd} `);
+  text.append(opts.text, ' · ', bindUiText(document.createElement('span'), { text: 'firstRunChangeOrAdd' }, i18n), ' ');
   const settings = document.createElement('button');
   settings.type = 'button';
   settings.className = 'first-run-hint__settings';
-  settings.textContent = hotkeySettingsLabel;
+  bindUiText(settings, { text: 'firstRunHotkeySettings' }, i18n);
   settings.addEventListener('click', () => opts.openHotkeySettings());
   text.appendChild(settings);
   el.appendChild(text);
 
-  const keyMap = opts.keyMapURL ? keyMapLink(opts.keyMapURL, label.keyMap, el) : null;
+  const keyMap = opts.keyMapURL ? keyMapLink(opts.keyMapURL, i18n, el) : null;
   if (keyMap) el.appendChild(keyMap.link);
 
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'first-run-hint__close';
   close.textContent = '×';
-  close.title = label.dismiss;
-  close.setAttribute('aria-label', label.dismiss);
+  bindUiText(close, { title: 'firstRunDismiss', ariaLabel: 'firstRunDismiss' }, i18n);
   close.addEventListener('click', () => {
     localStorage.setItem(FIRST_RUN_HINT_DISMISSED_KEY, '1');
     keyMap?.dispose();
@@ -66,11 +60,11 @@ export function mountFirstRunHint(opts: FirstRunHintOptions): HTMLElement | null
 // the link shows it, a click pins it (touch has no hover), and Escape or a
 // click elsewhere closes a pinned one. Document listeners live only while the
 // overlay is pinned.
-function keyMapLink(url: string, text: string, hint: HTMLElement): { link: HTMLElement; dispose: () => void } {
+function keyMapLink(url: string, i18n: UiI18n, hint: HTMLElement): { link: HTMLElement; dispose: () => void } {
   const link = document.createElement('button');
   link.type = 'button';
   link.className = 'first-run-hint__keymap';
-  link.textContent = text;
+  bindUiText(link, { text: 'firstRunKeyMap' }, i18n);
   link.setAttribute('aria-expanded', 'false');
 
   const pop = document.createElement('div');
@@ -78,7 +72,7 @@ function keyMapLink(url: string, text: string, hint: HTMLElement): { link: HTMLE
   pop.hidden = true;
   const img = document.createElement('img');
   img.src = url;
-  img.alt = text;
+  bindUiText(img, { alt: 'firstRunKeyMap' }, i18n);
   pop.appendChild(img);
   hint.appendChild(pop);
 

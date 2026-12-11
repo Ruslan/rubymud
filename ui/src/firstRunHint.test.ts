@@ -75,7 +75,7 @@ describe('first-run key hint', () => {
   it('says where to change or add hotkeys and links there', () => {
     const openHotkeySettings = vi.fn();
     const ru = mountFirstRunHint({ container: app, before: input, text, locale: 'ru', openHotkeySettings })!;
-    expect(ru.textContent).toContain('изменить или добавить: Settings → Hotkeys');
+    expect(ru.textContent).toContain('изменить или добавить: Настройки → Горячие клавиши');
     ru.querySelector<HTMLButtonElement>('.first-run-hint__settings')!.click();
     expect(openHotkeySettings).toHaveBeenCalledTimes(1);
     ru.remove();

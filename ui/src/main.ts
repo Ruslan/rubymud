@@ -25,8 +25,13 @@ import { applyAppLanguageMessage } from './liveLocale';
 import { installDesktopLinkRouting, openAppWindow } from './desktopOpen';
 import { mountFirstRunHint } from './firstRunHint';
 import { markWebKitEngine } from './engine';
-import { readBootLocale as readFirstRunHintLocale } from './i18n';
+import { readBootLocale } from './i18n';
+import { applyUiLocale, bindUiText, connectionStatusLabel, setUiLocale, uiI18n } from './uiI18n';
 import { createFirstConnectCoach } from './firstConnectCoach';
+
+// Label the static chrome in index.html in the boot language before anything
+// else renders; app_language_changed relabels it live later.
+applyUiLocale(document, setUiLocale(readBootLocale()));
 
 type WakeLockSentinelLike = {
   release(): Promise<void>;
@@ -48,12 +53,12 @@ const wakeLockEnabledStorageKey = "mudhost.wakeLockEnabled";
 let currentFontSize = defaultFontSize;
 const fontSizeControls = document.createElement("div");
 fontSizeControls.className = "font-size-controls";
-fontSizeControls.setAttribute("aria-label", "Font size controls");
+bindUiText(fontSizeControls, { ariaLabel: "fontSizeControls" });
 
 const fontSizeDecreaseButton = document.createElement("button");
 fontSizeDecreaseButton.className = "font-size-btn";
 fontSizeDecreaseButton.type = "button";
-fontSizeDecreaseButton.title = "Decrease font size";
+bindUiText(fontSizeDecreaseButton, { title: "fontSizeDecrease", ariaLabel: "fontSizeDecrease" });
 fontSizeDecreaseButton.textContent = "A-";
 
 const fontSizeValue = document.createElement("span");
@@ -63,7 +68,7 @@ fontSizeValue.textContent = `${defaultFontSize}px`;
 const fontSizeIncreaseButton = document.createElement("button");
 fontSizeIncreaseButton.className = "font-size-btn";
 fontSizeIncreaseButton.type = "button";
-fontSizeIncreaseButton.title = "Increase font size";
+bindUiText(fontSizeIncreaseButton, { title: "fontSizeIncrease", ariaLabel: "fontSizeIncrease" });
 fontSizeIncreaseButton.textContent = "A+";
 
 fontSizeControls.appendChild(fontSizeDecreaseButton);
@@ -231,7 +236,7 @@ let connectionStatus = "connecting";
 // player to click it (src/firstConnectCoach.ts).
 const firstConnectCoach = createFirstConnectCoach({
   pill: elements.connectionStatus,
-  locale: readFirstRunHintLocale,
+  locale: () => uiI18n().locale,
   connect: () => void connectMudSession(),
 });
 let logCatchupInFlight = false;
@@ -438,19 +443,19 @@ function nextClientCommandID(): string {
 
 function sendCommand(value: string, source = "input"): boolean {
   if (!sessionID) {
-    renderer.appendEntry({ text: "[no session selected]" });
+    renderer.appendEntry({ text: uiI18n().t("echoNoSession") });
     updateConnectionStatus("no session");
     return false;
   }
 
   if (socket.readyState !== WebSocket.OPEN) {
-    renderer.appendEntry({ text: "[disconnected]" });
+    renderer.appendEntry({ text: uiI18n().t("echoDisconnected") });
     updateConnectionStatus("disconnected");
     return false;
   }
 
   if (connectionStatus !== "connected") {
-    renderer.appendEntry({ text: `[${connectionStatus}]` });
+    renderer.appendEntry({ text: uiI18n().t("echoStatus", { status: connectionStatusLabel(connectionStatus) }) });
     return false;
   }
 
@@ -619,7 +624,7 @@ async function connectMudSession() {
     console.error("Failed to connect session:", err);
     updateConnectionStatus("disconnected");
     renderer.appendEntry({
-      text: `[connect failed: ${err instanceof Error ? err.message : String(err)}]`,
+      text: uiI18n().t("echoConnectFailed", { error: err instanceof Error ? err.message : String(err) }),
     });
   }
 }
@@ -898,7 +903,7 @@ function attachSocketHandlers(target: WebSocket) {
     });
     updateConnectionStatus("disconnected");
     if (reconnectAttempts === 0) {
-      renderer.appendEntry({ text: "[disconnected]" });
+      renderer.appendEntry({ text: uiI18n().t("echoDisconnected") });
     }
     scheduleReconnect();
   };
@@ -1005,7 +1010,7 @@ installDesktopLinkRouting(document);
       before: inputBar,
       text: boot.APP_FIRST_RUN_HINT,
       keyMapURL: boot.APP_FIRST_RUN_KEY_MAP,
-      locale: readFirstRunHintLocale(),
+      locale: uiI18n().locale,
       openHotkeySettings: () => openAppWindow("/settings#hotkeys", "settings"),
     });
   }

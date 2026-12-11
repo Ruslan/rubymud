@@ -14,6 +14,7 @@ import { MapPaneController, MAP_BUFFER, type MapWalkState } from "./map/pane";
 import type { LiveRoom, MapRecordingState, PlayerPosition, RoomScan } from "./map/types";
 import { createMapperI18n } from './map/i18n';
 import { readBootLocale, supportedLocale, type Locale } from './i18n';
+import { applyUiLocale, bindUiText, connectionStatusLabel, setUiLocale, uiI18n } from './uiI18n';
 import { defaultLayout, type ColumnNode, type Layout, type PaneNode } from './defaultLayout';
 import { isDesktopApp } from './desktopOpen';
 
@@ -321,8 +322,7 @@ export function createRenderer({
     liveSplitBtn.className = "pane-btn pane-live-split-btn";
     liveSplitBtn.type = "button";
     liveSplitBtn.textContent = "⇵";
-    liveSplitBtn.title = "Toggle scrollback split";
-    liveSplitBtn.setAttribute("aria-label", "Toggle scrollback split");
+    bindUiText(liveSplitBtn, { title: "scrollbackSplit", ariaLabel: "scrollbackSplit" });
     liveSplitBtn.dataset["paneId"] = node.id;
     if (searchStates.get(node.id)?.regionOpen) {
       liveSplitBtn.classList.add("active");
@@ -337,8 +337,7 @@ export function createRenderer({
     searchButton.className = "pane-btn pane-search-toggle";
     searchButton.type = "button";
     searchButton.textContent = "⌕";
-    searchButton.title = "Search this buffer";
-    searchButton.setAttribute("aria-label", "Search this buffer");
+    bindUiText(searchButton, { title: "searchBuffer", ariaLabel: "searchBuffer" });
     if (!paneIsMap) headerEl.appendChild(searchButton);
 
     const searchControls = document.createElement("div");
@@ -346,24 +345,24 @@ export function createRenderer({
     searchInputEl = document.createElement("input");
     searchInputEl.className = "pane-search-input";
     searchInputEl.type = "search";
-    searchInputEl.placeholder = "Search buffer";
+    bindUiText(searchInputEl, { placeholder: "searchPlaceholder", ariaLabel: "searchPlaceholder" });
     const olderBtn = document.createElement("button");
     olderBtn.className = "pane-btn pane-search-prev";
     olderBtn.type = "button";
     olderBtn.textContent = "↑";
-    olderBtn.title = "Older match";
+    bindUiText(olderBtn, { title: "olderMatch", ariaLabel: "olderMatch" });
     const newerBtn = document.createElement("button");
     newerBtn.className = "pane-btn pane-search-next";
     newerBtn.type = "button";
     newerBtn.textContent = "↓";
-    newerBtn.title = "Newer match";
+    bindUiText(newerBtn, { title: "newerMatch", ariaLabel: "newerMatch" });
     searchCountEl = document.createElement("span");
     searchCountEl.className = "pane-search-count";
     const closeSearchBtn = document.createElement("button");
     closeSearchBtn.className = "pane-btn pane-search-close";
     closeSearchBtn.type = "button";
     closeSearchBtn.textContent = "×";
-    closeSearchBtn.title = "Close search";
+    bindUiText(closeSearchBtn, { title: "closeSearch", ariaLabel: "closeSearch" });
     searchControls.appendChild(searchInputEl);
     searchControls.appendChild(olderBtn);
     searchControls.appendChild(newerBtn);
@@ -410,6 +409,7 @@ export function createRenderer({
     const menuBtn = document.createElement("button");
     menuBtn.className = "pane-btn";
     menuBtn.innerHTML = "⋮";
+    bindUiText(menuBtn, { title: "paneMenu", ariaLabel: "paneMenu" });
 
     const menuEl = document.createElement("div");
     menuEl.className = "dropdown-menu";
@@ -417,7 +417,7 @@ export function createRenderer({
 
     const splitDownBtn = document.createElement("button");
     splitDownBtn.className = "dropdown-item";
-    splitDownBtn.textContent = "Split Down";
+    bindUiText(splitDownBtn, { text: "splitDown" });
     splitDownBtn.addEventListener("click", () => {
       menuEl.style.display = "none";
       addPaneBelow(node.id);
@@ -425,7 +425,7 @@ export function createRenderer({
 
     const splitRightBtn = document.createElement("button");
     splitRightBtn.className = "dropdown-item";
-    splitRightBtn.textContent = "Split Right";
+    bindUiText(splitRightBtn, { text: "splitRight" });
     splitRightBtn.addEventListener("click", () => {
       menuEl.style.display = "none";
       addColumnRight(node.id);
@@ -433,7 +433,7 @@ export function createRenderer({
 
     const closeBtn = document.createElement("button");
     closeBtn.className = "dropdown-item danger";
-    closeBtn.textContent = "Close";
+    bindUiText(closeBtn, { text: "closePane" });
     closeBtn.addEventListener("click", () => {
       menuEl.style.display = "none";
       removePane(node.id);
@@ -485,7 +485,7 @@ export function createRenderer({
     scrollButtonEl.className = "pane-scroll-bottom";
     scrollButtonEl.type = "button";
     scrollButtonEl.textContent = "↓";
-    scrollButtonEl.title = "Scroll to bottom";
+    bindUiText(scrollButtonEl, { title: "scrollToBottom", ariaLabel: "scrollToBottom" });
     scrollButtonEl.hidden = true;
     scrollButtonEl.addEventListener("click", () => {
       outputEl.scrollTop = outputEl.scrollHeight;
@@ -1861,11 +1861,14 @@ export function createRenderer({
     }
   }
 
+  let lastConnectionStatus: string | null = null;
+
   function updateConnectionStatus(status: string) {
+    lastConnectionStatus = status;
     // The label may be rewritten (first-connect prompt); data-state is always
     // the raw status.
     elements.connectionStatus.dataset.state = status;
-    elements.connectionStatus.textContent = status;
+    elements.connectionStatus.textContent = connectionStatusLabel(status);
     elements.connectionStatus.classList.toggle(
       "status-connected",
       status === "connected",
@@ -1879,7 +1882,7 @@ export function createRenderer({
       status === "disconnected",
     );
     elements.connectionStatus.title =
-      status === "disconnected" ? "Reconnect" : "";
+      status === "disconnected" ? uiI18n().t("reconnect") : "";
   }
 
   type ActiveTimerSnapshot = TimerSnapshot & { received_at_ms: number };
@@ -1944,13 +1947,13 @@ export function createRenderer({
 
     // Primary ticker
     if (!primary || !primary.enabled) {
-      elements.ticker.textContent = "tick off";
+      elements.ticker.textContent = uiI18n().t("tickOff");
       elements.ticker.classList.remove("ticker_active", "ticker_low");
     } else {
       const remaining = getRemainingSeconds(primary);
 
       const icon = primary.icon || "🕒";
-      elements.ticker.textContent = `${icon} tick ${formatRemaining(remaining)}`;
+      elements.ticker.textContent = uiI18n().t("tick", { icon, time: formatRemaining(remaining) });
       elements.ticker.classList.add("ticker_active");
       if (remaining > 0 && remaining < 5) {
         elements.ticker.classList.add("ticker_low");
@@ -2113,7 +2116,7 @@ export function createRenderer({
     if (!items || !items.length) {
       const empty = document.createElement("div");
       empty.className = "variables-empty";
-      empty.textContent = "No groups defined in active profiles.";
+      bindUiText(empty, { text: "noGroups" });
       elements.groupsList.appendChild(empty);
       return;
     }
@@ -2169,7 +2172,7 @@ export function createRenderer({
     if (!items || !items.length) {
       const empty = document.createElement("div");
       empty.className = "variables-empty";
-      empty.textContent = "No variables defined yet.";
+      bindUiText(empty, { text: "noVariables" });
       elements.variablesList.appendChild(empty);
       return;
     }
@@ -2238,7 +2241,7 @@ export function createRenderer({
         const clearBtn = document.createElement("button");
         clearBtn.className = "btn-clear";
         clearBtn.innerHTML = "×";
-        clearBtn.title = "Clear override";
+        bindUiText(clearBtn, { title: "clearOverride", ariaLabel: "clearOverride" });
         clearBtn.addEventListener("click", async () => {
           if (sessionID) {
             await fetchWithToken(
@@ -2389,9 +2392,17 @@ export function createRenderer({
     mapControllers.forEach((c) => void c.refreshRooms());
   }
 
-  function setMapperLocale(value: unknown): Locale | null {
+  // Applies a live app_language_changed to the whole game window: the chrome
+  // (bound labels, connection status, ticker) and every mapper pane.
+  function setLocale(value: unknown): Locale | null {
     const next = supportedLocale(value);
     if (!next) return null;
+    if (next !== uiI18n().locale) {
+      setUiLocale(next);
+      applyUiLocale(document);
+      if (lastConnectionStatus !== null) updateConnectionStatus(lastConnectionStatus);
+      updateTickerUI();
+    }
     if (next === mapperLocale) return next;
     mapperPositionEpoch++;
     if (lastMapPosition?.reason) lastMapPosition = { ...lastMapPosition, reason: undefined };
@@ -2448,7 +2459,7 @@ export function createRenderer({
     clearLiveRoom,
     reloadMapPanes,
     refreshMapPanes,
-    setMapperLocale,
+    setLocale,
   };
 }
 function renderANSI(entryAnsiUp: AnsiUp, text: string): string {
