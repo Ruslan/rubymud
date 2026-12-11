@@ -21,6 +21,7 @@ import (
 
 	"rubymud/go/internal/firstrun"
 	"rubymud/go/internal/hostapp"
+	"rubymud/go/internal/updatecheck"
 	"rubymud/go/internal/web"
 )
 
@@ -222,6 +223,12 @@ func Start(dataDir string, opener web.DesktopOpener) (*Server, error) {
 	} else if skipped {
 		log.Printf("first launch on a database in use: no first-run setup")
 	}
+	// Tests point the new-version check at a fake feed; loopback only.
+	updateFeed, err := updatecheck.TestFeedURL(os.LookupEnv)
+	if err != nil {
+		_ = store.Close()
+		return nil, err
+	}
 	ln, err := ListenLoopback(dataDir)
 	if err != nil {
 		_ = store.Close()
@@ -236,9 +243,10 @@ func Start(dataDir string, opener web.DesktopOpener) (*Server, error) {
 		// gate is off for this run only and Settings cannot turn it on. The
 		// saved settings are not touched, so the same database still starts
 		// under mudhost with its protection.
-		DesktopMode:    true,
-		DesktopOpener:  opener,
-		FirstRunWizard: true,
+		DesktopMode:        true,
+		DesktopOpener:      opener,
+		FirstRunWizard:     true,
+		UpdateCheckBaseURL: updateFeed,
 	})
 	if err != nil {
 		_ = ln.Close()
