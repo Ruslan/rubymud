@@ -1198,7 +1198,7 @@ func (s *Server) mcpRoomMarkEdge(sid int64, c mcpCoordArg, dir string, kind stor
 	switch kind {
 	case storage.TopoAddManualEdge:
 		sb.WriteString(fmt.Sprintf("Marked a HIDDEN EXIT %s from {%s %d,%d,%d} on map set %d — %s. "+
-			"It is not in the room's exits line and re-recording the room will not remove it.\n",
+			"Re-recording the room will not remove it (on a recorded corridor the mark keeps its exact target and command).\n",
 			dir, c.Zone, c.X, c.Y, c.L, res.SetID, scope))
 	case storage.TopoBlockManualEdge:
 		sb.WriteString(fmt.Sprintf("Marked %s from {%s %d,%d,%d} as NO PASSAGE on map set %d — %s. "+
@@ -1206,7 +1206,8 @@ func (s *Server) mcpRoomMarkEdge(sid int64, c mcpCoordArg, dir string, kind stor
 			dir, c.Zone, c.X, c.Y, c.L, res.SetID, scope))
 	default:
 		sb.WriteString(fmt.Sprintf("Cleared the hand-drawn mark on %s from {%s %d,%d,%d} on map set %d — %s. "+
-			"This face is decided by the room's own exits again.\n",
+			"A grid face is decided by the room's own exits again; a recorded corridor is re-opened as recorded; "+
+			"a reconciliation tombstone (a disproven passage) is kept.\n",
 			dir, c.Zone, c.X, c.Y, c.L, res.SetID, scope))
 	}
 	writeTopologyResultText(&sb, res)

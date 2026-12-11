@@ -522,6 +522,10 @@ both directed sides unless `one_way=true`; both neighboring rooms must exist.
 On a recorded corridor face (autorecord/reconciliation) `open`/`blocked` make the
 corridor hand-drawn (source `manual`) and `auto` re-opens it; attributes are
 written onto the corridor. Its exact target, literal command and other attrs are kept.
+For a paired mark the other side of a corridor is its exact target, which is
+changed only if its own row points back. A face that reconciliation disproved
+holds a hidden tombstone: `auto` keeps it, attributes are refused there (no
+passage), and `open`/`blocked` replace it with an ordinary hand-drawn grid row.
 
 Attributes apply to exactly one directed face and persist across re-recording.
 `weight` must be positive and finite (default routing weight is 1); `phrase`
