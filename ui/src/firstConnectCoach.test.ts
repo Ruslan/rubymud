@@ -111,6 +111,18 @@ describe('first-connect coach', () => {
     expect(document.querySelectorAll('.first-connect-hint')).toHaveLength(1);
   });
 
+  it('puts back the localized status label when the prompt ends without a status change', () => {
+    const { coach, status } = mount();
+    coach.setSession(neverConnected);
+    status('disconnected');
+    locale = 'ru';
+    coach.setSession(connectedBefore);
+
+    expect(pill.textContent).toBe('отключено');
+    expect(pill.title).toBe('Переподключиться');
+    expect(bubble()).toBeNull();
+  });
+
   it('leaves a session that connected before exactly as today', () => {
     const { coach, status } = mount();
     coach.setSession(connectedBefore);

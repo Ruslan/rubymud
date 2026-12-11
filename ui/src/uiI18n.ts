@@ -64,9 +64,12 @@ const en = {
   noHistoryMatch: 'No history match',
   acceptHistoryMatch: 'Accept history match: {match}',
   firstRunKeyMap: 'key map',
-  firstRunDismiss: 'Hide hint',
+  hideHint: 'Hide hint',
   firstRunChangeOrAdd: 'change or add:',
   firstRunHotkeySettings: 'Settings → Hotkeys',
+  firstConnectAction: '▶ connect',
+  firstConnectBubble: 'Click to connect to {name} ({host})',
+  firstConnectBubbleAddress: 'Click to connect to {address}',
 } as const;
 
 export type UiMessageKey = keyof typeof en;
@@ -116,9 +119,12 @@ const ru = {
   noHistoryMatch: 'В истории не найдено',
   acceptHistoryMatch: 'Взять из истории: {match}',
   firstRunKeyMap: 'схема клавиш',
-  firstRunDismiss: 'Скрыть подсказку',
+  hideHint: 'Скрыть подсказку',
   firstRunChangeOrAdd: 'изменить или добавить:',
   firstRunHotkeySettings: 'Настройки → Горячие клавиши',
+  firstConnectAction: '▶ подключиться',
+  firstConnectBubble: 'Нажмите, чтобы подключиться к {name} ({host})',
+  firstConnectBubbleAddress: 'Нажмите, чтобы подключиться к {address}',
 } as const satisfies Catalog;
 
 const catalogs: Readonly<Record<Locale, Catalog>> = { en, ru };

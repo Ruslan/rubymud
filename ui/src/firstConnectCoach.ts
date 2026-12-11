@@ -7,7 +7,8 @@
 // "connected" status and never comes back. Closing the bubble hides only the
 // bubble.
 
-import { interpolate, type Locale } from './i18n';
+import type { Locale } from './i18n';
+import { connectionStatusLabel, createUiI18n, type UiI18n } from './uiI18n';
 
 export interface FirstConnectSession {
   id: number;
@@ -29,21 +30,6 @@ export interface FirstConnectCoach {
   setStatus(status: string): void;
   refresh(): void;
 }
-
-const labels: Record<Locale, { action: string; bubble: string; bubbleAddress: string; dismiss: string }> = {
-  en: {
-    action: '▶ connect',
-    bubble: 'Click to connect to {name} ({host})',
-    bubbleAddress: 'Click to connect to {address}',
-    dismiss: 'Hide hint',
-  },
-  ru: {
-    action: '▶ подключиться',
-    bubble: 'Нажмите, чтобы подключиться к {name} ({host})',
-    bubbleAddress: 'Нажмите, чтобы подключиться к {address}',
-    dismiss: 'Скрыть подсказку',
-  },
-};
 
 const activeClass = 'status-first-connect';
 const pulseClass = 'status-first-connect_pulse';
@@ -73,10 +59,12 @@ export function createFirstConnectCoach(opts: FirstConnectCoachOptions): FirstCo
     session && localStorage.getItem(firstConnectHintDismissedKey(session.id)) === '1',
   );
 
-  function bubbleText(label: (typeof labels)[Locale]): string {
+  // The copy lives in the shared chrome catalog (uiI18n.ts); it is re-read on
+  // every render, so refresh() after a live language switch relabels it.
+  function bubbleText(i18n: UiI18n): string {
     const { name, mud_host: host, mud_port: port } = session!;
-    if (name.trim()) return interpolate(label.bubble, { name: name.trim(), host });
-    return interpolate(label.bubbleAddress, { address: port ? `${host}:${port}` : host });
+    if (name.trim()) return i18n.t('firstConnectBubble', { name: name.trim(), host });
+    return i18n.t('firstConnectBubbleAddress', { address: port ? `${host}:${port}` : host });
   }
 
   function removeBubble() {
@@ -84,7 +72,7 @@ export function createFirstConnectCoach(opts: FirstConnectCoachOptions): FirstCo
     bubble = null;
   }
 
-  function renderBubble(label: (typeof labels)[Locale], text: string) {
+  function renderBubble(i18n: UiI18n, text: string) {
     if (!bubble) {
       bubble = document.createElement('span');
       bubble.className = 'first-connect-hint';
@@ -106,18 +94,19 @@ export function createFirstConnectCoach(opts: FirstConnectCoachOptions): FirstCo
     }
     bubble.querySelector('.first-connect-hint__text')!.textContent = text;
     const close = bubble.querySelector<HTMLElement>('.first-connect-hint__close')!;
-    close.title = label.dismiss;
-    close.setAttribute('aria-label', label.dismiss);
+    close.title = i18n.t('hideHint');
+    close.setAttribute('aria-label', i18n.t('hideHint'));
   }
 
   function render() {
     const pill = opts.pill;
+    const i18n = createUiI18n(opts.locale());
     if (!active()) {
       if (wasActive) {
         // The renderer only rewrites the pill on a status change; when the
         // prompt ends without one, put back what the renderer shows.
-        pill.textContent = status;
-        pill.title = status === 'disconnected' ? 'Reconnect' : '';
+        pill.textContent = connectionStatusLabel(status, i18n);
+        pill.title = status === 'disconnected' ? i18n.t('reconnect') : '';
       }
       wasActive = false;
       pill.classList.remove(activeClass, pulseClass);
@@ -125,10 +114,9 @@ export function createFirstConnectCoach(opts: FirstConnectCoachOptions): FirstCo
       return;
     }
 
-    const label = labels[opts.locale()] ?? labels.en;
-    const text = bubbleText(label);
+    const text = bubbleText(i18n);
     wasActive = true;
-    pill.textContent = label.action;
+    pill.textContent = i18n.t('firstConnectAction');
     pill.title = text;
     pill.classList.add(activeClass);
     // Pulse once per page: a failed connect or the socket's reconnect loop
@@ -137,7 +125,7 @@ export function createFirstConnectCoach(opts: FirstConnectCoachOptions): FirstCo
     pulsed = true;
 
     if (dismissed()) removeBubble();
-    else renderBubble(label, text);
+    else renderBubble(i18n, text);
   }
 
   return {

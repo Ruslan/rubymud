@@ -44,7 +44,7 @@ export function mountFirstRunHint(opts: FirstRunHintOptions): HTMLElement | null
   close.type = 'button';
   close.className = 'first-run-hint__close';
   close.textContent = '×';
-  bindUiText(close, { title: 'firstRunDismiss', ariaLabel: 'firstRunDismiss' }, i18n);
+  bindUiText(close, { title: 'hideHint', ariaLabel: 'hideHint' }, i18n);
   close.addEventListener('click', () => {
     localStorage.setItem(FIRST_RUN_HINT_DISMISSED_KEY, '1');
     keyMap?.dispose();

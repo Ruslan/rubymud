@@ -129,7 +129,7 @@ describe('main window chrome catalog', () => {
 
   it('routes English authored strings at main window UI sinks through the catalog', () => {
     // Sinks: DOM text/attributes and the client-side echo lines in the output.
-    const files = ['main.ts', 'render.ts', 'historyHint.ts', 'reverseSearchController.ts', 'firstRunHint.ts'];
+    const files = ['main.ts', 'render.ts', 'historyHint.ts', 'reverseSearchController.ts', 'firstRunHint.ts', 'firstConnectCoach.ts'];
     const found: Record<string, string[]> = {};
     for (const file of files) {
       const path = resolve(process.cwd(), 'src', file);
