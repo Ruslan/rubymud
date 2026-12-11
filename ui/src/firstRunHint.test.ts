@@ -57,6 +57,21 @@ describe('first-run key hint', () => {
     expect(pop().hidden).toBe(true);
   });
 
+  it('drops the pinned key map listeners when the hint is closed', () => {
+    const add = vi.spyOn(document, 'addEventListener');
+    const remove = vi.spyOn(document, 'removeEventListener');
+    const el = mountFirstRunHint({ container: app, before: input, text, keyMapURL: '/rmud-keys-mac.svg', locale: 'ru', openHotkeySettings: vi.fn() })!;
+    el.querySelector<HTMLButtonElement>('.first-run-hint__keymap')!.click();
+    const added = add.mock.calls.filter(([type]) => type === 'keydown' || type === 'mousedown').map(([, fn]) => fn);
+    expect(added).toHaveLength(2);
+    el.querySelector<HTMLButtonElement>('.first-run-hint__close')!.click();
+    const removed = remove.mock.calls.map(([, fn]) => fn);
+    for (const fn of added) expect(removed).toContain(fn);
+    add.mockRestore();
+    remove.mockRestore();
+    localStorage.removeItem(FIRST_RUN_HINT_DISMISSED_KEY);
+  });
+
   it('says where to change or add hotkeys and links there', () => {
     const openHotkeySettings = vi.fn();
     const ru = mountFirstRunHint({ container: app, before: input, text, locale: 'ru', openHotkeySettings })!;

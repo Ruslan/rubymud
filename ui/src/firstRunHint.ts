@@ -42,7 +42,8 @@ export function mountFirstRunHint(opts: FirstRunHintOptions): HTMLElement | null
   text.appendChild(settings);
   el.appendChild(text);
 
-  if (opts.keyMapURL) el.appendChild(keyMapLink(opts.keyMapURL, label.keyMap, el));
+  const keyMap = opts.keyMapURL ? keyMapLink(opts.keyMapURL, label.keyMap, el) : null;
+  if (keyMap) el.appendChild(keyMap.link);
 
   const close = document.createElement('button');
   close.type = 'button';
@@ -52,6 +53,7 @@ export function mountFirstRunHint(opts: FirstRunHintOptions): HTMLElement | null
   close.setAttribute('aria-label', label.dismiss);
   close.addEventListener('click', () => {
     localStorage.setItem(FIRST_RUN_HINT_DISMISSED_KEY, '1');
+    keyMap?.dispose();
     el.remove();
   });
   el.appendChild(close);
@@ -64,7 +66,7 @@ export function mountFirstRunHint(opts: FirstRunHintOptions): HTMLElement | null
 // the link shows it, a click pins it (touch has no hover), and Escape or a
 // click elsewhere closes a pinned one. Document listeners live only while the
 // overlay is pinned.
-function keyMapLink(url: string, text: string, hint: HTMLElement): HTMLElement {
+function keyMapLink(url: string, text: string, hint: HTMLElement): { link: HTMLElement; dispose: () => void } {
   const link = document.createElement('button');
   link.type = 'button';
   link.className = 'first-run-hint__keymap';
@@ -113,5 +115,5 @@ function keyMapLink(url: string, text: string, hint: HTMLElement): HTMLElement {
     document.addEventListener('keydown', onKey);
     document.addEventListener('mousedown', onDown);
   });
-  return link;
+  return { link, dispose: unpin };
 }
