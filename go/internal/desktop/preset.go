@@ -52,12 +52,16 @@ type Preset struct {
 		} `json:"hotkeys"`
 	} `json:"profiles"`
 	Sessions []struct {
-		Name         string   `json:"name"`
-		Host         string   `json:"host"`
-		Port         int      `json:"port"`
-		MCCP         bool     `json:"mccp"`
-		MapperFormat string   `json:"mapper_format"`
-		Profiles     []string `json:"profiles"`
+		Name         string `json:"name"`
+		Host         string `json:"host"`
+		Port         int    `json:"port"`
+		MCCP         bool   `json:"mccp"`
+		MapperFormat string `json:"mapper_format"`
+		// InitialCommands are sent after connecting, one per line. Only server
+		// protocol answers belong here (RMUD's encoding choice), never a
+		// character name or password: presets are public.
+		InitialCommands string   `json:"initial_commands"`
+		Profiles        []string `json:"profiles"`
 	} `json:"sessions"`
 }
 
@@ -112,7 +116,8 @@ func (p Preset) setup() (storage.FirstRunSetup, error) {
 	for _, s := range p.Sessions {
 		setup.Sessions = append(setup.Sessions, storage.FirstRunSession{
 			Name: s.Name, Host: s.Host, Port: s.Port, MCCP: s.MCCP,
-			MapperFormat: s.MapperFormat, Profiles: s.Profiles,
+			InitialCommands: s.InitialCommands,
+			MapperFormat:    s.MapperFormat, Profiles: s.Profiles,
 		})
 	}
 	return setup, nil

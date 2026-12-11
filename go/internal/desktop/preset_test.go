@@ -50,7 +50,7 @@ func TestRMUDPresetOnFreshDatabase(t *testing.T) {
 	}
 	s := sessions[0]
 	if s.Name != "RMUD" || s.MudHost != "rmud.org" || s.MudPort != 4000 || s.MCCPEnabled != 1 ||
-		s.Status != "disconnected" || s.InitialCommands != "" {
+		s.Status != "disconnected" || s.InitialCommands != "u" {
 		t.Fatalf("session = %+v", s)
 	}
 	if ref, _ := store.GetSessionMapperFormat(s.ID); ref != "builtin:rmud" {

@@ -27,11 +27,14 @@ type FirstRunHotkey struct {
 }
 
 type FirstRunSession struct {
-	Name     string
-	Host     string
-	Port     int
-	MCCP     bool
-	Profiles []string // in layer order
+	Name string
+	Host string
+	Port int
+	MCCP bool
+	// InitialCommands is sent after connecting, one command per line (RMUD
+	// asks for the encoding first: "u" picks UTF-8).
+	InitialCommands string
+	Profiles        []string // in layer order
 	// MapperFormat is a sessions.mapper_format reference ("builtin:rmud");
 	// empty keeps the default.
 	MapperFormat string
@@ -92,7 +95,8 @@ func (s *Store) ApplyFirstRun(markerKey, appliedValue string, setup FirstRunSetu
 			}
 			row := SessionRecord{
 				Name: sess.Name, MudHost: sess.Host, MudPort: sess.Port, Status: "disconnected",
-				AnsiTheme: "classic", Timezone: "UTC", TZFollow: 1, MCCPEnabled: mccp,
+				InitialCommands: sess.InitialCommands,
+				AnsiTheme:       "classic", Timezone: "UTC", TZFollow: 1, MCCPEnabled: mccp,
 			}
 			// MCCPEnabled has a gorm default of 1, so a zero would be dropped.
 			if err := tx.Select("*").Omit("id").Create(&row).Error; err != nil {
