@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=RubyMUD
+GenericName=MUD Client
+GenericName[ru]=MUD-клиент
+Comment=Local-first MUD client
+Comment[ru]=Клиент для MUD-игр
+Exec=rubymud
+Icon=rubymud
+Terminal=false
+Categories=Game;
+Keywords=mud;telnet;tintin;
+StartupNotify=true
+StartupWMClass=rubymud

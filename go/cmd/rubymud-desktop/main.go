@@ -5,7 +5,8 @@
 // It is a separate Go module so that its Wails (cgo, WebKit) dependency never
 // reaches the server module: `go test ./...` and the CGO_ENABLED=0 mudhost
 // build in go/ do not see this directory. Build it with
-// scripts/build_desktop_mac (macOS) or `make desktop`.
+// scripts/build_desktop_mac, scripts/build_desktop_linux or
+// scripts/build_desktop_windows (`make desktop`, `make desktop-windows`).
 package main
 
 import (
@@ -17,6 +18,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -46,6 +48,7 @@ var windowBackground = application.NewRGB(0x15, 0x19, 0x1e)
 
 func main() {
 	var window atomic.Pointer[application.WebviewWindow]
+	dataDir, _ := desktop.DataDir() // startServer reports the error
 
 	// application.New enforces the single instance: a second launch notifies
 	// this one (which focuses its window) and exits inside New, before it can
@@ -56,6 +59,26 @@ func main() {
 		Icon:        appIcon,
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
+		},
+		// GTK names the window (X11 WM_CLASS, Wayland app_id) and WebKitGTK
+		// its data folder (~/.local/share/rubymud) after the program name;
+		// fixed so they match rubymud.desktop whatever the binary is called.
+		Linux: application.LinuxOptions{ProgramName: desktop.LinuxProgramName},
+		Windows: application.WindowsOptions{
+			// WebView2 keeps the window's localStorage (font size, layout,
+			// command history) here; Wails' default is %AppData%\RubyMUD.exe,
+			// a second folder next to the data directory.
+			WebviewUserDataPath: webViewDataDir(dataDir),
+		},
+		// Wails reports its errors here instead of on stderr, which a
+		// Finder- or Explorer-started app does not have. A fatal one exits
+		// right after this returns, so it is also shown (on Windows).
+		ErrorHandler: func(err error) {
+			log.Printf("RubyMUD: %v", err)
+			var fatal *application.FatalError
+			if errors.As(err, &fatal) {
+				showFatal(err.Error(), dataDir)
+			}
 		},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: bundleID,
@@ -69,6 +92,10 @@ func main() {
 			},
 		},
 	})
+
+	// Windows only: without a WebView2 Runtime say so and exit, before the
+	// server starts.
+	checkWebView()
 
 	windowOptions := application.WebviewWindowOptions{
 		Name:             mainWindowName,
@@ -118,7 +145,7 @@ func main() {
 }
 
 // startServer sends the log to the data directory (an app started from
-// Finder has no terminal) and starts the in-process mudhost.
+// Finder or Explorer has no terminal) and starts the in-process mudhost.
 func startServer(opener *opener) (*desktop.Server, error) {
 	dataDir, err := desktop.DataDir()
 	if err != nil {
@@ -181,6 +208,15 @@ func (o *opener) OpenWindow(name, title, url string) error {
 // this loopback server) to the system browser.
 func (o *opener) OpenBrowser(url string) error {
 	return o.app.Browser.OpenURL(url)
+}
+
+// webViewDataDir is the WebView2 user data folder inside the data
+// directory (Windows only; empty leaves the Wails default).
+func webViewDataDir(dataDir string) string {
+	if dataDir == "" {
+		return ""
+	}
+	return filepath.Join(dataDir, desktop.WebViewDirName)
 }
 
 func startupErrorPage(err error) string {

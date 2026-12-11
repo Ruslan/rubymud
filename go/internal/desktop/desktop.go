@@ -36,6 +36,13 @@ const (
 	// run's log is kept next to it as PrevLogFileName.
 	LogFileName     = "rubymud.log"
 	PrevLogFileName = "rubymud.prev.log"
+	// WebViewDirName is the Windows WebView2 user data folder (the window's
+	// localStorage, cache and cookies) inside the data directory. macOS and
+	// Linux keep their WebKit data in their own per-user locations.
+	WebViewDirName = "WebView2"
+	// LinuxProgramName is the GTK program name on Linux: the binary, the
+	// .desktop file and the icon of the Linux package carry it too.
+	LinuxProgramName = "rubymud"
 
 	loopbackHost = "127.0.0.1"
 
@@ -155,6 +162,8 @@ func writePort(path string, port int) error {
 // log as PrevLogFileName. A desktop app started from Finder has no terminal,
 // so this file is where server messages can be read. Both files are private
 // (0600): the log records sent commands, which can include typed passwords.
+// On Windows the mode bits only drive the read-only attribute (left off);
+// there the file is private because %AppData% is readable by its user only.
 func OpenLog(dataDir string) (*os.File, error) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create data directory %s: %w", dataDir, err)

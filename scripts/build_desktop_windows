@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Build the RubyMUD desktop app for Windows (x64): dist/RubyMUD.exe and
+# dist/RubyMUD-windows.zip (RubyMUD.exe + README.txt).
+#
+# Cross-compiles from Linux or macOS (or runs on Windows under Git Bash): Wails
+# talks to WebView2 without cgo, so only Go is needed. Needs:
+#   - Go at the version in go/cmd/rubymud-desktop/go.mod
+#   - the UI built into go/internal/web/static (`make ui`, or
+#     `cd ui && npm ci && npm run build`)
+#   - zip
+#
+# Environment:
+#   VERSION  version stamped into the binary and its version resource
+#            (default: git describe, as for mudhost)
+#   ARCH     Go architecture (default: amd64; arm64 also builds, untested)
+#   OUT      output directory (default: dist/ in the repository)
+#
+# The exe is a GUI-subsystem program (no console window) with the app icon,
+# version information and a manifest linked in from a .syso object that
+# build/winres generates for this build. It is not code-signed: SmartScreen
+# warns on first run (README.txt and Readme.md say how to get past it).
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+APP_SRC="$ROOT/go/cmd/rubymud-desktop"
+VERSION=${VERSION:-$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || printf 'dev')}
+ARCH=${ARCH:-amd64}
+OUT=${OUT:-"$ROOT/dist"}
+
+if [ ! -f "$ROOT/go/internal/web/static/index.html" ]; then
+	echo "build_desktop_windows: UI is not built; run 'make ui' (or cd ui && npm ci && npm run build) first" >&2
+	exit 1
+fi
+command -v zip >/dev/null || {
+	echo "build_desktop_windows: zip is not installed" >&2
+	exit 1
+}
+
+work=$(mktemp -d)
+syso="$APP_SRC/rsrc_windows_$ARCH.syso"
+# The .syso must sit in the package directory for go build to link it; it is
+# generated per build (version) and never committed.
+trap 'rm -rf "$work" "$syso"' EXIT
+
+echo "==> resources (icon, version $VERSION, manifest)"
+(cd "$APP_SRC" && go run ./build/winres -version "$VERSION" -arch "$ARCH" -out "$syso")
+
+echo "==> go build windows/$ARCH"
+(
+	cd "$APP_SRC"
+	CGO_ENABLED=0 GOOS=windows GOARCH="$ARCH" go build \
+		-trimpath -tags production \
+		-ldflags "-s -w -H windowsgui -X rubymud/go/internal/buildinfo.Version=$VERSION" \
+		-o "$work/RubyMUD.exe" .
+)
+
+echo "==> zip"
+mkdir -p "$OUT" "$work/pkg"
+cp "$work/RubyMUD.exe" "$work/pkg/RubyMUD.exe"
+# Notepad reads UTF-8 with a BOM and CRLF line ends everywhere.
+{
+	printf '\xef\xbb\xbf'
+	sed -e "s/@VERSION@/$VERSION/g" -e 's/$/\r/' "$APP_SRC/build/windows/README.txt"
+} > "$work/pkg/README.txt"
+cp "$work/RubyMUD.exe" "$OUT/RubyMUD.exe"
+rm -f "$OUT/RubyMUD-windows.zip"
+(cd "$work/pkg" && zip -q -X -9 "$OUT/RubyMUD-windows.zip" RubyMUD.exe README.txt)
+
+echo "built $OUT/RubyMUD.exe and $OUT/RubyMUD-windows.zip ($VERSION)"

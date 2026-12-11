@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Build the RubyMUD desktop app for Linux: dist/RubyMUD/ and
+# dist/RubyMUD-linux-<arch>.tar.gz (arch from uname -m, e.g. x86_64), holding
+#   RubyMUD/rubymud          the program
+#   RubyMUD/rubymud.desktop  menu entry (install.sh fills in the path)
+#   RubyMUD/rubymud.png      256px icon
+#   RubyMUD/install.sh       per-user install into ~/.local (no sudo)
+#   RubyMUD/README.txt       runtime dependency and how to run it
+#
+# Runs on Linux only (cgo against GTK 3 and WebKitGTK 4.1). Needs:
+#   - a C compiler, pkg-config and the development packages
+#     (Debian/Ubuntu: libgtk-3-dev libwebkit2gtk-4.1-dev)
+#   - Go at the version in go/cmd/rubymud-desktop/go.mod
+#   - the UI built into go/internal/web/static (`make ui`)
+#
+# The binary needs at least the glibc it was built against: the release
+# builds on Ubuntu 22.04 (glibc 2.35).
+#
+# Environment:
+#   VERSION  version stamped into the binary (default: git describe)
+#   OUT      output directory (default: dist/ in the repository)
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+APP_SRC="$ROOT/go/cmd/rubymud-desktop"
+VERSION=${VERSION:-$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || printf 'dev')}
+OUT=${OUT:-"$ROOT/dist"}
+ARCH_NAME=$(uname -m)
+
+if [ "$(uname -s)" != "Linux" ]; then
+	echo "build_desktop_linux: Linux only (the app links GTK and WebKitGTK through cgo)" >&2
+	exit 1
+fi
+if [ ! -f "$ROOT/go/internal/web/static/index.html" ]; then
+	echo "build_desktop_linux: UI is not built; run 'make ui' (or cd ui && npm ci && npm run build) first" >&2
+	exit 1
+fi
+if ! pkg-config --exists gtk+-3.0 webkit2gtk-4.1; then
+	echo "build_desktop_linux: GTK 3 / WebKitGTK 4.1 development files missing (Debian/Ubuntu: sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev)" >&2
+	exit 1
+fi
+
+pkg="$OUT/RubyMUD"
+tarball="$OUT/RubyMUD-linux-$ARCH_NAME.tar.gz"
+rm -rf "$pkg"
+mkdir -p "$pkg"
+
+echo "==> go build linux/$ARCH_NAME ($VERSION)"
+(
+	cd "$APP_SRC"
+	CGO_ENABLED=1 go build \
+		-trimpath -tags gtk3,production \
+		-ldflags "-s -w -X rubymud/go/internal/buildinfo.Version=$VERSION" \
+		-o "$pkg/rubymud" .
+)
+
+echo "==> package"
+(cd "$APP_SRC" && go run ./build/pngicon -size 256 -out "$pkg/rubymud.png")
+cp "$APP_SRC/build/linux/rubymud.desktop" "$pkg/rubymud.desktop"
+install -m 755 "$APP_SRC/build/linux/install.sh" "$pkg/install.sh"
+sed "s/@VERSION@/$VERSION/g" "$APP_SRC/build/linux/README.txt" > "$pkg/README.txt"
+chmod 755 "$pkg/rubymud"
+chmod 644 "$pkg/rubymud.desktop" "$pkg/rubymud.png" "$pkg/README.txt"
+
+rm -f "$tarball"
+tar -C "$OUT" --owner=0 --group=0 --numeric-owner -czf "$tarball" RubyMUD
+
+echo "built $pkg and $tarball"

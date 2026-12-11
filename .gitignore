@@ -7,6 +7,8 @@ bin/*
 !bin/.keep
 # make desktop / scripts/build_desktop_mac output
 dist/
+# scripts/build_desktop_windows generates these per build
+go/cmd/rubymud-desktop/*.syso
 
 # Ruby artifacts (legacy)
 config.rb

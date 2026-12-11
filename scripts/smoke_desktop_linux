@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Smoke-test a built Linux RubyMUD (used by the release workflow; safe to run
+# by hand on a desktop with RubyMUD open):
+#   1. launch it; the in-process server must answer on its loopback port and
+#      the window's WebKitGTK view must load the UI and open its WebSocket;
+#   2. a second launch must hand over to the first and exit;
+#   3. SIGTERM (the same Quit as closing the window) must shut the server down
+#      cleanly.
+# It runs itself under xvfb-run and its own dbus-run-session, with every XDG
+# directory in a temporary folder: it never shows a window on your screen,
+# never reaches a RubyMUD you have open (single instance is a session D-Bus
+# name) and never reads or writes your ~/.config/RubyMUD.
+#
+# Needs xvfb-run (Debian/Ubuntu: xvfb), dbus-run-session (dbus), curl and the
+# WebKitGTK 4.1 runtime.
+#
+# Usage: scripts/smoke_desktop_linux [path/to/rubymud]
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BIN=$(realpath "${1:-"$ROOT/dist/RubyMUD/rubymud"}")
+
+if [ -z "${SMOKE_DESKTOP_INNER:-}" ]; then
+	[ -x "$BIN" ] || {
+		echo "smoke_desktop_linux: FAIL: no executable at $BIN" >&2
+		exit 1
+	}
+	scratch=$(mktemp -d)
+	trap 'rm -rf "$scratch"' EXIT
+	SMOKE_DESKTOP_INNER=1 SMOKE_DESKTOP_SCRATCH="$scratch" \
+		xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" \
+		dbus-run-session -- "$0" "$BIN"
+	exit $?
+fi
+
+scratch=$SMOKE_DESKTOP_SCRATCH
+export XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data" \
+	XDG_CACHE_HOME="$scratch/cache" XDG_STATE_HOME="$scratch/state"
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
+# Links the app hands to the system browser land here instead.
+mkdir -p "$scratch/bin"
+printf '#!/bin/sh\necho "$@" >> "%s/xdg-open.log"\n' "$scratch" > "$scratch/bin/xdg-open"
+chmod +x "$scratch/bin/xdg-open"
+export PATH="$scratch/bin:$PATH"
+
+DATA="$XDG_CONFIG_HOME/RubyMUD"
+LOG="$DATA/rubymud.log"
+pid=""
+
+fail() {
+	echo "smoke_desktop_linux: FAIL: $*" >&2
+	if [ -f "$LOG" ]; then
+		echo "--- $LOG" >&2
+		cat "$LOG" >&2
+	fi
+	echo "--- app output" >&2
+	cat "$scratch/app.out" >&2 2>/dev/null || true
+	[ -n "$pid" ] && kill -9 "$pid" 2>/dev/null || true
+	exit 1
+}
+
+# wait_for SECONDS COMMAND...: poll until COMMAND succeeds.
+wait_for() {
+	local seconds=$1
+	shift
+	local i
+	for ((i = 0; i < seconds * 2; i++)); do
+		if "$@"; then return 0; fi
+		sleep 0.5
+	done
+	return 1
+}
+
+log_has() { [ -f "$LOG" ] && grep -q "$1" "$LOG"; }
+running() { kill -0 "$pid" 2>/dev/null; }
+not_running() { ! running; }
+
+echo "==> launch"
+"$BIN" > "$scratch/app.out" 2>&1 &
+pid=$!
+wait_for 30 log_has "RubyMUD desktop serving" || fail "server did not start"
+port=$(sed -n 's|.*RubyMUD desktop serving http://127\.0\.0\.1:\([0-9]*\)/.*|\1|p' "$LOG" | head -1)
+[ -n "$port" ] || fail "no serving port in the log"
+curl -fsS "http://127.0.0.1:$port/" | grep -q "API_TOKEN" || fail "index on 127.0.0.1:$port did not answer"
+[ "$(cat "$DATA/desktop-port")" = "$port" ] || fail "desktop-port does not name the serving port"
+wait_for 30 log_has "websocket upgraded" || fail "the window did not load the UI (no WebSocket from WebKitGTK)"
+echo "server on 127.0.0.1:$port, window connected"
+
+echo "==> second launch"
+timeout 20 "$BIN" > "$scratch/second.out" 2>&1 || fail "second launch did not exit by itself (status $?)"
+wait_for 20 log_has "launched again" || fail "second launch did not reach the first instance"
+running || fail "the first instance exited on the second launch"
+echo "second launch handed over and exited"
+
+echo "==> quit"
+kill -TERM "$pid"
+wait_for 15 not_running || fail "app did not exit"
+wait "$pid" || true
+log_has "RubyMUD stopped" || fail "no clean shutdown in the log"
+[ ! -e "$DATA/mudhost.db-wal" ] || fail "database was not closed (WAL left behind)"
+if curl -fsS -o /dev/null "http://127.0.0.1:$port/" 2>/dev/null; then
+	fail "server still answering after quit"
+fi
+
+echo "--- $LOG"
+cat "$LOG"
+echo "smoke_desktop_linux: OK"
