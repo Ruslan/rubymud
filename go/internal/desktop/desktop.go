@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"rubymud/go/internal/hostapp"
 	"rubymud/go/internal/web"
@@ -33,6 +35,12 @@ const (
 	PrevLogFileName = "rubymud.prev.log"
 
 	loopbackHost = "127.0.0.1"
+
+	// The first port is chosen at random from this range, below the
+	// ephemeral ranges of macOS (49152+) and Linux (32768+), so outgoing
+	// connections are unlikely to hold it on a later launch.
+	firstPortMin = 20000
+	firstPortMax = 29999
 )
 
 // DataDir is the per-user application data directory: %AppData%\RubyMUD on
@@ -46,28 +54,70 @@ func DataDir() (string, error) {
 	return filepath.Join(base, AppName), nil
 }
 
+// savedPortRetryDelays are the waits between attempts to bind a busy saved
+// port: the previous run may still be closing it, or another program may hold
+// it for a moment. About 1.5s in all before falling back.
+var savedPortRetryDelays = []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, 800 * time.Millisecond}
+
 // ListenLoopback binds 127.0.0.1 on the port saved in dataDir so the webview
 // keeps the same origin, and with it the same localStorage (font size,
-// layout, command history), across launches. Without a saved port, or when the
-// saved one is taken, it binds a free port and saves that instead.
+// layout, command history), across launches.
+//
+// Without a saved port it picks a free one in firstPortMin..firstPortMax and
+// saves it. A saved port that stays busy after a few retries is never
+// replaced: this run serves on a temporary port (with fresh window settings)
+// and the next launch tries the saved one again.
 func ListenLoopback(dataDir string) (net.Listener, error) {
 	portFile := filepath.Join(dataDir, PortFileName)
 	saved, ok := readPort(portFile)
 	if ok {
-		ln, err := net.Listen("tcp", net.JoinHostPort(loopbackHost, strconv.Itoa(saved)))
+		addr := net.JoinHostPort(loopbackHost, strconv.Itoa(saved))
+		ln, err := net.Listen("tcp", addr)
+		for _, delay := range savedPortRetryDelays {
+			if err == nil {
+				break
+			}
+			time.Sleep(delay)
+			ln, err = net.Listen("tcp", addr)
+		}
 		if err == nil {
 			return ln, nil
 		}
-		log.Printf("saved desktop port %d is unavailable (%v); choosing a new one, the window starts with fresh local settings", saved, err)
+		tmp, tmpErr := listenInRange()
+		if tmpErr != nil {
+			return nil, tmpErr
+		}
+		log.Printf("saved desktop port %d is busy (%v); serving on %s for this run only, the window starts with fresh local settings; %s still names %d for the next launch",
+			saved, err, tmp.Addr(), PortFileName, saved)
+		return tmp, nil
+	}
+	ln, err := listenInRange()
+	if err != nil {
+		return nil, err
+	}
+	if err := writePort(portFile, ln.Addr().(*net.TCPAddr).Port); err != nil {
+		_ = ln.Close()
+		return nil, err
+	}
+	return ln, nil
+}
+
+// listenInRange binds the first free port of firstPortMin..firstPortMax,
+// starting at a random one, and falls back to any free port if the whole
+// range is taken.
+func listenInRange() (net.Listener, error) {
+	span := firstPortMax - firstPortMin + 1
+	start := rand.IntN(span)
+	for i := 0; i < span; i++ {
+		port := firstPortMin + (start+i)%span
+		ln, err := net.Listen("tcp", net.JoinHostPort(loopbackHost, strconv.Itoa(port)))
+		if err == nil {
+			return ln, nil
+		}
 	}
 	ln, err := net.Listen("tcp", net.JoinHostPort(loopbackHost, "0"))
 	if err != nil {
 		return nil, fmt.Errorf("listen on loopback: %w", err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	if err := writePort(portFile, port); err != nil {
-		_ = ln.Close()
-		return nil, err
 	}
 	return ln, nil
 }

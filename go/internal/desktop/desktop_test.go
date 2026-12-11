@@ -82,7 +82,17 @@ func TestListenLoopbackSavesAndReusesPort(t *testing.T) {
 	}
 }
 
-func TestListenLoopbackFallsBackWhenSavedPortIsBusy(t *testing.T) {
+func writeSavedPort(t *testing.T, dir string, port int) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, PortFileName), []byte(strconv.Itoa(port)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A saved port that stays busy gets a temporary port for this run only: the
+// saved port, and with it the window origin and its localStorage, is kept for
+// the next launch.
+func TestListenLoopbackKeepsSavedPortWhenItStaysBusy(t *testing.T) {
 	dir := t.TempDir()
 	busy, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -90,21 +100,63 @@ func TestListenLoopbackFallsBackWhenSavedPortIsBusy(t *testing.T) {
 	}
 	defer busy.Close()
 	busyPort := busy.Addr().(*net.TCPAddr).Port
-	if err := os.WriteFile(filepath.Join(dir, PortFileName), []byte(strconv.Itoa(busyPort)+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeSavedPort(t, dir, busyPort)
 
 	ln, err := ListenLoopback(dir)
 	if err != nil {
 		t.Fatalf("ListenLoopback with busy saved port: %v", err)
 	}
 	defer ln.Close()
-	got := listenerPort(t, ln)
-	if got == busyPort {
+	if got := listenerPort(t, ln); got == busyPort {
 		t.Fatalf("bound the busy port %d", busyPort)
 	}
-	if saved := savedPort(t, dir); saved != got {
-		t.Fatalf("saved port = %d, want the new port %d", saved, got)
+	if saved := savedPort(t, dir); saved != busyPort {
+		t.Fatalf("saved port rewritten to %d, want the original %d kept", saved, busyPort)
+	}
+}
+
+// A saved port that is busy only briefly (the previous run still closing,
+// another program probing it) is waited for.
+func TestListenLoopbackRetriesBrieflyBusySavedPort(t *testing.T) {
+	dir := t.TempDir()
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busyPort := busy.Addr().(*net.TCPAddr).Port
+	writeSavedPort(t, dir, busyPort)
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		busy.Close()
+	}()
+
+	ln, err := ListenLoopback(dir)
+	if err != nil {
+		t.Fatalf("ListenLoopback: %v", err)
+	}
+	defer ln.Close()
+	if got := listenerPort(t, ln); got != busyPort {
+		t.Fatalf("bound %d, want the saved %d once it was free", got, busyPort)
+	}
+}
+
+// The first port comes from a fixed range below the OS ephemeral range, so it
+// is unlikely to be taken by an outgoing connection on a later launch.
+func TestListenLoopbackChoosesFirstPortInFixedRange(t *testing.T) {
+	for i := 0; i < 5; i++ {
+		dir := t.TempDir()
+		ln, err := ListenLoopback(dir)
+		if err != nil {
+			t.Fatalf("ListenLoopback: %v", err)
+		}
+		port := listenerPort(t, ln)
+		ln.Close()
+		if port < firstPortMin || port > firstPortMax {
+			t.Fatalf("first port %d outside %d-%d", port, firstPortMin, firstPortMax)
+		}
+		if saved := savedPort(t, dir); saved != port {
+			t.Fatalf("saved %d, bound %d", saved, port)
+		}
 	}
 }
 
