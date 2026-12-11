@@ -736,8 +736,12 @@ const FirstRunKeyMapSetting = "first_run_key_map"
 
 func (s *Server) injectAppBoot(html string) string {
 	locale := s.appLanguage()
-	hint := s.firstRunHint(locale)
-	keyMap := ""
+	hint, keyMap := "", ""
+	// The hint describes the desktop app's keys; a database carried to
+	// mudhost keeps the setting, but a browser page must not show it.
+	if s.webListener.DesktopMode {
+		hint = s.firstRunHint(locale)
+	}
 	if hint != "" {
 		keyMap = s.firstRunKeyMap()
 	}

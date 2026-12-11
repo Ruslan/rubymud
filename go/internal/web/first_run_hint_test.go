@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// A first-run hint saved by a desktop preset reaches the page in the app
-// language (English fallback); without one the boot data has none.
+// A first-run hint saved by a desktop preset reaches the desktop app's page
+// in the app language (English fallback); without one the boot data has none.
 func TestBootDataCarriesLocalizedFirstRunHint(t *testing.T) {
-	s, _ := setupTestServer(t)
+	s, _ := newDesktopTestServer(t)
 	page := func() string {
 		w := httptest.NewRecorder()
 		s.httpServer.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
@@ -61,5 +61,24 @@ func TestBootDataCarriesLocalizedFirstRunHint(t *testing.T) {
 	}
 	if got := page(); !strings.Contains(got, `window.APP_FIRST_RUN_HINT="Walk"`) {
 		t.Fatalf("no English fallback: %.400s", got)
+	}
+}
+
+// The hint names the desktop app's Mac keys. A database carried from the app
+// to mudhost keeps the setting, but a browser page must not show it.
+func TestBrowserBootDataHasNoFirstRunHint(t *testing.T) {
+	s, _ := setupTestServer(t)
+	if err := s.store.SetSetting(FirstRunHintSetting, `{"en":"Walk: fn+shift+arrows"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SetSetting(FirstRunKeyMapSetting, "/rmud-keys-mac.svg"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/", "/settings"} {
+		w := httptest.NewRecorder()
+		s.httpServer.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if body := w.Body.String(); strings.Contains(body, "APP_FIRST_RUN_HINT") || strings.Contains(body, "APP_FIRST_RUN_KEY_MAP") {
+			t.Fatalf("%s: browser boot data carries the desktop first-run hint: %.400s", path, body)
+		}
 	}
 }
