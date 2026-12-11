@@ -63,6 +63,7 @@ type Server struct {
 	appSettingsMu                 sync.Mutex
 	appSettingsAfterCommit        func(appi18n.Locale) // test seam; called under appSettingsMu
 	mapperLanguageCode            atomic.Uint32
+	hostGuardPort                 atomic.Pointer[string] // set by Serve; see host_guard.go
 }
 
 // MCPConfig holds command-line/environment overrides for MCP. Enabled and Token
@@ -306,6 +307,8 @@ func newServer(listener WebListenerConfig, manager *session.Manager, store *stor
 	}
 
 	r := chi.NewRouter()
+	// First: refuse foreign Host names on a loopback listener (DNS rebinding).
+	r.Use(s.hostGuardMiddleware)
 	// MCP credentials belong only in Authorization. Reject any query before the
 	// request logger can record a client accidentally putting a secret in the URL.
 	r.Use(func(next http.Handler) http.Handler {
@@ -630,6 +633,7 @@ func (s *Server) Serve(listener net.Listener) error {
 		_ = listener.Close()
 		return err
 	}
+	s.setHostGuard(listener.Addr())
 	err := s.httpServer.Serve(listener)
 	s.mcpSettingsUnsubscribe()
 	s.webAuthSettingsUnsubscribe()

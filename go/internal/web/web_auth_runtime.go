@@ -158,6 +158,13 @@ func webAuthCredentialDigest(username, password string) [sha256.Size]byte {
 	return sha256.Sum256(credential)
 }
 
+// gateEnabled reports whether the Basic Auth gate is in effect right now.
+func (r *webAuthRuntime) gateEnabled() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.snapshot.enabled
+}
+
 func (r *webAuthRuntime) persistedValue() storage.WebAuthSettings {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

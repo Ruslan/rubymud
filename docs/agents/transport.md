@@ -34,6 +34,13 @@ Use this when you need to understand how `rubymud` communicates with MUD servers
   repair of the saved listener. `--listen` owns the running address only.
   Browser Basic Auth over a network listener requires a TLS reverse proxy:
   plain HTTP exposes the password.
+- **Host guard (DNS rebinding)**: while the bound listener is loopback and the
+  Basic Auth gate is off (the desktop app; `mudhost` without Web Access), every
+  request whose `Host` is not a loopback IP literal, `localhost` or `[::1]` on
+  the listening port gets `421` before any handler (`go/internal/web/host_guard.go`).
+  With Web Access on (every network listener, and a TLS proxy in front of a
+  loopback listener) the guard stands aside: a rebinding page has no Basic Auth
+  credentials. `/mcp` with a bearer token likewise keeps only its own guard.
 - **MCP Separation**: Exact path `/mcp` bypasses browser Basic Auth and uses its
   own Bearer credential. Public PWA assets also bypass Basic Auth; application
   HTML, API routes, and WebSocket upgrades do not.
