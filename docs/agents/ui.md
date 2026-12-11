@@ -14,6 +14,8 @@ The frontend is split into two main parts:
     - **Buffer Routing**: Different types of logs (chat, combat, main) can be routed to specific panes.
     - **History & Hotkeys**: Client-side command history and key bindings.
     - **Overlays**: Renders buttons and highlights layered on top of canonical text.
+    - **Desktop app** (`window.APP_DESKTOP` in the boot data): new windows, links and downloads go through `ui/src/desktopOpen.ts` (POST `/api/desktop/open`), because the app's WebView ignores `window.open`/`target=_blank`; with no stored layout the map gets a right-hand column (`ui/src/defaultLayout.ts`).
+    - **First-run hint**: `window.APP_FIRST_RUN_HINT` / `APP_FIRST_RUN_KEY_MAP` (saved by the desktop preset, `go/internal/desktop/presets/`) show a closable key hint above the input (`ui/src/firstRunHint.ts`). `ui/public/rmud-keys-mac.svg` is a copy of `docs/images/rmud-keys-mac.svg`: edit the docs file and copy it over (`ui/src/keyMapAsset.test.ts` fails when they differ).
 
 ### 2. Settings App (`ui/src/SettingsApp.svelte`)
 - **Tech**: Svelte 5 + Vite.

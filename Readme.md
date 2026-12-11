@@ -21,6 +21,21 @@ If macOS says that `RubyMUD.app` "is damaged and can't be opened", the download 
 
 The desktop app keeps its data in `~/Library/Application Support/RubyMUD`: `mudhost.db`, the `config/` folder for `.tt` profile files (import them from Settings → Profiles), the log `rubymud.log` (it records the commands you send, so only you can read it), and `desktop-port`. The window's own settings (font size, layout, command history) are kept by macOS WebKit in `~/Library/WebKit/com.rubymud.desktop`, separately for each local address; `desktop-port` is the local port the app reuses so the window finds them again on the next launch. Settings opens in a second window; links and log downloads open in your browser. Closing the main window stops the app and disconnects its game sessions. To play from a phone or another computer, use the server build instead.
 
+**First launch.** With a fresh data folder the app sets itself up for RMUD: a session "RMUD" (`rmud.org:4000`, the builtin `rmud` room format) with the profile "RMUD", the Russian interface, the game on the left and the map on the right, and walking hotkeys. It does not connect by itself: press Connect when you are ready. This happens once; a data folder already in use is left as it is. Maps are not included: import a ZIP of `.mm2` files in Settings → Map Sets (the empty map pane has a button for it).
+
+The hotkeys of the RMUD profile, also shown in a hint above the command input:
+
+| Keys (Mac) | Command |
+| --- | --- |
+| fn + ⇧ + ↑ / ↓ / ← / → | север / юг / запад / восток (north / south / west / east) |
+| ⌃O / ⌃L | вверх / вниз (up / down) |
+| ⌃I | смотреть (look) |
+| ⌃P | оглянуться (look around) |
+
+On a Mac, fn + arrows are PageUp / PageDown / Home / End, so the walking keys are stored as `shift+pageup`, `shift+pagedown`, `shift+home` and `shift+end`; on another keyboard press Shift with those keys. Change or add hotkeys in Settings → Hotkeys, profile RMUD.
+
+![RMUD hotkeys on a Mac keyboard](docs/images/rmud-keys-mac.svg)
+
 If you downloaded a ready-made binary (`mudhost.exe` on Windows), the most important folders are:
 
 - `data/mudhost.db` - your local database
