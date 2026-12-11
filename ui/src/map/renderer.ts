@@ -60,6 +60,15 @@ export function pipeAxis(ch: number, neighbours: PipeNeighbours): PipeAxis {
   return null;
 }
 
+// What one paint actually drew that a test cannot read back from pixels: the
+// walled faces (`zone:x,y,l:DIR`, logical coordinates) and the screen cells
+// shown by more than one room (`zone:x,y,l:count`, display coordinates), both
+// for the active floor and sorted.
+export interface PaintRecord {
+  walls: string[];
+  overlaps: string[];
+}
+
 // imageindex to emoji glyph mapping used by map room markers.
 const EMOJI: Record<number, string> = {
   1: "🌑",
@@ -194,6 +203,7 @@ export class MapRenderer {
   // fix for the "murk" band of stale pixels at the bottom of the map. Torn down
   // in destroy().
   private resizeObserver: ResizeObserver | null = null;
+  private record: PaintRecord = { walls: [], overlaps: [] };
 
   // Callbacks the pane controller wires up.
   onRoomClick?: (room: SlimRoom, clientX: number, clientY: number) => void;
@@ -464,7 +474,27 @@ export class MapRenderer {
     });
   }
 
+  // The last paint's record (see PaintRecord).
+  paintRecord(): PaintRecord {
+    return { walls: [...this.record.walls], overlaps: [...this.record.overlaps] };
+  }
+
   private paint(): void {
+    this.record = { walls: [], overlaps: [] };
+    this.paintLayers();
+    this.record.walls.sort();
+    this.record.overlaps.sort();
+    // Opt-in readout for the live E2E: the page defines the object before the
+    // app loads; production never does, so this is one property read.
+    const probe = (globalThis as { __rubymudMapProbe?: unknown }).__rubymudMapProbe;
+    if (probe && typeof probe === "object") {
+      // `view`/`cell` let the test aim at a cell: canvas x = ox + display y ×
+      // cell × s, canvas y = oy + display x × cell × s (see sx/sy).
+      Object.assign(probe, { zone: this.zoneName, level: this.level, view: { ...this.view }, cell: CELL, ...this.paintRecord() });
+    }
+  }
+
+  private paintLayers(): void {
     const ctx = this.ctx;
     // Clear the ENTIRE backing store in device pixels, independent of the dpr
     // transform. A CSS-pixel clearRect(0,0,clientW,clientH) leaves a stale band
@@ -966,6 +996,7 @@ export class MapRenderer {
       if (r.m.length === 0 && r.mb.length === 0) continue;
       const cx = this.sx(r);
       const cy = this.sy(r);
+      for (const d of r.mb) this.record.walls.push(`${r.z}:${r.x},${r.y},${r.l}:${d}`);
 
       ctx.lineWidth = Math.max(2, 3 * S);
       ctx.strokeStyle = COL.amber;
