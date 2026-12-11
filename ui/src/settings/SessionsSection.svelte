@@ -16,6 +16,7 @@
   import type { MapperProfile } from './types';
   import { readBootLocale, type Locale } from '../i18n';
   import { createSettingsMapperI18n } from './mapperI18n';
+  import { createSettingsI18n } from './settingsI18n';
 
   export let formError = '';
   export let sessions: Session[] = [];
@@ -29,6 +30,14 @@
   export let sessionProfileToAddID: number | undefined;
   export let locale: Locale = readBootLocale();
   $: mapperI18n = createSettingsMapperI18n(locale);
+  $: i18n = createSettingsI18n(locale);
+
+  // status is a protocol value; only the two known states have a label.
+  function sessionStatusLabel(status: string): string {
+    if (status === 'connected') return i18n.t('sessionConnected');
+    if (status === 'disconnected') return i18n.t('sessionDisconnected');
+    return status;
+  }
 
   export let addSession: () => void | Promise<void>;
   export let sessionAction: (action: 'connect' | 'disconnect', id: number) => void | Promise<void>;
@@ -224,36 +233,36 @@
 </script>
 
 <section class="settings-section">
-<header class="content-header"><h2>Sessions</h2><p class="description">Manage your MUD connections and active profiles.</p></header>
+<header class="content-header"><h2>{i18n.t('tabSessions')}</h2><p class="description">{i18n.t('sessionsDescription')}</p></header>
 <div class="editor-box">
   {#if formError}<div class="form-error">{formError}</div>{/if}
   <div class="form-row">
-      <input type="text" bind:value={sessionEditor.name} placeholder="Session Name" required />
-      <input type="text" bind:value={sessionEditor.mud_host} placeholder="MUD Host" required />
-      <input type="number" bind:value={sessionEditor.mud_port} placeholder="Port" required />
+      <input type="text" bind:value={sessionEditor.name} placeholder={i18n.t('sessionNamePlaceholder')} required />
+      <input type="text" bind:value={sessionEditor.mud_host} placeholder={i18n.t('mudHost')} required />
+      <input type="number" bind:value={sessionEditor.mud_port} placeholder={i18n.t('port')} required />
       <button class="btn-primary" on:click={addSession}>
-          Add
+          {i18n.t('add')}
       </button>
   </div>
 </div>
 <table class="data-table">
-  <thead><tr><th style="width: 120px">Status</th><th style="width: 200px">Network</th><th>Name</th><th>Connection</th><th style="width: 240px">Actions</th></tr></thead>
+  <thead><tr><th style="width: 120px">{i18n.t('status')}</th><th style="width: 200px">{i18n.t('network')}</th><th>{i18n.t('name')}</th><th>{i18n.t('connection')}</th><th style="width: 240px">{i18n.t('actions')}</th></tr></thead>
   <tbody>
     {#each sessions as s}
       <tr>
         <td>
           <span class="status-tag {s.status === 'connected' ? 'connected' : 'disconnected'}">
-            {s.status}
+            {sessionStatusLabel(s.status)}
           </span>
         </td>
         <td>
           {#if s.mccp_active}
             <div class="mccp-stats">
-              <span class="mccp-tag">MCCP Active</span>
-              <span class="stats-text" title="Compressed / Decompressed">
+              <span class="mccp-tag">{i18n.t('mccpActive')}</span>
+              <span class="stats-text" title={i18n.t('mccpBytesTitle')}>
                 {Math.round((s.mccp_compressed_bytes || 0) / 1024)}K / {Math.round((s.mccp_decompressed_bytes || 0) / 1024)}K
               </span>
-              <span class="ratio-text">{s.mccp_compression_ratio} saved</span>
+              <span class="ratio-text">{i18n.t('mccpSaved', { ratio: s.mccp_compression_ratio })}</span>
             </div>
           {:else}
             <span class="dim-cell">-</span>
@@ -263,16 +272,16 @@
         <td class="value-cell">{s.mud_host}:{s.mud_port}</td>
         <td class="actions-cell">
           {#if editingSessionID === s.id}
-            <span class="editing-indicator">Editing…</span>
+            <span class="editing-indicator">{i18n.t('editing')}</span>
           {:else}
             {#if s.status === 'connected'}
-                <button class="btn-link btn-danger" on:click={() => sessionAction('disconnect', s.id)}>Disconnect</button>
+                <button class="btn-link btn-danger" on:click={() => sessionAction('disconnect', s.id)}>{i18n.t('disconnect')}</button>
             {:else}
-                <button class="btn-link" on:click={() => sessionAction('connect', s.id)}>Connect</button>
+                <button class="btn-link" on:click={() => sessionAction('connect', s.id)}>{i18n.t('connect')}</button>
             {/if}
-            <button class="btn-link" style="margin-left: 12px" on:click={() => viewSession(s.id)}>View</button>
-            <button class="btn-link" style="margin-left: 12px" on:click={() => startInlineSessionEdit(s)}>Edit</button>
-            <button class="btn-link btn-danger" style="margin-left: 12px" on:click={() => deleteSession(s.id)}>Delete</button>
+            <button class="btn-link" style="margin-left: 12px" on:click={() => viewSession(s.id)}>{i18n.t('view')}</button>
+            <button class="btn-link" style="margin-left: 12px" on:click={() => startInlineSessionEdit(s)}>{i18n.t('edit')}</button>
+            <button class="btn-link btn-danger" style="margin-left: 12px" on:click={() => deleteSession(s.id)}>{i18n.t('delete')}</button>
           {/if}
         </td>
       </tr>
@@ -281,15 +290,15 @@
           <td colspan="5">
             <div class="inline-edit-panel" use:inlineEditKeys={{ save: saveInlineSessionEdit, cancel: cancelInlineSessionEdit }}>
               <div class="inline-edit-grid">
-                <label>Name <input type="text" bind:value={editingSessionDraft.name} aria-label="Session name" /></label>
-                <label>MUD Host <input type="text" bind:value={editingSessionDraft.mud_host} aria-label="MUD host" /></label>
-                <label>Port <input type="number" bind:value={editingSessionDraft.mud_port} aria-label="MUD port" /></label>
-                <label class="inline-field-wide">Initial Commands <textarea bind:value={editingSessionDraft.initial_commands} rows="3" aria-label="Initial commands"></textarea></label>
-                <label class="checkbox-label inline-checkbox"><input type="checkbox" checked={editingSessionDraft.mccp_enabled === 1} on:change={(e) => editingSessionDraft = { ...editingSessionDraft, mccp_enabled: (e.currentTarget as HTMLInputElement).checked ? 1 : 0 }} /> Enable MCCP2 compression</label>
-                <label>ANSI color theme
-                  <select bind:value={editingSessionDraft.ansi_theme} aria-label="ANSI color theme">
-                      <option value="classic">Classic (default)</option>
-                      <option value="high-contrast">High Contrast</option>
+                <label>{i18n.t('name')} <input type="text" bind:value={editingSessionDraft.name} aria-label={i18n.t('sessionNameAria')} /></label>
+                <label>{i18n.t('mudHost')} <input type="text" bind:value={editingSessionDraft.mud_host} aria-label={i18n.t('mudHostAria')} /></label>
+                <label>{i18n.t('port')} <input type="number" bind:value={editingSessionDraft.mud_port} aria-label={i18n.t('mudPortAria')} /></label>
+                <label class="inline-field-wide">{i18n.t('initialCommands')} <textarea bind:value={editingSessionDraft.initial_commands} rows="3" aria-label={i18n.t('initialCommandsAria')}></textarea></label>
+                <label class="checkbox-label inline-checkbox"><input type="checkbox" checked={editingSessionDraft.mccp_enabled === 1} on:change={(e) => editingSessionDraft = { ...editingSessionDraft, mccp_enabled: (e.currentTarget as HTMLInputElement).checked ? 1 : 0 }} /> {i18n.t('enableMccp')}</label>
+                <label>{i18n.t('ansiTheme')}
+                  <select bind:value={editingSessionDraft.ansi_theme} aria-label={i18n.t('ansiTheme')}>
+                      <option value="classic">{i18n.t('themeClassic')}</option>
+                      <option value="high-contrast">{i18n.t('themeHighContrast')}</option>
                       <option value="tango-dark">Tango Dark</option>
                       <option value="dracula">Dracula</option>
                       <option value="gruvbox-dark">Gruvbox Dark</option>
@@ -301,13 +310,13 @@
                     checked={editingSessionDraft.tz_follow === 1}
                     on:change={(e) => toggleFollowTimezone((e.currentTarget as HTMLInputElement).checked)}
                   />
-                  Follow browser timezone{browserTimezone ? ` (${browserTimezone})` : ''}
+                  {i18n.t('followBrowserTimezone')}{browserTimezone ? ` (${browserTimezone})` : ''}
                 </label>
-                <label>Timezone
+                <label>{i18n.t('timezone')}
                   <select
                     value={editingSessionDraft.timezone || 'UTC'}
                     on:change={(e) => selectTimezone((e.currentTarget as HTMLSelectElement).value)}
-                    aria-label="Session timezone"
+                    aria-label={i18n.t('sessionTimezoneAria')}
                   >
                     {#each timezoneOptions as tz}
                       <option value={tz}>{tz}</option>
@@ -316,8 +325,8 @@
                 </label>
               </div>
               <div class="inline-edit-actions">
-                <button class="btn-primary" on:click={saveInlineSessionEdit}>Save</button>
-                <button class="btn-link" on:click={cancelInlineSessionEdit}>Cancel</button>
+                <button class="btn-primary" on:click={saveInlineSessionEdit}>{i18n.t('save')}</button>
+                <button class="btn-link" on:click={cancelInlineSessionEdit}>{i18n.t('cancel')}</button>
               </div>
               {#if inlineSessionError}<div class="form-error inline-error">{inlineSessionError}</div>{/if}
             </div>
@@ -329,37 +338,37 @@
 </table>
 
 {#if currentSession}
-  <h3 style="margin-top: 40px; border-bottom: 1px solid #2d333b; padding-bottom: 8px;">Active Profiles for {currentSession.name}</h3>
-  <p class="description">Profiles at the bottom of the list have higher priority and will override rules from profiles above them.</p>
+  <h3 style="margin-top: 40px; border-bottom: 1px solid #2d333b; padding-bottom: 8px;">{i18n.t('activeProfilesFor', { session: currentSession.name })}</h3>
+  <p class="description">{i18n.t('activeProfilesNote')}</p>
   <table class="data-table" style="margin-bottom: 20px;">
-      <thead><tr><th style="width: 60px">Order</th><th>Profile Name</th><th style="width: 120px">Actions</th></tr></thead>
+      <thead><tr><th style="width: 60px">{i18n.t('order')}</th><th>{i18n.t('profileName')}</th><th style="width: 120px">{i18n.t('actions')}</th></tr></thead>
       <tbody>
           {#each sessionProfiles as sp, i}
               <tr>
                   <td class="order-cell">
-                      <button class="btn-icon" disabled={i === 0} on:click={() => moveSessionProfile(i, -1)}>▲</button>
-                      <button class="btn-icon" disabled={i === sessionProfiles.length - 1} on:click={() => moveSessionProfile(i, 1)}>▼</button>
+                      <button class="btn-icon" disabled={i === 0} on:click={() => moveSessionProfile(i, -1)} title={i18n.t('moveUp')} aria-label={i18n.t('moveUp')}>▲</button>
+                      <button class="btn-icon" disabled={i === sessionProfiles.length - 1} on:click={() => moveSessionProfile(i, 1)} title={i18n.t('moveDown')} aria-label={i18n.t('moveDown')}>▼</button>
                   </td>
                   <td class="value-cell">{sp.profile_name}</td>
                   <td class="actions-cell">
-                      <button class="btn-link btn-danger" on:click={() => removeProfileFromSession(sp.profile_id)}>Remove</button>
+                      <button class="btn-link btn-danger" on:click={() => removeProfileFromSession(sp.profile_id)}>{i18n.t('remove')}</button>
                   </td>
               </tr>
           {/each}
           {#if sessionProfiles.length === 0}
-              <tr><td colspan="3" class="dim-cell">No active profiles for this session.</td></tr>
+              <tr><td colspan="3" class="dim-cell">{i18n.t('noActiveProfiles')}</td></tr>
           {/if}
       </tbody>
   </table>
 
   <div class="form-row" style="max-width: 400px">
       <select bind:value={sessionProfileToAddID} style="flex: 1; background: #0d1117; border: 1px solid #30363d; color: #e8edf2; padding: 8px; border-radius: 6px;">
-          <option value={undefined} disabled selected>Select a profile to add</option>
+          <option value={undefined} disabled selected>{i18n.t('selectProfileToAdd')}</option>
           {#each profiles as p}
               <option value={p.id}>{p.name}</option>
           {/each}
       </select>
-      <button class="btn-primary" disabled={!sessionProfileToAddID} on:click={() => { if (sessionProfileToAddID) addProfileToSession(sessionProfileToAddID); sessionProfileToAddID = undefined; }}>Add</button>
+      <button class="btn-primary" disabled={!sessionProfileToAddID} on:click={() => { if (sessionProfileToAddID) addProfileToSession(sessionProfileToAddID); sessionProfileToAddID = undefined; }}>{i18n.t('add')}</button>
   </div>
 
   <h3 style="margin-top: 40px; border-bottom: 1px solid #2d333b; padding-bottom: 8px;">{mapperI18n.t('sessionMapSetHeading', { session: currentSession.name })}</h3>

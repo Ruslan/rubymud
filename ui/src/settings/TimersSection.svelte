@@ -1,5 +1,7 @@
 <script lang="ts">
   import './settings-section.css';
+  import { readBootLocale, type Locale } from '../i18n';
+  import { createSettingsI18n } from './settingsI18n';
   import type { Profile, ProfileTimer } from './types';
 
   export let profiles: Profile[] = [];
@@ -7,6 +9,9 @@
   export let expandedTimerSubs: Record<string, boolean> = {};
   export let newTimerForms: Record<number, { name: string; cycle_ms: number; icon: string; repeat_mode: string }> = {};
   export let newSubForms: Record<string, { second: number; command: string; is_removal: boolean; is_bulk: boolean }> = {};
+
+  export let locale: Locale = readBootLocale();
+  $: i18n = createSettingsI18n(locale);
 
   export let saveProfileTimer: (profileID: number, timer: any) => void | Promise<void>;
   export let deleteProfileTimer: (profileID: number, name: string) => void | Promise<void>;
@@ -23,14 +28,14 @@
 
 <section class="settings-section">
 <header class="content-header">
-  <h2>Tickers</h2>
-  <p class="description">Manage timer declarations and tick subscriptions (#tickat) across all your profiles.</p>
+  <h2>{i18n.t('tabTickers')}</h2>
+  <p class="description">{i18n.t('tickersDescription')}</p>
 </header>
 
 {#each profiles as profile}
   <div class="profile-timers-card">
     <div class="profile-timers-header">
-      <h3>{profile.name} <span class="profile-badge">ID: {profile.id}</span></h3>
+      <h3>{profile.name} <span class="profile-badge">{i18n.t('profileID', { id: profile.id })}</span></h3>
       {#if profile.description}
         <p class="profile-desc">{profile.description}</p>
       {/if}
@@ -39,11 +44,11 @@
     <table class="data-table">
       <thead>
         <tr>
-          <th style="width: 25%;">Ticker Name</th>
-          <th style="width: 20%;">Cycle (ms)</th>
-          <th style="width: 15%;">Icon</th>
-          <th style="width: 20%;">Repeat Mode</th>
-          <th style="text-align: right; width: 20%;">Actions</th>
+          <th style="width: 25%;">{i18n.t('tickerName')}</th>
+          <th style="width: 20%;">{i18n.t('cycleMs')}</th>
+          <th style="width: 15%;">{i18n.t('icon')}</th>
+          <th style="width: 20%;">{i18n.t('repeatMode')}</th>
+          <th style="text-align: right; width: 20%;">{i18n.t('actions')}</th>
         </tr>
       </thead>
       <tbody>
@@ -57,19 +62,19 @@
               <input type="number" class="inline-input" placeholder="1000" bind:value={timer.cycle_ms} on:blur={() => saveProfileTimer(profile.id, timer)} />
             </td>
             <td>
-              <input type="text" class="inline-input" placeholder="Icon" bind:value={timer.icon} on:blur={() => saveProfileTimer(profile.id, timer)} />
+              <input type="text" class="inline-input" placeholder={i18n.t('icon')} bind:value={timer.icon} on:blur={() => saveProfileTimer(profile.id, timer)} />
             </td>
             <td>
               <select class="inline-select" bind:value={timer.repeat_mode} on:change={() => saveProfileTimer(profile.id, timer)}>
-                <option value="repeating">Repeating</option>
-                <option value="one_shot">Once</option>
+                <option value="repeating">{i18n.t('repeating')}</option>
+                <option value="one_shot">{i18n.t('once')}</option>
               </select>
             </td>
             <td style="text-align: right; white-space: nowrap;">
               <button class="btn-link" on:click={() => toggleTimerSubs(profile.id, timer.name)}>
-                {expandedTimerSubs[`${profile.id}|${timer.name}`] ? '▲ Hide Subs' : '▼ Show Subs'} ({timer.subscriptions?.length || 0})
+                {expandedTimerSubs[`${profile.id}|${timer.name}`] ? i18n.t('hideSubscriptions') : i18n.t('showSubscriptions')} ({timer.subscriptions?.length || 0})
               </button>
-              <button class="btn-link btn-danger" style="margin-left: 8px;" on:click={() => deleteProfileTimer(profile.id, timer.name)}>Delete</button>
+              <button class="btn-link btn-danger" style="margin-left: 8px;" on:click={() => deleteProfileTimer(profile.id, timer.name)}>{i18n.t('delete')}</button>
             </td>
           </tr>
 
@@ -79,16 +84,16 @@
               <td colspan="5">
                 <div class="nested-table-container">
                   <div class="nested-table-header">
-                    <h4>Subscriptions for Ticker: <span class="highlight-text">{timer.name}</span></h4>
+                    <h4>{i18n.t('subscriptionsFor')} <span class="highlight-text">{timer.name}</span></h4>
                   </div>
                   <table class="nested-data-table">
                     <thead>
                       <tr>
-                        <th style="width: 15%;">Second</th>
-                        <th style="width: 50%;">Command</th>
-                        <th style="width: 15%; text-align: center;">Removal</th>
-                        <th style="width: 10%; text-align: center;">Bulk</th>
-                        <th style="width: 10%; text-align: right;">Actions</th>
+                        <th style="width: 15%;">{i18n.t('second')}</th>
+                        <th style="width: 50%;">{i18n.t('command')}</th>
+                        <th style="width: 15%; text-align: center;">{i18n.t('removal')}</th>
+                        <th style="width: 10%; text-align: center;">{i18n.t('bulk')}</th>
+                        <th style="width: 10%; text-align: right;">{i18n.t('actions')}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -98,7 +103,7 @@
                             <span class="key-cell" style="padding-left: 10px;">{sub.second}</span>
                           </td>
                           <td>
-                            <input type="text" class="inline-input font-monospace" placeholder="Command" bind:value={sub.command} on:blur={() => saveProfileTimerSubscription(profile.id, timer.name, sub)} />
+                            <input type="text" class="inline-input font-monospace" placeholder={i18n.t('command')} bind:value={sub.command} on:blur={() => saveProfileTimerSubscription(profile.id, timer.name, sub)} />
                           </td>
                           <td style="text-align: center;">
                             <input type="checkbox" bind:checked={sub.is_removal} on:change={() => saveProfileTimerSubscription(profile.id, timer.name, sub)} />
@@ -107,7 +112,7 @@
                             <input type="checkbox" bind:checked={sub.is_bulk} on:change={() => saveProfileTimerSubscription(profile.id, timer.name, sub)} />
                           </td>
                           <td style="text-align: right;">
-                            <button class="btn-link btn-danger" on:click={() => deleteProfileTimerSubscription(profile.id, timer.name, sub)}>Delete</button>
+                            <button class="btn-link btn-danger" on:click={() => deleteProfileTimerSubscription(profile.id, timer.name, sub)}>{i18n.t('delete')}</button>
                           </td>
                         </tr>
                       {/each}
@@ -119,7 +124,7 @@
                           <input type="number" class="inline-input new-input" placeholder="0" bind:value={newSubForms[`${profile.id}|${timer.name}`].second} />
                         </td>
                         <td>
-                          <input type="text" class="inline-input new-input font-monospace" placeholder="#echo Tick command" bind:value={newSubForms[`${profile.id}|${timer.name}`].command} />
+                          <input type="text" class="inline-input new-input font-monospace" placeholder={i18n.t('tickCommandPlaceholder')} bind:value={newSubForms[`${profile.id}|${timer.name}`].command} />
                         </td>
                         <td style="text-align: center;">
                           <input type="checkbox" bind:checked={newSubForms[`${profile.id}|${timer.name}`].is_removal} />
@@ -128,7 +133,7 @@
                           <input type="checkbox" bind:checked={newSubForms[`${profile.id}|${timer.name}`].is_bulk} />
                         </td>
                         <td style="text-align: right;">
-                          <button class="btn-primary btn-xs" on:click={() => addSub(profile.id, timer.name)}>+ Add Sub</button>
+                          <button class="btn-primary btn-xs" on:click={() => addSub(profile.id, timer.name)}>{i18n.t('addSubscription')}</button>
                         </td>
                       </tr>
                       {/if}
@@ -140,7 +145,7 @@
           {/if}
         {:else}
           <tr>
-            <td colspan="5" class="dim-cell text-center" style="padding: 16px;">No tickers declared in this profile.</td>
+            <td colspan="5" class="dim-cell text-center" style="padding: 16px;">{i18n.t('noTickers')}</td>
           </tr>
         {/each}
 
@@ -148,22 +153,22 @@
         {#if newTimerForms[profile.id]}
         <tr class="add-ticker-tr">
           <td>
-            <input type="text" class="inline-input new-input font-monospace" placeholder="Name (e.g. herb)" bind:value={newTimerForms[profile.id].name} />
+            <input type="text" class="inline-input new-input font-monospace" placeholder={i18n.t('tickerNameExample')} bind:value={newTimerForms[profile.id].name} />
           </td>
           <td>
             <input type="number" class="inline-input new-input" placeholder="1000" bind:value={newTimerForms[profile.id].cycle_ms} />
           </td>
           <td>
-            <input type="text" class="inline-input new-input" placeholder="Icon (optional)" bind:value={newTimerForms[profile.id].icon} />
+            <input type="text" class="inline-input new-input" placeholder={i18n.t('iconOptional')} bind:value={newTimerForms[profile.id].icon} />
           </td>
           <td>
             <select class="inline-select new-input" bind:value={newTimerForms[profile.id].repeat_mode}>
-              <option value="repeating">Repeating</option>
-              <option value="one_shot">Once</option>
+              <option value="repeating">{i18n.t('repeating')}</option>
+              <option value="one_shot">{i18n.t('once')}</option>
             </select>
           </td>
           <td style="text-align: right;">
-            <button class="btn-primary btn-sm" on:click={() => addTimer(profile.id)}>+ Add Ticker</button>
+            <button class="btn-primary btn-sm" on:click={() => addTimer(profile.id)}>{i18n.t('addTicker')}</button>
           </td>
         </tr>
         {/if}

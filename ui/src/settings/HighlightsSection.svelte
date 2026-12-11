@@ -1,5 +1,7 @@
 <script lang="ts">
   import './settings-section.css';
+  import { readBootLocale, type Locale } from '../i18n';
+  import { createSettingsI18n } from './settingsI18n';
   import { inlineEditKeys } from './inline-edit-keys';
   import type { Highlight, NamedColor, Profile } from './types';
 
@@ -10,6 +12,9 @@
   export let editingHighlightID: number | null = null;
   export let editingHighlightDraft: Highlight;
   export let inlineHighlightError = '';
+
+  export let locale: Locale = readBootLocale();
+  $: i18n = createSettingsI18n(locale);
   export let namedColorList: NamedColor[] = [];
 
   export let namedColorSelectValue: (value: string) => string;
@@ -26,17 +31,17 @@
 </script>
 
 <section class="settings-section">
-<header class="content-header"><h2>Highlights</h2><p class="description">Visual formatting for profile {currentProfile?.name}.</p></header>
+<header class="content-header"><h2>{i18n.t('tabHighlights')}</h2><p class="description">{i18n.t('highlightsDescription', { profile: currentProfile?.name ?? '' })}</p></header>
 <div class="editor-box">
   {#if formError}<div class="form-error">{formError}</div>{/if}
   <div class="form-grid">
     <div class="form-row">
-      <input type="text" bind:value={highlightEditor.pattern} placeholder="Pattern (Regex)" required />
-      <input type="text" bind:value={highlightEditor.group_name} placeholder="Group Name" />
+      <input type="text" bind:value={highlightEditor.pattern} placeholder={i18n.t('patternRegex')} required />
+      <input type="text" bind:value={highlightEditor.group_name} placeholder={i18n.t('groupName')} />
     </div>
     <div class="form-row color-controls">
       <label class="color-field">
-        <span>FG</span>
+        <span>{i18n.t('fgShort')}</span>
         <select
           value={namedColorSelectValue(highlightEditor.fg)}
           on:change={(e) => {
@@ -44,20 +49,20 @@
             if (v !== '__custom__') highlightEditor = { ...highlightEditor, fg: v };
           }}
         >
-          <option value="">default</option>
+          <option value="">{i18n.t('colorDefault')}</option>
           {#each namedColorList as c}
             <option value={c.name}>{c.name}</option>
           {/each}
           {#if namedColorSelectValue(highlightEditor.fg) === '__custom__'}
-            <option value="__custom__">custom</option>
+            <option value="__custom__">{i18n.t('colorCustom')}</option>
           {/if}
         </select>
         <input type="color" value={colorValueToHex(highlightEditor.fg)} on:input={(event) => setHighlightColor('fg', (event.currentTarget as HTMLInputElement).value)} />
-        <button type="button" class="btn-icon reset-btn" aria-label="Reset foreground color" on:click={() => highlightEditor = { ...highlightEditor, fg: '' }}>✕</button>
-        <code>{highlightEditor.fg || 'default'}</code>
+        <button type="button" class="btn-icon reset-btn" aria-label={i18n.t('resetForeground')} title={i18n.t('resetForeground')} on:click={() => highlightEditor = { ...highlightEditor, fg: '' }}>✕</button>
+        <code>{highlightEditor.fg || i18n.t('colorDefault')}</code>
       </label>
       <label class="color-field">
-        <span>BG</span>
+        <span>{i18n.t('bgShort')}</span>
         <select
           value={namedColorSelectValue(highlightEditor.bg)}
           on:change={(e) => {
@@ -65,54 +70,54 @@
             if (v !== '__custom__') highlightEditor = { ...highlightEditor, bg: v };
           }}
         >
-          <option value="">default</option>
+          <option value="">{i18n.t('colorDefault')}</option>
           {#each namedColorList as c}
             <option value={c.name}>{c.name}</option>
           {/each}
           {#if namedColorSelectValue(highlightEditor.bg) === '__custom__'}
-            <option value="__custom__">custom</option>
+            <option value="__custom__">{i18n.t('colorCustom')}</option>
           {/if}
         </select>
         <input type="color" value={colorValueToHex(highlightEditor.bg)} on:input={(event) => setHighlightColor('bg', (event.currentTarget as HTMLInputElement).value)} />
-        <button type="button" class="btn-icon reset-btn" aria-label="Reset background color" on:click={() => highlightEditor = { ...highlightEditor, bg: '' }}>✕</button>
-        <code>{highlightEditor.bg || 'default'}</code>
+        <button type="button" class="btn-icon reset-btn" aria-label={i18n.t('resetBackground')} title={i18n.t('resetBackground')} on:click={() => highlightEditor = { ...highlightEditor, bg: '' }}>✕</button>
+        <code>{highlightEditor.bg || i18n.t('colorDefault')}</code>
       </label>
     </div>
     <div class="form-row options-row">
-      <label class="checkbox-label"><input type="checkbox" bind:checked={highlightEditor.enabled} /> Enabled</label>
-      <label class="checkbox-label"><input type="checkbox" bind:checked={highlightEditor.bold} /> Bold</label>
-      <label class="checkbox-label"><input type="checkbox" bind:checked={highlightEditor.faint} /> Faint</label>
-      <label class="checkbox-label"><input type="checkbox" bind:checked={highlightEditor.italic} /> Italic</label>
-      <label class="checkbox-label"><input type="checkbox" bind:checked={highlightEditor.underline} /> Underline</label>
-      <label class="checkbox-label"><input type="checkbox" bind:checked={highlightEditor.strikethrough} /> Strikethrough</label>
-      <label class="checkbox-label"><input type="checkbox" bind:checked={highlightEditor.blink} /> Blink</label>
-      <label class="checkbox-label"><input type="checkbox" bind:checked={highlightEditor.reverse} /> Reverse</label>
+      <label class="checkbox-label"><input type="checkbox" bind:checked={highlightEditor.enabled} /> {i18n.t('enabled')}</label>
+      <label class="checkbox-label"><input type="checkbox" bind:checked={highlightEditor.bold} /> {i18n.t('bold')}</label>
+      <label class="checkbox-label"><input type="checkbox" bind:checked={highlightEditor.faint} /> {i18n.t('faint')}</label>
+      <label class="checkbox-label"><input type="checkbox" bind:checked={highlightEditor.italic} /> {i18n.t('italic')}</label>
+      <label class="checkbox-label"><input type="checkbox" bind:checked={highlightEditor.underline} /> {i18n.t('underline')}</label>
+      <label class="checkbox-label"><input type="checkbox" bind:checked={highlightEditor.strikethrough} /> {i18n.t('strikethrough')}</label>
+      <label class="checkbox-label"><input type="checkbox" bind:checked={highlightEditor.blink} /> {i18n.t('blink')}</label>
+      <label class="checkbox-label"><input type="checkbox" bind:checked={highlightEditor.reverse} /> {i18n.t('reverse')}</label>
       <button class="btn-primary" on:click={addHighlight}>
-        Add
+        {i18n.t('add')}
       </button>
     </div>
   </div>
 </div>
 <table class="data-table">
-  <thead><tr><th style="width: 60px">Order</th><th style="width: 72px">Status</th><th>Pattern</th><th>Colors</th><th>Group</th><th>Preview</th><th style="width: 140px">Actions</th></tr></thead>
+  <thead><tr><th style="width: 60px">{i18n.t('order')}</th><th style="width: 72px">{i18n.t('status')}</th><th>{i18n.t('pattern')}</th><th>{i18n.t('colors')}</th><th>{i18n.t('group')}</th><th>{i18n.t('preview')}</th><th style="width: 140px">{i18n.t('actions')}</th></tr></thead>
   <tbody>
     {#each highlights as h, i}
       <tr>
         <td class="order-cell">
-           <button class="btn-icon" disabled={editingHighlightID === h.id || i === 0} on:click={() => moveHighlight(h, -1)}>▲</button>
-           <button class="btn-icon" disabled={editingHighlightID === h.id || i === highlights.length - 1} on:click={() => moveHighlight(h, 1)}>▼</button>
+           <button class="btn-icon" disabled={editingHighlightID === h.id || i === 0} on:click={() => moveHighlight(h, -1)} title={i18n.t('moveUp')} aria-label={i18n.t('moveUp')}>▲</button>
+           <button class="btn-icon" disabled={editingHighlightID === h.id || i === highlights.length - 1} on:click={() => moveHighlight(h, 1)} title={i18n.t('moveDown')} aria-label={i18n.t('moveDown')}>▼</button>
         </td>
         <td>
           <label class="toggle-label">
             <input type="checkbox" checked={h.enabled} disabled={editingHighlightID === h.id} on:change={(event) => toggleHighlight(h, (event.currentTarget as HTMLInputElement).checked)} />
-            <span class="status-dot {h.enabled ? 'on' : 'off'}" title={h.enabled ? 'Enabled' : 'Disabled'}></span>
+            <span class="status-dot {h.enabled ? 'on' : 'off'}" title={h.enabled ? i18n.t('enabled') : i18n.t('disabled')}></span>
           </label>
         </td>
         <td class="key-cell">{h.pattern}</td>
         <td class="dim-cell">
           <div class="color-preview">
-            <span class="color-chip" style="background: {colorValueToCss(h.fg, '#cccccc')}"></span> {h.fg || 'def'}
-            <span class="color-chip" style="background: {colorValueToCss(h.bg, '#333333')}"></span> {h.bg || 'def'}
+            <span class="color-chip" style="background: {colorValueToCss(h.fg, '#cccccc')}"></span> {h.fg || i18n.t('colorDefaultShort')}
+            <span class="color-chip" style="background: {colorValueToCss(h.bg, '#333333')}"></span> {h.bg || i18n.t('colorDefaultShort')}
           </div>
         </td>
         <td class="dim-cell">{h.group_name || '-'}</td>
@@ -126,15 +131,15 @@
             text-decoration: {h.underline ? (h.strikethrough ? 'underline line-through' : 'underline') : (h.strikethrough ? 'line-through' : 'none')};
             animation: {h.blink ? 'blink 1s infinite' : 'none'}
           ">
-            Sample Text
+            {i18n.t('sampleText')}
           </span>
         </td>
         <td class="actions-cell">
           {#if editingHighlightID === h.id}
-            <span class="editing-indicator">Editing…</span>
+            <span class="editing-indicator">{i18n.t('editing')}</span>
           {:else}
-            <button class="btn-link" on:click={() => startInlineHighlightEdit(h)}>Edit</button>
-            <button class="btn-link btn-danger" on:click={() => deleteHighlight(h.id!)}>Delete</button>
+            <button class="btn-link" on:click={() => startInlineHighlightEdit(h)}>{i18n.t('edit')}</button>
+            <button class="btn-link btn-danger" on:click={() => deleteHighlight(h.id!)}>{i18n.t('delete')}</button>
           {/if}
         </td>
       </tr>
@@ -143,23 +148,23 @@
           <td colspan="7">
             <div class="inline-edit-panel" use:inlineEditKeys={{ save: saveInlineHighlightEdit, cancel: cancelInlineHighlightEdit }}>
               <div class="inline-edit-grid">
-                <label>Position <input class="inline-position-input" type="number" bind:value={editingHighlightDraft.position} aria-label="Highlight position" /></label>
-                <label class="inline-field-wide">Pattern <input type="text" bind:value={editingHighlightDraft.pattern} aria-label="Highlight pattern" /></label>
-                <label>Foreground <input type="text" bind:value={editingHighlightDraft.fg} aria-label="Highlight foreground" placeholder="FG" /></label>
-                <label>Background <input type="text" bind:value={editingHighlightDraft.bg} aria-label="Highlight background" placeholder="BG" /></label>
-                <label>Group <input type="text" bind:value={editingHighlightDraft.group_name} aria-label="Highlight group" /></label>
-                <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingHighlightDraft.enabled} /> Enabled</label>
-                <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingHighlightDraft.bold} /> Bold</label>
-                <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingHighlightDraft.faint} /> Faint</label>
-                <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingHighlightDraft.italic} /> Italic</label>
-                <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingHighlightDraft.underline} /> Underline</label>
-                <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingHighlightDraft.strikethrough} /> Strike</label>
-                <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingHighlightDraft.blink} /> Blink</label>
-                <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingHighlightDraft.reverse} /> Reverse</label>
+                <label>{i18n.t('position')} <input class="inline-position-input" type="number" bind:value={editingHighlightDraft.position} aria-label={i18n.t('highlightPositionAria')} /></label>
+                <label class="inline-field-wide">{i18n.t('pattern')} <input type="text" bind:value={editingHighlightDraft.pattern} aria-label={i18n.t('highlightPatternAria')} /></label>
+                <label>{i18n.t('foreground')} <input type="text" bind:value={editingHighlightDraft.fg} aria-label={i18n.t('highlightForegroundAria')} placeholder={i18n.t('fgShort')} /></label>
+                <label>{i18n.t('background')} <input type="text" bind:value={editingHighlightDraft.bg} aria-label={i18n.t('highlightBackgroundAria')} placeholder={i18n.t('bgShort')} /></label>
+                <label>{i18n.t('group')} <input type="text" bind:value={editingHighlightDraft.group_name} aria-label={i18n.t('highlightGroupAria')} /></label>
+                <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingHighlightDraft.enabled} /> {i18n.t('enabled')}</label>
+                <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingHighlightDraft.bold} /> {i18n.t('bold')}</label>
+                <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingHighlightDraft.faint} /> {i18n.t('faint')}</label>
+                <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingHighlightDraft.italic} /> {i18n.t('italic')}</label>
+                <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingHighlightDraft.underline} /> {i18n.t('underline')}</label>
+                <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingHighlightDraft.strikethrough} /> {i18n.t('strike')}</label>
+                <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingHighlightDraft.blink} /> {i18n.t('blink')}</label>
+                <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingHighlightDraft.reverse} /> {i18n.t('reverse')}</label>
               </div>
               <div class="inline-edit-actions">
-                <button class="btn-primary" on:click={saveInlineHighlightEdit}>Save</button>
-                <button class="btn-link" on:click={cancelInlineHighlightEdit}>Cancel</button>
+                <button class="btn-primary" on:click={saveInlineHighlightEdit}>{i18n.t('save')}</button>
+                <button class="btn-link" on:click={cancelInlineHighlightEdit}>{i18n.t('cancel')}</button>
               </div>
               {#if inlineHighlightError}<div class="form-error inline-error">{inlineHighlightError}</div>{/if}
             </div>

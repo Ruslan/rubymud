@@ -1,5 +1,7 @@
 <script lang="ts">
   import './settings-section.css';
+  import { readBootLocale, type Locale } from '../i18n';
+  import { createSettingsI18n } from './settingsI18n';
   import { inlineEditKeys } from './inline-edit-keys';
   import { formatKeyboardShortcut } from './shortcut';
   import type { Hotkey, Profile } from './types';
@@ -11,6 +13,9 @@
   export let editingHotkeyID: number | null = null;
   export let editingHotkeyDraft: Hotkey;
   export let inlineHotkeyError = '';
+
+  export let locale: Locale = readBootLocale();
+  $: i18n = createSettingsI18n(locale);
 
   export let addHotkey: () => void | Promise<void>;
   export let moveHotkey: (hotkey: Hotkey, direction: -1 | 1) => void | Promise<void>;
@@ -56,46 +61,46 @@
 <svelte:window on:keydown={handleCaptureKeydown} />
 
 <section class="settings-section">
-<header class="content-header"><h2>Hotkeys</h2><p class="description">Keyboard shortcuts for profile {currentProfile?.name}. Saved changes sync to the game client automatically.</p></header>
+<header class="content-header"><h2>{i18n.t('tabHotkeys')}</h2><p class="description">{i18n.t('hotkeysDescription', { profile: currentProfile?.name ?? '' })}</p></header>
 <div class="editor-box">
   {#if formError}<div class="form-error">{formError}</div>{/if}
   <div class="form-row">
     <div class="shortcut-add-field">
-      <input type="text" bind:value={hotkeyEditor.shortcut} placeholder="Shortcut (e.g. F1, Ctrl+A)" required />
-      <button class="btn-secondary" type="button" on:click={() => startCapture(NEW_HOTKEY_CAPTURE_ID)}>{capturingHotkeyID === NEW_HOTKEY_CAPTURE_ID ? 'Capturing…' : 'Capture Shortcut'}</button>
+      <input type="text" bind:value={hotkeyEditor.shortcut} placeholder={i18n.t('shortcutPlaceholder')} required />
+      <button class="btn-secondary" type="button" on:click={() => startCapture(NEW_HOTKEY_CAPTURE_ID)}>{capturingHotkeyID === NEW_HOTKEY_CAPTURE_ID ? i18n.t('capturing') : i18n.t('captureShortcut')}</button>
       {#if capturingHotkeyID === NEW_HOTKEY_CAPTURE_ID}
-        <span class="capture-hint">Press a shortcut now. Modifier-only keys are ignored.</span>
-        <button class="btn-link" type="button" on:click={cancelCapture}>Cancel capture</button>
+        <span class="capture-hint">{i18n.t('captureHint')}</span>
+        <button class="btn-link" type="button" on:click={cancelCapture}>{i18n.t('cancelCapture')}</button>
       {/if}
     </div>
-    <input type="text" bind:value={hotkeyEditor.command} placeholder="Command" required />
+    <input type="text" bind:value={hotkeyEditor.command} placeholder={i18n.t('command')} required />
     <div class="form-row-group">
-      <label class="compact-label">Mob Row: <input type="number" bind:value={hotkeyEditor.mobile_row} min="0" style="width: 60px" /></label>
-      <label class="compact-label">Order: <input type="number" bind:value={hotkeyEditor.mobile_order} min="0" style="width: 60px" /></label>
+      <label class="compact-label">{i18n.t('mobRowLabel')} <input type="number" bind:value={hotkeyEditor.mobile_row} min="0" style="width: 60px" /></label>
+      <label class="compact-label">{i18n.t('orderLabel')} <input type="number" bind:value={hotkeyEditor.mobile_order} min="0" style="width: 60px" /></label>
     </div>
     <button class="btn-primary" on:click={() => { cancelCapture(); addHotkey(); }}>
-      Add
+      {i18n.t('add')}
     </button>
   </div>
 </div>
 <table class="data-table">
-  <thead><tr><th style="width: 60px">Order</th><th>Shortcut</th><th>Command</th><th style="width: 80px">Mob Row</th><th style="width: 80px">Mob Ord</th><th style="width: 140px">Actions</th></tr></thead>
+  <thead><tr><th style="width: 60px">{i18n.t('order')}</th><th>{i18n.t('shortcut')}</th><th>{i18n.t('command')}</th><th style="width: 80px">{i18n.t('mobRow')}</th><th style="width: 80px">{i18n.t('mobOrder')}</th><th style="width: 140px">{i18n.t('actions')}</th></tr></thead>
   <tbody>
     {#each hotkeys as h, i}
       <tr>
         <td class="order-cell">
-           <button class="btn-icon" disabled={editingHotkeyID === h.id || i === 0} on:click={() => moveHotkey(h, -1)}>▲</button>
-           <button class="btn-icon" disabled={editingHotkeyID === h.id || i === hotkeys.length - 1} on:click={() => moveHotkey(h, 1)}>▼</button>
+           <button class="btn-icon" disabled={editingHotkeyID === h.id || i === 0} on:click={() => moveHotkey(h, -1)} title={i18n.t('moveUp')} aria-label={i18n.t('moveUp')}>▲</button>
+           <button class="btn-icon" disabled={editingHotkeyID === h.id || i === hotkeys.length - 1} on:click={() => moveHotkey(h, 1)} title={i18n.t('moveDown')} aria-label={i18n.t('moveDown')}>▼</button>
         </td>
         <td class="key-cell">{h.shortcut}</td><td class="value-cell">{h.command}</td>
         <td class="dim-cell center-cell">{h.mobile_row || '-'}</td>
         <td class="dim-cell center-cell">{h.mobile_order || '-'}</td>
         <td class="actions-cell">
           {#if editingHotkeyID === h.id}
-            <span class="editing-indicator">Editing…</span>
+            <span class="editing-indicator">{i18n.t('editing')}</span>
           {:else}
-            <button class="btn-link" on:click={() => startInlineHotkeyEdit(h)}>Edit</button>
-            <button class="btn-link btn-danger" on:click={() => deleteHotkey(h.id!)}>Delete</button>
+            <button class="btn-link" on:click={() => startInlineHotkeyEdit(h)}>{i18n.t('edit')}</button>
+            <button class="btn-link btn-danger" on:click={() => deleteHotkey(h.id!)}>{i18n.t('delete')}</button>
           {/if}
         </td>
       </tr>
@@ -104,21 +109,21 @@
           <td colspan="6">
             <div class="inline-edit-panel" use:inlineEditKeys={{ save: saveInlineHotkeyEdit, cancel: cancelInlineHotkeyEdit }}>
               <div class="inline-edit-grid">
-                <label>Shortcut <input type="text" bind:value={editingHotkeyDraft.shortcut} aria-label="Hotkey shortcut" /></label>
+                <label>{i18n.t('shortcut')} <input type="text" bind:value={editingHotkeyDraft.shortcut} aria-label={i18n.t('hotkeyShortcutAria')} /></label>
                 <div class="capture-panel">
-                  <button class="btn-secondary" type="button" on:click={() => startCapture(editingHotkeyID)}>{capturingHotkeyID === h.id ? 'Capturing…' : 'Capture Shortcut'}</button>
+                  <button class="btn-secondary" type="button" on:click={() => startCapture(editingHotkeyID)}>{capturingHotkeyID === h.id ? i18n.t('capturing') : i18n.t('captureShortcut')}</button>
                   {#if capturingHotkeyID === h.id}
-                    <span class="capture-hint">Press a shortcut now. Modifier-only keys are ignored.</span>
-                    <button class="btn-link" type="button" on:click={cancelCapture}>Cancel capture</button>
+                    <span class="capture-hint">{i18n.t('captureHint')}</span>
+                    <button class="btn-link" type="button" on:click={cancelCapture}>{i18n.t('cancelCapture')}</button>
                   {/if}
                 </div>
-                <label class="inline-field-wide">Command <input type="text" bind:value={editingHotkeyDraft.command} aria-label="Hotkey command" /></label>
-                <label>Mob Row <input type="number" bind:value={editingHotkeyDraft.mobile_row} min="0" aria-label="Hotkey mobile row" /></label>
-                <label>Order <input type="number" bind:value={editingHotkeyDraft.mobile_order} min="0" aria-label="Hotkey mobile order" /></label>
+                <label class="inline-field-wide">{i18n.t('command')} <input type="text" bind:value={editingHotkeyDraft.command} aria-label={i18n.t('hotkeyCommandAria')} /></label>
+                <label>{i18n.t('mobRow')} <input type="number" bind:value={editingHotkeyDraft.mobile_row} min="0" aria-label={i18n.t('hotkeyMobileRowAria')} /></label>
+                <label>{i18n.t('order')} <input type="number" bind:value={editingHotkeyDraft.mobile_order} min="0" aria-label={i18n.t('hotkeyMobileOrderAria')} /></label>
               </div>
               <div class="inline-edit-actions">
-                <button class="btn-primary" on:click={() => { cancelCapture(); saveInlineHotkeyEdit(); }}>Save</button>
-                <button class="btn-link" on:click={() => { cancelCapture(); cancelInlineHotkeyEdit(); }}>Cancel</button>
+                <button class="btn-primary" on:click={() => { cancelCapture(); saveInlineHotkeyEdit(); }}>{i18n.t('save')}</button>
+                <button class="btn-link" on:click={() => { cancelCapture(); cancelInlineHotkeyEdit(); }}>{i18n.t('cancel')}</button>
               </div>
               {#if inlineHotkeyError}<div class="form-error inline-error">{inlineHotkeyError}</div>{/if}
             </div>

@@ -220,11 +220,24 @@ marked authored nodes in place so a language change preserves focus, unsaved
 form values, the current catalogue query, and pending async work. NPC fields and
 other MUD data remain raw interpolation values.
 
+The rest of the interface has two more catalogs of the same shape. The game
+window chrome (input bar, bottom toolbar, status/ticker pills, pane header and
+menu, buffer search, side-panel empty states, reverse history search, first-run
+hint) uses `ui/src/uiI18n.ts`: static nodes carry their keys in `data-i18n`,
+`data-i18n-title`, `data-i18n-aria-label`, `data-i18n-placeholder` or
+`data-i18n-alt` (set with `bindUiText`, or written in `index.html`), and
+`applyUiLocale` relabels them in place. Copy drawn per update reads `uiI18n()`.
+Settings outside the mapper tabs uses `ui/src/settings/settingsI18n.ts`; each
+section takes a `locale` prop (default: boot locale), like the mapper sections.
+`uiI18n.test.ts` and `settings/settingsI18n.test.ts` check en/ru parity and audit
+markup and UI sinks for English literals against small allowlists.
+
 Saving the instance language reloads the Settings page. After the database
 commit, the server also sends one `app_language_changed` event to each active
-session and to each tab whose session is not connected. The game client accepts only a supported locale, applies it to all
-active mapper controllers and degraded-pane notices, retains it for panes mounted
-later, and only then updates `window.APP_LANGUAGE`. Invalid live values are a
+session and to each tab whose session is not connected. The game client accepts
+only a supported locale, relabels the chrome, applies it to all active mapper
+controllers and degraded-pane notices, retains it for panes mounted later, and
+only then updates `window.APP_LANGUAGE`. Invalid live values are a
 strict no-op. This path does not reconnect the game, reload a VM, or fetch locale
 data at runtime.
 

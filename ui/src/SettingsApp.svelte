@@ -30,6 +30,7 @@
   import { readBootLocale } from './i18n';
   import { openInNewTab } from './desktopOpen';
   import { createSettingsMapperI18n } from './settings/mapperI18n';
+  import { createSettingsI18n, type SettingsMessageKey } from './settings/settingsI18n';
   import { duplicateHotkeyShortcutError } from './settings/hotkeyValidation';
   import type {
     Alias,
@@ -55,6 +56,7 @@
   let currentTab = window.location.hash.slice(1) || 'variables';
   const settingsLocale = readBootLocale();
   const mapperI18n = createSettingsMapperI18n(settingsLocale);
+  const i18n = createSettingsI18n(settingsLocale);
   let loading = true;
   let formError = '';
   let lastFetchKey: string | null = null;
@@ -99,22 +101,22 @@
   $: if (currentTab !== 'app' && mcpOneTimeToken) closeMCPToken();
 
   const tabs = [
-    { id: 'sessions', label: 'Sessions' },
-    { id: 'profiles', label: 'Profiles' },
-    { id: 'variables', label: 'Variables' },
-    { id: 'declared_variables', label: 'Declared Vars' },
-    { id: 'aliases', label: 'Aliases' },
-    { id: 'triggers', label: 'Triggers' },
-    { id: 'subs', label: 'Substitutions' },
-    { id: 'highlights', label: 'Highlights' },
-    { id: 'hotkeys', label: 'Hotkeys' },
-    { id: 'timers', label: 'Tickers' },
-    { id: 'groups', label: 'Groups' },
+    { id: 'sessions', label: i18n.t('tabSessions') },
+    { id: 'profiles', label: i18n.t('tabProfiles') },
+    { id: 'variables', label: i18n.t('tabVariables') },
+    { id: 'declared_variables', label: i18n.t('tabDeclaredVariables') },
+    { id: 'aliases', label: i18n.t('tabAliases') },
+    { id: 'triggers', label: i18n.t('tabTriggers') },
+    { id: 'subs', label: i18n.t('tabSubstitutions') },
+    { id: 'highlights', label: i18n.t('tabHighlights') },
+    { id: 'hotkeys', label: i18n.t('tabHotkeys') },
+    { id: 'timers', label: i18n.t('tabTickers') },
+    { id: 'groups', label: i18n.t('tabGroups') },
     { id: 'room_formats', label: mapperI18n.t('tabRoomFormats') },
     { id: 'map_sets', label: mapperI18n.t('tabMapSets') },
-    { id: 'history', label: 'History' },
-    { id: 'logs', label: 'Logs' },
-    { id: 'app', label: 'App' },
+    { id: 'history', label: i18n.t('tabHistory') },
+    { id: 'logs', label: i18n.t('tabLogs') },
+    { id: 'app', label: i18n.t('tabApp') },
   ];
 
   // Logs State
@@ -168,14 +170,14 @@
   let historyLoading = false;
   const historyLimit = 100;
   const historyKindOptions = [
-    { value: '', label: 'All kinds' },
-    { value: 'input', label: 'Raw input' },
-    { value: 'expanded', label: 'Sent from input' },
-    { value: 'trigger', label: 'Trigger sends' },
-    { value: 'key', label: 'Hotkey sends' },
-    { value: 'button', label: 'Button sends' },
-    { value: 'scheduler', label: 'Scheduled sends' },
-    { value: 'connect', label: 'Connect sends' },
+    { value: '', label: i18n.t('historyKindAll') },
+    { value: 'input', label: i18n.t('historyKindInput') },
+    { value: 'expanded', label: i18n.t('historyKindExpanded') },
+    { value: 'trigger', label: i18n.t('historyKindTrigger') },
+    { value: 'key', label: i18n.t('historyKindKey') },
+    { value: 'button', label: i18n.t('historyKindButton') },
+    { value: 'scheduler', label: i18n.t('historyKindScheduler') },
+    { value: 'connect', label: i18n.t('historyKindConnect') },
   ];
   const historyKindLabels: Record<string, string> = Object.fromEntries(historyKindOptions.map(option => [option.value, option.label]));
 
@@ -635,7 +637,7 @@
       historyNextBeforeID = data.next_before_id || null;
     } catch (e) {
       console.error('Failed to fetch history', e);
-      formError = 'Failed to fetch history.';
+      formError = i18n.t('historyFetchFailed');
     } finally {
       historyLoading = false;
     }
@@ -652,6 +654,20 @@
     void fetchHistory(false);
   }
 
+  // Per rule kind copy for the shared save/delete paths (keyed by API domain).
+  const domainCopy: Record<string, { saveFailed?: SettingsMessageKey; deleteConfirm: SettingsMessageKey; deleteFailed: SettingsMessageKey }> = {
+    variables: { saveFailed: 'saveVariableFailed', deleteConfirm: 'deleteVariableConfirm', deleteFailed: 'deleteVariableFailed' },
+    declared_variables: { saveFailed: 'saveDeclaredVariableFailed', deleteConfirm: 'deleteDeclaredVariableConfirm', deleteFailed: 'deleteDeclaredVariableFailed' },
+    aliases: { saveFailed: 'saveAliasFailed', deleteConfirm: 'deleteAliasConfirm', deleteFailed: 'deleteAliasFailed' },
+    triggers: { saveFailed: 'saveTriggerFailed', deleteConfirm: 'deleteTriggerConfirm', deleteFailed: 'deleteTriggerFailed' },
+    subs: { saveFailed: 'saveSubstitutionFailed', deleteConfirm: 'deleteSubstitutionConfirm', deleteFailed: 'deleteSubstitutionFailed' },
+    highlights: { saveFailed: 'saveHighlightFailed', deleteConfirm: 'deleteHighlightConfirm', deleteFailed: 'deleteHighlightFailed' },
+    hotkeys: { saveFailed: 'saveHotkeyFailed', deleteConfirm: 'deleteHotkeyConfirm', deleteFailed: 'deleteHotkeyFailed' },
+    profiles: { saveFailed: 'saveProfileFailed', deleteConfirm: 'deleteProfileConfirm', deleteFailed: 'deleteProfileFailed' },
+    sessions: { saveFailed: 'saveSessionFailed', deleteConfirm: 'deleteSessionConfirm', deleteFailed: 'deleteSessionFailed' },
+    history: { deleteConfirm: 'deleteHistoryConfirm', deleteFailed: 'deleteHistoryFailed' },
+  };
+
   async function saveItem(domain: string, item: any, resetFn: () => void) {
     const validationError = validateItem(domain, item);
     if (validationError) { formError = validationError; return; }
@@ -664,7 +680,7 @@
       variableValue: newVarValue,
     });
     if (!resp.ok) {
-      formError = await resp.text() || `Failed to save ${domain}.`;
+      formError = await resp.text() || i18n.t(domainCopy[domain]?.saveFailed ?? 'saveAppSettingsFailed');
       return;
     }
     resetFn();
@@ -673,7 +689,7 @@
 
   function startInlineAliasEdit(alias: Alias) {
     if (alias.id === undefined) return;
-    if (editingAliasID !== null && editingAliasID !== alias.id && !confirm('Discard unsaved alias changes?')) return;
+    if (editingAliasID !== null && editingAliasID !== alias.id && !confirm(i18n.t('discardAlias'))) return;
     inlineAliasError = '';
     editingAliasID = alias.id;
     editingAliasDraft = { ...alias };
@@ -685,10 +701,10 @@
     editingAliasDraft = defaultAlias();
   }
 
-  function validateInlinePosition(label: string, item: { position?: number }): string {
+  function validateInlinePosition(message: SettingsMessageKey, item: { position?: number }): string {
     const position = Number(item.position);
     if (!Number.isInteger(position) || position <= 0) {
-      return `${label} position must be a positive whole number.`;
+      return i18n.t(message);
     }
     item.position = position;
     return '';
@@ -696,13 +712,13 @@
 
   function validateVariableKey(keyValue: string): string {
     const key = keyValue.trim();
-    if (!key) return 'Variable key is required.';
-    if (key.startsWith('$')) return "Variable key cannot start with '$'.";
+    if (!key) return i18n.t('variableKeyRequired');
+    if (key.startsWith('$')) return i18n.t('variableKeyDollar');
     return '';
   }
 
   function startInlineVariableEdit(variable: Variable) {
-    if (editingVariableKey !== null && editingVariableKey !== variable.key && !confirm('Discard unsaved variable changes?')) return;
+    if (editingVariableKey !== null && editingVariableKey !== variable.key && !confirm(i18n.t('discardVariable'))) return;
     inlineVariableError = '';
     editingVariableKey = variable.key;
     editingVariableDraft = { ...variable };
@@ -723,7 +739,7 @@
     formError = '';
     const resp = await api.saveRuntimeVariable(selectedSessionID, editingVariableDraft.key, editingVariableDraft.value);
     if (!resp.ok) {
-      inlineVariableError = await resp.text() || 'Failed to save variable.';
+      inlineVariableError = await resp.text() || i18n.t('saveVariableFailed');
       return;
     }
     cancelInlineVariableEdit();
@@ -732,7 +748,7 @@
 
   async function saveInlineAliasEdit() {
     if (!selectedProfileID || editingAliasDraft.id === undefined) return;
-    const positionError = validateInlinePosition('Alias', editingAliasDraft);
+    const positionError = validateInlinePosition('aliasPositionInvalid', editingAliasDraft);
     if (positionError) { inlineAliasError = positionError; return; }
     const validationError = validateItem('aliases', editingAliasDraft);
     if (validationError) { inlineAliasError = validationError; return; }
@@ -741,7 +757,7 @@
     formError = '';
     const resp = await api.saveProfileRule(selectedProfileID, 'aliases', editingAliasDraft.id, editingAliasDraft);
     if (!resp.ok) {
-      inlineAliasError = await resp.text() || 'Failed to save alias.';
+      inlineAliasError = await resp.text() || i18n.t('saveAliasFailed');
       return;
     }
     cancelInlineAliasEdit();
@@ -750,7 +766,7 @@
 
   function startInlineTriggerEdit(trigger: Trigger) {
     if (trigger.id === undefined) return;
-    if (editingTriggerID !== null && editingTriggerID !== trigger.id && !confirm('Discard unsaved trigger changes?')) return;
+    if (editingTriggerID !== null && editingTriggerID !== trigger.id && !confirm(i18n.t('discardTrigger'))) return;
     inlineTriggerError = '';
     editingTriggerID = trigger.id;
     editingTriggerDraft = { ...trigger };
@@ -764,7 +780,7 @@
 
   async function saveInlineTriggerEdit() {
     if (!selectedProfileID || editingTriggerDraft.id === undefined) return;
-    const positionError = validateInlinePosition('Trigger', editingTriggerDraft);
+    const positionError = validateInlinePosition('triggerPositionInvalid', editingTriggerDraft);
     if (positionError) { inlineTriggerError = positionError; return; }
     const validationError = validateItem('triggers', editingTriggerDraft);
     if (validationError) { inlineTriggerError = validationError; return; }
@@ -773,7 +789,7 @@
     formError = '';
     const resp = await api.saveProfileRule(selectedProfileID, 'triggers', editingTriggerDraft.id, editingTriggerDraft);
     if (!resp.ok) {
-      inlineTriggerError = await resp.text() || 'Failed to save trigger.';
+      inlineTriggerError = await resp.text() || i18n.t('saveTriggerFailed');
       return;
     }
     cancelInlineTriggerEdit();
@@ -782,7 +798,7 @@
 
   function startInlineSubEdit(sub: Substitute) {
     if (sub.id === undefined) return;
-    if (editingSubID !== null && editingSubID !== sub.id && !confirm('Discard unsaved substitution changes?')) return;
+    if (editingSubID !== null && editingSubID !== sub.id && !confirm(i18n.t('discardSubstitution'))) return;
     inlineSubError = '';
     editingSubID = sub.id;
     editingSubDraft = { ...sub };
@@ -796,7 +812,7 @@
 
   async function saveInlineSubEdit() {
     if (!selectedProfileID || editingSubDraft.id === undefined) return;
-    const positionError = validateInlinePosition('Substitution', editingSubDraft);
+    const positionError = validateInlinePosition('substitutionPositionInvalid', editingSubDraft);
     if (positionError) { inlineSubError = positionError; return; }
     const validationError = validateItem('subs', editingSubDraft);
     if (validationError) { inlineSubError = validationError; return; }
@@ -805,7 +821,7 @@
     formError = '';
     const resp = await api.saveProfileRule(selectedProfileID, 'subs', editingSubDraft.id, editingSubDraft);
     if (!resp.ok) {
-      inlineSubError = await resp.text() || 'Failed to save substitution.';
+      inlineSubError = await resp.text() || i18n.t('saveSubstitutionFailed');
       return;
     }
     cancelInlineSubEdit();
@@ -814,7 +830,7 @@
 
   function startInlineHighlightEdit(highlight: Highlight) {
     if (highlight.id === undefined) return;
-    if (editingHighlightID !== null && editingHighlightID !== highlight.id && !confirm('Discard unsaved highlight changes?')) return;
+    if (editingHighlightID !== null && editingHighlightID !== highlight.id && !confirm(i18n.t('discardHighlight'))) return;
     inlineHighlightError = '';
     editingHighlightID = highlight.id;
     editingHighlightDraft = { ...highlight };
@@ -828,7 +844,7 @@
 
   async function saveInlineHighlightEdit() {
     if (!selectedProfileID || editingHighlightDraft.id === undefined) return;
-    const positionError = validateInlinePosition('Highlight', editingHighlightDraft);
+    const positionError = validateInlinePosition('highlightPositionInvalid', editingHighlightDraft);
     if (positionError) { inlineHighlightError = positionError; return; }
     const validationError = validateItem('highlights', editingHighlightDraft);
     if (validationError) { inlineHighlightError = validationError; return; }
@@ -837,7 +853,7 @@
     formError = '';
     const resp = await api.saveProfileRule(selectedProfileID, 'highlights', editingHighlightDraft.id, editingHighlightDraft);
     if (!resp.ok) {
-      inlineHighlightError = await resp.text() || 'Failed to save highlight.';
+      inlineHighlightError = await resp.text() || i18n.t('saveHighlightFailed');
       return;
     }
     cancelInlineHighlightEdit();
@@ -845,14 +861,14 @@
   }
 
   async function addHotkey() {
-    const validationError = validateItem('hotkeys', hotkeyEditor) || duplicateHotkeyShortcutError(hotkeys, hotkeyEditor);
+    const validationError = validateItem('hotkeys', hotkeyEditor) || duplicateHotkeyShortcutError(hotkeys, hotkeyEditor, undefined, i18n);
     if (validationError) { formError = validationError; return; }
     await saveItem('hotkeys', { ...hotkeyEditor, id: undefined, position: undefined }, () => hotkeyEditor = defaultHotkey());
   }
 
   function startInlineHotkeyEdit(hotkey: Hotkey) {
     if (hotkey.id === undefined) return;
-    if (editingHotkeyID !== null && editingHotkeyID !== hotkey.id && !confirm('Discard unsaved hotkey changes?')) return;
+    if (editingHotkeyID !== null && editingHotkeyID !== hotkey.id && !confirm(i18n.t('discardHotkey'))) return;
     inlineHotkeyError = '';
     editingHotkeyID = hotkey.id;
     editingHotkeyDraft = { ...hotkey };
@@ -866,14 +882,14 @@
 
   async function saveInlineHotkeyEdit() {
     if (!selectedProfileID || editingHotkeyDraft.id === undefined) return;
-    const validationError = validateItem('hotkeys', editingHotkeyDraft) || duplicateHotkeyShortcutError(hotkeys, editingHotkeyDraft, editingHotkeyDraft.id);
+    const validationError = validateItem('hotkeys', editingHotkeyDraft) || duplicateHotkeyShortcutError(hotkeys, editingHotkeyDraft, editingHotkeyDraft.id, i18n);
     if (validationError) { inlineHotkeyError = validationError; return; }
 
     inlineHotkeyError = '';
     formError = '';
     const resp = await api.saveProfileRule(selectedProfileID, 'hotkeys', editingHotkeyDraft.id, editingHotkeyDraft);
     if (!resp.ok) {
-      inlineHotkeyError = await resp.text() || 'Failed to save hotkey.';
+      inlineHotkeyError = await resp.text() || i18n.t('saveHotkeyFailed');
       return;
     }
     cancelInlineHotkeyEdit();
@@ -882,7 +898,7 @@
 
   function startInlineProfileVariableEdit(variable: ProfileVariable) {
     if (variable.id === undefined) return;
-    if (editingProfileVariableID !== null && editingProfileVariableID !== variable.id && !confirm('Discard unsaved declared variable changes?')) return;
+    if (editingProfileVariableID !== null && editingProfileVariableID !== variable.id && !confirm(i18n.t('discardDeclaredVariable'))) return;
     inlineProfileVariableError = '';
     editingProfileVariableID = variable.id;
     editingProfileVariableDraft = { ...variable };
@@ -896,7 +912,7 @@
 
   async function saveInlineProfileVariableEdit() {
     if (!selectedProfileID || editingProfileVariableDraft.id === undefined) return;
-    const positionError = validateInlinePosition('Declared variable', editingProfileVariableDraft);
+    const positionError = validateInlinePosition('declaredVariablePositionInvalid', editingProfileVariableDraft);
     if (positionError) { inlineProfileVariableError = positionError; return; }
     const validationError = validateItem('declared_variables', editingProfileVariableDraft);
     if (validationError) { inlineProfileVariableError = validationError; return; }
@@ -905,7 +921,7 @@
     formError = '';
     const resp = await api.saveProfileRule(selectedProfileID, 'declared_variables', editingProfileVariableDraft.id, editingProfileVariableDraft);
     if (!resp.ok) {
-      inlineProfileVariableError = await resp.text() || 'Failed to save declared variable.';
+      inlineProfileVariableError = await resp.text() || i18n.t('saveDeclaredVariableFailed');
       return;
     }
     cancelInlineProfileVariableEdit();
@@ -914,24 +930,24 @@
 
   function validateItem(domain: string, item: any): string {
     if (domain === 'variables') return validateVariableKey(newVarKey);
-    if (domain === 'aliases') return !item.name?.trim() ? 'Alias name is required.' : (!item.template?.trim() ? 'Alias template is required.' : '');
-    if (domain === 'triggers') return !item.pattern?.trim() ? 'Trigger pattern is required.' : (!item.command?.trim() ? 'Trigger command is required.' : '');
-    if (domain === 'subs') return !item.pattern?.trim() ? 'Substitution pattern is required.' : '';
-    if (domain === 'highlights') return !item.pattern?.trim() ? 'Highlight pattern is required.' : '';
-    if (domain === 'hotkeys') return !item.shortcut?.trim() ? 'Shortcut is required.' : (!item.command?.trim() ? 'Command is required.' : '');
+    if (domain === 'aliases') return !item.name?.trim() ? i18n.t('aliasNameRequired') : (!item.template?.trim() ? i18n.t('aliasTemplateRequired') : '');
+    if (domain === 'triggers') return !item.pattern?.trim() ? i18n.t('triggerPatternRequired') : (!item.command?.trim() ? i18n.t('triggerCommandRequired') : '');
+    if (domain === 'subs') return !item.pattern?.trim() ? i18n.t('substitutionPatternRequired') : '';
+    if (domain === 'highlights') return !item.pattern?.trim() ? i18n.t('highlightPatternRequired') : '';
+    if (domain === 'hotkeys') return !item.shortcut?.trim() ? i18n.t('shortcutRequired') : (!item.command?.trim() ? i18n.t('commandRequired') : '');
     if (domain === 'declared_variables') {
       const name = item.name?.trim() || '';
-      if (!name) return 'Variable name is required.';
-      if (name.startsWith('$')) return "Variable name cannot start with '$'.";
+      if (!name) return i18n.t('variableNameRequired');
+      if (name.startsWith('$')) return i18n.t('variableNameDollar');
       return '';
     }
-    if (domain === 'sessions') return !item.name?.trim() ? 'Session name is required.' : (!item.mud_host?.trim() ? 'MUD host is required.' : (!item.mud_port ? 'MUD port is required.' : ''));
-    if (domain === 'profiles') return !item.name?.trim() ? 'Profile name is required.' : '';
+    if (domain === 'sessions') return !item.name?.trim() ? i18n.t('sessionNameRequired') : (!item.mud_host?.trim() ? i18n.t('mudHostRequired') : (!item.mud_port ? i18n.t('mudPortRequired') : ''));
+    if (domain === 'profiles') return !item.name?.trim() ? i18n.t('profileNameRequired') : '';
     return '';
   }
 
   function startInlineProfileEdit(profile: Profile) {
-    if (editingProfileID !== null && editingProfileID !== profile.id && !confirm('Discard unsaved profile changes?')) return;
+    if (editingProfileID !== null && editingProfileID !== profile.id && !confirm(i18n.t('discardProfile'))) return;
     inlineProfileError = '';
     editingProfileID = profile.id;
     editingProfileDraft = { ...profile };
@@ -952,7 +968,7 @@
     formError = '';
     const resp = await api.saveProfile(editingProfileDraft.id, editingProfileDraft);
     if (!resp.ok) {
-      inlineProfileError = await resp.text() || 'Failed to save profile.';
+      inlineProfileError = await resp.text() || i18n.t('saveProfileFailed');
       return;
     }
     cancelInlineProfileEdit();
@@ -960,7 +976,7 @@
   }
 
   function startInlineSessionEdit(session: Session) {
-    if (editingSessionID !== null && editingSessionID !== session.id && !confirm('Discard unsaved session changes?')) return;
+    if (editingSessionID !== null && editingSessionID !== session.id && !confirm(i18n.t('discardSession'))) return;
     inlineSessionError = '';
     editingSessionID = session.id;
     editingSessionDraft = { ...session, ansi_theme: session.ansi_theme || 'classic', timezone: session.timezone || 'UTC', tz_follow: session.tz_follow ?? 1 };
@@ -981,7 +997,7 @@
     formError = '';
     const resp = await api.saveSession(editingSessionDraft.id, editingSessionDraft);
     if (!resp.ok) {
-      inlineSessionError = await resp.text() || 'Failed to save session.';
+      inlineSessionError = await resp.text() || i18n.t('saveSessionFailed');
       return;
     }
     cancelInlineSessionEdit();
@@ -989,10 +1005,11 @@
   }
 
   async function deleteItem(domain: string, id: string | number) {
-    if (!confirm(`Delete this ${domain.slice(0, -1)}?`)) return;
+    const copy = domainCopy[domain];
+    if (!confirm(copy ? i18n.t(copy.deleteConfirm) : domain)) return;
     const resp = await api.deleteItemRequest(domain, id, { selectedSessionID, selectedProfileID });
     if (!resp.ok) {
-      formError = await resp.text() || `Failed to delete ${domain.slice(0, -1)}.`;
+      formError = await resp.text() || (copy ? i18n.t(copy.deleteFailed) : domain);
       return;
     }
     await fetchData();
@@ -1014,22 +1031,22 @@
 
   async function saveProfileTimer(profileID: number, timer: any) {
     if (!timer.name || !timer.name.trim()) {
-      alert("Ticker name is required");
+      alert(i18n.t('tickerNameRequired'));
       return;
     }
     const res = await api.saveProfileTimerRequest(profileID, timer);
     if (!res.ok) {
-      alert("Failed to save ticker: " + await res.text());
+      alert(i18n.t('saveTickerFailed', { error: await res.text() }));
     } else {
       await fetchData();
     }
   }
 
   async function deleteProfileTimer(profileID: number, name: string) {
-    if (!confirm(`Delete ticker "${name}"? This will also delete all its subscriptions.`)) return;
+    if (!confirm(i18n.t('deleteTickerConfirm', { name }))) return;
     const res = await api.deleteProfileTimerRequest(profileID, name);
     if (!res.ok) {
-      alert("Failed to delete ticker: " + await res.text());
+      alert(i18n.t('deleteTickerFailed', { error: await res.text() }));
     } else {
       await fetchData();
     }
@@ -1038,17 +1055,17 @@
   async function saveProfileTimerSubscription(profileID: number, timerName: string, sub: any) {
     const res = await api.saveProfileTimerSubscriptionRequest(profileID, timerName, sub);
     if (!res.ok) {
-      alert("Failed to save subscription: " + await res.text());
+      alert(i18n.t('saveSubscriptionFailed', { error: await res.text() }));
     } else {
       await fetchData();
     }
   }
 
   async function deleteProfileTimerSubscription(profileID: number, timerName: string, sub: any) {
-    if (!confirm(`Delete subscription for second ${sub.second}?`)) return;
+    if (!confirm(i18n.t('deleteSubscriptionConfirm', { second: sub.second }))) return;
     const res = await api.deleteProfileTimerSubscriptionRequest(profileID, timerName, sub);
     if (!res.ok) {
-      alert("Failed to delete subscription: " + await res.text());
+      alert(i18n.t('deleteSubscriptionFailed', { error: await res.text() }));
     } else {
       await fetchData();
     }
@@ -1088,7 +1105,7 @@
   async function addTimer(profileID: number) {
     const timer = getNewTimerForm(profileID);
     if (!timer.name || !timer.name.trim()) {
-      alert("Ticker name is required");
+      alert(i18n.t('tickerNameRequired'));
       return;
     }
     await saveProfileTimer(profileID, timer);
@@ -1257,31 +1274,31 @@
 
   async function exportProfile(profileID: number) {
     const res = await api.exportProfileRequest(profileID);
-    if (!res.ok) { alert('Export failed: ' + await res.text()); return; }
+    if (!res.ok) { alert(i18n.t('exportFailed', { error: await res.text() })); return; }
     const data = await res.json();
-    alert(`Exported to config/${data.filename}`);
+    alert(i18n.t('exportedTo', { filename: data.filename }));
     await fetchData();
   }
 
   async function exportAllProfiles() {
     const res = await api.exportAllProfilesRequest();
-    if (!res.ok) { alert('Export failed: ' + await res.text()); return; }
+    if (!res.ok) { alert(i18n.t('exportFailed', { error: await res.text() })); return; }
     const filenames: string[] = await res.json();
-    alert(`Exported ${filenames.length} profile(s) to config/`);
+    alert(i18n.plural('exportedProfiles', filenames.length));
     await fetchData();
   }
 
   async function importAllProfiles() {
-    if (!confirm('Import all .tt files from config/? This will create new profiles for each file.')) return;
+    if (!confirm(i18n.t('importAllConfirm'))) return;
     const res = await api.importAllProfilesRequest();
-    if (!res.ok) { alert('Import failed: ' + await res.text()); return; }
+    if (!res.ok) { alert(i18n.t('importFailed', { error: await res.text() })); return; }
     await fetchData();
   }
 
   async function importProfileFromFile(filename: string) {
-    if (!confirm(`Import profile from ${filename}?`)) return;
+    if (!confirm(i18n.t('importFileConfirm', { filename }))) return;
     const res = await api.importProfileFromFileRequest(filename, selectedSessionID);
-    if (!res.ok) { alert('Import failed: ' + await res.text()); return; }
+    if (!res.ok) { alert(i18n.t('importFailed', { error: await res.text() })); return; }
     await fetchData();
   }
 
@@ -1313,7 +1330,7 @@
   }
 
   async function rotateAPIToken() {
-    if (!confirm('Are you sure you want to rotate the API token? This will invalidate all external clients.')) return;
+    if (!confirm(i18n.t('rotateTokenConfirm'))) return;
     const res = await api.rotateAPITokenRequest();
     appSettings = await res.json();
     api.setAPIToken(appSettings.api_token);
@@ -1324,7 +1341,7 @@
   async function saveAppCommandSetting(key: 'allow_exec_command' | 'allow_webfetch_command', control: HTMLInputElement) {
     if (appSettingsBusy) return;
     appSettingsBusy = true;
-    const result = await persistAppSetting(appSettings, key, control.checked, 'Failed to save app settings.');
+    const result = await persistAppSetting(appSettings, key, control.checked, i18n.t('saveAppSettingsFailed'));
     appSettings = result.settings;
     formError = result.error;
     appSettingsBusy = false;
@@ -1335,7 +1352,7 @@
     const language = control.value as AppSettings['language'];
     if (appSettingsBusy || language === appSettings.language) return;
     appSettingsBusy = true;
-    const result = await persistAppSetting(appSettings, 'language', language, 'Failed to save interface language. Reload the page to verify the current language.');
+    const result = await persistAppSetting(appSettings, 'language', language, i18n.t('saveLanguageFailed'));
     appSettings = result.settings;
     formError = result.error;
     appSettingsBusy = false;
@@ -1356,14 +1373,14 @@
     try {
       const res = await api.saveMCPSettingsRequest(enabled);
       if (!res.ok) {
-        formError = await res.text() || 'Failed to update MCP settings.';
+        formError = await res.text() || i18n.t('mcpUpdateFailed');
         await refreshMCPSettings(revision);
         return;
       }
       await acceptMCPWrite(await res.json() as MCPSettingsWriteResponse, revision);
       formError = '';
     } catch {
-      formError = 'The update response was lost. Check the current status; rotate the credential if no token was received.';
+      formError = i18n.t('mcpUpdateLost');
       await refreshMCPSettings(revision);
     } finally {
       if (revision === mcpRevision) mcpBusy = false;
@@ -1372,7 +1389,7 @@
 
   async function saveWebAuthEnabled(enabled: boolean) {
     if (webAuthBusy || webAuthSettings.externally_managed) return;
-    if (!enabled && !confirm('Disable web access protection?')) {
+    if (!enabled && !confirm(i18n.t('disableWebAuthConfirm'))) {
       webAuthSettings = { ...webAuthSettings };
       return;
     }
@@ -1380,7 +1397,7 @@
     try {
       const res = await api.saveWebAuthSettingsRequest({ enabled });
       if (!res.ok) {
-        formError = await res.text() || 'Failed to update web access protection.';
+        formError = await res.text() || i18n.t('webAuthUpdateFailed');
         webAuthSettings = { ...webAuthSettings };
         return;
       }
@@ -1389,7 +1406,7 @@
       formError = '';
       if (enabled) window.location.reload();
     } catch {
-      formError = 'Web access protection may have changed. Reload the page to verify the current credentials.';
+      formError = i18n.t('webAuthMaybeChanged');
     } finally {
       webAuthBusy = false;
     }
@@ -1398,7 +1415,7 @@
   async function saveWebAuthCredentials() {
     if (webAuthBusy || webAuthSettings.externally_managed) return;
     if (webAuthPassword !== webAuthPasswordConfirm) {
-      formError = 'Passwords do not match.';
+      formError = i18n.t('passwordsMismatch');
       return;
     }
     webAuthBusy = true;
@@ -1409,7 +1426,7 @@
         password: webAuthPassword,
       });
       if (!res.ok) {
-        formError = await res.text() || 'Failed to save web access credentials.';
+        formError = await res.text() || i18n.t('webAuthSaveFailed');
         return;
       }
       webAuthSettings = await res.json();
@@ -1420,7 +1437,7 @@
       formError = '';
       window.location.reload();
     } catch {
-      formError = 'Web access credentials may have changed. Reload the page and sign in with the new credentials.';
+      formError = i18n.t('webAuthCredentialsMaybeChanged');
     } finally {
       webAuthBusy = false;
     }
@@ -1436,7 +1453,7 @@
         listen_addr,
       });
       if (!res.ok) {
-        formError = await res.text() || 'Failed to save web listener.';
+        formError = await res.text() || i18n.t('listenerSaveFailed');
         return;
       }
       webAuthSettings = await res.json();
@@ -1444,7 +1461,7 @@
       if (webAuthSettings.configured_exposure === 'network') webAuthListenAddr = webAuthSettings.configured_listener;
       formError = '';
     } catch {
-      formError = 'Web listener settings may have changed. Reload the page to verify them.';
+      formError = i18n.t('listenerMaybeChanged');
     } finally {
       webAuthBusy = false;
     }
@@ -1458,14 +1475,14 @@
     try {
       const res = await api.rotateMCPTokenRequest();
       if (!res.ok) {
-        formError = await res.text() || 'Failed to rotate MCP credential.';
+        formError = await res.text() || i18n.t('mcpRotateFailed');
         await refreshMCPSettings(revision);
         return;
       }
       await acceptMCPWrite(await res.json() as MCPSettingsWriteResponse, revision);
       formError = '';
     } catch {
-      formError = 'The rotation response was lost. The credential may have changed; rotate it again to receive a usable token.';
+      formError = i18n.t('mcpRotateLost');
       await refreshMCPSettings(revision);
     } finally {
       if (revision === mcpRevision) mcpBusy = false;
@@ -1497,10 +1514,10 @@
     const token = mcpOneTimeToken;
     try {
       await navigator.clipboard.writeText(token);
-      if (token === mcpOneTimeToken) mcpCopyStatus = 'Copied.';
+      if (token === mcpOneTimeToken) mcpCopyStatus = i18n.t('copied');
     } catch {
       if (token === mcpOneTimeToken) {
-        mcpCopyStatus = 'Copy failed. Select the credential and copy it manually.';
+        mcpCopyStatus = i18n.t('copyFailed');
         mcpTokenInput?.focus();
         mcpTokenInput?.select();
       }
@@ -1528,14 +1545,14 @@
       const re = new RegExp(rule.pattern, 'g');
       if (!re.test(subPreviewText)) return subPreviewText;
       re.lastIndex = 0;
-      if (rule.is_gag) return '(gagged)';
+      if (rule.is_gag) return i18n.t('gagged');
       return subPreviewText.replace(re, (...args: any[]) => {
         const maybeGroups = args[args.length - 1];
         const captures = typeof maybeGroups === 'object' ? args.slice(0, -3) : args.slice(0, -2);
         return rule.replacement.replace(/%(\d+)/g, (_match, index) => captures[Number(index)] ?? '');
       });
     } catch (_e) {
-      return '(invalid regex)';
+      return i18n.t('invalidRegex');
     }
   }
 
@@ -1575,7 +1592,7 @@
 
 <main class="settings-layout">
   <nav class="sidebar">
-    <div class="sidebar-header"><h1>Settings</h1></div>
+    <div class="sidebar-header"><h1>{i18n.t('settingsTitle')}</h1></div>
     <ul class="nav-links">
       {#each tabs as tab}
         <li class:active={currentTab === tab.id}>
@@ -1588,13 +1605,13 @@
   <section class="content">
     {#if ['variables', 'sessions', 'history'].includes(currentTab) && currentTab !== 'sessions'}
         <div class="selector-box">
-            <label for="session-selector">Configuring Session:</label>
+            <label for="session-selector">{i18n.t('configuringSession')}</label>
             <select id="session-selector" bind:value={selectedSessionID}>
                 {#each sessions as s}
                     <option value={s.id}>{s.name} ({s.mud_host}:{s.mud_port})</option>
                 {/each}
                 {#if sessions.length === 0}
-                    <option value={null}>No sessions available</option>
+                    <option value={null}>{i18n.t('noSessionsAvailable')}</option>
                 {/if}
             </select>
         </div>
@@ -1602,13 +1619,13 @@
 
     {#if ['aliases', 'triggers', 'subs', 'highlights', 'groups', 'hotkeys', 'declared_variables'].includes(currentTab)}
         <div class="selector-box">
-            <label for="profile-selector">Configuring Profile:</label>
+            <label for="profile-selector">{i18n.t('configuringProfile')}</label>
             <select id="profile-selector" bind:value={selectedProfileID}>
                 {#each profiles as p}
                     <option value={p.id}>{p.name}</option>
                 {/each}
                 {#if profiles.length === 0}
-                    <option value={null}>No profiles available</option>
+                    <option value={null}>{i18n.t('noProfilesAvailable')}</option>
                 {/if}
             </select>
         </div>
@@ -1616,6 +1633,7 @@
 
     {#if currentTab === 'variables'}
       <VariablesSection
+        locale={settingsLocale}
         currentSession={currentSession}
         {formError}
         {variables}
@@ -1633,6 +1651,7 @@
 
     {:else if currentTab === 'declared_variables'}
       <DeclaredVariablesSection
+        locale={settingsLocale}
         currentProfile={currentProfile}
         {formError}
         {profileVariables}
@@ -1650,6 +1669,7 @@
 
     {:else if currentTab === 'aliases'}
       <AliasesSection
+        locale={settingsLocale}
         currentProfile={currentProfile}
         {formError}
         {aliases}
@@ -1668,6 +1688,7 @@
 
     {:else if currentTab === 'triggers'}
       <TriggersSection
+        locale={settingsLocale}
         currentProfile={currentProfile}
         {formError}
         {triggers}
@@ -1686,6 +1707,7 @@
 
     {:else if currentTab === 'subs'}
       <SubstitutionsSection
+        locale={settingsLocale}
         currentProfile={currentProfile}
         {formError}
         {subs}
@@ -1706,6 +1728,7 @@
 
     {:else if currentTab === 'highlights'}
       <HighlightsSection
+        locale={settingsLocale}
         currentProfile={currentProfile}
         {formError}
         {highlights}
@@ -1729,6 +1752,7 @@
 
     {:else if currentTab === 'hotkeys'}
       <HotkeysSection
+        locale={settingsLocale}
         currentProfile={currentProfile}
         {formError}
         {hotkeys}
@@ -1746,6 +1770,7 @@
 
     {:else if currentTab === 'timers'}
       <TimersSection
+        locale={settingsLocale}
         {profiles}
         {allProfilesTimers}
         bind:expandedTimerSubs
@@ -1761,6 +1786,7 @@
 
     {:else if currentTab === 'groups'}
       <GroupsSection
+        locale={settingsLocale}
         currentProfile={currentProfile}
         {formError}
         {groups}
@@ -1796,6 +1822,7 @@
 
     {:else if currentTab === 'profiles'}
       <ProfilesSection
+        locale={settingsLocale}
         {formError}
         {profiles}
         bind:profileEditor
@@ -1841,14 +1868,14 @@
 
     {:else if currentTab === 'history'}
       <header class="content-header">
-        <h2>History</h2>
-        <p class="description">Stored command history rows for {currentSession?.name || 'selected session'}, newest first. Use Logs for canonical output/search/export.</p>
+        <h2>{i18n.t('tabHistory')}</h2>
+        <p class="description">{i18n.t('historyDescription', { session: currentSession?.name || i18n.t('selectedSession') })}</p>
       </header>
 
       <div class="editor-box history-controls">
         <div class="form-row history-toolbar">
           <label class="history-filter" for="history-kind-filter">
-            Kind
+            {i18n.t('kind')}
             <select id="history-kind-filter" bind:value={historyKindFilter} on:change={() => fetchHistory(false)} disabled={historyLoading}>
               {#each historyKindOptions as option}
                 <option value={option.value}>{option.label}</option>
@@ -1856,14 +1883,14 @@
             </select>
           </label>
           <label class="history-filter history-search" for="history-search-query">
-            Command search
-            <input id="history-search-query" type="text" bind:value={historyQueryDraft} placeholder="Search command history..." on:keydown={(e) => e.key === 'Enter' && applyHistorySearch()} disabled={historyLoading} />
+            {i18n.t('commandSearch')}
+            <input id="history-search-query" type="text" bind:value={historyQueryDraft} placeholder={i18n.t('historySearchPlaceholder')} on:keydown={(e) => e.key === 'Enter' && applyHistorySearch()} disabled={historyLoading} />
           </label>
-          <button class="btn-secondary" on:click={applyHistorySearch} disabled={historyLoading}>{historyLoading ? 'Searching...' : 'Search'}</button>
-          <button class="btn-secondary" on:click={clearHistorySearch} disabled={historyLoading || (!historyQuery && !historyQueryDraft)}>Clear</button>
-          <button class="btn-secondary" on:click={() => fetchHistory(false)} disabled={historyLoading}>{historyLoading ? 'Refreshing...' : 'Refresh'}</button>
+          <button class="btn-secondary" on:click={applyHistorySearch} disabled={historyLoading}>{historyLoading ? i18n.t('searching') : i18n.t('search')}</button>
+          <button class="btn-secondary" on:click={clearHistorySearch} disabled={historyLoading || (!historyQuery && !historyQueryDraft)}>{i18n.t('clear')}</button>
+          <button class="btn-secondary" on:click={() => fetchHistory(false)} disabled={historyLoading}>{historyLoading ? i18n.t('refreshing') : i18n.t('refresh')}</button>
         </div>
-        <p class="history-note">Search filters stored command history rows by command text only. Use Logs for canonical output/search/export.</p>
+        <p class="history-note">{i18n.t('historyNote')}</p>
       </div>
 
       {#if formError}
@@ -1871,7 +1898,7 @@
       {/if}
 
       <table class="data-table">
-        <thead><tr><th>Time</th><th>Kind</th><th>Command</th><th style="width: 100px">Actions</th></tr></thead>
+        <thead><tr><th>{i18n.t('time')}</th><th>{i18n.t('kind')}</th><th>{i18n.t('command')}</th><th style="width: 100px">{i18n.t('actions')}</th></tr></thead>
         <tbody>
           {#each historyEntries as entry}
             <tr>
@@ -1879,23 +1906,23 @@
               <td class="dim-cell" title={entry.kind}>{historyKindLabel(entry.kind)}</td>
               <td class="key-cell">{entry.line}</td>
               <td class="actions-cell">
-                <button class="btn-link btn-danger" on:click={() => deleteItem('history', entry.id)}>Delete</button>
+                <button class="btn-link btn-danger" on:click={() => deleteItem('history', entry.id)}>{i18n.t('delete')}</button>
               </td>
             </tr>
           {/each}
           {#if historyEntries.length === 0}
-            <tr><td colspan="4" class="dim-cell">No history entries found for this session.</td></tr>
+            <tr><td colspan="4" class="dim-cell">{i18n.t('noHistory')}</td></tr>
           {/if}
         </tbody>
       </table>
       {#if historyHasMore}
-        <button class="load-more-btn" on:click={() => fetchHistory(true)} disabled={historyLoading}>{historyLoading ? 'Loading...' : 'Load older history'}</button>
+        <button class="load-more-btn" on:click={() => fetchHistory(true)} disabled={historyLoading}>{historyLoading ? i18n.t('loading') : i18n.t('loadOlderHistory')}</button>
       {/if}
 
     {:else if currentTab === 'logs'}
       <header class="content-header">
-          <h2>Logs</h2>
-          <p class="description">Browse and download historical logs for {currentSession?.name || 'selected session'}.</p>
+          <h2>{i18n.t('tabLogs')}</h2>
+          <p class="description">{i18n.t('logsDescription', { session: currentSession?.name || i18n.t('selectedSession') })}</p>
       </header>
 
       <div class="editor-box">
@@ -1903,51 +1930,51 @@
               <!-- Row 1: date/time range — drives both the preview below and the exports. -->
               <div class="log-export__row">
                   <label class="log-export__field" for="log-from">
-                      <span>From</span>
+                      <span>{i18n.t('from')}</span>
                       <input id="log-from" type="datetime-local" bind:value={logFrom} on:change={onLogRangeChange} />
                   </label>
                   <label class="log-export__field" for="log-to">
-                      <span>To</span>
+                      <span>{i18n.t('to')}</span>
                       <input id="log-to" type="datetime-local" bind:value={logTo} on:change={onLogRangeChange} />
                   </label>
               </div>
 
               <!-- Row 2: export the selected range — two buttons, one option, one hint. -->
               <div class="log-export__row log-export__actions">
-                  <button class="btn-secondary" on:click={downloadLogs} disabled={!selectedSessionID}>Download .txt</button>
-                  <button class="btn-primary" on:click={exportLogsHtml} disabled={!selectedSessionID}>Download .html</button>
+                  <button class="btn-secondary" on:click={downloadLogs} disabled={!selectedSessionID}>{i18n.t('downloadTxt')}</button>
+                  <button class="btn-primary" on:click={exportLogsHtml} disabled={!selectedSessionID}>{i18n.t('downloadHtml')}</button>
                   <label class="log-export__check">
                       <input type="checkbox" bind:checked={exportIncludeCommands} />
-                      Include sent commands
+                      {i18n.t('includeSentCommands')}
                   </label>
               </div>
               <p class="log-export__note">
-                  Exports the selected date/time range. <strong>.html</strong> is a self-contained colored file of the raw server output (no highlights or substitutions, nothing gagged) in this session's theme palette; <strong>.txt</strong> is plain text.
+                  {i18n.t('exportNoteRange')} <strong>.html</strong> {i18n.t('exportNoteHtml')} <strong>.txt</strong> {i18n.t('exportNoteTxt')}
               </p>
 
               <!-- Row 3: search — independent of the export range (searches the whole session history). -->
               <div class="log-export__search">
                   <div class="form-row">
-                      <input type="text" placeholder="Search logs..." bind:value={searchQuery} on:keydown={(e) => e.key === 'Enter' && searchLogs()} />
+                      <input type="text" placeholder={i18n.t('searchLogsPlaceholder')} bind:value={searchQuery} on:keydown={(e) => e.key === 'Enter' && searchLogs()} />
                       <button class="btn-primary" on:click={() => searchLogs()} disabled={!searchQuery || loading}>
-                        {loading ? 'Searching...' : 'Search'}
+                        {loading ? i18n.t('searching') : i18n.t('search')}
                       </button>
                       {#if searchMode || contextMode}
-                        <button class="btn-secondary" on:click={() => { searchMode = false; contextMode = false; searchQuery = ''; syncLogsURL(); fetchLogs(); }}>Back to Browsing</button>
+                        <button class="btn-secondary" on:click={() => { searchMode = false; contextMode = false; searchQuery = ''; syncLogsURL(); fetchLogs(); }}>{i18n.t('backToBrowsing')}</button>
                       {/if}
                   </div>
                   {#if loading && searchMode && searchResults.length === 0}
-                    <div style="text-align: center; color: #3498db; margin-top: 0.75rem;">Searching logs for "{searchQuery}"...</div>
+                    <div style="text-align: center; color: #3498db; margin-top: 0.75rem;">{i18n.t('searchingLogsFor', { query: searchQuery })}</div>
                   {/if}
                   <p class="log-export__note">
-                      Search scans the whole session history and ignores the date range above — it does not affect what gets exported.
+                      {i18n.t('logSearchNote')}
                   </p>
               </div>
           </div>
       </div>
 
       {#if contextMode}
-        <button class="load-more-btn" on:click={() => loadMoreContext('above')}>Load more above...</button>
+        <button class="load-more-btn" on:click={() => loadMoreContext('above')}>{i18n.t('loadMoreAbove')}</button>
         <div class="log-container">
             {#each contextEntries as entry}
                 <div class="log-line {entry.id === contextAnchorID ? 'context-anchor-highlight' : ''}">
@@ -1959,7 +1986,7 @@
                 </div>
             {/each}
         </div>
-        <button class="load-more-btn" on:click={() => loadMoreContext('below')}>Load more below...</button>
+        <button class="load-more-btn" on:click={() => loadMoreContext('below')}>{i18n.t('loadMoreBelow')}</button>
 
       {:else if searchMode}
         {#each searchResults as group}
@@ -1972,8 +1999,8 @@
                             {groupDate.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
                             {groupDate.toLocaleTimeString()}
                         </span>
-                        <span style="color: #9ba3af; margin-right: 12px;">(Match +-5 lines)</span>
-                        <button class="btn-link" style="font-size: 0.8rem; font-weight: bold;" on:click={() => showContext(matchEntry!.id)}>[View Context]</button>
+                        <span style="color: #9ba3af; margin-right: 12px;">{i18n.t('matchContext')}</span>
+                        <button class="btn-link" style="font-size: 0.8rem; font-weight: bold;" on:click={() => showContext(matchEntry!.id)}>{i18n.t('viewContext')}</button>
                     </div>
                 </div>
                 <div class="log-container" style="border: none; border-radius: 0;">
@@ -1999,9 +2026,9 @@
             </div>
         {/each}
         {#if searchResults.length === 0}
-            <div class="dim-cell" style="text-align: center; padding: 2rem;">No matches found for "{searchQuery}".</div>
+            <div class="dim-cell" style="text-align: center; padding: 2rem;">{i18n.t('noMatches', { query: searchQuery })}</div>
         {:else}
-            <button class="load-more-btn" on:click={() => searchLogs(true)}>Load more search results...</button>
+            <button class="load-more-btn" on:click={() => searchLogs(true)}>{i18n.t('loadMoreResults')}</button>
         {/if}
 
       {:else}
@@ -2016,27 +2043,27 @@
                 </div>
             {/each}
             {#if logEntries.length === 0}
-                <div style="padding: 2rem; text-align: center; color: #484f58;">No logs found for this period.</div>
+                <div style="padding: 2rem; text-align: center; color: #484f58;">{i18n.t('noLogs')}</div>
             {/if}
         </div>
 
         {#if logTotal > logLimit}
             <div class="form-row" style="margin-top: 1rem; justify-content: center; align-items: center; gap: 1rem;">
-                <button class="btn-link" disabled={logPage <= 1} on:click={() => { logPage--; fetchLogs(); }}>Previous</button>
-                <span>Page {logPage} of {Math.ceil(logTotal / logLimit)} ({logTotal} total)</span>
-                <button class="btn-link" disabled={logPage >= Math.ceil(logTotal / logLimit)} on:click={() => { logPage++; fetchLogs(); }}>Next</button>
+                <button class="btn-link" disabled={logPage <= 1} on:click={() => { logPage--; fetchLogs(); }}>{i18n.t('previous')}</button>
+                <span>{i18n.t('pageOf', { page: logPage, pages: Math.ceil(logTotal / logLimit), total: logTotal })}</span>
+                <button class="btn-link" disabled={logPage >= Math.ceil(logTotal / logLimit)} on:click={() => { logPage++; fetchLogs(); }}>{i18n.t('next')}</button>
             </div>
         {/if}
       {/if}
 
     {:else if currentTab === 'app'}
-        <header class="content-header"><h2>App Settings</h2><p class="description">Global application configuration.</p></header>
+        <header class="content-header"><h2>{i18n.t('appTitle')}</h2><p class="description">{i18n.t('appDescription')}</p></header>
         {#if formError}<div class="form-error" role="alert">{formError}</div>{/if}
         <div class="editor-box">
-            <h3>Interface Language</h3>
-            <p class="description">Applies to RubyMUD interface text after reload. MUD output, map names and commands are never translated. Other open tabs update when reloaded.</p>
+            <h3>{i18n.t('languageTitle')}</h3>
+            <p class="description">{i18n.t('languageDescription')}</p>
             <label>
-                Language
+                {i18n.t('language')}
                 <select value={appSettings.language} disabled={appSettingsBusy} on:change={(event) => saveAppLanguage(event.currentTarget as HTMLSelectElement)}>
                     <option value="en">English</option>
                     <option value="ru">Русский</option>
@@ -2044,36 +2071,36 @@
             </label>
         </div>
         <div class="editor-box">
-            <h3>Wake Lock</h3>
-            <p class="description">Keep the screen awake while the main client tab or installed app is visible. Local to this browser/PWA.</p>
+            <h3>{i18n.t('wakeLockTitle')}</h3>
+            <p class="description">{i18n.t('wakeLockDescription')}</p>
             <label class="checkbox-label">
                 <input type="checkbox" checked={wakeLockEnabled} on:change={(event) => setWakeLockEnabled((event.currentTarget as HTMLInputElement).checked)} />
-                Keep screen awake while active
+                {i18n.t('keepScreenAwake')}
             </label>
         </div>
         <div class="editor-box">
-            <h3>Local Command Hooks</h3>
-            <p class="description">Power-user local commands are disabled by default. Enable only if you trust your profiles and triggers.</p>
+            <h3>{i18n.t('hooksTitle')}</h3>
+            <p class="description">{i18n.t('hooksDescription')}</p>
             <label class="checkbox-label">
                 <input type="checkbox" checked={appSettings.allow_exec_command} disabled={appSettingsBusy} on:change={(event) => saveAppCommandSetting('allow_exec_command', event.currentTarget as HTMLInputElement)} />
-                Allow #exec
+                {i18n.t('allowExec')}
             </label>
             <label class="checkbox-label">
                 <input type="checkbox" checked={appSettings.allow_webfetch_command} disabled={appSettingsBusy} on:change={(event) => saveAppCommandSetting('allow_webfetch_command', event.currentTarget as HTMLInputElement)} />
-                Allow #webfetch
+                {i18n.t('allowWebfetch')}
             </label>
         </div>
         <div class="editor-box">
-            <h3>API Token</h3>
-            <p class="description">Use this token for external REST or WebSocket access. Header: <code>X-Session-Token</code></p>
+            <h3>{i18n.t('apiTokenTitle')}</h3>
+            <p class="description">{i18n.t('apiTokenDescription')} <code>X-Session-Token</code></p>
             <div class="form-row">
                 <input type="text" readonly value={appSettings.api_token} />
-                <button class="btn-primary" on:click={() => navigator.clipboard.writeText(appSettings.api_token)}>Copy</button>
-                <button class="btn-link btn-danger" on:click={rotateAPIToken}>Rotate Token</button>
+                <button class="btn-primary" on:click={() => navigator.clipboard.writeText(appSettings.api_token)}>{i18n.t('copy')}</button>
+                <button class="btn-link btn-danger" on:click={rotateAPIToken}>{i18n.t('rotateToken')}</button>
             </div>
         </div>
         <div class="editor-box integration-settings">
-            <h3>Web Access</h3>
+            <h3>{i18n.t('webAccessTitle')}</h3>
             {#if webAuthSettings.desktop_mode}
               <p class="integration-note">{webAuthSettings.desktop_mode_reason}</p>
             {:else}
@@ -2085,89 +2112,89 @@
                       disabled={webAuthBusy || webAuthSettings.externally_managed || (!webAuthSettings.credential_configured && !webAuthSettings.requested_enabled)}
                       on:change={(event) => saveWebAuthEnabled((event.currentTarget as HTMLInputElement).checked)}
                     />
-                    Protected
+                    {i18n.t('protected')}
                 </label>
-                <span class:status-active={webAuthSettings.effective_enabled} class="integration-status">{webAuthSettings.effective_enabled ? 'Active' : 'Inactive'}</span>
-                <span class:status-active={webAuthSettings.credential_configured} class="integration-status">{webAuthSettings.credential_configured ? 'Credentials configured' : 'No credentials'}</span>
+                <span class:status-active={webAuthSettings.effective_enabled} class="integration-status">{webAuthSettings.effective_enabled ? i18n.t('active') : i18n.t('inactive')}</span>
+                <span class:status-active={webAuthSettings.credential_configured} class="integration-status">{webAuthSettings.credential_configured ? i18n.t('credentialsConfigured') : i18n.t('noCredentials')}</span>
             </div>
             {#if webAuthSettings.externally_managed_reason}
               <p class="integration-note">{webAuthSettings.externally_managed_reason}</p>
             {/if}
             <form class="credential-form" on:submit|preventDefault={saveWebAuthCredentials}>
                 <label>
-                    <span>Username</span>
+                    <span>{i18n.t('username')}</span>
                     <input bind:value={webAuthUsername} type="text" autocomplete="username" maxlength="128" disabled={webAuthBusy || webAuthSettings.externally_managed} required />
                 </label>
                 <label>
-                    <span>New password</span>
+                    <span>{i18n.t('newPassword')}</span>
                     <input bind:value={webAuthPassword} type="password" autocomplete="new-password" minlength="12" maxlength="72" disabled={webAuthBusy || webAuthSettings.externally_managed} required />
                 </label>
                 <label>
-                    <span>Confirm password</span>
+                    <span>{i18n.t('confirmPassword')}</span>
                     <input bind:value={webAuthPasswordConfirm} type="password" autocomplete="new-password" minlength="12" maxlength="72" disabled={webAuthBusy || webAuthSettings.externally_managed} required />
                 </label>
                 <div>
                     <button class="btn-secondary" type="submit" disabled={webAuthBusy || webAuthSettings.externally_managed || !webAuthUsername || webAuthPassword.length < 12 || webAuthPassword !== webAuthPasswordConfirm}>
-                      {webAuthBusy ? 'Saving...' : webAuthSettings.effective_enabled ? 'Change credentials' : 'Save and enable'}
+                      {webAuthBusy ? i18n.t('saving') : webAuthSettings.effective_enabled ? i18n.t('changeCredentials') : i18n.t('saveAndEnable')}
                     </button>
                 </div>
             </form>
             <div class="listener-form">
                 <div class="listener-form__header">
-                    <span>Listener for next start</span>
-                    {#if webAuthSettings.restart_required}<span class="integration-status status-active">Restart required</span>{/if}
+                    <span>{i18n.t('listenerNextStart')}</span>
+                    {#if webAuthSettings.restart_required}<span class="integration-status status-active">{i18n.t('restartRequired')}</span>{/if}
                 </div>
-                <div class="listener-mode" role="group" aria-label="Web listener mode">
-                    <button type="button" class:active={webAuthListenerMode === 'local'} disabled={webAuthBusy} on:click={() => webAuthListenerMode = 'local'}>Local only</button>
-                    <button type="button" class:active={webAuthListenerMode === 'network'} disabled={webAuthBusy || !webAuthSettings.effective_enabled} on:click={() => webAuthListenerMode = 'network'}>Network access</button>
+                <div class="listener-mode" role="group" aria-label={i18n.t('listenerModeAria')}>
+                    <button type="button" class:active={webAuthListenerMode === 'local'} disabled={webAuthBusy} on:click={() => webAuthListenerMode = 'local'}>{i18n.t('localOnly')}</button>
+                    <button type="button" class:active={webAuthListenerMode === 'network'} disabled={webAuthBusy || !webAuthSettings.effective_enabled} on:click={() => webAuthListenerMode = 'network'}>{i18n.t('networkAccess')}</button>
                 </div>
                 {#if webAuthListenerMode === 'network'}
                     <label class="listener-address">
-                        <span>Listen address</span>
+                        <span>{i18n.t('listenAddress')}</span>
                         <input bind:value={webAuthListenAddr} type="text" inputmode="text" placeholder="0.0.0.0:8080" disabled={webAuthBusy} required />
                     </label>
                 {/if}
                 <div class="integration-row">
-                    <span class="integration-status">Current: {webAuthSettings.current_listener} ({webAuthSettings.current_exposure})</span>
-                    <span class="integration-status">Next: {webAuthSettings.configured_listener} ({webAuthSettings.configured_exposure})</span>
-                    <button class="btn-secondary" type="button" disabled={webAuthBusy || (webAuthListenerMode === 'network' && !webAuthSettings.effective_enabled)} on:click={saveWebAuthListener}>{webAuthBusy ? 'Saving...' : 'Save listener'}</button>
+                    <span class="integration-status">{i18n.t('listenerCurrent', { listener: webAuthSettings.current_listener, exposure: webAuthSettings.current_exposure })}</span>
+                    <span class="integration-status">{i18n.t('listenerNext', { listener: webAuthSettings.configured_listener, exposure: webAuthSettings.configured_exposure })}</span>
+                    <button class="btn-secondary" type="button" disabled={webAuthBusy || (webAuthListenerMode === 'network' && !webAuthSettings.effective_enabled)} on:click={saveWebAuthListener}>{webAuthBusy ? i18n.t('saving') : i18n.t('saveListener')}</button>
                 </div>
                 {#if webAuthSettings.listener_externally_managed}
-                  <p class="integration-note">The current listener is set by <code>--listen</code>. The saved listener applies after starting without that flag.</p>
+                  <p class="integration-note">{i18n.t('listenerFlagBefore')} <code>--listen</code>. {i18n.t('listenerFlagAfter')}</p>
                 {/if}
                 {#if webAuthListenerMode === 'network' || webAuthSettings.configured_exposure === 'network'}
-                  <p class="listener-security-warning">Network access sends a reusable Basic Auth password. Use a TLS reverse proxy outside a trusted local network.</p>
+                  <p class="listener-security-warning">{i18n.t('networkWarning')}</p>
                 {/if}
             </div>
             {/if}
         </div>
         <div class="editor-box integration-settings">
-            <h3>Integration: MCP</h3>
+            <h3>{i18n.t('mcpTitle')}</h3>
             <div class="integration-row">
                 <label class="checkbox-label" title={mcpSettings.enabled_externally_managed ? mcpSettings.externally_managed_reason : ''}>
                     <input type="checkbox" checked={mcpSettings.requested_enabled} disabled={mcpBusy || mcpSettings.enabled_externally_managed} on:change={(event) => saveMCPEnabled((event.currentTarget as HTMLInputElement).checked)} />
-                    Enabled
+                    {i18n.t('enabled')}
                 </label>
-                <span class:status-active={mcpSettings.effective_enabled} class="integration-status">{mcpSettings.effective_enabled ? 'Active' : 'Inactive'}</span>
+                <span class:status-active={mcpSettings.effective_enabled} class="integration-status">{mcpSettings.effective_enabled ? i18n.t('active') : i18n.t('inactive')}</span>
                 <span class="integration-status">{mcpSettings.listener_exposure}</span>
-                <span class:status-active={mcpSettings.token_configured} class="integration-status">{mcpSettings.token_configured ? 'Credential configured' : 'No credential'}</span>
+                <span class:status-active={mcpSettings.token_configured} class="integration-status">{mcpSettings.token_configured ? i18n.t('credentialConfigured') : i18n.t('noCredential')}</span>
             </div>
             {#if mcpSettings.externally_managed_reason}
               <p class="integration-note">{mcpSettings.externally_managed_reason}</p>
             {/if}
             <div class="form-row">
-                <button class="btn-secondary" disabled={mcpBusy || mcpSettings.token_externally_managed} title={mcpSettings.token_externally_managed ? mcpSettings.externally_managed_reason : ''} on:click={rotateMCPToken}>{mcpBusy ? 'Saving...' : mcpSettings.token_configured ? 'Rotate credential' : 'Generate credential'}</button>
+                <button class="btn-secondary" disabled={mcpBusy || mcpSettings.token_externally_managed} title={mcpSettings.token_externally_managed ? mcpSettings.externally_managed_reason : ''} on:click={rotateMCPToken}>{mcpBusy ? i18n.t('saving') : mcpSettings.token_configured ? i18n.t('rotateCredential') : i18n.t('generateCredential')}</button>
             </div>
         </div>
         {#if mcpOneTimeToken}
           <dialog class="token-dialog" use:openMCPDialog aria-labelledby="mcp-token-title" on:cancel={(event) => { event.preventDefault(); closeMCPToken(); }}>
-            <h3 id="mcp-token-title">MCP credential</h3>
-            <input bind:this={mcpTokenInput} type="text" readonly value={mcpOneTimeToken} aria-label="MCP credential" />
-            <p>This credential cannot be retrieved again. Closing this dialog removes it from the page.</p>
+            <h3 id="mcp-token-title">{i18n.t('mcpCredential')}</h3>
+            <input bind:this={mcpTokenInput} type="text" readonly value={mcpOneTimeToken} aria-label={i18n.t('mcpCredential')} />
+            <p>{i18n.t('mcpCredentialNote')}</p>
             <p class="copy-status" aria-live="polite">{mcpCopyStatus}</p>
             <div class="form-row">
-              <button class="btn-primary" on:click={copyMCPToken}>Copy</button>
-              <button class="btn-secondary" on:click={closeMCPToken}>Close</button>
+              <button class="btn-primary" on:click={copyMCPToken}>{i18n.t('copy')}</button>
+              <button class="btn-secondary" on:click={closeMCPToken}>{i18n.t('close')}</button>
             </div>
           </dialog>
         {/if}
