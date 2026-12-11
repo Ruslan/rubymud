@@ -24,6 +24,10 @@ test("reconciles the live five-room loop and survives restart", async ({ browser
   page.on("pageerror", (error) => appendFileSync(consolePath, `[pageerror] ${error.stack ?? error.message}\n`));
   await installMapLayout(page);
   await page.goto(`${stack.baseURL}/?session_id=${stack.seed.session_id}`);
+  // First launch: this fresh context stores no font size, which must mean the
+  // 16px default rather than the 4px minimum.
+  await expect(page.locator(".font-size-value")).toHaveText("16px");
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--app-font-size").trim())).toBe("16px");
   await connectAnchorAndArm(page);
 
   const initialRevision = topologyRevision();
@@ -145,12 +149,38 @@ test("handles darkness, then creates one provisional room and a two-way passage"
   await obsButton(page).click();
   await expect(obsButton(page)).toHaveText("STOP OBS");
 
+  // The player starts describing an inhabitant of Room 1 and leaves the form
+  // unsaved while OBS commits the next room. The Knowledge dialog is modal, so
+  // the move is typed in a second tab on the same session.
+  const knowledge = await openRoomOneKnowledge(page);
+  await knowledge.getByRole("button", { name: "Add new" }).click();
+  const draft = knowledge.locator(".map-inhabitant-form");
+  await draft.getByLabel("Name").fill("Brass Lamplighter");
+  const zoneRefetched = page.waitForResponse(async (response) =>
+    response.url().includes("/api/rooms?") && (await response.text()).includes("Loop Room 2"));
+  const secondTab = await page.context().newPage();
+  await secondTab.goto(`${stack.baseURL}/?session_id=${stack.seed.session_id}`);
+  await expect(secondTab.locator("#connection-status")).toHaveText("connected");
+
   // The second entry is visible and follows the normal autorecord path. No REST
   // topology write is used.
-  await sendAndExpectRoom(page, "E", "Loop Room 2");
+  await sendAndExpectRoom(secondTab, "E", "Loop Room 2");
   await expect.poll(() => stack.query<{ n: number }>(
     `SELECT count(*) AS n FROM rooms WHERE map_set_id=${stack.seed.map_set_id}`,
   )).toEqual([{ n: 2 }]);
+  // rooms_changed made the first tab refetch the zone with the new room; the
+  // unsaved form and its text survive that refresh and still save.
+  await zoneRefetched;
+  await secondTab.close();
+  await expect(knowledge).toBeVisible();
+  await expect(draft.getByLabel("Name")).toHaveValue("Brass Lamplighter");
+  await draft.getByRole("button", { name: "Save" }).click();
+  await expect(knowledge.locator(".map-inhabitant-card", { hasText: "Brass Lamplighter" })).toBeVisible();
+  expect(stack.query(
+    `SELECT m.name,r.tag FROM room_inhabitants ri JOIN map_inhabitants m ON m.id=ri.inhabitant_id JOIN rooms r ON r.map_set_id=ri.map_set_id AND r.zone=ri.zone AND r.x=ri.x AND r.y=ri.y AND r.l=ri.l WHERE ri.map_set_id=${stack.seed.map_set_id}`,
+  )).toEqual([{ name: "Brass Lamplighter", tag: 1 }]);
+  await knowledge.getByRole("button", { name: "Close" }).click();
+  await expect(knowledge).toBeHidden();
   await expectRecordingAtRoomOne(page);
   await expect(page.locator(".map-pane__confidence")).toHaveAttribute("title", /Confidence: green/);
   await expect.poll(() => traceCommandCount("scan", 2)).toBe(1);
@@ -192,6 +222,21 @@ test("handles darkness, then creates one provisional room and a two-way passage"
   expect(stack.query<{ n: number }>(
     `SELECT count(*) AS n FROM map_edges WHERE map_set_id=${stack.seed.map_set_id} AND source='autorecord'`,
   )).toEqual([{ n: 2 }]);
+
+  // Hand-block the recorded corridor face Room 1 → Room 2 in the edge popup. It
+  // becomes the player's own wall (a manual corridor row, kept), not a hidden
+  // tombstone; reopening and blocking again keep working with explicit marks.
+  const eastFace = "from 'Loop Room 1' to 'Loop Room 2' (east)";
+  const corridorFace = () => stack.query<Record<string, unknown>>(
+    `SELECT kind,source,passable,command,to_x,to_y FROM map_edges WHERE map_set_id=${stack.seed.map_set_id} AND from_zone='Five Room Loop' AND from_x=0 AND from_y=0 AND from_l=0 AND dir='E'`,
+  );
+  await toggleEdgeFace(page, -20, eastFace, { checked: true, provenance: "passage recorded on the map as an exact corridor" });
+  await expect.poll(corridorFace).toEqual([{ kind: "corridor", source: "manual", passable: 0, command: "E", to_x: 0, to_y: 1 }]);
+  await toggleEdgeFace(page, -20, eastFace, { checked: false, provenance: "passage blocked manually (the room text lists it)", noClear: true });
+  await expect.poll(corridorFace).toEqual([{ kind: "corridor", source: "manual", passable: 1, command: "E", to_x: 0, to_y: 1 }]);
+  await toggleEdgeFace(page, -20, eastFace, { checked: true, provenance: "passage marked manually (not present in the room text)", noClear: true });
+  await expect.poll(corridorFace).toEqual([{ kind: "corridor", source: "manual", passable: 0, command: "E", to_x: 0, to_y: 1 }]);
+  await expectEdgeFace(page, -20, eastFace, { checked: false, provenance: "passage blocked manually (the room text lists it)" });
 });
 
 test("confirms a crate-revealed mutable down exit and keeps OBS recording", async ({ page }) => {
@@ -353,6 +398,27 @@ test("shows the Hillo one-way passage and lets the player block only its reverse
   await expect(page.locator(".map-pane__confidence")).toHaveAttribute("title", /Confidence: green/);
   await expect(page.getByRole("dialog", { name: "Resolve mapper conflict" })).toHaveCount(0);
   await page.locator(".map-pane").screenshot({ path: join(stack.artifactsDir, "hillo-one-way-blocked.png") });
+
+  // Switching the session's active map set in Settings resets the tracker: the
+  // open map pane must drop the old set's green position without a reload.
+  const otherSets = stack.query<{ id: number }>(`SELECT id FROM map_sets WHERE id<>${stack.seed.map_set_id}`);
+  expect(otherSets).toHaveLength(1);
+  const settings = await openSettings(page);
+  await settings.getByRole("button", { name: "Sessions", exact: true }).click();
+  await settings.getByLabel("Map set", { exact: true }).selectOption(String(otherSets[0]!.id));
+  await expect.poll(() => stack.query(`SELECT active_map_set_id FROM sessions WHERE id=${stack.seed.session_id}`))
+    .toEqual([{ active_map_set_id: otherSets[0]!.id }]);
+  await expect(page.locator(".map-pane__confidence")).not.toHaveAttribute("title", /Confidence: green/);
+
+  // With the session disconnected (Settings → Disconnect), the OBS toggle gets
+  // the server's plain-text refusal and must show it, not a JSON parse error.
+  await settings.getByRole("button", { name: "Disconnect" }).click();
+  await expect(page.locator("#connection-status")).toHaveText("disconnected");
+  await obsButton(page).click();
+  const status = page.locator(".map-pane__status");
+  await expect(status).toContainText("Recording control failed: session not connected");
+  await expect(status).not.toContainText("JSON");
+  await settings.close();
 });
 
 test("routes through concealed W/E and waits two seconds for lever and button hatches", async ({ page }) => {
@@ -414,7 +480,112 @@ test("routes through concealed W/E and waits two seconds for lever and button ha
   expectTraceDelay("нажать кнопку", "u", 1_900, 4_500);
   await expect.poll(() => traceHasMove("e", 2, 1, true)).toBe(true);
   await page.locator(".map-pane").screenshot({ path: join(stack.artifactsDir, "hidden-hatch-route-complete.png") });
+
+  // The same delayed route in the Russian UI, started from the cell menu. The
+  // walk reason is localized server-side; completion must still leave no
+  // «завершено» in the status line, neither now nor replayed into a remounted
+  // pane.
+  const settings = await openSettings(page);
+  await settings.getByRole("button", { name: "App", exact: true }).click();
+  await settings.getByLabel("Language").selectOption("ru");
+  await expect(page.locator(".map-pane__confidence")).toHaveAttribute("title", /^Уверенность: точная/);
+  await settings.close();
+  await page.locator(".map-pane__floors button", { hasText: "-1" }).click();
+  await startRouteFromCellMenu(page, -40, "Начать маршрут");
+  const walkProgress = page.locator(".map-pane__walk-progress");
+  await expect(walkProgress).toContainText("Открываю проход перед шагом 2/2");
+  await expect.poll(() => traceCommandCount("d", 2), { timeout: 6_000 }).toBe(2);
+  // The progress box hides only on the walk's terminal event, in the same step
+  // that decides the status line.
+  await expect(walkProgress).toBeHidden();
+  await expect(page.locator(".map-pane__confidence")).toHaveAttribute("title", /^Уверенность: точная/);
+  const status = page.locator(".map-pane__status");
+  await expect(status).not.toContainText("завершено");
+  const mapPaneSelect = page.locator(".pane-select").nth(1);
+  await expect(mapPaneSelect).toHaveValue("~map");
+  await mapPaneSelect.selectOption("main");
+  await expect(page.locator(".map-pane")).toHaveCount(0);
+  await page.locator(".pane-select").nth(1).selectOption("~map");
+  await expect(page.locator(".map-pane__confidence")).toHaveAttribute("title", /^Уверенность: точная/);
+  await expect(status).not.toContainText("завершено");
 });
+
+test("records a room behind a door via OBS and auto-walks through the door, opening it first", async ({ page }) => {
+  stack = await startStack({ doorCorridor: true, roomBoundary: true });
+  await installMapLayout(page);
+  await page.goto(`${stack.baseURL}/?session_id=${stack.seed.session_id}`);
+  await connectAnchorAndArm(page, "Lantern Court");
+
+  // The player opens the door by hand; OBS records the room behind it. Both
+  // rooms print the door in their exits, "(E)" and "(W)".
+  await sendCommand(page, "откр две восток");
+  await expect.poll(() => traceCommandCount("откр две восток")).toBe(1);
+  await sendAndExpectRoom(page, "E", "Archive Vestibule");
+  await expect.poll(() => stack.query<{ n: number }>(
+    `SELECT count(*) AS n FROM rooms WHERE map_set_id=${stack.seed.map_set_id}`,
+  )).toEqual([{ n: 2 }]);
+  await expectRecordingAtRoomOne(page);
+  // The recorded corridor pair keeps the door on both faces: the router reads
+  // doors from the edge, not from rooms.doors.
+  expect(stack.query<Record<string, unknown>>(
+    `SELECT from_y,dir,kind,source,door FROM map_edges WHERE map_set_id=${stack.seed.map_set_id} ORDER BY from_y`,
+  )).toEqual([
+    { from_y: 0, dir: "E", kind: "corridor", source: "autorecord", door: 1 },
+    { from_y: 1, dir: "W", kind: "corridor", source: "autorecord", door: 1 },
+  ]);
+
+  // Route back and forth through the real cell menu. The fake MUD refuses a
+  // move through the closed door, so each walk only arrives if it sent the
+  // room format's opener first. The door shuts again behind the player.
+  await startRouteFromCellMenu(page, -40, "Start route");
+  await expect.poll(() => traceHasMove("w", 2, 1, true)).toBe(true);
+  expectOpenedBeforeMove("откр две запад", "w", 2);
+  await startRouteFromCellMenu(page, 40, "Start route");
+  // The forward corridor keeps the literal command the player typed when OBS
+  // recorded it.
+  await expect.poll(() => traceCommandCount("E", 1)).toBe(2);
+  expectOpenedBeforeMove("откр две восток", "E", 1);
+  await expect(page.locator(".map-pane__confidence")).toHaveAttribute("title", /Confidence: green/);
+});
+
+// Open the edge popup on the boundary `dx` CSS px east of the followed player.
+// The pane refreshes its rooms after a write, so a fresh popup is retried until
+// it describes the expected face state.
+async function expectEdgeFace(page: Page, dx: number, side: string, want: { checked: boolean; provenance: string; noClear?: boolean }) {
+  const menu = page.locator(".map-edge-menu");
+  const face = menu.locator(".map-edge-menu__side", { hasText: side });
+  await expect(async () => {
+    if (await menu.isVisible()) await page.keyboard.press("Escape");
+    const canvas = page.locator(".map-pane__canvas");
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+    await canvas.click({ position: { x: box!.width / 2 + dx, y: box!.height / 2 } });
+    await expect(face).toBeVisible({ timeout: 1_000 });
+    await expect(face.locator(".map-edge-menu__prov")).toHaveText(want.provenance, { timeout: 1_000 });
+    if (want.checked) await expect(face.getByRole("checkbox", { name: "passage exists" })).toBeChecked({ timeout: 1_000 });
+    else await expect(face.getByRole("checkbox", { name: "passage exists" })).not.toBeChecked({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
+  if (want.noClear) await expect(face.locator(".map-edge-menu__clear")).toHaveCount(0);
+  return { menu, face };
+}
+
+async function toggleEdgeFace(page: Page, dx: number, side: string, want: { checked: boolean; provenance: string; noClear?: boolean }) {
+  const { menu, face } = await expectEdgeFace(page, dx, side, want);
+  // The write closes the popup on change; click rather than (un)check so
+  // Playwright does not wait on the detached checkbox.
+  await face.getByRole("checkbox", { name: "passage exists" }).click();
+  await expect(menu).toBeHidden();
+}
+
+// Open Settings through the client's own button; it opens a named window.
+async function openSettings(page: Page): Promise<Page> {
+  const [settings] = await Promise.all([
+    page.context().waitForEvent("page"),
+    page.locator("#btn-open-settings").click(),
+  ]);
+  await settings.waitForLoadState();
+  return settings;
+}
 
 async function startStack(options: LiveStackOptions = {}): Promise<LiveStack> {
   const started = await LiveStack.start(options);
@@ -504,6 +675,37 @@ function traceHasMove(command: string, from: number, to: number, moved: boolean)
     .filter(Boolean)
     .map((line) => JSON.parse(line) as { command: string; from: number; to: number; moved: boolean });
   return rows.some((row) => row.command === command && row.from === from && row.to === to && row.moved === moved);
+}
+
+// The walker's opener for this room is the last command the fake MUD saw before
+// the movement, and no move was refused on the way (a walk without the opener
+// bumps into the closed door).
+function expectOpenedBeforeMove(opener: string, movement: string, from: number): void {
+  const rows = readFileSync(stack.tracePath, "utf8").trim().split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { sequence: number; command: string; from: number; moved: boolean });
+  const moveIndex = rows.findLastIndex((row) => row.command === movement && row.from === from && row.moved);
+  expect(moveIndex, `missing movement ${movement}`).toBeGreaterThan(0);
+  expect(rows[moveIndex - 1]).toEqual(expect.objectContaining({ command: opener, from, moved: false }));
+  expect(rows.filter((row) => row.command.toLowerCase() === movement.toLowerCase() && !row.moved)).toEqual([]);
+}
+
+async function sendCommand(page: Page, command: string): Promise<void> {
+  await page.locator("#input").fill(command);
+  await page.locator("#input").press("Enter");
+}
+
+// Click a cell `dx` CSS px east of the followed player (a small zone uses the
+// renderer's 40px pitch) and start the route from its cell menu.
+async function startRouteFromCellMenu(page: Page, dx: number, label: string): Promise<void> {
+  const canvas = page.locator(".map-pane__canvas");
+  const box = await canvas.boundingBox();
+  expect(box).not.toBeNull();
+  await canvas.click({ position: { x: box!.width / 2 + dx, y: box!.height / 2 } });
+  const menu = page.locator(".map-cell-menu");
+  await expect(menu).toBeVisible();
+  await menu.getByRole("button", { name: label }).click();
+  await expect(menu).toBeHidden();
 }
 
 function expectTraceDelay(opener: string, movement: string, minimumMS: number, maximumMS: number): void {

@@ -23,6 +23,7 @@ func main() {
 	oneWayHillo := flag.Bool("one-way-hillo", false, "replay the one-way Hillo room pair")
 	dynamicCrate := flag.Bool("dynamic-crate", false, "replay the Hillo crate that reveals a down exit")
 	hiddenHatch := flag.Bool("hidden-hatch", false, "replay concealed W/E plus delayed lever/button hatch")
+	doorCorridor := flag.Bool("door-corridor", false, "two rooms joined by one closed door marked in both exits")
 	flag.Parse()
 	if *trace == "" {
 		fatal(fmt.Errorf("--trace is required"))
@@ -33,6 +34,7 @@ func main() {
 	}
 	server, err := fiveroom.ListenWithOptions(*listen, *trace, fiveroom.Options{
 		DarkRoom: *darkRoom, RoomBoundary: *roomBoundary, OneWayHillo: *oneWayHillo, DynamicCrate: *dynamicCrate, HiddenHatch: *hiddenHatch,
+		DoorCorridor: *doorCorridor,
 	})
 	if err != nil {
 		fatal(err)

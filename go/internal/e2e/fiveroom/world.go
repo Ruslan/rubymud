@@ -53,6 +53,11 @@ type WorldOptions struct {
 	DynamicCrate bool
 	HiddenHatch  bool
 	HatchDelay   time.Duration
+	// DoorCorridor is an invented two-room pair joined by one closed door. Both
+	// rooms mark it in their exits as "(E)"/"(W)"; a move through it is refused
+	// until the RMUD-template opener for that side is sent, and the door swings
+	// shut again behind the player.
+	DoorCorridor bool
 }
 
 type World struct {
@@ -60,6 +65,7 @@ type World struct {
 	options      WorldOptions
 	crateMoved   bool
 	hatchReadyAt time.Time
+	doorOpen     bool
 }
 
 func NewWorld() *World { return &World{current: 1} }
@@ -82,6 +88,9 @@ func (w *World) Current() Room {
 	if w.options.OneWayHillo {
 		return hilloRooms[w.current]
 	}
+	if w.options.DoorCorridor {
+		return doorRooms[w.current]
+	}
 	return rooms[w.current]
 }
 
@@ -92,6 +101,12 @@ func (w *World) Apply(command string) (Room, bool) {
 			return w.Current(), false
 		}
 		w.hatchReadyAt = time.Time{}
+	}
+	if w.options.DoorCorridor && doorFaces[w.current] == command {
+		if !w.doorOpen {
+			return w.Current(), false
+		}
+		w.doorOpen = false
 	}
 	next, ok := w.transitions()[w.current][command]
 	if !ok {
@@ -118,14 +133,18 @@ func (w *World) ApplyAction(command string) bool {
 			return true
 		}
 	}
+	if w.options.DoorCorridor && strings.TrimSpace(command) == doorOpeners[w.current] {
+		w.doorOpen = true
+		return true
+	}
 	return false
 }
 
 // ScanLines returns the RMUD-shaped surroundings response for the current room.
 // It is presentation truth from the fake MUD, not mapper/storage data.
 func (w *World) ScanLines() []string {
-	if w.options.HiddenHatch {
-		return nil // every passage in this fixture is deliberately concealed
+	if w.options.HiddenHatch || w.options.DoorCorridor {
+		return nil // concealed passages / a closed door: nothing to see beyond
 	}
 	prefix := map[string]string{
 		"N": "На севере:", "E": "На востоке:", "S": "На юге:",
@@ -166,6 +185,9 @@ func (w *World) transitions() map[int]map[string]int {
 	}
 	if w.options.OneWayHillo {
 		return hilloTransitions
+	}
+	if w.options.DoorCorridor {
+		return doorTransitions
 	}
 	return transitions
 }
@@ -219,3 +241,25 @@ var hatchTransitions = map[int]map[string]int{
 	4: {"S": 1, "N": 5},
 	5: {"S": 4},
 }
+
+const (
+	DoorZone       = "Door Corridor Test"
+	DoorCourtHint  = "Lantern Court"
+	DoorCourtDesc  = "A paved court ringed with unlit lanterns ends at an oak door."
+	DoorVaultHint  = "Archive Vestibule"
+	DoorVaultDesc  = "Dusty shelves flank the back of the same oak door."
+	DoorCourtExits = "(E)"
+	DoorVaultExits = "(W)"
+)
+
+var doorRooms = map[int]Room{
+	1: {ID: 1, Hint: DoorCourtHint, Desc: DoorCourtDesc, Exits: DoorCourtExits},
+	2: {ID: 2, Hint: DoorVaultHint, Desc: DoorVaultDesc, Exits: DoorVaultExits},
+}
+
+var doorTransitions = map[int]map[string]int{1: {"E": 2}, 2: {"W": 1}}
+
+// doorFaces is the door's direction from each room; doorOpeners is the RMUD
+// room-format opener ("откр две {dir}") the route sends for that side.
+var doorFaces = map[int]string{1: "E", 2: "W"}
+var doorOpeners = map[int]string{1: "откр две восток", 2: "откр две запад"}

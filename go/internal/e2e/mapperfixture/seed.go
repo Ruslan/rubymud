@@ -23,6 +23,9 @@ type Options struct {
 	OneWayHillo  bool
 	DynamicCrate bool
 	HiddenHatch  bool
+	// DoorCorridor seeds only the door world's anchor room; OBS records the room
+	// behind the door.
+	DoorCorridor bool
 }
 
 type Result struct {
@@ -86,6 +89,9 @@ func Seed(opts Options) (Result, error) {
 	} else if opts.HiddenHatch {
 		rooms = hatchRooms()
 		archive = "e2e-hillo-hidden-delayed-hatch"
+	} else if opts.DoorCorridor {
+		rooms = doorRooms()
+		archive = "e2e-door-corridor-unseeded-target"
 	} else if opts.Autorecord {
 		// Keep the physical world unchanged but seed only the confirmed anchor.
 		// The first E movement therefore lands in a real, complete room that is
@@ -151,6 +157,12 @@ func Seed(opts Options) (Result, error) {
 			3: {Zone: fiveroom.CrateZone, X: 0, Y: 0, L: -1},
 		}
 	}
+	if opts.DoorCorridor {
+		resultRooms = map[int]storage.EdgeCell{
+			1: {Zone: fiveroom.DoorZone, X: 0, Y: 0, L: 0},
+			2: {Zone: fiveroom.DoorZone, X: 0, Y: 1, L: 0},
+		}
+	}
 	if opts.HiddenHatch {
 		resultRooms = map[int]storage.EdgeCell{
 			1: {Zone: fiveroom.HatchZone, X: 0, Y: 0, L: 0},
@@ -200,6 +212,12 @@ func hatchRooms() []storage.Room {
 		pipeRoomAt(fiveroom.HatchZone, 4, -1, 0, 0, "Узкий тоннель", "Прямой тесный тоннель тянется с севера на юг.", "N S", (1<<0)|(1<<1)),
 		roomAt(fiveroom.HatchZone, 5, -2, 0, 0, "Конец тоннеля", "Тоннель заканчивается небольшой площадкой.", "S", []string{"S"}, 1<<1),
 	}
+}
+
+func doorRooms() []storage.Room {
+	court := roomInZone(fiveroom.DoorZone, 1, 0, 0, fiveroom.DoorCourtHint, fiveroom.DoorCourtDesc, fiveroom.DoorCourtExits, []string{"E"}, 1<<2)
+	court.Doors = `["E"]`
+	return []storage.Room{court}
 }
 
 func pipeRoomAt(zone string, tag, x, y, l int, hint, desc, exits string, ch int) storage.Room {

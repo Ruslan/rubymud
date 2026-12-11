@@ -57,6 +57,7 @@ type Options struct {
 	OneWayHillo  bool
 	DynamicCrate bool
 	HiddenHatch  bool
+	DoorCorridor bool
 }
 
 func Listen(addr, tracePath string) (*Server, error) {
@@ -126,7 +127,7 @@ func (s *Server) handleConnection(conn net.Conn, connectionID uint64) {
 		_ = conn.Close()
 	}()
 
-	world := NewWorldWithOptions(WorldOptions{OneWayHillo: s.options.OneWayHillo, DynamicCrate: s.options.DynamicCrate, HiddenHatch: s.options.HiddenHatch})
+	world := NewWorldWithOptions(WorldOptions{OneWayHillo: s.options.OneWayHillo, DynamicCrate: s.options.DynamicCrate, HiddenHatch: s.options.HiddenHatch, DoorCorridor: s.options.DoorCorridor})
 	lit := s.options.DarkRoom == 0
 	if err := s.writeObservedRoom(conn, world.Current(), lit); err != nil {
 		return
@@ -173,6 +174,9 @@ func (s *Server) handleConnection(conn net.Conn, connectionID uint64) {
 			}
 			if s.options.HiddenHatch {
 				message = []string{"Механизм с гулом приходит в движение."}
+			}
+			if s.options.DoorCorridor {
+				message = []string{"Дубовая дверь со скрипом отворилась."}
 			}
 			if err := writeLinesBlock(conn, message...); err != nil {
 				return

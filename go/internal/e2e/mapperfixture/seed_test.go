@@ -156,3 +156,30 @@ func roomByHint(t *testing.T, rooms []storage.Room, hint string) storage.Room {
 	t.Fatalf("room %q missing", hint)
 	return storage.Room{}
 }
+
+func TestSeedDoorCorridorSeedsOnlyTheAnchorWithItsDoor(t *testing.T) {
+	runDir := t.TempDir()
+	result, err := Seed(Options{RunDir: runDir, DBPath: filepath.Join(runDir, "mudhost.db"), MUDHost: "127.0.0.1", MUDPort: 40123, DoorCorridor: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(filepath.Join(runDir, "mudhost.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	rooms, err := store.ListRooms(result.MapSetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rooms) != 1 {
+		t.Fatalf("door world must seed only the anchor, got %d rooms", len(rooms))
+	}
+	court := roomByHint(t, rooms, fiveroom.DoorCourtHint)
+	if court.Doors != `["E"]` || court.EDirs != `["E"]` {
+		t.Fatalf("anchor must record its E door: %+v", court)
+	}
+	if got := result.Rooms[2]; got.Zone != fiveroom.DoorZone || got.X != 0 || got.Y != 1 || got.L != 0 {
+		t.Fatalf("room behind the door = %+v", got)
+	}
+}

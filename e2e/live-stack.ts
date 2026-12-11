@@ -21,6 +21,7 @@ export type LiveStackOptions = {
   oneWayHillo?: boolean;
   dynamicCrate?: boolean;
   hiddenHatch?: boolean;
+  doorCorridor?: boolean;
 };
 
 export class LiveStack {
@@ -58,6 +59,7 @@ export class LiveStack {
       ...(options.oneWayHillo ? ["--one-way-hillo"] : []),
       ...(options.dynamicCrate ? ["--dynamic-crate"] : []),
       ...(options.hiddenHatch ? ["--hidden-hatch"] : []),
+      ...(options.doorCorridor ? ["--door-corridor"] : []),
     ], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] });
     emulator.stderr!.pipe(createWriteStream(join(artifactsDir, "emulator.log")));
     const ready = await readJSONLine(emulator, 10_000) as { ready: boolean; host: string; port: number };
@@ -77,6 +79,7 @@ export class LiveStack {
       if (options.oneWayHillo) seedArgs.push("--one-way-hillo");
       if (options.dynamicCrate) seedArgs.push("--dynamic-crate");
       if (options.hiddenHatch) seedArgs.push("--hidden-hatch");
+      if (options.doorCorridor) seedArgs.push("--door-corridor");
       const output = execFileSync(join(repoRoot, "bin", "e2e-mapper-fixture"), seedArgs, { cwd: repoRoot, encoding: "utf8", timeout: 15_000 });
       seed = JSON.parse(output) as SeedResult;
     } catch (error) {

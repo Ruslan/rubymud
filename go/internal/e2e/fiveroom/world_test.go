@@ -111,3 +111,34 @@ func TestWorldHiddenHatchNeedsItsDirectedActionAndDelay(t *testing.T) {
 		t.Fatalf("delayed U room=%+v moved=%v", room, moved)
 	}
 }
+
+func TestWorldDoorCorridorRefusesUntilOpenedAndShutsBehindThePlayer(t *testing.T) {
+	w := NewWorldWithOptions(WorldOptions{DoorCorridor: true})
+	if room := w.Current(); room.Hint != DoorCourtHint || room.Exits != "(E)" {
+		t.Fatalf("start room = %+v", room)
+	}
+	if room, moved := w.Apply("E"); moved || room.ID != 1 {
+		t.Fatalf("closed door E = room %d moved=%v, want 1/false", room.ID, moved)
+	}
+	if w.ApplyAction("откр две запад") {
+		t.Fatal("the far side's opener must not open the door from the court")
+	}
+	if !w.ApplyAction("откр две восток") {
+		t.Fatal("court opener refused")
+	}
+	if room, moved := w.Apply("e"); !moved || room.Hint != DoorVaultHint || room.Exits != "(W)" {
+		t.Fatalf("open door e = %+v moved=%v", room, moved)
+	}
+	if room, moved := w.Apply("W"); moved || room.ID != 2 {
+		t.Fatalf("door must shut behind the player: room %d moved=%v", room.ID, moved)
+	}
+	if !w.ApplyAction("откр две запад") {
+		t.Fatal("vestibule opener refused")
+	}
+	if room, moved := w.Apply("w"); !moved || room.ID != 1 {
+		t.Fatalf("open door w = room %d moved=%v", room.ID, moved)
+	}
+	if got := w.ScanLines(); got != nil {
+		t.Fatalf("scan beyond a closed door = %#v", got)
+	}
+}

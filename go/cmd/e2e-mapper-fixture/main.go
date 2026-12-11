@@ -21,6 +21,7 @@ func main() {
 	oneWayHillo := flag.Bool("one-way-hillo", false, "seed the one-way Hillo room pair")
 	dynamicCrate := flag.Bool("dynamic-crate", false, "seed the Hillo mutable-exit crate rooms")
 	hiddenHatch := flag.Bool("hidden-hatch", false, "seed concealed W/E plus delayed lever/button hatch")
+	doorCorridor := flag.Bool("door-corridor", false, "seed only the door world's anchor room")
 	flag.Parse()
 	if *runDir == "" || *dbPath == "" {
 		fatal(fmt.Errorf("--run-dir and --db are required"))
@@ -28,6 +29,7 @@ func main() {
 	result, err := mapperfixture.Seed(mapperfixture.Options{
 		RunDir: *runDir, DBPath: *dbPath, MUDHost: *mudHost, MUDPort: *mudPort,
 		Autorecord: *autorecord, OneWayHillo: *oneWayHillo, DynamicCrate: *dynamicCrate, HiddenHatch: *hiddenHatch,
+		DoorCorridor: *doorCorridor,
 	})
 	if err != nil {
 		fatal(err)
