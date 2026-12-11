@@ -2818,13 +2818,27 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	sessIDStr := r.URL.Query().Get("session_id")
 	clientTZ := r.URL.Query().Get("tz")
+	var urlSessionID int64
 	if sessIDStr != "" {
 		if id, err := strconv.ParseInt(sessIDStr, 10, 64); err == nil {
+			urlSessionID = id
 			if sess, ok := s.manager.GetSession(id); ok {
 				currentSess = sess
 			}
 		}
 	}
+
+	// App-level events (map sets, active map set, language) reach this tab
+	// through the listener whenever it has no live session to fan them out,
+	// e.g. a first-run window importing maps before it ever connected.
+	appEvents := s.manager.AddListener(urlSessionID, func(msg session.ServerMsg) error {
+		if err := writeJSON(msg); err != nil {
+			_ = ws.Close()
+			return err
+		}
+		return nil
+	})
+	defer appEvents.Remove()
 
 	var initialStatus string
 	switch {
@@ -2852,6 +2866,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		})
+		appEvents.Attach(urlSessionID, currentSess)
 		if err := s.sendRestoreState(currentSess, writeJSON); err != nil {
 			log.Printf("websocket restore state failed: %v", err)
 			return
@@ -2869,6 +2884,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		switch message.Method {
 		case "attach":
 			detach()
+			appEvents.Attach(message.SessID, nil)
 			if id := message.SessID; id != 0 {
 				if sess, ok := s.manager.GetSession(id); ok {
 					currentSess = sess
@@ -2884,6 +2900,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 						}
 						return nil
 					})
+					appEvents.Attach(id, sess)
 					if err := s.sendRestoreState(sess, writeJSON); err != nil {
 						log.Printf("websocket restore state failed: %v", err)
 						return

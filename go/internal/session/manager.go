@@ -13,6 +13,10 @@ type Manager struct {
 	store    *storage.Store
 	sessions map[int64]*Session
 	mu       sync.Mutex
+
+	// Tabs' app-event channels; see listeners.go.
+	listeners      map[int]*listenerEntry
+	nextListenerID int
 }
 
 func NewManager(store *storage.Store) *Manager {
@@ -70,39 +74,21 @@ func (m *Manager) ReloadDeletedMapSetSessions(ids []int64) {
 	}
 }
 
-// BroadcastMapSetsChanged invalidates map-set lists and panes in every live
-// session. A deletion is global: even a client following another set may show
-// the deleted set in Settings or a selector.
+// BroadcastMapSetsChanged invalidates map-set lists and panes in every tab,
+// connected or not. A deletion is global: even a client following another set
+// may show the deleted set in Settings or a selector.
 func (m *Manager) BroadcastMapSetsChanged() {
-	m.mu.Lock()
-	sessions := make([]*Session, 0, len(m.sessions))
-	for _, sess := range m.sessions {
-		if !sess.IsClosed() {
-			sessions = append(sessions, sess)
-		}
-	}
-	m.mu.Unlock()
-	for _, sess := range sessions {
-		sess.BroadcastServerMsg(ServerMsg{Type: "map_sets_changed"})
-	}
+	m.broadcastAppEvent(ServerMsg{Type: "map_sets_changed"}, anySession)
 }
 
-// BroadcastAppLanguageChanged emits one lightweight notification per active
-// session. Session fanout then delivers that single state change to each tab;
-// no VM, parser, tracker, or transport state is rebuilt.
+// BroadcastAppLanguageChanged emits one lightweight notification per live
+// session (whose fanout delivers it to each attached tab) and per tab without
+// a live session; no VM, parser, tracker, or transport state is rebuilt.
 func (m *Manager) BroadcastAppLanguageChanged(locale string) {
-	m.mu.Lock()
-	sessions := make([]*Session, 0, len(m.sessions))
-	for _, sess := range m.sessions {
-		if !sess.IsClosed() {
-			sessions = append(sessions, sess)
-		}
-	}
-	m.mu.Unlock()
-	for _, sess := range sessions {
-		sess.BroadcastServerMsg(ServerMsg{Type: "app_language_changed", AppLanguage: locale})
-	}
+	m.broadcastAppEvent(ServerMsg{Type: "app_language_changed", AppLanguage: locale}, anySession)
 }
+
+func anySession(int64) bool { return true }
 
 // BroadcastRoomKnowledgeChanged invalidates only the lazy knowledge view for
 // one logical room. It deliberately does not reload mapper indexes or rooms:

@@ -480,7 +480,7 @@ func (s *Server) setActiveMapSet(w http.ResponseWriter, r *http.Request) {
 	if body.MapSetID != nil {
 		setID = *body.MapSetID
 	}
-	if err := s.activateMapSet(id, setID); err != nil {
+	if err := s.activateMapSet(id, setID, true); err != nil {
 		if errors.Is(err, storage.ErrSessionNotFound) {
 			writeMapperTextError(w, http.StatusNotFound, locale, appi18n.MapperAdminSessionNotFound, map[string]any{"id": id})
 			return
@@ -503,12 +503,22 @@ func (s *Server) setActiveMapSet(w http.ResponseWriter, r *http.Request) {
 // activateMapSet makes setID (<=0 clears) the session's active map set. A live
 // session switches through Session.SetActiveMapSet, which rebuilds its tracker
 // and broadcasts the reset position; an offline one only updates the column.
-// Both the active-map-set endpoint and the import's "make active" use it.
-func (s *Server) activateMapSet(sessionID, setID int64) error {
+// The active-map-set endpoint, MCP and the import's "make active" use it.
+//
+// With announce, the session's open tabs (connected or not) are told, so their
+// map panes load the new set. The import passes false: it announces the new
+// set to every tab right afterwards anyway.
+func (s *Server) activateMapSet(sessionID, setID int64, announce bool) error {
+	var err error
 	if sess, ok := s.manager.GetSession(sessionID); ok {
-		return sess.SetActiveMapSet(setID)
+		err = sess.SetActiveMapSet(setID)
+	} else {
+		err = s.store.SetActiveMapSetID(sessionID, setID)
 	}
-	return s.store.SetActiveMapSetID(sessionID, setID)
+	if err == nil && announce {
+		s.manager.NotifyActiveMapSetChanged(sessionID)
+	}
+	return err
 }
 
 // activateImportedMapSet handles the import's optional session_id form field.
@@ -534,7 +544,7 @@ func (s *Server) activateImportedMapSet(locale appi18n.Locale, raw string, setID
 	if err != nil || sessionID <= 0 {
 		return failure(appi18n.MapperInvalidSessionID, nil)
 	}
-	if err := s.activateMapSet(sessionID, setID); err != nil {
+	if err := s.activateMapSet(sessionID, setID, false); err != nil {
 		switch {
 		case errors.Is(err, storage.ErrSessionNotFound):
 			return failure(appi18n.MapperAdminSessionNotFound, map[string]any{"id": sessionID})

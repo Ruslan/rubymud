@@ -57,5 +57,6 @@ Use this when you need to understand how `rubymud` communicates with MUD servers
 
 - **Manager**: `go/internal/session/manager.go` tracks all active MUD sessions.
 - **Multi-client Support**: Multiple browser clients can attach to the same MUD session. The backend broadcasts logs to all attached clients.
+- **App events without a connection**: A tab keeps its WebSocket open while its session is disconnected (never connected, or closed). App-level events (`map_sets_changed`, including a switch of that session's active map set, and `app_language_changed`) still reach it through a per-socket listener in `session.Manager` (`go/internal/session/listeners.go`); a tab attached to a live session gets them through the session only, so each tab receives each event once.
 - **Restore Logic**: When a browser client connects, the server performs a "restore" process, sending the most recent N lines of history from SQLite to the client so the UI can rebuild its buffer.
 - **Batching**: To improve performance during high-frequency output (e.g., combat), the server batches log entries and sends them as a single WebSocket message.

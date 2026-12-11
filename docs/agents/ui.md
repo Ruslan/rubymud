@@ -222,7 +222,7 @@ other MUD data remain raw interpolation values.
 
 Saving the instance language reloads the Settings page. After the database
 commit, the server also sends one `app_language_changed` event to each active
-session. The game client accepts only a supported locale, applies it to all
+session and to each tab whose session is not connected. The game client accepts only a supported locale, applies it to all
 active mapper controllers and degraded-pane notices, retains it for panes mounted
 later, and only then updates `window.APP_LANGUAGE`. Invalid live values are a
 strict no-op. This path does not reconnect the game, reload a VM, or fetch locale
