@@ -993,7 +993,6 @@ installDesktopLinkRouting(document);
       text: boot.APP_FIRST_RUN_HINT,
       keyMapURL: boot.APP_FIRST_RUN_KEY_MAP,
       locale: readFirstRunHintLocale(),
-      openKeyMap: (url) => openAppWindow(url, "keymap"),
       openHotkeySettings: () => openAppWindow("/settings#hotkeys", "settings"),
     });
   }

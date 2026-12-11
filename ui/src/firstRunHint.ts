@@ -21,7 +21,6 @@ export interface FirstRunHintOptions {
   text: string | undefined;
   keyMapURL?: string | undefined;
   locale: Locale;
-  openKeyMap: (url: string) => void;
   openHotkeySettings: () => void;
 }
 
@@ -43,15 +42,7 @@ export function mountFirstRunHint(opts: FirstRunHintOptions): HTMLElement | null
   text.appendChild(settings);
   el.appendChild(text);
 
-  const keyMapURL = opts.keyMapURL;
-  if (keyMapURL) {
-    const link = document.createElement('button');
-    link.type = 'button';
-    link.className = 'first-run-hint__keymap';
-    link.textContent = label.keyMap;
-    link.addEventListener('click', () => opts.openKeyMap(keyMapURL));
-    el.appendChild(link);
-  }
+  if (opts.keyMapURL) el.appendChild(keyMapLink(opts.keyMapURL, label.keyMap, el));
 
   const close = document.createElement('button');
   close.type = 'button';
@@ -67,4 +58,60 @@ export function mountFirstRunHint(opts: FirstRunHintOptions): HTMLElement | null
 
   opts.container.insertBefore(el, opts.before);
   return el;
+}
+
+// The key map is an overlay above the hint, not a separate window: hovering
+// the link shows it, a click pins it (touch has no hover), and Escape or a
+// click elsewhere closes a pinned one. Document listeners live only while the
+// overlay is pinned.
+function keyMapLink(url: string, text: string, hint: HTMLElement): HTMLElement {
+  const link = document.createElement('button');
+  link.type = 'button';
+  link.className = 'first-run-hint__keymap';
+  link.textContent = text;
+  link.setAttribute('aria-expanded', 'false');
+
+  const pop = document.createElement('div');
+  pop.className = 'first-run-hint__keymap-pop';
+  pop.hidden = true;
+  const img = document.createElement('img');
+  img.src = url;
+  img.alt = text;
+  pop.appendChild(img);
+  hint.appendChild(pop);
+
+  let pinned = false;
+  const show = (visible: boolean) => {
+    pop.hidden = !visible;
+    link.setAttribute('aria-expanded', String(visible && pinned));
+  };
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') unpin();
+  };
+  const onDown = (event: MouseEvent) => {
+    if (event.target instanceof Node && (pop.contains(event.target) || link.contains(event.target))) return;
+    unpin();
+  };
+  function unpin() {
+    pinned = false;
+    show(false);
+    document.removeEventListener('keydown', onKey);
+    document.removeEventListener('mousedown', onDown);
+  }
+
+  link.addEventListener('mouseenter', () => show(true));
+  link.addEventListener('focus', () => show(true));
+  link.addEventListener('mouseleave', () => { if (!pinned) show(false); });
+  link.addEventListener('blur', () => { if (!pinned) show(false); });
+  link.addEventListener('click', () => {
+    if (pinned) {
+      unpin();
+      return;
+    }
+    pinned = true;
+    show(true);
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onDown);
+  });
+  return link;
 }

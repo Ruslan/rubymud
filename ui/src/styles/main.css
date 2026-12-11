@@ -2113,6 +2113,7 @@ body {
 
 /* First-run key hint (desktop RMUD preset), above the command input. */
 .first-run-hint {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -2138,6 +2139,29 @@ body {
   text-decoration: underline;
   cursor: pointer;
   font: inherit;
+}
+
+.first-run-hint__keymap-pop {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 6px);
+  z-index: 50;
+  width: min(960px, calc(100vw - 24px));
+  padding: 0;
+  border-radius: 14px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.first-run-hint__keymap-pop[hidden] {
+  display: none;
+}
+
+.first-run-hint__keymap-pop img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 14px;
 }
 
 .first-run-hint__close {
