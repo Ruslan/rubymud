@@ -39,6 +39,11 @@ func TestBootDataCarriesLocalizedFirstRunHint(t *testing.T) {
 		"https://example.com/keys.svg": "",
 		"//example.com/keys.svg":       "",
 		"javascript:alert(1)":          "",
+		"/rmud-keys\tmac.svg":          "", // control characters
+		"/rmud-keys\nmac.svg":          "",
+		"/rmud-keys\x00.svg":           "",
+		"/rmud-keys\x1b.svg":           "",
+		"/rmud-keys\x7f.svg":           "",
 	} {
 		if err := s.store.SetSetting(FirstRunKeyMapSetting, value); err != nil {
 			t.Fatal(err)

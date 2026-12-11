@@ -95,7 +95,7 @@ func (s *Server) handleDesktopOpen(w http.ResponseWriter, r *http.Request) {
 // relative and non-http URLs (javascript:, file:, data:, mailto:) are refused.
 func resolveDesktopOpenURL(raw, origin string) (*url.URL, bool, error) {
 	errInvalid := errors.New("only http(s) URLs and RubyMUD pages can be opened")
-	if raw == "" || strings.ContainsAny(raw, "\\\x00\r\n") {
+	if raw == "" || strings.ContainsRune(raw, '\\') || hasControlChar(raw) {
 		return nil, false, errInvalid
 	}
 	base, err := url.Parse(origin)
@@ -121,4 +121,15 @@ func (s *Server) desktopWindowTitle(u *url.URL) string {
 		return "RubyMUD — " + appi18n.Message(s.appLanguage(), appi18n.DesktopWindowSettings, nil)
 	}
 	return "RubyMUD"
+}
+
+// hasControlChar reports whether s holds an ASCII control character
+// (\x00-\x1f or DEL): none belongs in a URL or path the server hands on.
+func hasControlChar(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
 }

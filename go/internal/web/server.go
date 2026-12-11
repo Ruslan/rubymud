@@ -746,7 +746,7 @@ func (s *Server) injectAppBoot(html string) string {
 
 func (s *Server) firstRunKeyMap() string {
 	path, err := s.store.GetSetting(FirstRunKeyMapSetting)
-	if err != nil || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.ContainsAny(path, "\\:") {
+	if err != nil || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.ContainsAny(path, "\\:") || hasControlChar(path) {
 		return ""
 	}
 	return path

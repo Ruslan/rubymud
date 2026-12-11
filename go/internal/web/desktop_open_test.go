@@ -86,6 +86,10 @@ func TestDesktopOpenRefusesJunk(t *testing.T) {
 		`{"url":"settings","target":"window"}`, // relative without a slash
 		`{"url":"/\\example.com","target":"window"}`,
 		`{"url":"","target":"browser"}`,
+		`{"url":"/settings\tx","target":"window"}`, // control characters
+		`{"url":"/settings\u001b[2J","target":"window"}`,
+		`{"url":"https://example.com/\u0001","target":"browser"}`,
+		`{"url":"https://example.com/\u007f","target":"browser"}`,
 		`{"url":"/settings","target":"tab"}`,
 		`{"url":"/settings","target":"window","extra":1}`,
 		`not json`,
