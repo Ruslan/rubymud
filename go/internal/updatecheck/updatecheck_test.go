@@ -404,6 +404,41 @@ func TestCadenceAndCacheAcrossRestarts(t *testing.T) {
 	}
 }
 
+// A check saved while the clock ran ahead (then corrected backwards) must not
+// hold off the next one until the clock catches up with it.
+func TestCheckTimesInTheFutureMakeTheCheckDue(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, "v0.3.0", true)
+	h.clock.advance(30 * 24 * time.Hour) // a clock a month fast
+	_ = h.checker.Check(ctx, true)
+	if got := h.gh.requests.Load(); got != 1 {
+		t.Fatalf("requests = %d, want 1", got)
+	}
+	h.clock.advance(-30 * 24 * time.Hour) // corrected
+	restarted := h.newChecker("v0.3.0", true)
+	restarted.tick(ctx) // the periodic loop's look
+	if got := h.gh.requests.Load(); got != 2 {
+		t.Fatalf("after the correction: requests = %d, want 2 (checked_at in the future)", got)
+	}
+	_ = restarted.Check(ctx, true)
+	if got := h.gh.requests.Load(); got != 2 {
+		t.Fatalf("then the daily cadence again: requests = %d, want 2", got)
+	}
+
+	// The same for a failed attempt saved in the future (hourly retry).
+	h.gh.set(http.StatusForbidden, `{}`)
+	h.clock.advance(CheckInterval + 30*24*time.Hour)
+	_ = restarted.Check(ctx, true)
+	if got := h.gh.requests.Load(); got != 3 {
+		t.Fatalf("failed check: requests = %d, want 3", got)
+	}
+	h.clock.advance(-30 * 24 * time.Hour)
+	_ = restarted.Check(ctx, true)
+	if got := h.gh.requests.Load(); got != 4 {
+		t.Fatalf("after the correction: requests = %d, want 4 (attempted_at in the future)", got)
+	}
+}
+
 func TestTickPlansTheNextLook(t *testing.T) {
 	h := newHarness(t, "v0.3.0", true)
 	if wait := h.checker.tick(context.Background()); wait != maxWait {

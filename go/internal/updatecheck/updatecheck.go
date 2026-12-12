@@ -242,8 +242,13 @@ func (c *Checker) saveState(st state) error {
 }
 
 // nextDue is when the next check may run: a day after the last success and
-// an hour after the last attempt.
-func nextDue(st state) time.Time {
+// an hour after the last attempt. A saved time later than now means the
+// clock was ahead then and has been corrected: the check is due now rather
+// than when the clock catches up with it.
+func nextDue(st state, now time.Time) time.Time {
+	if st.CheckedAt.After(now) || st.AttemptedAt.After(now) {
+		return now
+	}
 	due := st.CheckedAt.Add(CheckInterval)
 	if retry := st.AttemptedAt.Add(RetryInterval); retry.After(due) {
 		due = retry
@@ -317,7 +322,7 @@ func (c *Checker) Check(ctx context.Context, onlyIfDue bool) error {
 		return nil // nothing to compare a release with
 	}
 	st := c.loadState()
-	if onlyIfDue && c.now().Before(nextDue(st)) {
+	if now := c.now(); onlyIfDue && now.Before(nextDue(st, now)) {
 		return nil
 	}
 	release, err := c.fetch(ctx)
@@ -369,7 +374,8 @@ func (c *Checker) tick(ctx context.Context) time.Duration {
 		return maxWait
 	}
 	_ = c.Check(ctx, true)
-	wait := nextDue(c.loadState()).Sub(c.now())
+	now := c.now()
+	wait := nextDue(c.loadState(), now).Sub(now)
 	if wait < time.Minute {
 		wait = time.Minute
 	}
