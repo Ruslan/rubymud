@@ -26,6 +26,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/gorilla/websocket"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 
 	"rubymud/go/internal/buildinfo"
 	"rubymud/go/internal/colorreg"
@@ -1733,32 +1734,16 @@ func (s *Server) getLogContext(w http.ResponseWriter, r *http.Request) {
 		after = 20
 	}
 
-	var allEntries []storage.LogEntry
-
-	if before > 0 {
-		entries, err := s.store.LogRangeDetailed(id, entryID, before)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		allEntries = append(allEntries, entries...)
-	}
-
-	// Fetch anchor entry with session_id check and overlays
-	anchor, err := s.store.LogEntryByID(id, entryID)
-	if err != nil {
+	// The entry may be a search hit in a log archive; its context crosses into
+	// the neighbouring archive or the main database at the edges.
+	allEntries, err := s.store.LogContext(id, entryID, before, after)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		http.Error(w, "entry not found", http.StatusNotFound)
 		return
 	}
-	allEntries = append(allEntries, anchor)
-
-	if after > 0 {
-		entries, err := s.store.LogsSinceID(id, entryID, after)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		allEntries = append(allEntries, entries...)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 
 	loc := s.resolveRequestLocation(id, r.URL.Query().Get("tz"))
@@ -1799,31 +1784,13 @@ func (s *Server) downloadLogs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Disposition", "attachment; filename=logs.txt")
 
-	db := s.store.DB().Model(&storage.LogRecord{}).
-		Where("session_id = ?", id).
-		Where("NOT EXISTS (SELECT 1 FROM log_overlays gag WHERE gag.log_entry_id = log_entries.id AND gag.overlay_type = 'gag')")
-
-	if !from.Time.IsZero() {
-		db = db.Where("created_at >= ?", from)
-	}
-	if !to.Time.IsZero() {
-		db = db.Where("created_at <= ?", to)
-	}
-
-	rows, err := db.Order("created_at ASC, id ASC").Rows()
+	// Archived days included: the stream runs through the log archives first.
+	err = s.store.StreamPlainLog(id, from, to, func(record storage.LogRecord) error {
+		_, err := fmt.Fprintf(w, "[%s] %s\n", record.CreatedAt.Time.In(loc).Format("2006-01-02 15:04:05 -0700"), record.PlainText)
+		return err
+	})
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var record storage.LogRecord
-		if err := s.store.DB().ScanRows(rows, &record); err != nil {
-			log.Printf("error scanning row: %v", err)
-			continue
-		}
-		fmt.Fprintf(w, "[%s] %s\n", record.CreatedAt.Time.In(loc).Format("2006-01-02 15:04:05 -0700"), record.PlainText)
+		log.Printf("log download: %v", err)
 	}
 }
 

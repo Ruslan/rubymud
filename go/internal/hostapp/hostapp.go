@@ -171,6 +171,13 @@ func New(store *storage.Store, opts Options) (*Host, error) {
 		BaseURL:        opts.UpdateCheckBaseURL,
 	})
 	server.SetUpdateChecker(updates)
+
+	archiveCfg, startDelay, interval, err := logArchiveSettings(os.LookupEnv, listenerConfig.CurrentAddr)
+	if err != nil {
+		return nil, fmt.Errorf("log archive test hook: %w", err)
+	}
+	store.StartLogArchiver(archiveCfg, startDelay, interval)
+
 	updatesCtx, stopUpdates := context.WithCancel(context.Background())
 	return &Host{
 		Store: store, Manager: manager, Server: server, Listener: listenerConfig,

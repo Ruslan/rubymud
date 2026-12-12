@@ -273,7 +273,9 @@ not impose a maximum positive `limit`.
 
 Arguments: required `before_id`; optional `session_id`, `buffer`, `tz`,
 `last_seen_log_id`, and `limit` (default 50 when zero or negative). Returns
-visible lines with ids lower than `before_id`, for upward history pagination.
+visible lines with ids lower than `before_id`, for upward history pagination;
+the pages continue into the log archives (`data/logs`) once the main database
+runs out.
 
 ### `mud_search`
 
@@ -282,7 +284,8 @@ Arguments: required `query`; optional `session_id`, `buffer`, `tz`,
 `max_groups` (default 10 when zero or negative). Searches visible output and
 command hints case-insensitively, returns newest matching groups with context,
 and says when none match. The underlying search considers at most 50 text and
-50 command-hint matches per call.
+50 command-hint matches per call. Search covers the log archives too: pages go
+from the main database into the archives, newest first, through `before_id`.
 
 ### `mud_send_command`
 

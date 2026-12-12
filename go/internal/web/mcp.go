@@ -1008,7 +1008,7 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			content, isError = err.Error(), true
 			break
 		}
-		entries, err := s.store.LogRangeDetailedForBuffer(sid, buffer, *args.BeforeID, args.Limit)
+		entries, err := s.store.LogRangeBeforeAcrossArchives(sid, buffer, *args.BeforeID, args.Limit)
 		if err != nil {
 			return nil, err
 		}
