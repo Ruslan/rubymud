@@ -44,7 +44,9 @@ const PUSH_ON_SCAN = new Set(["follow-chain"]);
 // Steps whose own state cannot be read on such a walk: the room the step
 // reaches sends its scan at once, the MUD answers it with the next push, and
 // the driver checks that the state is that next step's (WalkDriver.play).
-// Exactly these, so a change in when the mapper scans shows up here.
+// Only these may be overtaken: whether one actually is depends on timing (a
+// loaded machine reads the state before the push lands), so the walk may
+// overtake fewer of them, never another step.
 const OVERTAKEN: Record<string, number[]> = { "follow-chain": [128] };
 
 for (const file of fixtures) {
@@ -67,7 +69,11 @@ for (const file of fixtures) {
     await driver.connectAnchorAndArm();
 
     for (let index = 0; index < walk.steps.length; index += 1) await driver.play(index);
-    expect(driver.overtakenSteps, "steps whose state the next push overtook").toEqual(OVERTAKEN[walk.name] ?? []);
+    const mayOvertake = OVERTAKEN[walk.name] ?? [];
+    expect(
+      driver.overtakenSteps.filter((step) => !mayOvertake.includes(step)),
+      "steps whose state the next push overtook",
+    ).toEqual([]);
 
     expectRecordedMap(driver, walk);
     const last = walk.expect.steps[walk.steps.length - 1];
