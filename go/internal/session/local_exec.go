@@ -66,6 +66,14 @@ func splitExecOutputLines(output string) []string {
 	return lines
 }
 
+// localExecCommand builds the #exec command; on Windows it never opens a
+// console window.
+func localExecCommand(ctx context.Context, path string, args []string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, path, args...)
+	hideExecConsole(cmd)
+	return cmd
+}
+
 func (s *Session) runLocalExec(path string, args []string) []string {
 	if err := validateLocalExecPath(path); err != nil {
 		return []string{fmt.Sprintf("#exec: %v", err)}
@@ -74,7 +82,7 @@ func (s *Session) runLocalExec(path string, args []string) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), localExecTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, path, args...)
+	cmd := localExecCommand(ctx, path, args)
 	var output cappedBuffer
 	output.limit = localExecMaxOutputBytes
 	cmd.Stdout = &output
