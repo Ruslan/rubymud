@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -456,49 +457,6 @@ func (s *Store) LogRangeDetailedForBuffer(sessionID int64, buffer string, before
 	return s.logEntriesFromRecords(records)
 }
 
-func (s *Store) LogRangeByDate(sessionID int64, from, to SQLiteTime, limit, offset int) ([]LogEntry, int64, error) {
-	var count int64
-	baseQuery := s.db.Model(&LogRecord{}).
-		Where("session_id = ?", sessionID).
-		Where(visibleLogEntrySQL)
-
-	if !from.Time.IsZero() {
-		baseQuery = baseQuery.Where("created_at >= ?", from)
-	}
-	if !to.Time.IsZero() {
-		baseQuery = baseQuery.Where("created_at <= ?", to)
-	}
-
-	if err := baseQuery.Count(&count).Error; err != nil {
-		return nil, 0, err
-	}
-
-	var records []LogRecord
-	err := baseQuery.Order("created_at ASC, id ASC").
-		Limit(limit).
-		Offset(offset).
-		Find(&records).Error
-	if err != nil {
-		return nil, 0, err
-	}
-
-	entries := make([]LogEntry, 0, len(records))
-	for _, r := range records {
-		entries = append(entries, LogEntry{
-			ID:        r.ID,
-			Buffer:    r.WindowName,
-			RawText:   r.RawText,
-			PlainText: r.PlainText,
-			CreatedAt: r.CreatedAt,
-		})
-	}
-
-	if err := s.loadOverlays(entries); err != nil {
-		return nil, 0, err
-	}
-	return entries, count, nil
-}
-
 func (s *Store) LogEntryByID(sessionID, entryID int64) (LogEntry, error) {
 	var record LogRecord
 	err := s.db.Where("id = ? AND session_id = ?", entryID, sessionID).Where(visibleLogEntrySQL).First(&record).Error
@@ -649,6 +607,12 @@ type ExportStreamOptions struct {
 	From            SQLiteTime
 	To              SQLiteTime
 	IncludeCommands bool
+	// afterID skips rows at or below the committed archive boundary when the
+	// main database is read (they are served from their archive).
+	afterID int64
+	// chunkFrom/chunkTo ("" for open) cut an archive export into days:
+	// created_at >= chunkFrom AND created_at < chunkTo.
+	chunkFrom, chunkTo string
 }
 
 // buildExportUnion builds the inner UNION query (server "mud" output + optional
@@ -678,6 +642,18 @@ func buildExportUnion(opts ExportStreamOptions) (string, []any) {
 		outputSQL += " AND created_at <= ?"
 		args = append(args, opts.To)
 	}
+	if opts.afterID > 0 {
+		outputSQL += " AND id > ?"
+		args = append(args, opts.afterID)
+	}
+	if opts.chunkFrom != "" {
+		outputSQL += " AND created_at >= ?"
+		args = append(args, opts.chunkFrom)
+	}
+	if opts.chunkTo != "" {
+		outputSQL += " AND created_at < ?"
+		args = append(args, opts.chunkTo)
+	}
 
 	if !opts.IncludeCommands {
 		return outputSQL, args
@@ -698,6 +674,18 @@ func buildExportUnion(opts ExportStreamOptions) (string, []any) {
 	if !opts.To.Time.IsZero() {
 		cmdSQL += " AND o.created_at <= ?"
 		args = append(args, opts.To)
+	}
+	if opts.afterID > 0 {
+		cmdSQL += " AND le.id > ?"
+		args = append(args, opts.afterID)
+	}
+	if opts.chunkFrom != "" {
+		cmdSQL += " AND o.created_at >= ?"
+		args = append(args, opts.chunkFrom)
+	}
+	if opts.chunkTo != "" {
+		cmdSQL += " AND o.created_at < ?"
+		args = append(args, opts.chunkTo)
 	}
 	return outputSQL + " UNION ALL " + cmdSQL, args
 }
@@ -731,29 +719,73 @@ func decodeCommandItem(item *ExportStreamItem) error {
 // commands collapse into a single row keeping only the latest timestamp, which
 // is unusable for a time-ordered replay. command_hint overlays are appended
 // once per send, each with its own created_at, giving a faithful stream.
+//
+// The stream covers the archives whose window meets the range, oldest first,
+// then the main database; their id ranges and windows do not overlap, so the
+// concatenation stays in time order.
 func (s *Store) StreamExportLog(opts ExportStreamOptions, fn func(ExportStreamItem) error) error {
+	return s.forEachLogSourceInRange(opts.From, opts.To, func(src logSource) (bool, error) {
+		sourceOpts := opts
+		sourceOpts.afterID = src.floor
+		if src.archive == nil {
+			return streamExportFrom(src.db, sourceOpts, fn)
+		}
+		// An archive sorts in memory (no temporary files through its VFS), so
+		// it is exported one UTC day at a time: before the window, each day of
+		// it, after it (the outer two are normally empty).
+		bounds := []time.Time{{}} // zero: open end
+		for day := src.meta.From; !day.After(src.meta.To); day = day.AddDate(0, 0, 1) {
+			bounds = append(bounds, day)
+		}
+		bounds = append(bounds, time.Time{})
+		for i := 0; i+1 < len(bounds); i++ {
+			lo, hi := bounds[i], bounds[i+1]
+			if !opts.To.Time.IsZero() && !lo.IsZero() && lo.After(opts.To.Time) {
+				break
+			}
+			if !opts.From.Time.IsZero() && !hi.IsZero() && !hi.After(opts.From.Time) {
+				continue
+			}
+			dayOpts := sourceOpts
+			if !lo.IsZero() {
+				dayOpts.chunkFrom = sqliteTimeBound(lo)
+			}
+			if !hi.IsZero() {
+				dayOpts.chunkTo = sqliteTimeBound(hi)
+			}
+			if fromSource, err := streamExportFrom(src.db, dayOpts, fn); err != nil {
+				return fromSource, err
+			}
+		}
+		return false, nil
+	})
+}
+
+// streamExportFrom streams one source. fromSource reports whether an error
+// came from reading the source (an archive is then skipped) rather than from fn.
+func streamExportFrom(db *gorm.DB, opts ExportStreamOptions, fn func(ExportStreamItem) error) (fromSource bool, err error) {
 	union, args := buildExportUnion(opts)
 	query := "SELECT kind, ansi, buffer, created_at, row_id FROM (SELECT kind, ansi, buffer, created_at, row_id, " + exportSortKeyExpr + " AS sort_key FROM (" + union + ") AS merged) AS keyed ORDER BY sort_key ASC, kind ASC, row_id ASC"
 
-	rows, err := s.db.Raw(query, args...).Rows()
+	rows, err := db.Raw(query, args...).Rows()
 	if err != nil {
-		return err
+		return true, err
 	}
 	defer rows.Close()
 
 	for rows.Next() {
 		var item ExportStreamItem
-		if err := s.db.ScanRows(rows, &item); err != nil {
-			return err
+		if err := db.ScanRows(rows, &item); err != nil {
+			return true, err
 		}
 		if err := decodeCommandItem(&item); err != nil {
-			return err
+			return true, err
 		}
 		if err := fn(item); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return rows.Err()
+	return true, rows.Err()
 }
 
 // displayOverlaysSQL loads the overlays that change how a batch of lines is
@@ -766,6 +798,12 @@ WHERE log_entry_id IN ? AND +overlay_type IN ('command_hint', 'button', 'substit
 ORDER BY id ASC`
 
 func (s *Store) loadOverlays(entries []LogEntry) error {
+	return loadOverlaysIn(s.db, entries)
+}
+
+// loadOverlaysIn loads the display overlays of entries from db, the main
+// database or the archive that holds them.
+func loadOverlaysIn(db *gorm.DB, entries []LogEntry) error {
 	if len(entries) == 0 {
 		return nil
 	}
@@ -778,7 +816,7 @@ func (s *Store) loadOverlays(entries []LogEntry) error {
 	}
 
 	var overlays []LogOverlay
-	err := s.db.Raw(displayOverlaysSQL, ids).Scan(&overlays).Error
+	err := db.Raw(displayOverlaysSQL, ids).Scan(&overlays).Error
 	if err != nil {
 		return err
 	}
@@ -847,9 +885,47 @@ func (s *Store) SearchLogsDetailedForBuffer(sessionID int64, buffer, query strin
 	return s.searchLogsDetailed(sessionID, buffer, query, contextLines, beforeID)
 }
 
+// searchLogsDetailed returns the newest page of matches older than beforeID
+// (0: no bound). It searches the main database first and then the archives,
+// newest first, and returns the first source's page that has matches: the
+// sources hold disjoint, ordered id ranges, so the returned cursor (the
+// oldest match id) carries the next page on into older sources.
 func (s *Store) searchLogsDetailed(sessionID int64, buffer, query string, contextLines int, beforeID int64) ([][]LogEntry, int64, error) {
-	// Build a GLOB pattern for case-insensitive Unicode search.
-	// GLOB in SQLite is case-sensitive, but we can make it insensitive by using [aA] patterns.
+	pattern := searchGlobPattern(query)
+	set, err := s.logSources(time.Time{}, time.Time{})
+	if err != nil {
+		return nil, 0, err
+	}
+	defer set.release()
+
+	main := set.main()
+	if beforeID <= 0 || beforeID > main.floor+1 {
+		groups, cursor, err := searchLogsIn(main, sessionID, buffer, pattern, contextLines, beforeID)
+		if err != nil || len(groups) > 0 {
+			return groups, cursor, err
+		}
+	}
+	archives := set.archives()
+	for i := len(archives) - 1; i >= 0; i-- {
+		src := archives[i]
+		if beforeID > 0 && src.meta.MinID >= beforeID {
+			continue
+		}
+		groups, cursor, err := searchLogsIn(src, sessionID, buffer, pattern, contextLines, beforeID)
+		if err != nil {
+			s.archives.markBad(src.archive.file(), err)
+			continue
+		}
+		if len(groups) > 0 {
+			return groups, cursor, nil
+		}
+	}
+	return nil, 0, nil
+}
+
+// searchGlobPattern builds a case-insensitive Unicode GLOB pattern: GLOB is
+// case-sensitive, so every cased letter becomes a [xX] class.
+func searchGlobPattern(query string) string {
 	escaped := escapeGlob(query)
 	var globPattern strings.Builder
 	globPattern.WriteByte('*')
@@ -866,17 +942,23 @@ func (s *Store) searchLogsDetailed(sessionID int64, buffer, query string, contex
 		}
 	}
 	globPattern.WriteByte('*')
-	pattern := globPattern.String()
+	return globPattern.String()
+}
 
+// searchLogsIn is one source's page of searchLogsDetailed.
+func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contextLines int, beforeID int64) ([][]LogEntry, int64, error) {
 	// Match log entries by MUD output text.
 	var textMatchIDs []int64
-	db := s.db.Model(&LogRecord{}).Where("session_id = ? AND plain_text GLOB ?", sessionID, pattern).Where(visibleLogEntrySQL)
+	db := src.db.Model(&LogRecord{}).Where("session_id = ? AND plain_text GLOB ?", sessionID, pattern).Where(visibleLogEntrySQL)
 	if buffer != "" {
 		db = db.Where("window_name = ?", buffer)
 	}
 
 	if beforeID > 0 {
 		db = db.Where("id < ?", beforeID)
+	}
+	if src.floor > 0 {
+		db = db.Where("id > ?", src.floor)
 	}
 	// Limit results per page to 50 matches to avoid overwhelming the UI
 	if err := db.Order("id DESC").Limit(50).Pluck("id", &textMatchIDs).Error; err != nil {
@@ -892,12 +974,15 @@ func (s *Store) searchLogsDetailed(sessionID int64, buffer, query string, contex
 		commandScopeArgs = append(commandScopeArgs, buffer)
 	}
 	commandScopeSQL += " AND " + visibleLogEntrySQL + ")"
-	cmdDB := s.db.Model(&LogOverlay{}).
+	cmdDB := src.db.Model(&LogOverlay{}).
 		Where("overlay_type = 'command_hint' AND payload_json GLOB ?", pattern).
 		Where(commandScopeSQL, commandScopeArgs...)
 
 	if beforeID > 0 {
 		cmdDB = cmdDB.Where("log_entry_id < ?", beforeID)
+	}
+	if src.floor > 0 {
+		cmdDB = cmdDB.Where("log_entry_id > ?", src.floor)
 	}
 	if err := cmdDB.Order("log_entry_id DESC").Limit(50).Pluck("log_entry_id", &cmdMatchIDs).Error; err != nil {
 		return nil, 0, err
@@ -928,6 +1013,10 @@ func (s *Store) searchLogsDetailed(sessionID int64, buffer, query string, contex
 			args = append(args, buffer)
 		}
 		scope += " AND NOT EXISTS (SELECT 1 FROM log_overlays gag WHERE gag.log_entry_id = " + alias + ".id AND gag.overlay_type = 'gag')"
+		if src.floor > 0 {
+			scope += " AND " + alias + ".id > ?"
+			args = append(args, src.floor)
+		}
 		return scope, args
 	}
 	previousScope, previousArgs := aliasedVisibleScope("le_previous")
@@ -969,7 +1058,7 @@ func (s *Store) searchLogsDetailed(sessionID int64, buffer, query string, contex
 	queryArgs = append(queryArgs, nextArgs...)
 	queryArgs = append(queryArgs, priorArgs...)
 	var records []contextualLogRecord
-	if err := s.db.Raw(contextSQL, queryArgs...).Scan(&records).Error; err != nil {
+	if err := src.db.Raw(contextSQL, queryArgs...).Scan(&records).Error; err != nil {
 		return nil, 0, err
 	}
 
@@ -983,7 +1072,7 @@ func (s *Store) searchLogsDetailed(sessionID int64, buffer, query string, contex
 			CreatedAt: r.CreatedAt,
 		})
 	}
-	if err := s.loadOverlays(allEntries); err != nil {
+	if err := loadOverlaysIn(src.db, allEntries); err != nil {
 		return nil, 0, err
 	}
 

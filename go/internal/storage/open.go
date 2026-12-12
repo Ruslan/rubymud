@@ -3,6 +3,7 @@ package storage
 import (
 	"embed"
 	"fmt"
+	"log"
 	"net/url"
 	"path/filepath"
 	"sort"
@@ -71,6 +72,12 @@ func Open(path string) (*Store, error) {
 		if err := store.SetSetting(edgeDoorsBackfilledKey, "1"); err != nil {
 			return nil, fmt.Errorf("recording %s: %w", edgeDoorsBackfilledKey, err)
 		}
+	}
+
+	// Before anything connects: after the first log rotation the file is
+	// mostly free pages, and one VACUUM turns on incremental auto-vacuum.
+	if err := store.convertToIncrementalVacuum(); err != nil {
+		log.Printf("log archives: one-time VACUUM failed, the file keeps its size: %v", err)
 	}
 
 	if dbPath != "" {
@@ -442,10 +449,12 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.closeOnce.Do(func() {
+		s.stopLogArchiver()
 		if s.walCheckpointStop != nil {
 			close(s.walCheckpointStop)
 			<-s.walCheckpointDone
 		}
+		s.archives.closeAll()
 	})
 	sqlDB, err := s.db.DB()
 	if err != nil {

@@ -76,7 +76,7 @@ func TestLogQueriesUseTheRetainedIndexes(t *testing.T) {
 
 	cases := []struct {
 		name, query, want string
-		args               []any
+		args              []any
 	}{
 		{"restore one buffer", capture.queries[0], "log_entries_session_window_id_idx", nil},
 		{"html export range", exportSQL, "log_entries_session_created_idx", exportArgs},

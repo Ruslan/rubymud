@@ -105,6 +105,84 @@ ORDER BY sp.order_index, sr.position, sr.id;
 - Final client-visible text may differ after highlight/render pipeline.
 - `created_at` is always stored as UTC `RFC3339Nano` and is never rewritten. Only *presentation* is zoned: export (`/logs/download`), `/logs/search`, `/logs/{id}/context`, and the MCP log tools accept a `tz` request param and render `created_at.In(loc)` with an explicit offset. The web UI (Settings log viewer, search, export) sends the **viewer's browser** zone as `tz`, so results are presented in the reader's local time rather than the session's zone. Missing/invalid `tz` falls back to the session's `timezone`, then UTC.
 
+## Log archives
+
+Old log lines move out of `mudhost.db` into compressed, read-only SQLite files
+in `logs/` next to the database (`data/logs/`; the desktop app's data dir).
+Code: `go/internal/storage/log_archive*.go`, `go/internal/logarchive` (names,
+`fs.FS`, VFS), `go/internal/zstdseek` (seekable zstd).
+
+- **Rules** (constants in `log_archive_rotate.go`, injectable through
+  `LogArchiveConfig`): only lines older than 7 days, cut at the last UTC
+  midnight at least 7 days ago; a rotation runs only when that rotatable window
+  is estimated above 300 MB and the last rotation is more than 24 h ago. One
+  rotation writes everything from the previous window's end up to the cutoff
+  into one file `logs-YYYY-MM-DD_YYYY-MM-DD.sqlite.zst` (inclusive UTC days).
+  The archiver checks 2 minutes after start and then hourly
+  (`hostapp/logarchive.go`).
+- **Size estimate** (no dbstat, no table scan): the window is the id range
+  `(boundary, first id at/after the cutoff - 1]`, found per session through
+  `log_entries_session_created_idx`; its bytes are its row count times the
+  main database's live bytes per row, `(page_count - freelist_count) *
+  page_size / (max(id) - min(id) + 1)`. That share includes indexes and
+  overlays, and slightly overcounts by the non-log tables (map etc.).
+- **Id ranges, not time ranges.** An archive holds exactly the ids
+  `(previous boundary, boundary]`, all older than its window end. The committed
+  boundary is `app_settings` `logs.archive.boundary_id` (also
+  `logs.archive.through` = window end, `logs.archive.last_rotation_at`,
+  `logs.archive.pending` = file being written). Readers ignore an archive whose
+  ids go past the boundary (uncommitted) and read the main database with
+  `id > boundary`, so a crash between writing an archive and deleting its rows
+  never shows a line twice. The newest line is never deleted: SQLite numbers a
+  new row `max(id)+1`, so an emptied table would reuse archived ids.
+- **Rotation steps:** `ATTACH` a temp file on one main connection, `INSERT ...
+  SELECT` the window (autocommit, writes only the attached file), indexes,
+  `archive_meta`, `VACUUM`; compress to `<name>.tmp`, fsync, rename; reopen it
+  through the VFS and check metadata, `quick_check` and row counts against the
+  main database; commit the boundary; delete the rows in batches of 100 with
+  20 ms pauses (each its own short write; overlays go by `ON DELETE CASCADE`);
+  then `PRAGMA incremental_vacuum` steps. Any interruption is finished or
+  undone by the next run (`cleanUncommittedArchive`, `deleteArchivedLines`).
+- **Archive file:** plain SQLite (`log_entries`, `log_overlays`,
+  `archive_meta`; indexes on session/id, session/created_at,
+  session/window/id, overlays by entry and by type; no FTS) compressed in the
+  zstd seekable format: 256 KiB frames, level 11, seek table at the end. It is
+  a standard `.zst`: `zstd -d logs-….sqlite.zst` gives the `.sqlite`.
+- **Reading:** `logarchive.RegisterVFS` registers modernc's read-only VFS over
+  the directory; each open file decompresses frames on demand with a 12-frame
+  cache. DSN `file:<name>?vfs=…&mode=ro&immutable=1&_pragma=temp_store(2)`: no
+  WAL pragma, no writes, and temp b-trees/sorts stay in memory because the VFS
+  cannot create temporary files (a query that needs one fails with `disk I/O
+  error`). Keep archive queries index-ordered or small (the HTML export runs
+  one UTC day per query on an archive). Up to 4 archives stay open (LRU, idle
+  close after 2 min); on Windows files are opened with `FILE_SHARE_DELETE` so
+  the user can delete one while it is open.
+- **Who reads archives:** search (`SearchLogsDetailed*`, main first, then
+  archives newest first; the `before_id` cursor carries into older files), the
+  date-range view (`LogRangeByDate`), both exports (`StreamExportLog`,
+  `StreamPlainLog`), search context (`LogContext`, crosses file edges) and MCP
+  `mud_search` / `mud_get_output_range`. Restore, paging, the game loop and
+  everything else read only the main database.
+- **Discovery:** the directory is listed per request; names prune by date,
+  `archive_meta` is the authority once opened. A missing, unreadable,
+  corrupt, renamed (metadata disagrees with the name) or overlapping file is
+  skipped with one log line, never an error to the user. Deleting a file just
+  removes its period.
+- **Shrinking the main file:** after the first rotation, the next `Open`
+  (before any session connects) runs `PRAGMA auto_vacuum=INCREMENTAL; VACUUM`
+  once, if the deletes are finished and the live content is at most 400 MB
+  (1.2 GB file with 32 MB live: about 0.6 s). Later rotations free pages with
+  `incremental_vacuum(1024)` steps.
+- **Test hook:** `MUDHOST_TEST_LOG_ARCHIVE_NOW` (RFC3339) and
+  `MUDHOST_TEST_LOG_ARCHIVE_MIN_BYTES` override the clock and the threshold
+  and make the archiver check at once and every second; only on a loopback
+  listener (`e2e/log-archive.spec.ts`).
+- **Not built:** an FTS5 `trigram` index inside each archive. Measured on a
+  real month (887k lines): substring search 60-70x faster (1.2 s to ~17 ms per
+  month, same matches, Cyrillic case folding works in modernc), but the
+  compressed archive grows by ~77% (45.9 MB to 81.1 MB). Worth revisiting if
+  archive search becomes slow.
+
 ## Current database snapshot (observed)
 
 The following row counts were observed in the current `data/mudhost.db` at inspection time and can change as runtime continues.

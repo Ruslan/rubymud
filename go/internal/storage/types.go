@@ -18,6 +18,11 @@ type Store struct {
 	walCheckpointHook atomic.Pointer[func(busy, log, checkpointed int)]
 	closeOnce         sync.Once
 
+	// archives are the open log archives (log_archive.go); archiver is the
+	// background rotation of a disk-backed store, nil until started.
+	archives archiveSet
+	archiver *logArchiver
+
 	mcpListenersMu sync.Mutex
 	mcpListeners   map[*mcpSettingsListener]struct{}
 
