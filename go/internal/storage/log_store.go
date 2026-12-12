@@ -103,9 +103,11 @@ func (s *Store) LogEntriesForBuffer(sessionID int64, buffer string, limit int) (
 		buffer = "main"
 	}
 	var records []LogRecord
+	// Insertion order (id), the order the lines were shown; it goes through
+	// log_entries_session_window_id_idx (migration 036).
 	err := s.db.Where("session_id = ? AND window_name = ?", sessionID, buffer).
 		Where(visibleLogEntrySQL).
-		Order("created_at DESC, id DESC").
+		Order("id DESC").
 		Limit(limit).
 		Find(&records).Error
 	if err != nil {
@@ -654,8 +656,8 @@ type ExportStreamOptions struct {
 // StreamExportLog.
 //
 // Only genuine server output (source_type="mud") is exported; local client echo
-// (source_type="echo") is excluded. Index-friendly via log_entries_source_idx
-// (session_id, source_type, created_at). Caveat: rows written before echo
+// (source_type="echo") is excluded. The time range goes through
+// log_entries_session_created_idx (session_id, created_at). Caveat: rows written before echo
 // tagging landed are all "mud" and can't be retroactively distinguished, so very
 // old ranges may still include some echo.
 func buildExportUnion(opts ExportStreamOptions) (string, []any) {
