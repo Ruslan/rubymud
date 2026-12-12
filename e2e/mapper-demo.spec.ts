@@ -44,16 +44,14 @@ test("the map is written from scratch", async ({ page }, testInfo) => {
     // "I'm here" on the empty set (yellow: the cell is not on the map), then
     // the pane's Record room button writes the first room, then OBS.
     await caption(page, "Step 1: say where you are and record the first room", "The map set is empty; the position is yellow until the room is recorded");
-    // Look BEFORE anchoring. The pane can miss the start room's block that
-    // arrives on connect ("no live room received yet"), and a look AFTER an
-    // anchor on an unmapped cell loses the position (known defect, see
-    // go/internal/mapper/tracker_anchor_unmapped_look_test.go).
-    await driver.send("look");
-    await page.waitForTimeout(600);
     const anchor = await page.request.post(`${stack.baseURL}/api/sessions/${stack.seed.session_id}/map-anchor`, { data: stack.seed.rooms["1"], headers });
     expect(anchor.ok()).toBeTruthy();
     expect((await anchor.json()).exact).toBe(false);
     await expect(page.locator(".map-pane")).toBeVisible();
+    // Look after the anchor, as the Record room button asks: the pane can miss
+    // the start room's block that arrives on connect ("no live room received
+    // yet"). The anchored unmapped cell keeps its position through the look.
+    await driver.send("look");
     await page.waitForTimeout(1200);
     const record = page.locator(".map-pane__record");
     await expect(record).toBeEnabled({ timeout: 10_000 });

@@ -119,6 +119,21 @@ type Tracker struct {
 	// that moves the position by fiat (anchor, index reset, invalidation) clears it.
 	lastFP string
 
+	// anchorUnseen: the position is a human anchor on a cell the map does not
+	// have, and no block has described it since. The anchor is the player's
+	// statement "I am here", but it carries no room text, so lastFP is empty and
+	// a look reprinting the room matched nothing and lost the position — on an
+	// empty map set, right where «Записать комнату» tells the player to look
+	// first. The first block that answers a look there (and that nothing in the
+	// map explains) is taken as the anchored cell's own block. Spent by the next
+	// block whatever it is; cleared by anything that moves the position by fiat.
+	anchorUnseen bool
+	// anchorLeftFP is the block the position rested on before that anchor
+	// (lastFP at Anchor time). An anchor moves the player by fiat, so a look
+	// that still prints it is the text of the cell left behind, never the
+	// anchored cell's (TestTrackerAnchorForgetsTheLastLook).
+	anchorLeftFP string
+
 	// liveExits: the canonical exits of that same block, kept under the same
 	// rule as lastFP (only while it describes the held cell). It is what
 	// Position.ExitsNewLive is computed from, and what lets an index rebuild
@@ -171,6 +186,7 @@ func (t *Tracker) SetIndex(idx *Index) {
 	t.pos = Position{Confidence: Red, Reason: "index rebuilt — position reset"}
 	t.pending = t.pending[:0]
 	t.lastFP = ""
+	t.anchorUnseen = false
 	t.liveExits = nil
 	t.departedOK = false
 }
@@ -232,6 +248,7 @@ func (t *Tracker) Invalidate(reason string) {
 	t.pos = Position{Confidence: Red, Reason: reason}
 	t.pending = t.pending[:0]
 	t.lastFP = ""
+	t.anchorUnseen = false
 	t.liveExits = nil
 	t.departedOK = false
 }
@@ -296,7 +313,9 @@ func (t *Tracker) PushMove(dir string) {
 func (t *Tracker) Anchor(c Coord) (Position, bool) {
 	// The anchored cell was asserted, not observed: no earlier block describes it,
 	// and no step led here.
+	t.anchorLeftFP = t.lastFP
 	t.lastFP = ""
+	t.anchorUnseen = false
 	t.liveExits = nil
 	t.departedOK = false
 	if t.idx == nil {
@@ -310,6 +329,7 @@ func (t *Tracker) Anchor(c Coord) (Position, bool) {
 		t.pos = Position{Valid: true, Coord: c, Confidence: Yellow, Reason: "anchored to unmapped cell",
 			EventDescribesCell: true}
 		t.pending = t.pending[:0]
+		t.anchorUnseen = true
 		return t.pos, false
 	}
 	t.pos = Position{Valid: true, Coord: c, Confidence: Green, EventDescribesCell: true}
@@ -682,6 +702,19 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	if t.lookInPlace(matchFP) && matchFP == t.lastFP {
 		return
 	}
+	// THE FIRST LOOK AFTER AN ANCHOR ON AN UNMAPPED CELL. The same reasoning with
+	// the anchor standing in for the block: the player said "I am here" on a cell
+	// the map does not have, then looked (as «Записать комнату» asks them to), and
+	// the block is a room the map has nowhere. It is the anchored room; keep the
+	// position (still 🟡: nothing in the map confirms it) and let noteEvent
+	// remember the block, so «Записать комнату» can write it. A block the map DOES
+	// hold (a twin no search could pick, or the room the player stood in before a
+	// mistaken anchor) is evidence of that mapped room, not of the new cell, and
+	// is decided below as before; so is a reprint of the block the position
+	// rested on before the anchor (see anchorLeftFP).
+	if t.lookInPlace(matchFP) && t.anchorUnseen && matchFP != t.anchorLeftFP && len(t.idx.byFP[fp]) == 0 {
+		return
+	}
 
 	// 5.5) ADJACENCY FALLBACK. The graph knew of no neighbour matching this event and
 	//    no unique fingerprint resolved it, but the cell next door does match. Take
@@ -792,6 +825,7 @@ func (t *Tracker) noteEvent(ev RoomEvent, matchFP string, evExits []string, from
 	if queued == 0 {
 		t.commandSent = false
 	}
+	t.anchorUnseen = false
 }
 
 // blockIsRoom reports whether the block is this room by identity: its exact
