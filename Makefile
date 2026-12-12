@@ -35,7 +35,7 @@ help:
 	@printf "  make e2e-mapper-reconciliation           Run isolated live E2E (five-room mapper, field walks, desktop first run)\n"
 	@printf "  make e2e-demo                            Record the from-scratch mapper demo to tmp/e2e-demo/mapper-demo.mp4\n"
 	@printf "  make e2e-fixture-leakcheck               Prove walk fixtures hold no real game text (needs LEAKCHECK_DB)\n"
-	@printf "  make leakcheck-repo                      Find real game text in every tracked text file (needs LEAKCHECK_DB)\n"
+	@printf "  make leakcheck-repo                      Find real game text in every tracked or new text file (needs LEAKCHECK_DB)\n"
 	@printf "  make release-check                       Every pre-tag gate: UI tests, Go vet/tests, build, live E2E\n"
 	@printf "  make bench                               Storage/mapper benchmarks on a generated database\n"
 	@printf "  make perf-map-render                     Map canvas frame timings in headless Chromium (synthetic data)\n"
@@ -172,7 +172,8 @@ e2e-fixture-leakcheck:
 			--fixtures ../e2e/fixtures/walks --fixtures ../e2e/fixtures/demo; \
 	fi
 
-# The same database check over every tracked text file (code, tests, docs):
+# The same database check over every tracked or new, not ignored, text file
+# (code, tests, docs):
 # phrases, real room/zone names and proper nouns shared with the recorded logs.
 # The report quotes real text and goes to the gitignored tmp/.
 leakcheck-repo:

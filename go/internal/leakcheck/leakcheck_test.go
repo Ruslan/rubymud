@@ -1,6 +1,8 @@
 package leakcheck
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -114,6 +116,20 @@ func TestHyphenatedRealNameIsOnePhrase(t *testing.T) {
 	}
 }
 
+func TestNameWrappedInACommentOrInsideEnglishIsReported(t *testing.T) {
+	names := map[string]string{"Жмыхорские ворота": "room"}
+	files := map[string]string{
+		"wrap.go":    "// the corridor from Жмыхорские\n// ворота: a hub with a pipe",
+		"english.ts": "// e.g. both Жмыхорские ворота rooms",
+		"prose.md":   "мы вышли за жмыхорские\nворота и пошли",
+		"broken.go":  "// Жмыхорские, ворота",
+	}
+	got := scan(t, files, nil, names, "")
+	if len(got) != 2 || got[0].Path != "english.ts" || got[1].Path != "wrap.go" || got[1].Line != 1 {
+		t.Fatalf("findings:\n%s", kinds(got))
+	}
+}
+
 func TestOneWordZoneNameStandingAloneIsReported(t *testing.T) {
 	names := map[string]string{"Жмыхорье": "zone", "Кочки": "room"}
 	files := map[string]string{
@@ -165,5 +181,21 @@ func TestDefaultAllowlistIsSmall(t *testing.T) {
 	a := DefaultAllow()
 	if n := len(a.Paths) + len(a.Phrases) + len(a.Words); n == 0 || n > 40 {
 		t.Fatalf("allowlist has %d entries; keep it a short reviewed list", n)
+	}
+}
+
+func TestReportPathAllowedOnlyInRepoTmpOrSystemTemp(t *testing.T) {
+	root := filepath.Join(string(filepath.Separator), "work", "tmp", "checkout")
+	for path, want := range map[string]bool{
+		filepath.Join(root, "tmp", "leakcheck-repo", "report.txt"): true,
+		filepath.Join(os.TempDir(), "x", "report.txt"):             true,
+		filepath.Join(root, "report.txt"):                          false, // under /work/tmp/, not <repo>/tmp/
+		filepath.Join(root, "tmp"):                                 false,
+		filepath.Join(root, "tmpx", "report.txt"):                  false,
+		filepath.Join(root, "docs", "tmp", "report.txt"):           false,
+	} {
+		if got := ReportPathAllowed(path, root); got != want {
+			t.Errorf("ReportPathAllowed(%q) = %v, want %v", path, got, want)
+		}
 	}
 }

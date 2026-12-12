@@ -1,14 +1,15 @@
 //go:build walkextract
 
-// Command repo-leakcheck looks for real game text in every tracked text file
-// of the repository (git ls-files). It reads a mudhost database READ-ONLY (the
-// recorded logs, the map rooms and the sent commands) and reports, per file and
-// line, the phrases, real room/zone names and proper nouns the committed text
-// shares with it; see package leakcheck for the rules and thresholds.
+// Command repo-leakcheck looks for real game text in every text file of the
+// repository that would be committed (tracked, or new and not ignored). It
+// reads a mudhost database READ-ONLY (the recorded logs, the map rooms and the
+// sent commands) and reports, per file and line, the phrases, real room/zone
+// names and proper nouns the committed text shares with it; see package
+// leakcheck for the rules and thresholds.
 //
-// The report quotes real text, so it is only written under a tmp/ directory
-// (gitignored); stdout carries the same lines. Exit status 1 when anything is
-// found.
+// The report quotes real text, so it is only written under the checkout's
+// gitignored tmp/ or the system temp directory; stdout carries the same lines.
+// Exit status 1 when anything is found.
 //
 // It cannot run in CI (there is no database there): `make leakcheck-repo`
 // skips with a message when the default database is absent.
@@ -36,18 +37,22 @@ import (
 
 func main() {
 	dbPath := flag.String("db", "", "mudhost SQLite database with the recorded logs (opened read-only)")
-	repo := flag.String("repo", "..", "repository root (git ls-files runs there)")
-	report := flag.String("report", "", "report file (must be under a tmp/ directory)")
+	repo := flag.String("repo", "..", "a directory inside the checkout to scan")
+	report := flag.String("report", "", "report file (must be under <repo>/tmp/ or the system temp directory)")
 	flag.Parse()
 	if *dbPath == "" || *report == "" {
 		fatal(fmt.Errorf("--db and --report are required"))
 	}
-	if !underTmp(*report) {
-		fatal(fmt.Errorf("--report %s: the report quotes real text and must be written under a tmp/ directory", *report))
+	root, err := repoRoot(*repo)
+	if err != nil {
+		fatal(err)
+	}
+	if !leakcheck.ReportPathAllowed(*report, root) {
+		fatal(fmt.Errorf("--report %s: the report quotes real text and must be written under %s or the system temp directory", *report, filepath.Join(root, "tmp")))
 	}
 	started := time.Now()
 	allow := leakcheck.DefaultAllow()
-	files, skipped, err := trackedTextFiles(*repo, allow)
+	files, skipped, err := trackedTextFiles(root, allow)
 	if err != nil {
 		fatal(err)
 	}
@@ -136,7 +141,7 @@ func main() {
 
 	findings := real.Findings(allow)
 	var out bytes.Buffer
-	fmt.Fprintf(&out, "repo leak check: %d tracked text files (%d skipped by the allowlist), %d three-word sequences, %d words against %d log lines, %d room blocks, %d map rooms, %d overlays, %d real names (%s)\n",
+	fmt.Fprintf(&out, "repo leak check: %d text files, tracked or new and not ignored (%d skipped by the allowlist), %d three-word sequences, %d words against %d log lines, %d room blocks, %d map rooms, %d overlays, %d real names (%s)\n",
 		len(files), skipped, len(wanted.Trigrams), len(wanted.Words), lines, rooms, mapRooms, commands, len(real.Names), time.Since(started).Round(time.Second))
 	fmt.Fprintf(&out, "thresholds: phrase >= %d consecutive words with every 3-word window real; names of 2+ words standing alone; proper noun = capitalized mid-sentence >= %d times, <= 1 lower-case use per %d, never lower case in the repo, >= %d letters\n",
 		leakcheck.MinRunWords, leakcheck.MinProperSeen, leakcheck.ProperRatio, leakcheck.MinWordLen)
@@ -144,7 +149,7 @@ func main() {
 		fmt.Fprintf(&out, "LEAK %s:%d %s %q — %s\n", f.Path, f.Line, f.Kind, f.Match, f.Source)
 	}
 	if len(findings) == 0 {
-		fmt.Fprintln(&out, "repo leak check: PASS — no real game text in tracked files")
+		fmt.Fprintln(&out, "repo leak check: PASS — no real game text in the repository files")
 	} else {
 		fmt.Fprintf(&out, "repo leak check: FAIL — %d finding(s)\n", len(findings))
 	}
@@ -161,9 +166,22 @@ func main() {
 	}
 }
 
-// trackedTextFiles reads every tracked file that is valid UTF-8 text.
+// repoRoot is the top of the checkout that holds dir.
+func repoRoot(dir string) (string, error) {
+	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("rev-parse --show-toplevel: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// trackedTextFiles reads every file that would be committed — tracked, or
+// untracked and not ignored (new test text is checked before its first
+// commit) — that is valid UTF-8 text.
 func trackedTextFiles(repo string, allow *leakcheck.Allow) (map[string]string, int, error) {
-	cmd := exec.Command("git", "ls-files", "-z")
+	cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	cmd.Dir = repo
 	listing, err := cmd.Output()
 	if err != nil {
@@ -192,19 +210,6 @@ func trackedTextFiles(repo string, allow *leakcheck.Allow) (map[string]string, i
 		files[path] = string(data)
 	}
 	return files, skipped, nil
-}
-
-func underTmp(path string) bool {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return false
-	}
-	for _, part := range strings.Split(filepath.ToSlash(abs), "/") {
-		if part == "tmp" {
-			return true
-		}
-	}
-	return false
 }
 
 // promptPartyName matches the names a fight prompt shows ("[Name:state]").

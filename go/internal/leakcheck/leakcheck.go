@@ -65,7 +65,11 @@ type Token struct {
 	// other than spaces and letters/digits of a word (a quote, a comma, a
 	// line break): this token starts a new phrase.
 	Sep bool
-	Cyr bool
+	// Wrap: the boundary before this token is only a line wrap — line
+	// breaks, spaces and comment markers (// # * ; > -) — so a name wrapped
+	// across two comment lines still reads as one phrase.
+	Wrap bool
+	Cyr  bool
 }
 
 // Tokenize splits a text into folded words (letters and digits, as
@@ -75,6 +79,7 @@ func Tokenize(text string) []Token {
 	var out []Token
 	line := 1
 	initial, sep := true, true
+	newline, wrapOnly := false, true
 	i := 0
 	for i < len(text) {
 		r, size := utf8.DecodeRuneInString(text[i:])
@@ -97,10 +102,17 @@ func Tokenize(text string) []Token {
 				Cap:     unicode.IsUpper(r),
 				Initial: initial,
 				Sep:     sep,
+				Wrap:    sep && newline && wrapOnly,
 				Cyr:     cyr,
 			})
 			initial, sep = false, false
+			newline, wrapOnly = false, true
 			continue
+		}
+		if r == '\n' {
+			newline = true
+		} else if !unicode.IsSpace(r) && !strings.ContainsRune("/#*;>-", r) {
+			wrapOnly = false
 		}
 		switch {
 		case r == '-' && i > 0 && i+size < len(text) && wordRuneBefore(text[:i]) && wordRuneAt(text[i+size:]):
@@ -397,18 +409,26 @@ func (r *Real) phrases(path string, toks []Token, mask []bool) []Finding {
 	return out
 }
 
+// boundaryBefore reports whether a phrase starts at token i: after
+// punctuation or a line edge, or where the script changes (a Russian name
+// inside an English comment stands alone: "from Жмыхорские ворота").
+func boundaryBefore(toks []Token, i int) bool {
+	return i == 0 || i >= len(toks) || toks[i].Sep || toks[i].Cyr != toks[i-1].Cyr
+}
+
 // names finds real names standing alone as a phrase: preceded and followed
-// by a phrase boundary (quote, punctuation, line edge). A name of two or more
+// by a phrase boundary (see boundaryBefore). A name may wrap across comment
+// lines (Token.Wrap). A name of two or more
 // words counts as it is; a one-word name only when it is a zone, written
 // capitalized there and never in lower case anywhere in the
 // committed text (one-word room names are dictionary words: "Тупик").
 func (r *Real) names(path string, toks []Token, mask []bool, maxWords int, lowerInRepo map[string]bool) []Finding {
 	var out []Finding
 	for i := range toks {
-		if !toks[i].Sep {
+		if !boundaryBefore(toks, i) {
 			continue
 		}
-		if t := toks[i]; t.Cyr && t.Cap && !mask[i] && !lowerInRepo[t.Word] && (i+1 == len(toks) || toks[i+1].Sep) {
+		if t := toks[i]; t.Cyr && t.Cap && !mask[i] && !lowerInRepo[t.Word] && boundaryBefore(toks, i+1) {
 			if kind := r.Names[t.Word]; kind == "zone" {
 				out = append(out, Finding{Path: path, Line: t.Line, Kind: "name", Match: t.Word, Source: "real " + kind + " name"})
 			}
@@ -416,7 +436,7 @@ func (r *Real) names(path string, toks []Token, mask []bool, maxWords int, lower
 		var b strings.Builder
 		for k := 0; k < maxWords && i+k < len(toks); k++ {
 			if k > 0 {
-				if toks[i+k].Sep {
+				if (toks[i+k].Sep && !toks[i+k].Wrap) || toks[i+k].Cyr != toks[i+k-1].Cyr {
 					break
 				}
 				b.WriteByte(' ')
@@ -426,7 +446,7 @@ func (r *Real) names(path string, toks []Token, mask []bool, maxWords int, lower
 				continue
 			}
 			end := i + k + 1
-			if end < len(toks) && !toks[end].Sep {
+			if !boundaryBefore(toks, end) {
 				continue
 			}
 			allowed := true
