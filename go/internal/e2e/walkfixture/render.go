@@ -139,9 +139,16 @@ func minimap(exits string) []string {
 
 var promptLetters = map[string]string{"N": "С", "E": "В", "S": "Ю", "W": "З", "U": "^", "D": "v"}
 
+// PromptCycle is how many different number sets the prompt cycles through, so
+// the prompts the replay server can print form a finite list the leak check
+// enumerates (CommittedTexts).
+const PromptCycle = 60
+
 // RenderPrompt is an invented prompt of the rmud shape (hit points, moves,
-// experience, coins, exits). tick makes the numbers drift as a walk goes on.
+// experience, coins, exits). tick makes the numbers drift as a walk goes on,
+// repeating every PromptCycle prompts.
 func RenderPrompt(exits string, tick int) string {
+	tick %= PromptCycle
 	dirs, _ := mapimport.NormExits(exitsInner(exits))
 	var letters strings.Builder
 	for _, d := range []string{"N", "E", "S", "W", "U", "D"} {
@@ -151,5 +158,8 @@ func RenderPrompt(exits string, tick int) string {
 			}
 		}
 	}
+	// Every number is far outside a real character's range (the leak check
+	// caught a coin count that matched a real prompt), so no prompt can repeat
+	// a recorded one.
 	return fmt.Sprintf("%dж %dб %dо %dм Выходы:%s> ", 9917-tick%7, 9840-tick%40, 9777000+tick*13, 98100+tick%9, letters.String())
 }

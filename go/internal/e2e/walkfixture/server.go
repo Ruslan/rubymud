@@ -337,11 +337,23 @@ var scanPrefixes = []struct{ dir, prefix string }{
 	{"N", "На севере:"}, {"E", "На востоке:"}, {"S", "На юге:"}, {"W", "На западе:"}, {"U", "Наверху:"}, {"D", "Внизу:"},
 }
 
+// ScanLine is one line of the replay server's scan answer.
+func ScanLine(prefix, hint string) string { return prefix + " " + hint + "." }
+
+// ScanPrefixes are the rmud scan direction prefixes (the profile's protocol).
+func ScanPrefixes() []string {
+	out := make([]string, 0, len(scanPrefixes))
+	for _, p := range scanPrefixes {
+		out = append(out, p.prefix)
+	}
+	return out
+}
+
 func (ss *session) sendScan() error {
 	var lines []string
 	for _, p := range scanPrefixes {
 		if to, ok := ss.s.world.transitions[ss.current][p.dir]; ok {
-			lines = append(lines, p.prefix+" "+ss.s.world.rooms[to].Hint+".")
+			lines = append(lines, ScanLine(p.prefix, ss.s.world.rooms[to].Hint))
 		}
 	}
 	return ss.write(strings.Join(append(lines, ""), "\r\n") + "\r\n" + ss.prompt())

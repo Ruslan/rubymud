@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"rubymud/go/internal/mapimport"
@@ -129,6 +130,73 @@ func (f *Fixture) RoomByID(id int) (Room, bool) {
 }
 
 // Validate checks the fixture's internal consistency.
+// exitToken is one direction of an exits value: a direction letter, or one in
+// parentheses for a closed door.
+var exitToken = regexp.MustCompile(`^(?:[NSEWUD]|\([NSEWUD]\))$`)
+
+// ValidExits reports whether s is a structural exits value: direction tokens
+// (N S E W U D, a closed door in parentheses) separated by spaces, or "none".
+// Nothing else may ride in an exits field (it is not scanned as text).
+func ValidExits(s string) bool {
+	fields := strings.Fields(s)
+	if len(fields) == 0 || strings.Join(fields, " ") != s {
+		return false
+	}
+	if len(fields) == 1 && fields[0] == "none" {
+		return true
+	}
+	for _, t := range fields {
+		if !exitToken.MatchString(t) {
+			return false
+		}
+	}
+	return true
+}
+
+// The closed vocabularies of a fixture's structural fields. The leak check does
+// not scan these fields as text, so Validate holds them to exactly these values.
+var (
+	validDirs        = setOf("N", "S", "E", "W", "U", "D")
+	validModes       = setOf("recording", "off", "conflict")
+	validReasons     = setOf("", "position_lost", "position_unconfirmed", "room_obscured", "occupied_mismatch")
+	validConfidences = setOf("green", "yellow", "red")
+)
+
+func setOf(values ...string) map[string]bool {
+	out := map[string]bool{}
+	for _, v := range values {
+		out[v] = true
+	}
+	return out
+}
+
+// StructuralValueOK reports whether value is a valid value of the structural
+// field key (exits, dir, kind, refuse, say, cmd, mode, reason, confidence);
+// ok is false for any other key.
+func StructuralValueOK(key, value string) (valid, ok bool) {
+	switch key {
+	case "exits":
+		return ValidExits(value), true
+	case "dir":
+		return validDirs[value], true
+	case "kind":
+		return value == StepMove || value == StepRefused || value == StepLook || value == StepRelocate || value == StepAction, true
+	case "refuse":
+		return refusalLines[value] != "", true
+	case "say":
+		return sayLines[value] != nil, true
+	case "cmd":
+		return AllowedCommand(value), true
+	case "mode":
+		return validModes[value], true
+	case "reason":
+		return validReasons[value], true
+	case "confidence":
+		return validConfidences[value], true
+	}
+	return false, false
+}
+
 func (f *Fixture) Validate() error {
 	if f.Format != FixtureFormat {
 		return fmt.Errorf("unsupported fixture format %d", f.Format)
@@ -145,6 +213,9 @@ func (f *Fixture) Validate() error {
 		if strings.TrimSpace(r.Hint) == "" || len(r.Desc) == 0 || strings.TrimSpace(r.Exits) == "" {
 			return fmt.Errorf("room %d is incomplete", r.ID)
 		}
+		if !ValidExits(r.Exits) {
+			return fmt.Errorf("room %d exits %q are not direction tokens", r.ID, r.Exits)
+		}
 		if _, ok := mapper.ParseExits("[ Exits: " + exitsInner(r.Exits) + " ]"); !ok {
 			return fmt.Errorf("room %d exits %q do not parse", r.ID, r.Exits)
 		}
@@ -153,6 +224,15 @@ func (f *Fixture) Validate() error {
 		return fmt.Errorf("start room %d is missing", f.Start)
 	}
 	for i, s := range f.Steps {
+		if s.Exits != "" && !ValidExits(s.Exits) {
+			return fmt.Errorf("step %d: exits %q are not direction tokens", i, s.Exits)
+		}
+		if s.Dir != "" && !validDirs[s.Dir] {
+			return fmt.Errorf("step %d: unknown direction %q", i, s.Dir)
+		}
+		if s.Refuse != "" && s.Kind != StepRefused {
+			return fmt.Errorf("step %d: only a refused step has a refusal", i)
+		}
 		switch s.Kind {
 		case StepMove, StepRefused:
 			if d, ok := mapper.MoveDir(s.Cmd); !ok || d != s.Dir {
@@ -185,6 +265,33 @@ func (f *Fixture) Validate() error {
 		}
 		if s.Say != "" && sayLines[s.Say] == nil {
 			return fmt.Errorf("step %d: unknown message %q", i, s.Say)
+		}
+	}
+	if f.Expect == nil {
+		return nil
+	}
+	return f.Expect.validate(ids, len(f.Steps))
+}
+
+// validate holds the stored expectation to the closed vocabularies; an empty
+// expectation (not computed yet) is valid.
+func (e Expectation) validate(ids map[int]bool, steps int) error {
+	if len(e.Steps) != 0 && len(e.Steps) != steps {
+		return fmt.Errorf("expect has %d steps for %d fixture steps", len(e.Steps), steps)
+	}
+	for i, s := range e.Steps {
+		if !validModes[s.Mode] || !validReasons[s.Reason] || !validConfidences[s.Confidence] {
+			return fmt.Errorf("expect step %d: unknown mode/reason/confidence %q/%q/%q", i, s.Mode, s.Reason, s.Confidence)
+		}
+	}
+	for _, r := range e.Rooms {
+		if !ids[r.Room] {
+			return fmt.Errorf("expect room %d is not a fixture room", r.Room)
+		}
+	}
+	for _, g := range e.Edges {
+		if !validDirs[g.Dir] {
+			return fmt.Errorf("expect edge %v -%s-> %v has an unknown direction", g.From, g.Dir, g.To)
 		}
 	}
 	return nil

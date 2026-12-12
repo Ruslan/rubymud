@@ -155,12 +155,17 @@ e2e-demo:
 	scripts/e2e_demo
 
 # Proves the committed walk fixtures (e2e/fixtures) carry no real game text by
-# reading the recorded logs READ-ONLY from LEAKCHECK_DB. Local only: it skips
-# with a message when that database is absent (CI has none).
+# reading the recorded logs READ-ONLY from LEAKCHECK_DB. Local only: with the
+# default path it skips with a message when that database is absent (CI has
+# none); a LEAKCHECK_DB given explicitly must exist, or the check fails.
 LEAKCHECK_DB ?= data/mudhost.db
+LEAKCHECK_DB_ORIGIN := $(origin LEAKCHECK_DB)
 e2e-fixture-leakcheck:
-	@if [ ! -f "$(LEAKCHECK_DB)" ]; then \
-		echo "e2e-fixture-leakcheck: SKIPPED — no recorded logs at $(LEAKCHECK_DB) (set LEAKCHECK_DB=...)"; \
+	@if [ ! -f "$(LEAKCHECK_DB)" ] && [ "$(LEAKCHECK_DB_ORIGIN)" != "file" ]; then \
+		echo "e2e-fixture-leakcheck: FAILED — LEAKCHECK_DB=$(LEAKCHECK_DB) does not exist" >&2; \
+		exit 1; \
+	elif [ ! -f "$(LEAKCHECK_DB)" ]; then \
+		echo "e2e-fixture-leakcheck: SKIPPED — no recorded logs at the default $(LEAKCHECK_DB) (set LEAKCHECK_DB=...)"; \
 	else \
 		cd "$(GO_DIR)" && go run -tags=walkextract ./cmd/e2e-fixture-leakcheck --db "$(abspath $(LEAKCHECK_DB))" \
 			--fixtures ../e2e/fixtures/walks --fixtures ../e2e/fixtures/demo; \

@@ -13,6 +13,12 @@
 //   - a clock time or a date;
 //   - a scripted command outside the fixture command list.
 //
+// Fixtures are loaded through walkfixture.LoadFixture (Validate), so a
+// structural field (exits, direction, kinds, message kinds, expectation enums)
+// can only hold its closed vocabulary; every other string is checked, including
+// each prompt and scan line the replay server can print. All comparisons fold
+// case and ё to е.
+//
 // It cannot run in CI (there is no database there): `make
 // e2e-fixture-leakcheck` skips with a message when the database is absent.
 package main
@@ -32,7 +38,6 @@ import (
 	"gorm.io/gorm/logger"
 
 	"rubymud/go/internal/e2e/walkfixture"
-	"rubymud/go/internal/mapimport"
 )
 
 type finding struct{ kind, where, detail string }
@@ -51,6 +56,12 @@ func main() {
 		fatal(err)
 	}
 	ordinary := walkfixture.OrdinaryWords()
+	scanWords := map[string]bool{}
+	for _, p := range walkfixture.ScanPrefixes() {
+		for _, w := range walkfixture.Words(p) {
+			scanWords[w] = true
+		}
+	}
 	trigrams := map[string][]string{}
 	vocab := map[string][]string{}
 	names := map[string][]string{}
@@ -68,7 +79,15 @@ func main() {
 		if walkfixture.TimeLike.MatchString(t.Text) {
 			findings = append(findings, finding{"time", t.Where, t.Text})
 		}
+		scan := strings.HasSuffix(t.Where, " scan line")
 		for _, g := range walkfixture.Trigrams(t.Text) {
+			// A scan line is the rmud prefix ("На севере:") and a hint that
+			// often starts with an ordinary adjective; a sequence of only those
+			// words ("на севере глухая") identifies nothing. Every sequence that
+			// reaches an invented word is still checked.
+			if scan && onlyPrefixOrOrdinary(g, ordinary, scanWords) {
+				continue
+			}
 			trigrams[g] = appendOnce(trigrams[g], t.Where)
 		}
 		if roomText(t.Where) {
@@ -78,7 +97,7 @@ func main() {
 				}
 			}
 			if strings.HasSuffix(t.Where, " hint") || strings.HasSuffix(t.Where, " zone") {
-				names[mapimport.NormText(t.Text)] = appendOnce(names[mapimport.NormText(t.Text)], t.Where)
+				names[walkfixture.FoldName(t.Text)] = appendOnce(names[walkfixture.FoldName(t.Text)], t.Where)
 			}
 		}
 	}
@@ -137,7 +156,7 @@ func main() {
 				if e.Room != nil && e.Room.Hint != "" {
 					rooms++
 					check("room block", e.Room.Hint+" "+e.Room.Desc)
-					realNames[mapimport.NormText(e.Room.Hint)] = true
+					realNames[walkfixture.FoldName(e.Room.Hint)] = true
 				}
 			}
 			ex.DropEvents()
@@ -162,8 +181,8 @@ func main() {
 		mapRooms++
 		check("map room", zone+" . "+hint+" . "+desc)
 		check("map room", desc)
-		realNames[mapimport.NormText(hint)] = true
-		realNames[mapimport.NormText(zone)] = true
+		realNames[walkfixture.FoldName(hint)] = true
+		realNames[walkfixture.FoldName(zone)] = true
 	}
 	mrows.Close()
 
@@ -209,6 +228,15 @@ func main() {
 	os.Exit(1)
 }
 
+func onlyPrefixOrOrdinary(trigram string, ordinary, prefix map[string]bool) bool {
+	for _, w := range strings.Fields(trigram) {
+		if !ordinary[w] && !prefix[w] {
+			return false
+		}
+	}
+	return true
+}
+
 var digits = regexp.MustCompile(`^[0-9]+$`)
 
 // promptPartyName matches the names a fight prompt shows ("[Name:state]").
@@ -216,7 +244,7 @@ var promptPartyName = regexp.MustCompile(`\[([^\]:]{2,40}):`)
 
 func promptNames(line string, into map[string]bool) {
 	for _, m := range promptPartyName.FindAllStringSubmatch(line, -1) {
-		into[mapimport.NormText(m[1])] = true
+		into[walkfixture.FoldName(m[1])] = true
 	}
 }
 
