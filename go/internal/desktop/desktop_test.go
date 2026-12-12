@@ -35,6 +35,23 @@ func TestDataDirIsPerUserConfigDir(t *testing.T) {
 	}
 }
 
+// WebView2's data (caches included) is machine-local: os.UserCacheDir, which
+// is %LocalAppData% on Windows, not the roaming %AppData% of DataDir.
+func TestWebViewDataDirIsPerUserCacheDir(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("XDG_CACHE_HOME applies to Linux; Windows reads %LocalAppData%")
+	}
+	base := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", base)
+	got, err := WebViewDataDir()
+	if err != nil {
+		t.Fatalf("WebViewDataDir: %v", err)
+	}
+	if want := filepath.Join(base, "RubyMUD", "WebView2"); got != want {
+		t.Fatalf("WebViewDataDir = %q, want %q", got, want)
+	}
+}
+
 func listenerPort(t *testing.T, ln net.Listener) int {
 	t.Helper()
 	addr := ln.Addr().(*net.TCPAddr)

@@ -37,8 +37,9 @@ const (
 	LogFileName     = "rubymud.log"
 	PrevLogFileName = "rubymud.prev.log"
 	// WebViewDirName is the Windows WebView2 user data folder (the window's
-	// localStorage, cache and cookies) inside the data directory. macOS and
-	// Linux keep their WebKit data in their own per-user locations.
+	// localStorage, cache and cookies), under AppName in the local
+	// (non-roaming) per-user folder: see WebViewDataDir. macOS and Linux keep
+	// their WebKit data in their own per-user locations.
 	WebViewDirName = "WebView2"
 	// LinuxProgramName is the GTK program name on Linux: the binary, the
 	// .desktop file and the icon of the Linux package carry it too.
@@ -62,6 +63,18 @@ func DataDir() (string, error) {
 		return "", fmt.Errorf("locate user config directory: %w", err)
 	}
 	return filepath.Join(base, AppName), nil
+}
+
+// WebViewDataDir is the WebView2 user data folder: %LocalAppData%\RubyMUD\WebView2
+// on Windows (os.UserCacheDir; the window's localStorage lives there too).
+// Not the roaming %AppData% of DataDir: WebView2's caches are large and
+// machine-specific, so they must not travel with a roaming profile.
+func WebViewDataDir() (string, error) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return "", fmt.Errorf("locate user cache directory: %w", err)
+	}
+	return filepath.Join(base, AppName, WebViewDirName), nil
 }
 
 // savedPortRetryDelays are the waits between attempts to bind a busy saved

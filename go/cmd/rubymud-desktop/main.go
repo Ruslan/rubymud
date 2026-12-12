@@ -66,8 +66,9 @@ func main() {
 		Linux: application.LinuxOptions{ProgramName: desktop.LinuxProgramName},
 		Windows: application.WindowsOptions{
 			// WebView2 keeps the window's localStorage (font size, layout,
-			// command history) here; Wails' default is %AppData%\RubyMUD.exe,
-			// a second folder next to the data directory.
+			// command history) and its caches here: %LocalAppData%\RubyMUD\WebView2
+			// rather than Wails' default %AppData%\RubyMUD.exe, which would
+			// roam with the profile.
 			WebviewUserDataPath: webViewDataDir(dataDir),
 		},
 		// Wails reports its errors here instead of on stderr, which a
@@ -212,9 +213,13 @@ func (o *opener) OpenBrowser(url string) error {
 	return o.app.Browser.OpenURL(url)
 }
 
-// webViewDataDir is the WebView2 user data folder inside the data
-// directory (Windows only; empty leaves the Wails default).
+// webViewDataDir is the WebView2 user data folder (Windows only):
+// desktop.WebViewDataDir, or inside the data directory when there is no
+// local app data folder; empty leaves the Wails default.
 func webViewDataDir(dataDir string) string {
+	if dir, err := desktop.WebViewDataDir(); err == nil {
+		return dir
+	}
 	if dataDir == "" {
 		return ""
 	}

@@ -2,11 +2,12 @@
 # windows-latest; safe to run by hand when RubyMUD is not running):
 #   1. launch it; the in-process server must answer on its loopback port, the
 #      WebView2 window must load the UI and open its WebSocket, and WebView2
-#      must keep its data inside the RubyMUD data folder;
+#      must keep its data in %LocalAppData%\RubyMUD\WebView2;
 #   2. a second launch must hand over to the first and exit;
 #   3. closing the main window (WM_CLOSE) must shut the server down cleanly.
-# %AppData% points at a temporary folder for the app (os.UserConfigDir reads
-# it), so it never opens or changes your own %AppData%\RubyMUD.
+# %AppData% and %LocalAppData% point at temporary folders for the app
+# (os.UserConfigDir and os.UserCacheDir read them), so it never opens or
+# changes your own RubyMUD data or WebView2 folder.
 #
 # Usage: pwsh scripts/smoke_desktop_windows.ps1 [-Exe path\to\RubyMUD.exe]
 param(
@@ -17,9 +18,11 @@ $Exe = (Resolve-Path $Exe).Path
 
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ("rubymud-smoke-" + [guid]::NewGuid().ToString('N'))
 $appData = Join-Path $scratch 'AppData'
-New-Item -ItemType Directory -Force -Path $appData | Out-Null
+$localAppData = Join-Path $scratch 'LocalAppData'
+New-Item -ItemType Directory -Force -Path $appData, $localAppData | Out-Null
 # Inherited by the processes started below.
 $env:APPDATA = $appData
+$env:LOCALAPPDATA = $localAppData
 # The new-version check (15s after start) goes to a closed loopback port
 # instead of api.github.com: the smoke test never leaves the runner.
 $env:MUDHOST_TEST_UPDATE_CHECK_URL = 'http://127.0.0.1:9'
@@ -68,7 +71,8 @@ try {
 if (-not $index.Content.Contains('API_TOKEN')) { Fail "index on 127.0.0.1:${port} is not the RubyMUD page" }
 if ((Get-Content (Join-Path $data 'desktop-port') -Raw).Trim() -ne $port) { Fail 'desktop-port does not name the serving port' }
 if (-not (Wait-For 60 { Log-Has 'websocket upgraded' })) { Fail 'the window did not load the UI (no WebSocket from WebView2)' }
-if (-not (Test-Path (Join-Path $data 'WebView2'))) { Fail 'WebView2 user data is not in the data folder' }
+if (-not (Test-Path (Join-Path $localAppData 'RubyMUD\WebView2'))) { Fail 'WebView2 user data is not in %LocalAppData%\RubyMUD\WebView2' }
+if (Test-Path (Join-Path $data 'WebView2')) { Fail 'WebView2 user data went to the roaming data folder' }
 if (Test-Path (Join-Path $appData 'RubyMUD.exe')) { Fail 'WebView2 user data went to the Wails default folder' }
 if (-not (Wait-For 20 { $app.Refresh(); $app.MainWindowHandle -ne [IntPtr]::Zero })) { Fail 'no main window' }
 Write-Host "server on 127.0.0.1:$port, window connected"

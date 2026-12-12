@@ -13,8 +13,10 @@ RubyMUD @VERSION@ для Windows / for Windows
    уже установлен; если его нет, RubyMUD предложит скачать установщик.
 
 Данные приложения: %AppData%\RubyMUD (база mudhost.db, папка config\ для
-файлов профилей .tt, журнал rubymud.log). Чтобы перенести или удалить всё,
-закройте RubyMUD и перенесите или удалите эту папку.
+файлов профилей .tt, журнал rubymud.log). Настройки окна (размер шрифта,
+раскладка, история команд) и кэш веб-окна лежат в %LocalAppData%\RubyMUD.
+Чтобы перенести всё, закройте RubyMUD и перенесите обе папки; чтобы удалить,
+удалите обе.
 
 Настройки открываются во втором окне, ссылки — в браузере. Закрытие главного
 окна останавливает приложение и отключает игровые сессии. Приложение
@@ -35,8 +37,10 @@ RubyMUD @VERSION@ для Windows / for Windows
    installer.
 
 App data: %AppData%\RubyMUD (the database mudhost.db, the config\ folder for
-.tt profile files, the log rubymud.log). To move or remove everything, quit
-RubyMUD and move or delete that folder.
+.tt profile files, the log rubymud.log). The window's settings (font size,
+layout, command history) and the web view's cache are in
+%LocalAppData%\RubyMUD. To move everything, quit RubyMUD and move both
+folders; to remove it, delete both.
 
 Settings open in a second window, links in your browser. Closing the main
 window stops the app and disconnects its game sessions. The app only runs on
