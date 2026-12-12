@@ -41,13 +41,13 @@ func TestApplyHighlightsRestoresOuterANSIContext(t *testing.T) {
 	v := New(nil, 1)
 	v.highlights = []storage.HighlightRule{{Pattern: `девушк`, FG: "blue", BG: "magenta", Enabled: true}}
 
-	input := "\x1b[1;31mПриветливая девушка готова провести Вас\x1b[0m"
+	input := "\x1b[1;31mРыжая девушка готова подшить Вам плащ\x1b[0m"
 	got := v.ApplyHighlights(input)
 
 	if !strings.Contains(got, "\x1b[34;45mдевушк\x1b[0m\x1b[1;31mа готова") {
 		t.Fatalf("outer ANSI context was not restored after highlight: %q", got)
 	}
-	if stripANSIFromVM(got) != "Приветливая девушка готова провести Вас" {
+	if stripANSIFromVM(got) != "Рыжая девушка готова подшить Вам плащ" {
 		t.Fatalf("plain text after restored highlight = %q", stripANSIFromVM(got))
 	}
 }
@@ -165,9 +165,9 @@ func TestApplyHighlightsInvalidColorDoesNotBlockLowerAttribute(t *testing.T) {
 }
 
 func TestApplyHighlightsOverlappingRulesFollowRuleOrder(t *testing.T) {
-	line := "Привет, Ринтар!"
+	line := "Привет, Кварзель!"
 	lineRule := storage.HighlightRule{Pattern: `^.*$`, FG: "yellow", Enabled: true}
-	nameRule := storage.HighlightRule{Pattern: `Ринтар`, FG: "red", Enabled: true}
+	nameRule := storage.HighlightRule{Pattern: `Кварзель`, FG: "red", Enabled: true}
 
 	tests := []struct {
 		name  string
@@ -177,12 +177,12 @@ func TestApplyHighlightsOverlappingRulesFollowRuleOrder(t *testing.T) {
 		{
 			name:  "whole line before name",
 			rules: []storage.HighlightRule{lineRule, nameRule},
-			want:  "\x1b[33mПривет, \x1b[0m\x1b[31mРинтар\x1b[0m\x1b[33m!\x1b[0m",
+			want:  "\x1b[33mПривет, \x1b[0m\x1b[31mКварзель\x1b[0m\x1b[33m!\x1b[0m",
 		},
 		{
 			name:  "name before whole line",
 			rules: []storage.HighlightRule{nameRule, lineRule},
-			want:  "\x1b[33mПривет, Ринтар!\x1b[0m",
+			want:  "\x1b[33mПривет, Кварзель!\x1b[0m",
 		},
 	}
 

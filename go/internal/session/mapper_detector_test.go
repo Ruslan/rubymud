@@ -326,7 +326,7 @@ func TestObserveIncomingLineDoesNotAllocate(t *testing.T) {
 	// path (a completed block allocates by design; a plain line must not).
 	s.clients = make(map[int]clientSink)
 
-	const line = ".[ ]-[ ]......... круглый стол на двенадцать персон"
+	const line = ".[ ]-[ ]......... длинная скамья на восемь гребцов"
 	for i := 0; i < 64; i++ {
 		s.observeIncomingLine(line, line)
 	}
@@ -338,7 +338,7 @@ func TestObserveIncomingLineDoesNotAllocate(t *testing.T) {
 func BenchmarkObserveIncomingLine(b *testing.B) {
 	s := &Session{clients: make(map[int]clientSink)}
 	s.mapDetector = mapper.NewSpecDetector(mapper.BuiltinRMUD(), mapper.RMUDDetectorInfo())
-	const line = ".[ ]-[ ]......... круглый стол на двенадцать персон приколочен к полу"
+	const line = ".[ ]-[ ]......... длинная скамья на восемь гребцов прибита к палубе"
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		s.observeIncomingLine(line, line)

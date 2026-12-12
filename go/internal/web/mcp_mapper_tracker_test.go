@@ -332,9 +332,9 @@ func TestMCPPathFlagsPresumedDoor(t *testing.T) {
 	id, err := s.store.CreateMapSet(storage.MapSetInput{
 		Name: "Presumed", ZoneCount: 1, RoomCount: 2,
 		Rooms: []storage.Room{
-			{Zone: "Хилло", X: 7, Y: -4, L: 0, Tag: intPtr(1), Hint: "A", Exits: "N",
+			{Zone: "Жмыхорье", X: 7, Y: -4, L: 0, Tag: intPtr(1), Hint: "A", Exits: "N",
 				EDirs: `["N"]`, Doors: `[]`, Ch: 1},
-			{Zone: "Хилло", X: 6, Y: -4, L: 0, Tag: intPtr(2), Hint: "B", Exits: "(S)",
+			{Zone: "Жмыхорье", X: 6, Y: -4, L: 0, Tag: intPtr(2), Hint: "B", Exits: "(S)",
 				EDirs: `["S"]`, Doors: `["S"]`, Ch: 2},
 		},
 	})
@@ -349,7 +349,7 @@ func TestMCPPathFlagsPresumedDoor(t *testing.T) {
 	// this the end-to-end check of that wiring: profile -> index -> route.
 	sess.LoadMapperProfile()
 	callTool(t, s, "mud_anchor_here",
-		fmt.Sprintf(`{"session_id":%d,"zone":"Хилло","x":7,"y":-4,"l":0}`, sess.SessionID()))
+		fmt.Sprintf(`{"session_id":%d,"zone":"Жмыхорье","x":7,"y":-4,"l":0}`, sess.SessionID()))
 
 	res := callTool(t, s, "mud_path", fmt.Sprintf(`{"session_id":%d,"to_hint":"B"}`, sess.SessionID()))
 	text := toolText(t, res)

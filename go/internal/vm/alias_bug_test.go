@@ -39,14 +39,14 @@ func TestAliasSemicolonBug(t *testing.T) {
 	// Test 2: Complex with #woutput and nested braces
 	// This specifically protects against the bug where space-based splitting broke multi-word braced arguments
 	// causing semicolons to be mis-parsed as part of the argument.
-	results2 := v.ProcessInputDetailed("ггбаф {<<< -ЗОЗ>>>} {-ЗОЗ}")
+	results2 := v.ProcessInputDetailed("ггбаф {<<< -ЖМХ>>>} {-ЖМХ}")
 	if len(results2) != 2 {
 		t.Fatalf("ггбаф: expected 2 results, got %d: %+v", len(results2), results2)
 	}
 
 	// 1. First part is a MUD command (ResultCommand)
-	if results2[0].Text != "гг <<< -ЗОЗ>>>" {
-		t.Errorf("ггбаф[0] text: expected 'гг <<< -ЗОЗ>>>', got %q", results2[0].Text)
+	if results2[0].Text != "гг <<< -ЖМХ>>>" {
+		t.Errorf("ггбаф[0] text: expected 'гг <<< -ЖМХ>>>', got %q", results2[0].Text)
 	}
 	if results2[0].Kind != ResultCommand {
 		t.Errorf("ггбаф[0] kind: expected ResultCommand, got %v", results2[0].Kind)
@@ -60,9 +60,9 @@ func TestAliasSemicolonBug(t *testing.T) {
 		t.Errorf("ггбаф[1] buffer: expected 'buffs', got %q", results2[1].TargetBuffer)
 	}
 
-	// Check output format: [HH:MM:SS] -ЗОЗ
-	timePattern := regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] -ЗОЗ$`)
+	// Check output format: [HH:MM:SS] -ЖМХ
+	timePattern := regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] -ЖМХ$`)
 	if !timePattern.MatchString(results2[1].Text) {
-		t.Errorf("ггбаф[1] text: output %q does not match expected format [HH:MM:SS] -ЗОЗ", results2[1].Text)
+		t.Errorf("ггбаф[1] text: output %q does not match expected format [HH:MM:SS] -ЖМХ", results2[1].Text)
 	}
 }

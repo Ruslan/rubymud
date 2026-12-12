@@ -381,7 +381,7 @@ func TestMapRecordingObscuredLandingStopsWithoutConflict(t *testing.T) {
 	}
 	s.observeOutgoingMove("s", "input")
 	for _, line := range []string{
-		"301ж 109б 12375791о 1374м Выходы:СЮ>",
+		"248ж 173б 40518263о 1902м Выходы:СЮ>",
 		"Здесь кромешная тьма.",
 		"[ Exits: N ]",
 	} {

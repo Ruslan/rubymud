@@ -13,8 +13,8 @@ func TestParseArgs(t *testing.T) {
 	}{
 		{
 			name:     "braced args with spaces",
-			input:    `{<<< -ЗОЗ>>>} {-ЗОЗ}`,
-			expected: []string{"<<< -ЗОЗ>>>", "-ЗОЗ"},
+			input:    `{<<< -ЖМХ>>>} {-ЖМХ}`,
+			expected: []string{"<<< -ЖМХ>>>", "-ЖМХ"},
 		},
 		{
 			name:     "braced and normal word mix",

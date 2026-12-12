@@ -74,7 +74,7 @@ func TestMapRecordingAutoScanCapturesBoundedSixDirectionOutput(t *testing.T) {
 	waitFor(t, func() bool { return conn.String() == "scan\n" })
 
 	for _, line := range []string{
-		"На востоке: Еле заметная тропинка.",
+		"На востоке: Тропка в жмыхоре.",
 		"Орк стоит здесь.",
 		" Наверху: Таверна.",
 		"Внизу: слишком темно.",
@@ -106,7 +106,7 @@ func TestMapRecordingAutoScanCapturesBoundedSixDirectionOutput(t *testing.T) {
 	for _, hint := range got.RoomScan {
 		joined += hint.Dir + "=" + hint.Hint + "\n"
 	}
-	for _, want := range []string{"E=Еле заметная тропинка.", "U=Таверна.", "D=слишком темно."} {
+	for _, want := range []string{"E=Тропка в жмыхоре.", "U=Таверна.", "D=слишком темно."} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("scan hints %q missing %q", joined, want)
 		}
@@ -127,15 +127,15 @@ func TestMapRecordingAutoScanCapturesBoundedSixDirectionOutput(t *testing.T) {
 
 func TestManualConfiguredScanCapturesNewDynamicDownExit(t *testing.T) {
 	tag := 1
-	room := storage.Room{Zone: "Хилло", X: -2, Y: -7, L: 0, Tag: &tag, Hint: "В окружении ящиков", Desc: "Небольшой закуток окружен ящиками.", Exits: "", EDirs: `[]`, Doors: `[]`}
+	room := storage.Room{Zone: "Жмыхорье", X: -2, Y: -7, L: 0, Tag: &tag, Hint: "Среди бочек", Desc: "Тесный угол заставлен бочками.", Exits: "", EDirs: `[]`, Doors: `[]`}
 	tr := mapper.NewTracker(buildTestMapIndex(7, []storage.Room{room}))
-	tr.Anchor(mapper.Coord{Zone: "Хилло", X: -2, Y: -7})
+	tr.Anchor(mapper.Coord{Zone: "Жмыхорье", X: -2, Y: -7})
 	conn := &recordingConn{}
 	messages := &scanMessageLog{}
 	s := &Session{
 		conn: conn, mapTracker: tr,
 		mapDetector: mapper.NewSpecDetector(mapper.BuiltinRMUD(), mapper.DetectorInfo{Key: "rmud"}),
-		lastRoom:    mapper.RoomEvent{Hint: "В окружении ящиков", Desc: "Небольшой закуток окружен ящиками.", Exits: "none"}, lastRoomOK: true,
+		lastRoom:    mapper.RoomEvent{Hint: "Среди бочек", Desc: "Тесный угол заставлен бочками.", Exits: "none"}, lastRoomOK: true,
 		mapRecordingMode: MapRecordingArmed, mapRecordingEpoch: 1, mapWalkEpoch: 42, done: make(chan struct{}),
 		clients: map[int]clientSink{1: {id: 1, name: "test", send: func(msg ServerMsg) error {
 			messages.mu.Lock()
@@ -152,11 +152,11 @@ func TestManualConfiguredScanCapturesNewDynamicDownExit(t *testing.T) {
 	if got := conn.String(); got != "scan\n" {
 		t.Fatalf("wire = %q", got)
 	}
-	for _, line := range []string{"     Внизу: Черная дыра в полу ведет в темноту.", ""} {
+	for _, line := range []string{"     Внизу: Сырой лаз под настилом уходит во тьму.", ""} {
 		s.observeIncomingLine(line, line)
 	}
 	for _, msg := range messages.snapshot() {
-		if msg.Type == "room_scan" && len(msg.RoomScan) == 1 && msg.RoomScan[0].Dir == "D" && msg.RoomScan[0].Hint == "Черная дыра в полу ведет в темноту." {
+		if msg.Type == "room_scan" && len(msg.RoomScan) == 1 && msg.RoomScan[0].Dir == "D" && msg.RoomScan[0].Hint == "Сырой лаз под настилом уходит во тьму." {
 			return
 		}
 	}

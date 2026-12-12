@@ -27,17 +27,17 @@ func inputVisibleTexts(results []Result) []string {
 
 func TestSubstituteVars(t *testing.T) {
 	v := New(nil, 1)
-	v.variables["двуруч"] = "фламберг"
-	v.variables["сумка"] = "сумк"
+	v.variables["клинок"] = "жмыхобой"
+	v.variables["котомка"] = "котом"
 
 	tests := []struct {
 		input    string
 		expected string
 	}{
-		{"взя $двуруч $сумка", "взя фламберг сумк"},
+		{"взя $клинок $котомка", "взя жмыхобой котом"},
 		{"у $t1", "у $t1"},
 		{"нет переменных тут", "нет переменных тут"},
-		{"$двуруч и $сумка", "фламберг и сумк"},
+		{"$клинок и $котомка", "жмыхобой и котом"},
 	}
 
 	for _, tt := range tests {
@@ -65,15 +65,15 @@ func TestBuiltinVars(t *testing.T) {
 
 func TestCmdVariableBracesStripped(t *testing.T) {
 	v := New(nil, 1)
-	v.dispatchCommand("#var {weapon} {фламберг}", 0, nil)
+	v.dispatchCommand("#var {weapon} {жмыхобой}", 0, nil)
 
-	if v.variables["weapon"] != "фламберг" {
-		t.Errorf("variable value should be 'фламберг', got %q", v.variables["weapon"])
+	if v.variables["weapon"] != "жмыхобой" {
+		t.Errorf("variable value should be 'жмыхобой', got %q", v.variables["weapon"])
 	}
 
 	result := v.substituteVars("взя $weapon")
-	if result != "взя фламберг" {
-		t.Errorf("$weapon substitution should be 'взя фламберг', got %q", result)
+	if result != "взя жмыхобой" {
+		t.Errorf("$weapon substitution should be 'взя жмыхобой', got %q", result)
 	}
 }
 
@@ -103,11 +103,11 @@ func TestCmdVariableListsVariablesSortedByName(t *testing.T) {
 
 func TestCmdVariableGetterShowsCurrentValue(t *testing.T) {
 	v := New(nil, 1)
-	v.variables["kast1"] = "Тартис"
+	v.variables["kast1"] = "Хрумзис"
 
 	results := v.dispatchCommand("#var {kast1}", 0, nil)
 	got := resultTexts(results)
-	want := []string{"#variable {kast1} = {Тартис}"}
+	want := []string{"#variable {kast1} = {Хрумзис}"}
 
 	if len(got) != len(want) || got[0] != want[0] {
 		t.Fatalf("#var getter = %v, want %v", got, want)
@@ -118,11 +118,11 @@ func TestCmdVariableAliasGetterSetterWithEmptyPercentZero(t *testing.T) {
 	v := New(nil, 1)
 	v.dispatchCommand("#alias {каст1} {#var {kast1} {%0}}", 0, nil)
 
-	setResults := v.ProcessInputDetailed("каст1 Тартис")
-	if got := v.variables["kast1"]; got != "Тартис" {
-		t.Fatalf("alias setter stored %q, want %q", got, "Тартис")
+	setResults := v.ProcessInputDetailed("каст1 Хрумзис")
+	if got := v.variables["kast1"]; got != "Хрумзис" {
+		t.Fatalf("alias setter stored %q, want %q", got, "Хрумзис")
 	}
-	if got := resultTexts(setResults); len(got) != 1 || got[0] != "#variable {kast1} = {Тартис}" {
+	if got := resultTexts(setResults); len(got) != 1 || got[0] != "#variable {kast1} = {Хрумзис}" {
 		t.Fatalf("alias setter results = %v, want variable echo", got)
 	}
 	if got := inputVisibleTexts(setResults); len(got) != 0 {
@@ -130,13 +130,13 @@ func TestCmdVariableAliasGetterSetterWithEmptyPercentZero(t *testing.T) {
 	}
 
 	getResults := v.ProcessInputDetailed("каст1")
-	if got := v.variables["kast1"]; got != "Тартис" {
-		t.Fatalf("alias getter with empty %%0 changed value to %q, want %q", got, "Тартис")
+	if got := v.variables["kast1"]; got != "Хрумзис" {
+		t.Fatalf("alias getter with empty %%0 changed value to %q, want %q", got, "Хрумзис")
 	}
-	if got := resultTexts(getResults); len(got) != 1 || got[0] != "#variable {kast1} = {Тартис}" {
+	if got := resultTexts(getResults); len(got) != 1 || got[0] != "#variable {kast1} = {Хрумзис}" {
 		t.Fatalf("alias getter results = %v, want current variable echo", got)
 	}
-	if got := inputVisibleTexts(getResults); len(got) != 1 || got[0] != "#variable {kast1} = {Тартис}" {
+	if got := inputVisibleTexts(getResults); len(got) != 1 || got[0] != "#variable {kast1} = {Хрумзис}" {
 		t.Fatalf("alias getter input-visible results = %v, want current variable echo", got)
 	}
 }
@@ -171,18 +171,18 @@ func TestCmdVariableNormalNonEmptyAssignmentStillWorks(t *testing.T) {
 
 func TestVariableInAliasTemplate(t *testing.T) {
 	v := New(nil, 1)
-	v.variables["двуруч"] = "фламберг"
-	v.dispatchCommand("#alias {моддву} {взя $двуруч;дву $двуруч}", 0, nil)
+	v.variables["клинок"] = "жмыхобой"
+	v.dispatchCommand("#alias {взмах} {взя $клинок;дву $клинок}", 0, nil)
 
-	result := v.ProcessInput("моддву")
+	result := v.ProcessInput("взмах")
 	if len(result) != 2 {
-		t.Fatalf("моддву = %d commands, want 2: %v", len(result), result)
+		t.Fatalf("взмах = %d commands, want 2: %v", len(result), result)
 	}
-	if result[0] != "взя фламберг" {
-		t.Errorf("моддву[0] = %q, want 'взя фламберг'", result[0])
+	if result[0] != "взя жмыхобой" {
+		t.Errorf("взмах[0] = %q, want 'взя жмыхобой'", result[0])
 	}
-	if result[1] != "дву фламберг" {
-		t.Errorf("моддву[1] = %q, want 'дву фламберг'", result[1])
+	if result[1] != "дву жмыхобой" {
+		t.Errorf("взмах[1] = %q, want 'дву жмыхобой'", result[1])
 	}
 }
 

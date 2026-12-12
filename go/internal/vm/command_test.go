@@ -182,20 +182,20 @@ func TestAliasRecursiveLocalCommands(t *testing.T) {
 func TestProcessInput(t *testing.T) {
 	v := New(nil, 1)
 	v.aliases = []storage.AliasRule{
-		{Name: "уу", Template: "у %1;пари", Enabled: true},
-		{Name: "сняя", Template: "сня %1;пол %1 $сумка", Enabled: true},
-		{Name: "моддву", Template: "взя $двуруч $сумка;дву $двуруч", Enabled: true},
+		{Name: "тт", Template: "тык %1;финт", Enabled: true},
+		{Name: "прятк", Template: "сня %1;пол %1 $котомка", Enabled: true},
+		{Name: "взмах", Template: "взя $клинок $котомка;дву $клинок", Enabled: true},
 	}
-	v.variables["двуруч"] = "фламберг"
-	v.variables["сумка"] = "сумк"
+	v.variables["клинок"] = "жмыхобой"
+	v.variables["котомка"] = "котом"
 
 	tests := []struct {
 		input    string
 		expected []string
 	}{
-		{"уу крыса", []string{"у крыса", "пари"}},
-		{"сняя кольцо", []string{"сня кольцо", "пол кольцо сумк"}},
-		{"моддву", []string{"взя фламберг сумк", "дву фламберг"}},
+		{"тт крыса", []string{"тык крыса", "финт"}},
+		{"прятк кольцо", []string{"сня кольцо", "пол кольцо котом"}},
+		{"взмах", []string{"взя жмыхобой котом", "дву жмыхобой"}},
 		{"обычная команда", []string{"обычная команда"}},
 	}
 

@@ -5,8 +5,8 @@ import "testing"
 func TestMigration033RepairsGeneratedAutorecordTombstoneOnly(t *testing.T) {
 	store := newMapperTestStore(t)
 	setID, err := store.CreateMapSet(MapSetInput{Rooms: []Room{
-		{Zone: "Z", X: 0, Y: 0, L: 0, Hint: "Перед развалинами", Desc: "развалины", EDirs: `["E"]`, Doors: `[]`},
-		{Zone: "Z", X: 0, Y: 1, L: 0, Hint: "Еле заметная тропинка", Desc: "карниз", EDirs: `["W"]`, Doors: `[]`},
+		{Zone: "Z", X: 0, Y: 0, L: 0, Hint: "У старой мельницы", Desc: "мельница", EDirs: `["E"]`, Doors: `[]`},
+		{Zone: "Z", X: 0, Y: 1, L: 0, Hint: "Тропка в жмыхоре", Desc: "жмыхора", EDirs: `["W"]`, Doors: `[]`},
 	}})
 	if err != nil {
 		t.Fatal(err)

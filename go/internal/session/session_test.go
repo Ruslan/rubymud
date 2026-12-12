@@ -134,27 +134,27 @@ func TestSendCommandAliasVarGetterShowsForInputOnly(t *testing.T) {
 	}
 	out = nil
 
-	if err := sess.SendCommand("каст1 Тартис", "input"); err != nil {
+	if err := sess.SendCommand("каст1 Хрумзис", "input"); err != nil {
 		t.Fatalf("SendCommand(alias setter): %v", err)
 	}
 	if len(out) != 0 {
 		t.Fatalf("input alias setter output = %v, want hidden nested setter echo", out)
 	}
 	vars := sess.vm.Variables()
-	if got := vars["kast1"]; got != "Тартис" {
-		t.Fatalf("alias setter stored %q, want %q", got, "Тартис")
+	if got := vars["kast1"]; got != "Хрумзис" {
+		t.Fatalf("alias setter stored %q, want %q", got, "Хрумзис")
 	}
 
 	out = nil
 	if err := sess.SendCommand("каст1", "input"); err != nil {
 		t.Fatalf("SendCommand(alias getter): %v", err)
 	}
-	if len(out) != 1 || out[0] != "#variable {kast1} = {Тартис}" {
+	if len(out) != 1 || out[0] != "#variable {kast1} = {Хрумзис}" {
 		t.Fatalf("input alias getter output = %v, want current variable echo", out)
 	}
 	vars = sess.vm.Variables()
-	if got := vars["kast1"]; got != "Тартис" {
-		t.Fatalf("alias getter changed value to %q, want %q", got, "Тартис")
+	if got := vars["kast1"]; got != "Хрумзис" {
+		t.Fatalf("alias getter changed value to %q, want %q", got, "Хрумзис")
 	}
 
 	out = nil
@@ -882,7 +882,7 @@ func TestHighlightRestoresInheritedOuterColorAcrossLines(t *testing.T) {
 
 	sess.beginOutputBatch()
 	sess.processLine("\x1b[31mПервая строка открывает красный")
-	sess.processLine("Наемный стражник проходит мимо.")
+	sess.processLine("Сонный стражник проходит мимо.")
 	sess.flushOutputBatch()
 
 	if len(out) < 2 {
@@ -932,9 +932,9 @@ func TestHighlightRepro_786729_786731_MagentaStrazhnik(t *testing.T) {
 	})
 
 	sess.beginOutputBatch()
-	sess.processLine("\x1b[1;33m\x1b[1;31mНадменный эльф игнорирует Вас.")
-	sess.processLine("Наемный стражник проходит мимо.")
-	sess.processLine("Толстый стражник стоит здесь, опираясь на алебарду.")
+	sess.processLine("\x1b[1;33m\x1b[1;31mСутулый жмыхарь ворчит на Вас.")
+	sess.processLine("Сонный стражник проходит мимо.")
+	sess.processLine("Кривой стражник стоит здесь, зевая в кулак.")
 	sess.flushOutputBatch()
 
 	if len(out) < 3 {

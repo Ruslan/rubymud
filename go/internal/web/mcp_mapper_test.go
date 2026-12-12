@@ -16,19 +16,19 @@ import (
 func seedMapSet(t *testing.T, s *Server) int64 {
 	t.Helper()
 	id, err := s.store.CreateMapSet(storage.MapSetInput{
-		Name:      "Krynn",
+		Name:      "Test Atlas",
 		ZoneCount: 2,
 		RoomCount: 3,
 		SeamCount: 1,
 		Rooms: []storage.Room{
-			{Zone: "Хилло", X: 0, Y: 0, L: 0, Tag: intPtr(1), Hint: "Бухта Хилло",
+			{Zone: "Жмыхорье", X: 0, Y: 0, L: 0, Tag: intPtr(1), Hint: "Жмыхорская бухта",
 				EDirs: `["E","W"]`, Doors: `[]`, Ch: 12},
-			{Zone: "Хилло", X: 1, Y: 0, L: 0, Tag: intPtr(2), Hint: "Портовые ворота",
+			{Zone: "Жмыхорье", X: 1, Y: 0, L: 0, Tag: intPtr(2), Hint: "Ворота причала",
 				EDirs: `["E"]`, Doors: `["S"]`, Ch: 4, BColor: strPtr("clRed"), IsDT: true},
-			{Zone: "Море Сирриона", X: 5, Y: 5, L: 0, Tag: intPtr(163), Hint: "У берегов",
+			{Zone: "Глинистое море", X: 5, Y: 5, L: 0, Tag: intPtr(163), Hint: "Глинистая отмель",
 				EDirs: `[]`, Doors: `[]`, Ch: 0},
 		},
-		LegacySeams: []storage.LegacySeamDraft{seamDraft("Хилло", 0, 0, 0, "Море Сирриона|на восток|163")},
+		LegacySeams: []storage.LegacySeamDraft{seamDraft("Жмыхорье", 0, 0, 0, "Глинистое море|на восток|163")},
 	})
 	if err != nil {
 		t.Fatalf("CreateMapSet: %v", err)
@@ -80,7 +80,7 @@ func TestMCPMapSets(t *testing.T) {
 	// No active set yet.
 	res := callTool(t, s, "mud_map_sets", fmt.Sprintf(`{"session_id":%d}`, sess.SessionID()))
 	text := toolText(t, res)
-	if !strings.Contains(text, "Krynn") || !strings.Contains(text, "2 zones") || !strings.Contains(text, "3 rooms") {
+	if !strings.Contains(text, "Test Atlas") || !strings.Contains(text, "2 zones") || !strings.Contains(text, "3 rooms") {
 		t.Errorf("mud_map_sets missing metadata: %q", text)
 	}
 	if !strings.Contains(text, "(no active set)") {
@@ -107,18 +107,18 @@ func TestMCPMapZone(t *testing.T) {
 
 	// Explicit map_set + zone.
 	res := callTool(t, s, "mud_map_zone",
-		fmt.Sprintf(`{"session_id":%d,"map_set":%d,"zone":"Хилло"}`, sess.SessionID(), id))
+		fmt.Sprintf(`{"session_id":%d,"map_set":%d,"zone":"Жмыхорье"}`, sess.SessionID(), id))
 	text := toolText(t, res)
 	if !strings.Contains(text, "2 room(s)") {
-		t.Errorf("expected 2 rooms in Хилло: %q", text)
+		t.Errorf("expected 2 rooms in Жмыхорье: %q", text)
 	}
-	if !strings.Contains(text, "Бухта Хилло") || !strings.Contains(text, "Портовые ворота") {
+	if !strings.Contains(text, "Жмыхорская бухта") || !strings.Contains(text, "Ворота причала") {
 		t.Errorf("missing room hints: %q", text)
 	}
 	if !strings.Contains(text, "DT") {
 		t.Errorf("expected DT flag on death-trap room: %q", text)
 	}
-	if !strings.Contains(text, `seam={order=0 kind=seam source=parsed passable=true target_zone="Море Сирриона" target_tag=163 command="на восток"`) {
+	if !strings.Contains(text, `seam={order=0 kind=seam source=parsed passable=true target_zone="Глинистое море" target_tag=163 command="на восток"`) {
 		t.Errorf("expected authoritative seam edge: %q", text)
 	}
 }
@@ -129,9 +129,9 @@ func TestMCPMapZoneDefaultsToActiveSet(t *testing.T) {
 	s.store.SetActiveMapSetID(sess.SessionID(), id)
 
 	res := callTool(t, s, "mud_map_zone",
-		fmt.Sprintf(`{"session_id":%d,"zone":"Море Сирриона"}`, sess.SessionID()))
+		fmt.Sprintf(`{"session_id":%d,"zone":"Глинистое море"}`, sess.SessionID()))
 	text := toolText(t, res)
-	if !strings.Contains(text, "1 room(s)") || !strings.Contains(text, "У берегов") {
+	if !strings.Contains(text, "1 room(s)") || !strings.Contains(text, "Глинистая отмель") {
 		t.Errorf("expected active-set default to resolve zone: %q", text)
 	}
 }
@@ -141,7 +141,7 @@ func TestMCPMapZoneNoActiveSet(t *testing.T) {
 	seedMapSet(t, s) // exists but not active
 
 	res := callTool(t, s, "mud_map_zone",
-		fmt.Sprintf(`{"session_id":%d,"zone":"Хилло"}`, sess.SessionID()))
+		fmt.Sprintf(`{"session_id":%d,"zone":"Жмыхорье"}`, sess.SessionID()))
 	if res["isError"] != true {
 		t.Errorf("expected isError when no active set and no map_set given: %#v", res)
 	}

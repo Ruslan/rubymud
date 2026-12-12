@@ -27,13 +27,13 @@ func TestMatchTriggers_BufferRouting(t *testing.T) {
 	}
 
 	// 1. Check death message
-	_, routing1 := v.MatchTriggers("Советник мертв! R.I.P.")
+	_, routing1 := v.MatchTriggers("Жмыхарь мертв! R.I.P.")
 	if len(routing1.CopyBuffers) != 1 || routing1.CopyBuffers[0] != "kills" {
 		t.Errorf("expected routing to 'kills' buffer via copy, got %+v", routing1)
 	}
 
 	// 2. Check exp message
-	_, routing2 := v.MatchTriggers("Вы получили 3639 очков опыта.")
+	_, routing2 := v.MatchTriggers("Вы получили 4172 очков опыта.")
 	if len(routing2.CopyBuffers) != 1 || routing2.CopyBuffers[0] != "kills" {
 		t.Errorf("expected routing exp to 'kills' buffer, got %+v", routing2)
 	}

@@ -348,7 +348,7 @@ func TestVariablesAPIDeletesExistingDollarPrefixedName(t *testing.T) {
 		SessionID: sessionID,
 		Scope:     "session",
 		Key:       "$kast2",
-		Value:     "Бриган",
+		Value:     "Брумлис",
 		UpdatedAt: storage.SQLiteTime{Time: time.Now().UTC()},
 	}).Error; err != nil {
 		t.Fatalf("insert legacy dollar-prefixed variable: %v", err)

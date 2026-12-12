@@ -23,7 +23,7 @@ import (
 // c(0,1,0) sits east of a with NEITHER side advertising that face — both rooms are
 // explicit, so the permissive fallback does not fire either. (a,E)/(c,W) is
 // therefore a face the derivation produces nothing on: exactly the shape of the
-// live secret room (16077 "В окружении ящиков", whose exits line is empty and
+// live secret room (a nook walled in by crates, whose exits line is empty and
 // whose neighbours all deny the back-link).
 func hiddenFaceInput() MapSetInput {
 	return MapSetInput{

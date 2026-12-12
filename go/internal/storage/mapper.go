@@ -793,7 +793,7 @@ func (s *Store) ListSlimRooms(mapSetID int64, zone string) ([]SlimRoom, error) {
 	// is hand-rolled (see the note there): a gorm Find materializes every column of
 	// every row through reflection, and a zone is ~1k edge rows re-read on every
 	// rooms_changed — i.e. after every single map write. MEASURED on the live set,
-	// zone "Вингаард" (441 rooms, 972 edge rows), medians of 15:
+	// the largest recorded zone (441 rooms, 972 edge rows), medians of 15:
 	//
 	//	rooms + images only (what this cost before edges were sent)  6.5 ms
 	//	the edge scan below, hand-rolled                             3.1 ms
@@ -897,7 +897,7 @@ func (s *Store) ListSlimRooms(mapSetID int64, zone string) ([]SlimRoom, error) {
 
 	// The ATTRIBUTE layer, in a SECOND, FILTERED query rather than five more columns
 	// on the scan above: they are set on a handful of a zone's faces (43 of 972 in
-	// Вингаард — all of them doors) and this fetch runs after every map write, so
+	// that zone — all of them doors) and this fetch runs after every map write, so
 	// widening the scan would charge the whole zone for the default value. The
 	// partial index of migration 018 answers it; its WHERE is repeated verbatim so
 	// SQLite can use it.
