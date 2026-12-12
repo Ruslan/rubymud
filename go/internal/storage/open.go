@@ -95,8 +95,15 @@ const walAutocheckpointFallback = 10000
 // which on a 1.2 GB database put a 5 ms to 350 ms stall on about one game line
 // in seventy. PASSIVE never waits for readers or writers and never blocks
 // them; frames it cannot copy yet (a reader still needs them) are copied on a
-// later tick. Durability is unchanged: a commit is durable once it is in the
-// WAL, and the checkpoint only moves it.
+// later tick.
+//
+// Durability under synchronous=NORMAL (unchanged by this): a commit is
+// written to the WAL without an fsync. It survives a crash of this process,
+// but a power loss or OS crash can roll back the most recent commits that no
+// checkpoint has synced yet; the database stays consistent either way. A
+// checkpoint that has frames to copy syncs the WAL first, so with this
+// goroutine that window is normally about a second, instead of however long
+// 1000 pages took to accumulate.
 func (s *Store) startWALCheckpointer() {
 	s.walCheckpointStop = make(chan struct{})
 	s.walCheckpointDone = make(chan struct{})
