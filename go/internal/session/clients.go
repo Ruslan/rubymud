@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"log"
 	"strings"
 	"time"
@@ -49,6 +50,11 @@ func (s *Session) SetTimezoneLocation(loc *time.Location) {
 	s.vm.SetLocation(loc)
 }
 
+// AttachClient adds a client that receives everything the session
+// broadcasts. send is called on the broadcasting goroutine (often the MUD read
+// loop) and must not block: a WebSocket passes its Outbox.Send, which only
+// queues the message for that connection's writer. A send error detaches the
+// client.
 func (s *Session) AttachClient(name string, send func(msg ServerMsg) error) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -62,12 +68,19 @@ func (s *Session) AttachClient(name string, send func(msg ServerMsg) error) int 
 func (s *Session) DetachClient(id int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	name := "unknown"
-	if client, ok := s.clients[id]; ok {
-		name = client.name
+	client, ok := s.clients[id]
+	if !ok {
+		return // already detached, e.g. by a failed send before its handler ended
 	}
 	delete(s.clients, id)
-	log.Printf("client detached: %s, total clients=%d", name, len(s.clients))
+	log.Printf("client detached: %s, total clients=%d", client.name, len(s.clients))
+}
+
+// ClientCount reports how many clients are attached.
+func (s *Session) ClientCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.clients)
 }
 
 func (s *Session) beginOutputBatch() {
@@ -217,6 +230,10 @@ func (s *Session) broadcastCommandHint(cmd string, entryID int64, buffer string)
 	s.broadcastMsg(msg)
 }
 
+// broadcastMsg hands msg to every attached client. It runs on the MUD read
+// loop among others, so it never holds s.mu while sending and relies on each
+// client's send only queueing (see AttachClient): a slow or asleep client
+// costs the others nothing.
 func (s *Session) broadcastMsg(msg ServerMsg) {
 	s.mu.Lock()
 	clients := make([]clientSink, 0, len(s.clients))
@@ -227,7 +244,10 @@ func (s *Session) broadcastMsg(msg ServerMsg) {
 
 	for _, client := range clients {
 		if err := client.send(msg); err != nil {
-			log.Printf("client send error to %s: %v", client.name, err)
+			if !errors.Is(err, ErrOutboxClosed) && !errors.Is(err, ErrOutboxFull) {
+				// The outbox logs its own cut-off once; anything else is new.
+				log.Printf("client send error to %s: %v", client.name, err)
+			}
 			s.DetachClient(client.id)
 		}
 	}
