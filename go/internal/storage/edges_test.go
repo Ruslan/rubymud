@@ -25,7 +25,7 @@ func permissivePairInput() MapSetInput {
 }
 
 func TestDeriveImportedEdgesResolvesNFDTargetZone(t *testing.T) {
-	nfc := "Балифой"
+	nfc := "Тальвайн"
 	nfd := norm.NFD.String(nfc)
 	if nfd == nfc {
 		t.Fatal("test zone must have distinct NFC and NFD forms")
@@ -331,7 +331,7 @@ func TestDeletingATaggedRoomReresolvesSeams(t *testing.T) {
 
 func TestNFDSeamStaysResolvedAfterTaggedRoomMutation(t *testing.T) {
 	store := newMapperTestStore(t)
-	nfc := "Балифой"
+	nfc := "Тальвайн"
 	nfd := norm.NFD.String(nfc)
 	if nfd == nfc {
 		t.Fatal("test zone must have distinct NFC and NFD forms")

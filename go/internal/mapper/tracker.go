@@ -516,7 +516,7 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	//    when we are mid dead-reckoning step (valid position AND a pending
 	//    directional move), we do NOT run whole-zone auto-resync. "Unique in the
 	//    MAP" ≠ "unique in the WORLD" — a stale map can have one of two real twin
-	//    rooms (e.g. NE/SE towers both "Смотровая площадка"), so a unique-hint match
+	//    rooms (e.g. NE/SE towers both "Кварзельская вышка"), so a unique-hint match
 	//    to a cell that is NOT the predicted neighbor would text-select a false jump
 	//    to a far, non-adjacent cell and green-anchor there (worst outcome). During
 	//    a dead-reckoning step, only the graph-predicted neighbor (step 1) may

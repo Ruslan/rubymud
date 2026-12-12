@@ -252,10 +252,10 @@ func TestRESTImportRejectsInvalidArchiveAtomicallyWithConflictReport(t *testing.
 	ts := httptest.NewServer(s.httpServer.Handler)
 	defer ts.Close()
 
-	nfd := norm.NFD.String("Балифой")
+	nfd := norm.NFD.String("Тальвайн")
 	zipData := buildTestZip(t, map[string][]byte{
 		"one/ " + nfd + " .mm2": buildMinimalTPF0Room(t, 1, "first"),
-		"two/Балифой.mm2":       buildMinimalTPF0Room(t, 1, "second"),
+		"two/Тальвайн.mm2":       buildMinimalTPF0Room(t, 1, "second"),
 	})
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)

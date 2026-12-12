@@ -1989,7 +1989,7 @@ export class MapPaneController {
 
   // Unlike a legacy seam selector, XZ already carries the authoritative target
   // namespace. Only Unicode composition may differ; partial-name fallback would
-  // allow a corrupt "Лен" endpoint to open the real "Ленинград" zone.
+  // allow a corrupt "Тал" endpoint to open an unrelated "Тальмур" zone.
   private exactGridTargetZone(zone: string): string | null {
     if (zone === "") return null;
     const normalized = zone.normalize("NFC");

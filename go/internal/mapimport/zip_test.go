@@ -163,10 +163,10 @@ func TestParseZipRejectsZoneWithoutRooms(t *testing.T) {
 func TestParseZipRejectsCanonicalZoneAndRoomIdentityConflicts(t *testing.T) {
 	// The names differ in the archive but collapse after the importer's
 	// TrimSpace+NFC normalization. The rooms then also share a logical key.
-	nfd := norm.NFD.String("Балифой")
+	nfd := norm.NFD.String("Тальвайн")
 	data := buildZip(t, map[string][]byte{
 		"one/ " + nfd + " .mm2": synthRoomAt(1, 0, 0, "first"),
-		"two/Балифой.mm2":       synthRoomAt(2, 0, 0, "second"),
+		"two/Тальвайн.mm2":       synthRoomAt(2, 0, 0, "second"),
 	})
 	_, err := ParseZip(data, "conflicts.zip")
 	if err == nil {
@@ -177,10 +177,10 @@ func TestParseZipRejectsCanonicalZoneAndRoomIdentityConflicts(t *testing.T) {
 		t.Fatalf("conflicts = %+v, want zone and room conflicts", validation.Summary.Conflicts)
 	}
 	zone, room := validation.Summary.Conflicts[0], validation.Summary.Conflicts[1]
-	if zone.Kind != "duplicate_zone" || zone.Zone != "Балифой" || zone.Source == "" || zone.OtherSource == "" {
+	if zone.Kind != "duplicate_zone" || zone.Zone != "Тальвайн" || zone.Source == "" || zone.OtherSource == "" {
 		t.Fatalf("zone conflict = %+v", zone)
 	}
-	if room.Kind != "duplicate_room" || room.Zone != "Балифой" || room.X != 0 || room.Y != 0 || room.L != 0 {
+	if room.Kind != "duplicate_room" || room.Zone != "Тальвайн" || room.X != 0 || room.Y != 0 || room.L != 0 {
 		t.Fatalf("room conflict = %+v", room)
 	}
 }
@@ -435,7 +435,7 @@ func TestParseZipDecodesCP1251FilenameAndResolvesAutomaps(t *testing.T) {
 }
 
 func TestParseZipPreservesUTF8ASCIIAndNormalizesNFCNames(t *testing.T) {
-	nfdZone := norm.NFD.String("Балифой")
+	nfdZone := norm.NFD.String("Тальвайн")
 	nfcZone := norm.NFC.String(nfdZone)
 	if nfdZone == nfcZone {
 		t.Fatal("test zone must have distinct NFD and NFC forms")
@@ -463,7 +463,7 @@ func TestParseZipPreservesUTF8ASCIIAndNormalizesNFCNames(t *testing.T) {
 }
 
 func TestParseZipKeepsValidUTF8WhenFlagUnset(t *testing.T) {
-	nfdZone := norm.NFD.String("Балифой")
+	nfdZone := norm.NFD.String("Тальвайн")
 	nfcZone := norm.NFC.String(nfdZone)
 	data := buildZipNonUTF8Name(t, nfdZone+".mm2", synthRoom(1, "room"))
 

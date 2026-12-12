@@ -498,8 +498,8 @@ func TestTrackerUniqueNeighborStillGreen(t *testing.T) {
 	}
 }
 
-// hubPipeIndex builds the exact live repro (Брумвель north corridor from Портовые
-// ворота): a hub with a pipe run to its north.
+// hubPipeIndex builds the exact live repro (Брумвель north corridor from the
+// Пристанные ворота hub): a hub with a pipe run to its north.
 //
 //	(0,-4)  tag=2   ch=ENSW  "Пристанные ворота"      HUB
 //	(-1,-4) pipe    ch=NS    ""                      untagged narrow corridor

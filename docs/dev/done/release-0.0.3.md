@@ -248,7 +248,7 @@ This version proves that the Go client can be a real scripting environment, not 
 A player can now:
 
 1. Define aliases for common actions (`#alias {kk} {kick;kill}`)
-2. Set variables for equipment names (`#var {оружие} {фламберг}`)
+2. Set variables for equipment names (`#var {оружие} {меч}`)
 3. Create triggers for game events (`#action {^You are thirsty.} {drink all}`)
 4. Highlight important text (`#highlight {light red} {^You are hungry.}`)
 5. Get lazy trigger-buttons for safe actions (`#action {^R\.I\.P\.} {взя все тру} {default} {button}`)
