@@ -146,6 +146,8 @@
   let didAutoSearchFromURL = false; // one-shot: auto-run ?q= search on first load
   let searchResults: LogEntry[][] = []; // Groups of entries (match + context)
   let searchCursor: number | null = null;
+  // An archived period could not be read: older matches may be missing.
+  let searchIncomplete = false;
   let searchMode = false;
   let contextMode = false;
   let contextEntries: LogEntry[] = [];
@@ -1171,6 +1173,7 @@
     if (!loadMore) {
         searchResults = [];
         searchCursor = null;
+        searchIncomplete = false;
         logEntries = []; // Clear browsing entries too to avoid confusion
     }
 
@@ -1183,6 +1186,7 @@
             searchResults = newGroups;
         }
         searchCursor = data.cursor || null;
+        searchIncomplete = searchIncomplete || data.incomplete === true;
     } catch (e) {
         console.error('Search failed', e);
     } finally {
@@ -2072,6 +2076,9 @@
                 </div>
             </div>
         {/each}
+        {#if searchIncomplete}
+            <div class="search-incomplete-note" role="status">{i18n.t('searchIncomplete')}</div>
+        {/if}
         {#if searchResults.length === 0}
             <div class="dim-cell" style="text-align: center; padding: 2rem;">{i18n.t('noMatches', { query: searchQuery })}</div>
         {:else}
@@ -2329,6 +2336,7 @@
   .search-group-header { padding: 8px 12px; background: #24292f; border-bottom: 1px solid #30363d; font-size: 0.8rem; color: #9ba3af; display: flex; justify-content: space-between; }
   .load-more-btn { width: 100%; padding: 8px; background: #1a1d21; border: 1px dashed #30363d; color: #3498db; cursor: pointer; border-radius: 4px; margin: 4px 0; font-size: 0.8rem; }
   .load-more-btn:hover { background: #24292f; }
+  .search-incomplete-note { margin: 4px 0 8px; padding: 6px 10px; border-left: 3px solid #d29922; background: #1a1d21; color: #e3b341; font-size: 0.8rem; border-radius: 4px; }
   .btn-primary:disabled { background: #2980b9; opacity: 0.5; cursor: not-allowed; }
   .integration-settings { display: flex; flex-direction: column; gap: 12px; }
   .integration-settings h3 { margin: 0; }

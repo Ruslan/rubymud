@@ -184,7 +184,7 @@ const en = {
   searchLogsPlaceholder: 'Search logs...', backToBrowsing: 'Back to Browsing', searchingLogsFor: 'Searching logs for "{query}"...',
   logSearchNote: 'Search scans the whole session history and ignores the date range above — it does not affect what gets exported.',
   loadMoreAbove: 'Load more above...', loadMoreBelow: 'Load more below...', matchContext: '(Match +-5 lines)',
-  viewContext: '[View Context]', noMatches: 'No matches found for "{query}".', loadMoreResults: 'Load more search results...',
+  viewContext: '[View Context]', noMatches: 'No matches found for "{query}".', searchIncomplete: 'Some archived periods could not be read, so older matches may be missing.', loadMoreResults: 'Load more search results...',
   noLogs: 'No logs found for this period.', previous: 'Previous', next: 'Next', pageOf: 'Page {page} of {pages} ({total} total)',
 
   // App tab
@@ -389,7 +389,7 @@ const ru = {
   searchLogsPlaceholder: 'Поиск по логам...', backToBrowsing: 'Назад к просмотру', searchingLogsFor: 'Поиск «{query}» в логах...',
   logSearchNote: 'Поиск идёт по всей истории сессии и не учитывает диапазон дат выше — на экспорт он не влияет.',
   loadMoreAbove: 'Загрузить выше...', loadMoreBelow: 'Загрузить ниже...', matchContext: '(совпадение ±5 строк)',
-  viewContext: '[Контекст]', noMatches: 'По запросу «{query}» ничего не найдено.', loadMoreResults: 'Загрузить ещё результаты...',
+  viewContext: '[Контекст]', noMatches: 'По запросу «{query}» ничего не найдено.', searchIncomplete: 'Часть архивных периодов не удалось прочитать, поэтому старые совпадения могут отсутствовать.', loadMoreResults: 'Загрузить ещё результаты...',
   noLogs: 'За этот период логов нет.', previous: 'Назад', next: 'Вперёд', pageOf: 'Стр. {page} из {pages} (всего {total})',
 
   appTitle: 'Настройки приложения', appDescription: 'Общие настройки приложения.',
