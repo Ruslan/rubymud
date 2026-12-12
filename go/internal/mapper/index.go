@@ -3,6 +3,7 @@ package mapper
 import (
 	"sort"
 	"strings"
+	"sync"
 
 	"rubymud/go/internal/mapimport"
 	"rubymud/go/internal/storage"
@@ -226,7 +227,7 @@ func buildRoomIndex(mapSetID int64, rooms []storage.Room) *Index {
 	}
 	for i := range rooms {
 		r := &rooms[i]
-		fp := mapimport.Fingerprint(r.Hint, r.Desc, r.Exits)
+		fp := roomFingerprints.fingerprint(r.Hint, r.Desc, r.Exits)
 		ir := &IndexRoom{
 			Coord:        Coord{Zone: r.Zone, X: r.X, Y: r.Y, L: r.L},
 			Tag:          r.Tag,
@@ -256,6 +257,45 @@ func buildRoomIndex(mapSetID int64, rooms []storage.Room) *Index {
 		idx.rooms = append(idx.rooms, ir)
 	}
 	return idx
+}
+
+// fingerprintMemo remembers mapimport.Fingerprint results across index builds.
+// The index is rebuilt from SQLite after every topology write (each
+// autorecorded step, each cell patch, undo) and once more in every other
+// session on the same set, yet such a write changes one or two rooms: the
+// fingerprint, NFC normalization and all, is otherwise recomputed for some 8k
+// unchanged rooms each time, about 220 ms of CPU on a real set. Fingerprint is
+// a pure function of the three strings, so a hit is exactly the value a
+// recomputation would return; the stored fingerprint column is still never
+// trusted. The memo holds at most fingerprintMemoMax entries and simply starts
+// over when full.
+type fingerprintMemo struct {
+	mu sync.Mutex
+	m  map[fingerprintKey]string
+}
+
+type fingerprintKey struct{ hint, desc, exits string }
+
+const fingerprintMemoMax = 1 << 15
+
+var roomFingerprints fingerprintMemo
+
+func (f *fingerprintMemo) fingerprint(hint, desc, exits string) string {
+	key := fingerprintKey{hint, desc, exits}
+	f.mu.Lock()
+	fp, ok := f.m[key]
+	f.mu.Unlock()
+	if ok {
+		return fp
+	}
+	fp = mapimport.Fingerprint(hint, desc, exits)
+	f.mu.Lock()
+	if f.m == nil || len(f.m) >= fingerprintMemoMax {
+		f.m = make(map[fingerprintKey]string)
+	}
+	f.m[key] = fp
+	f.mu.Unlock()
+	return fp
 }
 
 // attachEdges folds the materialized edge rows onto the rooms they leave. Rows are
