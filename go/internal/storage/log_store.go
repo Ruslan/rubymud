@@ -754,6 +754,15 @@ func (s *Store) StreamExportLog(opts ExportStreamOptions, fn func(ExportStreamIt
 	return rows.Err()
 }
 
+// displayOverlaysSQL loads the overlays that change how a batch of lines is
+// shown. The unary + keeps overlay_type out of index selection: without ANALYZE
+// statistics SQLite otherwise walks log_overlays_type_idx, i.e. every command
+// hint, button and substitution ever stored, to find the few that belong to
+// this batch. Probing log_entry_id once per line is bounded by the batch.
+const displayOverlaysSQL = `SELECT * FROM log_overlays
+WHERE log_entry_id IN ? AND +overlay_type IN ('command_hint', 'button', 'substitution', 'gag', 'bell')
+ORDER BY id ASC`
+
 func (s *Store) loadOverlays(entries []LogEntry) error {
 	if len(entries) == 0 {
 		return nil
@@ -767,9 +776,7 @@ func (s *Store) loadOverlays(entries []LogEntry) error {
 	}
 
 	var overlays []LogOverlay
-	err := s.db.Where("overlay_type IN ('command_hint', 'button', 'substitution', 'gag', 'bell') AND log_entry_id IN ?", ids).
-		Order("id ASC").
-		Find(&overlays).Error
+	err := s.db.Raw(displayOverlaysSQL, ids).Scan(&overlays).Error
 	if err != nil {
 		return err
 	}
