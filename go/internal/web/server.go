@@ -2356,6 +2356,19 @@ func (s *Server) createOrUpdateProfileTimerSubscription(w http.ResponseWriter, r
 		sub.IsBulk = false
 	}
 
+	// A subscription hangs off a declared timer (profile_timer_subscriptions
+	// references profile_timers). The Settings UI only offers it inside one, so a
+	// missing declaration is a stale page or a direct API call: a missing parent.
+	declared, err := s.store.HasProfileTimer(pid, name)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !declared {
+		http.Error(w, fmt.Sprintf("timer %q is not declared in this profile; add the timer first", name), http.StatusNotFound)
+		return
+	}
+
 	if err := s.store.SaveProfileTimerSubscription(sub); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

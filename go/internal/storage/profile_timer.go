@@ -25,6 +25,14 @@ func (s *Store) GetProfileTimer(profileID int64, name string) (*ProfileTimer, er
 	return &timer, nil
 }
 
+// HasProfileTimer reports whether the profile declares the named timer, the
+// row its subscriptions reference.
+func (s *Store) HasProfileTimer(profileID int64, name string) (bool, error) {
+	var n int64
+	err := s.db.Model(&ProfileTimer{}).Where("profile_id = ? AND name = ?", profileID, name).Count(&n).Error
+	return n > 0, err
+}
+
 func (s *Store) DeleteProfileTimer(profileID int64, name string) error {
 	return s.db.Where("profile_id = ? AND name = ?", profileID, name).Delete(&ProfileTimer{}).Error
 }

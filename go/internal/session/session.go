@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 	"compress/zlib"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -12,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"gorm.io/gorm"
 
 	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/storage"
@@ -625,16 +628,24 @@ func (s *Session) SubscribeTimer(name string, second int, command string) {
 	}
 	t.mu.Unlock()
 
-	s.persistSubscriptions(t)
+	// Parent rows first: timer_subscriptions references timers(session_id, name),
+	// and a timer no profile declares has no row until persistTimer writes it.
 	s.persistTimer(t)
+	s.persistSubscriptions(t)
 	s.persistProfileTimerDeclaration(t)
 
 	if !exists {
-		s.appendProfileTimerSubscription(t.Name, second, command, false, false)
+		s.appendProfileTimerSubscription(t, second, command, false, false)
 	}
 }
 
-func (s *Session) appendProfileTimerSubscription(timerName string, second int, command string, isRemoval bool, isBulk bool) {
+// appendProfileTimerSubscription records a subscription or removal in the
+// primary profile. profile_timer_subscriptions references
+// profile_timers(profile_id, name), and a timer inherited from a lower profile
+// or created by #tick reset/on has no declaration in the primary profile yet:
+// one is created from the timer first (an existing one is left as it is), or
+// the foreign key refuses the row and the change is lost.
+func (s *Session) appendProfileTimerSubscription(t *Timer, second int, command string, isRemoval bool, isBulk bool) {
 	if s.store == nil {
 		return
 	}
@@ -642,8 +653,27 @@ func (s *Session) appendProfileTimerSubscription(timerName string, second int, c
 	if err != nil {
 		return
 	}
+	timerName := t.Name
+	snapshot := t.Snapshot()
 
-	s.store.Transaction(func(store *storage.Store) error {
+	err = s.store.Transaction(func(store *storage.Store) error {
+		if _, err := store.GetProfileTimer(profileID, timerName); errors.Is(err, gorm.ErrRecordNotFound) {
+			decl := storage.ProfileTimer{
+				ProfileID:  profileID,
+				Name:       timerName,
+				CycleMS:    snapshot.CycleMS,
+				Icon:       snapshot.Icon,
+				RepeatMode: snapshot.RepeatMode,
+			}
+			if decl.RepeatMode == "" {
+				decl.RepeatMode = "repeating"
+			}
+			if err := store.SaveProfileTimer(decl); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		}
 		subs, err := store.GetProfileTimerSubscriptions(profileID, timerName)
 		if err != nil {
 			return err
@@ -668,6 +698,9 @@ func (s *Session) appendProfileTimerSubscription(timerName string, second int, c
 
 		return store.SaveProfileTimerSubscription(sub)
 	})
+	if err != nil {
+		log.Printf("failed to record profile timer subscription for %q: %v", timerName, err)
+	}
 }
 
 func (s *Session) UnsubscribeTimer(name string, second int) {
@@ -678,10 +711,10 @@ func (s *Session) UnsubscribeTimer(name string, second int) {
 		delete(t.Subscriptions, second)
 		t.mu.Unlock()
 
-		s.persistSubscriptions(t)
 		s.persistTimer(t)
+		s.persistSubscriptions(t)
 
-		s.appendProfileTimerSubscription(t.Name, second, "", true, true)
+		s.appendProfileTimerSubscription(t, second, "", true, true)
 	}
 }
 
@@ -708,10 +741,10 @@ func (s *Session) UnsubscribeTimerExact(name string, second int, command string)
 		t.mu.Unlock()
 
 		if modified {
-			s.persistSubscriptions(t)
 			s.persistTimer(t)
+			s.persistSubscriptions(t)
 
-			s.appendProfileTimerSubscription(t.Name, second, command, true, false)
+			s.appendProfileTimerSubscription(t, second, command, true, false)
 		}
 	}
 }
