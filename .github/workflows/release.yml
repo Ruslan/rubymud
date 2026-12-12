@@ -239,38 +239,41 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
 
+    # Each step runs whether or not an earlier one failed (!cancelled()), so
+    # one failed upload does not skip the other platforms; the failed step
+    # still turns the job red.
     steps:
-      - if: needs.desktop-mac.result == 'success'
+      - if: ${{ !cancelled() && needs.desktop-mac.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: RubyMUD-mac
 
       - name: Upload RubyMUD-mac.zip to the release
-        if: needs.desktop-mac.result == 'success'
+        if: ${{ !cancelled() && needs.desktop-mac.result == 'success' }}
         run: gh release upload "${GITHUB_REF_NAME}" RubyMUD-mac.zip --clobber --repo "${GITHUB_REPOSITORY}"
 
-      - if: needs.desktop-windows-smoke.result == 'success'
+      - if: ${{ !cancelled() && needs.desktop-windows-smoke.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: RubyMUD-windows
 
       - name: Upload RubyMUD-windows.zip to the release
-        if: needs.desktop-windows-smoke.result == 'success'
+        if: ${{ !cancelled() && needs.desktop-windows-smoke.result == 'success' }}
         run: gh release upload "${GITHUB_REF_NAME}" RubyMUD-windows.zip --clobber --repo "${GITHUB_REPOSITORY}"
 
-      - if: needs.desktop-linux.result == 'success'
+      - if: ${{ !cancelled() && needs.desktop-linux.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: RubyMUD-linux-x86_64
 
       - name: Upload RubyMUD-linux-x86_64.tar.gz to the release
-        if: needs.desktop-linux.result == 'success'
+        if: ${{ !cancelled() && needs.desktop-linux.result == 'success' }}
         run: gh release upload "${GITHUB_REF_NAME}" RubyMUD-linux-x86_64.tar.gz --clobber --repo "${GITHUB_REPOSITORY}"
 
       # The job stays red when a desktop build did not make it, so the
       # missing download is noticed; the others are uploaded above.
       - name: Check that every desktop app was published
-        if: needs.desktop-mac.result != 'success' || needs.desktop-windows-smoke.result != 'success' || needs.desktop-linux.result != 'success'
+        if: ${{ !cancelled() && (needs.desktop-mac.result != 'success' || needs.desktop-windows-smoke.result != 'success' || needs.desktop-linux.result != 'success') }}
         run: |
           echo "not published: mac=${{ needs.desktop-mac.result }} windows=${{ needs.desktop-windows-smoke.result }} linux=${{ needs.desktop-linux.result }}"
           exit 1
