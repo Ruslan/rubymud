@@ -15,7 +15,7 @@ SERVICE ?= rubymud
 DEPLOY_BIN ?= $(HOME)/.local/lib/rubymud/mudhost
 SERVICE_UNIT := $(HOME)/.config/systemd/user/$(SERVICE).service
 
-.PHONY: help run build go-build desktop desktop-windows test tidy db-init db-schema ui docker-build docker-run smoke-tzdata e2e-mapper-reconciliation release-check bench perf-map-render service-install deploy service-logs
+.PHONY: help run build go-build desktop desktop-windows test tidy db-init db-schema ui docker-build docker-run smoke-tzdata e2e-mapper-reconciliation e2e-demo e2e-fixture-leakcheck release-check bench perf-map-render service-install deploy service-logs
 
 help:
 	@printf "Targets:\n"
@@ -32,7 +32,9 @@ help:
 	@printf "  make docker-build                        Build Docker image\n"
 	@printf "  make docker-run                          Run protected local Docker container (requires inherited MUDHOST_BASIC_AUTH_* env)\n"
 	@printf "  make smoke-tzdata                        Verify timezones persist in the alpine runtime image\n"
-	@printf "  make e2e-mapper-reconciliation           Run isolated live E2E (five-room mapper, desktop first run)\n"
+	@printf "  make e2e-mapper-reconciliation           Run isolated live E2E (five-room mapper, field walks, desktop first run)\n"
+	@printf "  make e2e-demo                            Record the from-scratch mapper demo to tmp/e2e-demo/mapper-demo.mp4\n"
+	@printf "  make e2e-fixture-leakcheck               Prove walk fixtures hold no real game text (needs LEAKCHECK_DB)\n"
 	@printf "  make release-check                       Every pre-tag gate: UI tests, Go vet/tests, build, live E2E\n"
 	@printf "  make bench                               Storage/mapper benchmarks on a generated database\n"
 	@printf "  make perf-map-render                     Map canvas frame timings in headless Chromium (synthetic data)\n"
@@ -145,6 +147,24 @@ bench:
 # serving a generated database on a loopback port (scripts/perf/map_render).
 perf-map-render: build
 	scripts/perf/map_render
+
+# Opt-in demo, NOT part of release-check: an empty map set, OBS on and a long
+# anonymized walk replayed at a watchable pace (DEMO_STEP_MS, default 280),
+# recorded by Playwright at 1440x900 and converted to tmp/e2e-demo/mapper-demo.mp4.
+e2e-demo:
+	scripts/e2e_demo
+
+# Proves the committed walk fixtures (e2e/fixtures) carry no real game text by
+# reading the recorded logs READ-ONLY from LEAKCHECK_DB. Local only: it skips
+# with a message when that database is absent (CI has none).
+LEAKCHECK_DB ?= data/mudhost.db
+e2e-fixture-leakcheck:
+	@if [ ! -f "$(LEAKCHECK_DB)" ]; then \
+		echo "e2e-fixture-leakcheck: SKIPPED — no recorded logs at $(LEAKCHECK_DB) (set LEAKCHECK_DB=...)"; \
+	else \
+		cd "$(GO_DIR)" && go run -tags=walkextract ./cmd/e2e-fixture-leakcheck --db "$(abspath $(LEAKCHECK_DB))" \
+			--fixtures ../e2e/fixtures/walks --fixtures ../e2e/fixtures/demo; \
+	fi
 
 # Every gate a release tag needs, in one command. The live E2E is not in CI, so
 # this target is what keeps it from being skipped: tag only after it passes on

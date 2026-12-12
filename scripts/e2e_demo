@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Opt-in "map written from scratch" demo (make e2e-demo). Builds what the live
+# E2E builds, replays e2e/fixtures/demo against the loopback walk MUD with a
+# Playwright video, and converts the video to tmp/e2e-demo/mapper-demo.mp4.
+# Never touches the live service or data/mudhost.db.
+set -euo pipefail
+
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+out_dir="$repo_dir/tmp/e2e-demo"
+
+command -v ffmpeg >/dev/null || { echo "e2e-demo: ffmpeg is required" >&2; exit 1; }
+
+make -C "$repo_dir" build
+(
+  cd "$repo_dir/go"
+  go build -tags=e2e -o ../bin/e2e-mapper-fixture ./cmd/e2e-mapper-fixture
+  go build -tags=e2e -o ../bin/e2e-walk-mud ./cmd/e2e-walk-mud
+)
+if [[ ! -d "$repo_dir/e2e/node_modules" ]]; then
+  npm --prefix "$repo_dir/e2e" ci
+fi
+"$repo_dir/e2e/node_modules/.bin/playwright" install chromium
+
+mkdir -p "$out_dir"
+rm -f "$out_dir/mapper-demo.webm" "$out_dir/mapper-demo.mp4"
+(cd "$repo_dir/e2e" && ./node_modules/.bin/playwright test --config playwright.demo.config.ts)
+
+ffmpeg -loglevel error -y -i "$out_dir/mapper-demo.webm" \
+  -c:v libx264 -pix_fmt yuv420p -crf 22 -preset medium -movflags +faststart \
+  "$out_dir/mapper-demo.mp4"
+duration="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$out_dir/mapper-demo.mp4" 2>/dev/null || echo "?")"
+echo "e2e-demo: $out_dir/mapper-demo.mp4 (${duration}s)"
