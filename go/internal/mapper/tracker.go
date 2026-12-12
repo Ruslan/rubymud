@@ -107,6 +107,17 @@ type Position struct {
 // field logs) and well below the pace at which a player is dragged around.
 const lookReplyWindow = 3 * time.Second
 
+// lookAnswerWindow bounds how long a LOOK (a command the room format names in
+// LookCommands, see NoteLook) stays outstanding, counted from the look itself.
+// A look is answered by a room block, always and in order, so unlike chat or an
+// action it cannot be "long since answered" while no block has arrived: a server
+// still processing earlier commands answers it late, and a field log has look
+// replies 3.0–4.7 s after the look (queued behind a batch of the player's own
+// earlier commands) with a tail to ~10 s. The bound keeps a look that never
+// produced a block (asleep, blind, the link stalled) from holding the position:
+// past it the look no longer counts, whatever else was sent since.
+const lookAnswerWindow = 15 * time.Second
+
 type Tracker struct {
 	idx     *Index
 	pos     Position
@@ -145,16 +156,20 @@ type Tracker struct {
 	// block that arrives with nothing queued, and by lookReplyWindow.
 	commandSent bool
 	commandAt   time.Time
-	// answering is commandSent && within lookReplyWindow, fixed once per
-	// reconcile so every rule in one reconcile reads the same answer.
+	// answering is commandSent within lookReplyWindow, or a look still within
+	// its lookAnswerWindow; fixed once per reconcile so every rule in one
+	// reconcile reads the same answer.
 	answering bool
-	// lookSent: among the outstanding commands is one the room format names as
-	// a look (NoteLook). Set, spent and windowed exactly like commandSent;
-	// answeringLook is its per-reconcile reading. Only the adoption of a block
-	// after an anchor on an unmapped cell needs it: there the block becomes a
-	// cell's identity, so chat or an action answered by a server push must not
-	// pass for a look.
+	// lookSent / lookAt: among the outstanding commands is one the room format
+	// names as a look (NoteLook), sent at lookAt. Spent like commandSent, but
+	// windowed by lookAnswerWindow from lookAt — never refreshed by a later
+	// command, so chat cannot keep a block-less look alive. answeringLook is its
+	// per-reconcile reading. It widens answering (a late look reply is still a
+	// look) and gates the adoption of a block after an anchor on an unmapped
+	// cell: there the block becomes a cell's identity, so chat or an action
+	// answered by a server push must not pass for a look.
 	lookSent      bool
+	lookAt        time.Time
 	answeringLook bool
 
 	// departed is the cell the last consumed queued step left, recorded only
@@ -279,10 +294,14 @@ func (t *Tracker) NoteCommand() {
 
 // NoteLook is NoteCommand for a command the room format names as a look
 // (ProfileSpec.LookCommands): everything NoteCommand does, and the reply may
-// also give an anchored unmapped cell its room (see anchorUnseen).
+// also give an anchored unmapped cell its room (see anchorUnseen). A look also
+// stays outstanding until a block answers it, up to lookAnswerWindow from the
+// look rather than lookReplyWindow: the server answers it with the room even
+// when it is still processing earlier commands.
 func (t *Tracker) NoteLook() {
 	t.NoteCommand()
 	t.lookSent = true
+	t.lookAt = t.commandAt
 }
 
 // PendingCount returns the number of unconfirmed moves in the FIFO queue.
@@ -330,6 +349,10 @@ func (t *Tracker) Anchor(c Coord) (Position, bool) {
 	t.anchorUnseen = false
 	t.liveExits = nil
 	t.departedOK = false
+	// Whatever was sent before "I am here" answered the position the player
+	// just corrected: a look sent then is not a look at the anchored cell.
+	t.commandSent = false
+	t.lookSent = false
 	if t.idx == nil {
 		t.pos = Position{Valid: true, Coord: c, Confidence: Yellow, Reason: "no active map set index",
 			EventDescribesCell: true}
@@ -409,8 +432,12 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	}
 	evExits, _ := mapimport.NormExits(ev.Exits)
 	from, queued := t.pos.Coord, len(t.pending)
-	t.answering = t.commandSent && t.clock().Sub(t.commandAt) <= lookReplyWindow
-	t.answeringLook = t.answering && t.lookSent
+	// A look is sure to be answered by a block, so it waits for one longer than
+	// any other command does: lookAnswerWindow from the look itself. Any other
+	// outstanding command answers within lookReplyWindow of the latest one.
+	now := t.clock()
+	t.answeringLook = t.lookSent && now.Sub(t.lookAt) <= lookAnswerWindow
+	t.answering = t.answeringLook || (t.commandSent && now.Sub(t.commandAt) <= lookReplyWindow)
 	defer t.noteEvent(ev, matchFP, evExits, from, queued)
 
 	// sameBlock: this block may be a look that reprints the block which put us
