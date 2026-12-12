@@ -3,14 +3,16 @@ import { installDesktopLinkRouting, openAppWindow, openInNewTab } from './deskto
 
 type BootWindow = Window & { APP_DESKTOP?: boolean; API_TOKEN?: string };
 
-function clickLink(href: string, target = '_blank'): MouseEvent {
+function clickLink(href: string, target = '_blank', type = 'click', button = 0): MouseEvent {
   const anchor = document.createElement('a');
   anchor.href = href;
   if (target) anchor.target = target;
-  anchor.textContent = href;
+  const inner = document.createElement('span');
+  inner.textContent = href;
+  anchor.appendChild(inner);
   document.body.appendChild(anchor);
-  const event = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
-  anchor.dispatchEvent(event);
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, button });
+  inner.dispatchEvent(event);
   anchor.remove();
   return event;
 }
@@ -50,6 +52,8 @@ describe('desktopOpen', () => {
       uninstall.push(installDesktopLinkRouting(document));
       const event = clickLink('https://example.com/');
       expect(event.defaultPrevented).toBe(false);
+      const middle = clickLink('https://example.com/', '_blank', 'auxclick', 1);
+      expect(middle.defaultPrevented).toBe(false);
       expect(fetchMock).not.toHaveBeenCalled();
     });
   });
@@ -86,6 +90,29 @@ describe('desktopOpen', () => {
       const event = clickLink('https://example.com/page?x=1');
       expect(event.defaultPrevented).toBe(true);
       expect(openRequests()).toEqual([{ url: 'https://example.com/page?x=1', name: '', target: 'browser' }]);
+    });
+
+    // WebView2 (Windows) opens a bare popup window of its own for a
+    // middle-clicked link; the default action of auxclick is that popup.
+    it('routes middle-clicked target=_blank links to the system browser', () => {
+      uninstall.push(installDesktopLinkRouting(document));
+      const event = clickLink('https://example.com/middle', '_blank', 'auxclick', 1);
+      expect(event.defaultPrevented).toBe(true);
+      expect(openRequests()).toEqual([{ url: 'https://example.com/middle', name: '', target: 'browser' }]);
+    });
+
+    it('opens no popup for a middle-clicked same-window link', () => {
+      uninstall.push(installDesktopLinkRouting(document));
+      const event = clickLink('#room_formats', '', 'auxclick', 1);
+      expect(event.defaultPrevented).toBe(true);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('leaves other auxiliary buttons alone', () => {
+      uninstall.push(installDesktopLinkRouting(document));
+      const event = clickLink('https://example.com/', '_blank', 'auxclick', 2);
+      expect(event.defaultPrevented).toBe(false);
+      expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it('leaves same-window links alone', () => {

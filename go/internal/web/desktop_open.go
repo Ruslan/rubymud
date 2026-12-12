@@ -13,7 +13,9 @@ import (
 )
 
 // DesktopOpener is how the desktop app's server opens what a browser would
-// open in a new tab: its WebView ignores window.open and target=_blank.
+// open in a new tab: its WebView mishandles window.open and target=_blank
+// (WebKit on macOS and Linux ignores them, WebView2 on Windows opens a bare
+// popup window of its own).
 // OpenWindow shows (or focuses, when a window of that name is already open)
 // a native window on an absolute same-origin URL; an empty name means a new
 // unnamed window. OpenBrowser hands an http(s) URL to the system browser.

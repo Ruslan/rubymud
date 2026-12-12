@@ -160,9 +160,11 @@ func startServer(opener *opener) (*desktop.Server, error) {
 	return desktop.Start(dataDir, opener)
 }
 
-// opener opens what a browser would open in a new tab; the WebView ignores
-// window.open and target=_blank, so the UI asks the server
-// (POST /api/desktop/open), which validates the URL and calls this.
+// opener opens what a browser would open in a new tab. The WebView mishandles
+// window.open and target=_blank (WebKit ignores them; WebView2 opens a bare
+// popup window of its own, which Wails 3.1.0 offers no hook to stop), so the
+// UI asks the server (POST /api/desktop/open), which validates the URL and
+// calls this.
 type opener struct {
 	app  *application.App
 	mu   sync.Mutex

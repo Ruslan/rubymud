@@ -71,7 +71,7 @@ export function createUpdateNotice(opts: UpdateNoticeOptions): UpdateNotice {
     box.setAttribute('role', 'status');
 
     // A real link, so a browser opens it like any other (new tab, no opener).
-    // The desktop WebView ignores target=_blank: send it to the system browser.
+    // The desktop WebView mishandles target=_blank: send it to the system browser.
     link = document.createElement('a');
     link.className = 'update-notice__link';
     link.target = '_blank';
