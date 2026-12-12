@@ -31,16 +31,15 @@ test.afterEach(async ({}, testInfo) => {
 
 // Fixtures whose walk shows a mapper defect are listed here with the reason;
 // their test is a fixme until the defect is fixed (do not bend the fixture).
-const KNOWN_DEFECTS: Record<string, string> = {
-  // With OBS on the mapper sends `scan` after a green room and captures every
-  // following line until a blank, away from the room detector. The next follow
-  // block arrives before the scan reply and is swallowed whole: the tracker
-  // stays green on the room the player left (step 95: expected green at
-  // -22,3,0, got green at -23,3,0, the room before). The replay MUD sends the
-  // push when the scan arrives, so this is deterministic.
-  // Repro: go/internal/session/map_scan_push_test.go.
-  "follow-chain": "a room block pushed before the scan reply is swallowed by the scan capture",
-};
+const KNOWN_DEFECTS: Record<string, string> = {};
+
+// Walks whose server pushes the replay MUD sends the moment the mapper's own
+// `scan` arrives (--push-on-scan), the order in which a follow block met the
+// scan in the log. It pins that a room block arriving inside the scan reply
+// window reaches the tracker (the capture used to swallow it: follow-chain
+// step 95 stayed green on the room the player had left). Unit contract:
+// go/internal/session/map_scan_push_test.go.
+const PUSH_ON_SCAN = new Set(["follow-chain"]);
 
 for (const file of fixtures) {
   const path = `${FIXTURE_DIR}/${file}`;
@@ -49,8 +48,7 @@ for (const file of fixtures) {
   const run = KNOWN_DEFECTS[walk.name] && process.env.RUN_KNOWN_DEFECTS !== "1" ? test.fixme : test;
   run(`${walk.name}: ${walk.title}`, async ({ page }) => {
     test.setTimeout(120_000);
-    const knownDefect = Boolean(KNOWN_DEFECTS[walk.name]);
-    const stack = await LiveStack.start({ walkFixture: path, pushOnScan: knownDefect });
+    const stack = await LiveStack.start({ walkFixture: path, pushOnScan: PUSH_ON_SCAN.has(walk.name) });
     current = stack;
     await page.context().addInitScript(() => {
       localStorage.setItem("pane-layout", JSON.stringify({
@@ -59,9 +57,7 @@ for (const file of fixtures) {
       }));
     });
     await page.goto(`${stack.baseURL}/?session_id=${stack.seed.session_id}`);
-    // A known-defect walk lets a server push meet the mapper's scan the way it
-    // did in the log (the replay MUD sends it when the scan arrives).
-    const driver = new WalkDriver(page, stack, walk, knownDefect ? 400 : 150);
+    const driver = new WalkDriver(page, stack, walk);
     await driver.connectAnchorAndArm();
 
     for (let index = 0; index < walk.steps.length; index += 1) await driver.play(index);

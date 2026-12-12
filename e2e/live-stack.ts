@@ -35,7 +35,8 @@ export type LiveStackOptions = {
   // waiting for releasePush (the demo).
   timedPushes?: boolean;
   // With walkFixture: a due server push goes out as soon as mudhost sends
-  // `scan`, before the scan reply (reproduces the swallowed-block defect).
+  // `scan`, before the scan reply (a room block arriving inside the scan reply
+  // window, which the capture once swallowed).
   pushOnScan?: boolean;
   // With walkFixture: seed an empty editable map set (nothing recorded yet).
   emptyMapSet?: boolean;

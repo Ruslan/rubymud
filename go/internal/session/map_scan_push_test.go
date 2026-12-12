@@ -6,41 +6,57 @@ import (
 	"rubymud/go/internal/mapper"
 )
 
-// KNOWN DEFECT, found by the field walk "follow-chain" (e2e/mapper-walks.spec.ts,
-// KNOWN_DEFECTS). With OBS on, the mapper sends `scan` after a green room and
-// captures every following line until a blank/boundary, keeping it away from
-// the room detector. A room block the server pushes BEFORE the scan reply
-// (following a leader, a flee, a summons) is swallowed whole by that capture:
-// the tracker never sees the player leave and stays GREEN on the old cell,
-// and the next recorded step starts from the wrong room. Following is the most
-// frequent relocation in the recorded session.
+// Found by the field walk "follow-chain" (e2e/mapper-walks.spec.ts). With OBS
+// on, the mapper sends `scan` after a green room and keeps the reply away from
+// the room detector until its boundary. A room block the server pushes BEFORE
+// the scan reply (following a leader, a flee, a summons — following is the most
+// frequent relocation in the recorded session) used to be swallowed whole by
+// that capture: the tracker never saw the player leave, stayed GREEN on the old
+// cell, and the next recorded step started from the wrong room.
 //
-// Fixing it changes the scan isolation contract pinned by
-// TestMapRecordingAutoScanIsolatesDetectorAndCancelsOnOutboundCommand, so it
-// is left for a design decision; remove the Skip to reproduce.
-func TestMapRecordingAutoScanDoesNotSwallowAPushedRoomBlock(t *testing.T) {
-	t.Skip("known defect: a room block pushed before the scan reply is swallowed by the scan capture (see comment)")
-	s, conn, _ := scanHarness(t)
+// The contract now: the format's exits line inside the reply window ends the
+// window without publishing hints, and the lines the window held go to the
+// detector ahead of it, so the pushed block is parsed whole. The scan reply
+// arriving after it is ordinary output.
+func TestMapRecordingAutoScanEndsAtAPushedRoomBlockAndHandsItToTheDetector(t *testing.T) {
+	s, conn, messages := scanHarness(t)
 	if _, err := s.StartMapRecording(); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return conn.String() == "scan\n" })
 
-	// The server moved the player (a leader walked on) before answering scan.
+	// The server moved the player (a leader walked on) before answering scan,
+	// with an unrelated line in front of the block.
 	for _, line := range []string{
+		"Шуршун прошуршал мимо.",
 		"Вы шагаете следом за проводником.",
 		"Чужая комната",
-		"Совсем другая комната.",
+		".........|..........      Совсем другая комната.",
+		".........[*]........ Здесь пахнет хмарью.",
 		"[ Exits: N ]",
 		"",
 	} {
 		s.observeIncomingLine(line, line)
 	}
 	room, seen := s.LastRoomEvent()
-	if !seen || room.Hint != "Чужая комната" {
-		t.Fatalf("the pushed room block never reached the room detector; last room = %+v", room)
+	if !seen || room.Hint != "Чужая комната" || room.Desc != "Совсем другая комната. Здесь пахнет хмарью." || room.Exits != "N" {
+		t.Fatalf("the pushed room block did not reach the room detector whole; last room = %+v", room)
 	}
 	if pos := s.mapTracker.Position(); pos.Confidence == mapper.Green && pos.Coord == (mapper.Coord{Zone: "Z"}) {
 		t.Fatalf("tracker still green on the cell the player left: %+v", pos)
+	}
+
+	// The scan reply, now late, describes nothing the mapper asked about any
+	// more: no hints for the old cell, and it cannot make a room.
+	for _, line := range []string{" На востоке: Тропа за хмарью.", ""} {
+		s.observeIncomingLine(line, line)
+	}
+	for _, msg := range messages.snapshot() {
+		if msg.Type == "room_scan" {
+			t.Fatalf("a scan window ended by a room block published hints: %+v", msg)
+		}
+	}
+	if after, _ := s.LastRoomEvent(); after != room {
+		t.Fatalf("the late scan reply became a room: %+v", after)
 	}
 }

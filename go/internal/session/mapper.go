@@ -513,7 +513,8 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 	s.mapMu.Lock()
 	s.noteMapAutorecordBoundaryLocked(plainText)
 	scanAfterBoundary = s.takeMapScanAfterRoomBoundaryLocked(plainText)
-	scanMsg, scanLine := s.consumeMapScanLineLocked(plainText)
+	line := mapper.Line{Stripped: plainText, Raw: raw}
+	scanMsg, scanLine, heldByScan := s.consumeMapScanLineLocked(line)
 	if scanMsg != nil {
 		toBroadcast = append(toBroadcast, *scanMsg)
 	}
@@ -583,7 +584,21 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 		return
 	}
 
-	ev, ok, panicked := feedDetector(s.mapDetector, mapper.Line{Stripped: plainText, Raw: raw})
+	// A room block that arrived inside a scan reply window: the lines the
+	// capture held before this exits line are the block's preamble and body,
+	// so the detector gets them first, in order. None of them is an exits line
+	// (that would have ended the window), so they only fill the block ring.
+	var panicked any
+	for _, held := range heldByScan {
+		if _, _, panicked = feedDetector(s.mapDetector, held); panicked != nil {
+			break
+		}
+	}
+	var ev mapper.RoomEvent
+	var ok bool
+	if panicked == nil {
+		ev, ok, panicked = feedDetector(s.mapDetector, line)
+	}
 	if panicked != nil {
 		// THE BLAST-RADIUS BOUNDARY. A contributed detector is
 		// third-party code running in the session's read loop; a panic in it must cost

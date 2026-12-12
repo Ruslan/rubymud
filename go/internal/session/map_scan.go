@@ -29,6 +29,12 @@ type mapScanCapture struct {
 	lines    int
 	hints    map[string]string
 	canceled bool
+	// held are the lines of the reply window that are not scan lines (what the
+	// MUD interleaves: creatures, chat, a pushed room's preamble and body), kept
+	// from the detector. They are dropped with the reply at its boundary, or
+	// handed to the detector, in order, if a room exits line ends the window
+	// (see consumeMapScanLineLocked). Bounded by the capture's MaxLines.
+	held []mapper.Line
 }
 
 // mapAutorecordBoundary bridges the only asynchronous room path: the detector
@@ -265,8 +271,10 @@ func (s *Session) writeManualMapScan(command string) (bool, error) {
 		}
 	} else if s.mapScanCapture != nil && s.mapScanCapture.token == job.token {
 		// No tracker NoteCommand here, unlike writeCommandPayload: the capture
-		// consumes every reply line up to its boundary, so no room block can
-		// answer this command, and an outstanding note would only go stale.
+		// consumes every reply line up to its boundary, and a room block that
+		// ends the window early is not this command's answer (a scan answers
+		// with direction lines, never a room), so an outstanding note would
+		// only make that block look like a look.
 		token := job.token
 		s.mapScanTimer = time.AfterFunc(mapScanTimeout, func() { s.expireMapScan(token) })
 	}
@@ -320,31 +328,57 @@ func (s *Session) writeMapScan(job mapScanJob) {
 	s.mapMu.Unlock()
 }
 
-// consumeMapScanLineLocked consumes at most one small map lookup and six prefix
-// comparisons while a scan is pending; with no pending capture it is one nil
-// check and no allocation. The bool is true for every line inside the bounded
-// scan response, including its final boundary, so callers keep those lines out
-// of the ordinary room detector. Caller holds mapMu.
-func (s *Session) consumeMapScanLineLocked(line string) (*ServerMsg, bool) {
+// consumeMapScanLineLocked decides, while a scan reply is expected, which lines
+// belong to it. With no pending capture it is one nil check and no allocation;
+// with one, at most six prefix comparisons and the format's exits guard.
+//
+// THE CONTRACT. The reply window opens when the scan is written and closes at
+// its boundary (blank line, prompt, max-lines) or timeout. Inside it:
+//
+//   - every line up to and including the boundary is kept from the room
+//     detector and from refusal matching (consumed=true). Direction lines
+//     become hints; the rest (creatures, chat the MUD interleaves) is held. So
+//     scan output can never become, or become part of, a room block;
+//   - EXCEPT a line the room format recognizes as its exits line
+//     (ScanConfig.RoomLine). A scan reply never prints one, so it means a room
+//     block arrived before the reply — the server moved the player (following a
+//     leader, a flee, a summons) or answered something else with a room. The
+//     window ends at once without publishing hints, and the held lines are
+//     returned (release) for the caller to feed to the detector, in order,
+//     before this exits line, so the block reaches the detector whole. The rest
+//     of the scan reply, arriving later, is ordinary output: it has no exits
+//     line and cannot produce a room.
+//
+// Which lines are scan lines, which is the exits line and what ends the reply
+// are all the room format's (mapper.ScanConfig); nothing here is MUD-specific.
+// Caller holds mapMu.
+func (s *Session) consumeMapScanLineLocked(line mapper.Line) (msg *ServerMsg, consumed bool, release []mapper.Line) {
 	capture := s.mapScanCapture
 	if capture == nil {
-		return nil, false
+		return nil, false, nil
 	}
 	if !s.mapScanJobCurrentLocked(capture.mapScanJob) {
 		s.cancelMapScanCaptureLocked()
 	}
+	if capture.config.RoomLine(line.Stripped) {
+		release = capture.held
+		s.clearMapScanCaptureLocked()
+		return nil, false, release
+	}
 	capture.lines++
-	if !capture.canceled {
-		if dir, hint, ok := capture.config.Match(line); ok && capture.unknown[dir] {
-			capture.hints[dir] = boundedMapText(hint, 256)
-		}
+	dir, hint, scanLine := capture.config.Match(line.Stripped)
+	if scanLine && !capture.canceled && capture.unknown[dir] {
+		capture.hints[dir] = boundedMapText(hint, 256)
 	}
-	trimmed := strings.TrimSpace(line)
-	complete := (capture.config.StopBlank && trimmed == "") || capture.config.Boundary(line) || capture.lines >= capture.config.MaxLines
+	trimmed := strings.TrimSpace(line.Stripped)
+	complete := (capture.config.StopBlank && trimmed == "") || capture.config.Boundary(line.Stripped) || capture.lines >= capture.config.MaxLines
 	if !complete {
-		return nil, true
+		if !scanLine {
+			capture.held = append(capture.held, line)
+		}
+		return nil, true, nil
 	}
-	return s.finishMapScanLocked(capture.token), true
+	return s.finishMapScanLocked(capture.token), true, nil
 }
 
 func (s *Session) finishMapScanLocked(token uint64) *ServerMsg {

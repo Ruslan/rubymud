@@ -372,14 +372,16 @@ type Profile struct {
 }
 
 // ScanConfig is the validated, bounded scan contract exposed to the session.
-// The prompt regexp stays private; callers use Boundary rather than compiling
-// or evaluating server-owned patterns themselves.
+// The prompt regexp and the exits rules stay private; callers use Boundary and
+// RoomLine rather than compiling or evaluating server-owned patterns themselves.
 type ScanConfig struct {
 	Command    string
 	Directions []ScanDirectionSpec
 	MaxLines   int
 	StopBlank  bool
 	promptRE   *regexp.Regexp
+	// exitsRules are the profile's own compiled exits rules (shared, immutable).
+	exitsRules []compiledExitsRule
 }
 
 // Match recognizes one configured scan line. It never treats unprefixed MUD
@@ -392,6 +394,25 @@ func (s ScanConfig) Match(line string) (dir, hint string, ok bool) {
 		}
 	}
 	return "", "", false
+}
+
+// RoomLine reports whether line is this format's room exits line — the line
+// that completes a room block for the room detector. A scan reply never prints
+// one: it is made of the direction lines Match recognizes and whatever the MUD
+// interleaves (creatures, chat), followed by its boundary. So an exits line
+// inside the reply window means a room block reached the client before the
+// reply (the server moved the player: following a leader, a flee, a summons),
+// and the session must hand that block to the detector instead of swallowing
+// it. Same guard-then-regex check as the accumulator's, so it costs one prefix
+// compare on an ordinary line.
+func (s ScanConfig) RoomLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	for _, rule := range s.exitsRules {
+		if strings.HasPrefix(trimmed, rule.guard) && rule.re.MatchString(trimmed) {
+			return true
+		}
+	}
+	return false
 }
 
 // Boundary reports a configured prompt boundary. Blank-line termination is
@@ -629,7 +650,7 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		if p.stopPrompt {
 			scanPromptRE = p.promptRE
 		}
-		p.scan = &ScanConfig{Command: command, Directions: rules, MaxLines: spec.Block.MaxLines, StopBlank: p.stopBlank, promptRE: scanPromptRE}
+		p.scan = &ScanConfig{Command: command, Directions: rules, MaxLines: spec.Block.MaxLines, StopBlank: p.stopBlank, promptRE: scanPromptRE, exitsRules: p.exitsRules}
 	}
 
 	// --- strip ---

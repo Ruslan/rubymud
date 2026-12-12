@@ -36,9 +36,7 @@ export class WalkDriver {
   // proven answer that the MUD wrote before it.
   private proven = new Map<number, number>([[0, 0]]);
 
-  // pushQuietMs: how long to leave mudhost to send its own `scan` after the
-  // previous answer before a server push is released (see play).
-  constructor(readonly page: Page, readonly stack: LiveStack, readonly walk: WalkFixture, readonly pushQuietMs = 150) {}
+  constructor(readonly page: Page, readonly stack: LiveStack, readonly walk: WalkFixture) {}
 
   private get session(): number { return this.stack.seed.session_id; }
 
@@ -154,13 +152,9 @@ export class WalkDriver {
     this.proven.set(answer.sequence, found);
   }
 
-  // Waits until every `scan` the MUD has answered was processed too: mudhost's
-  // scan capture is closed once its answer's blank line went through, so a push
-  // released after this cannot fall into it.
-  private async waitScansProcessed(): Promise<void> {
-    for (const entry of this.traceEntries()) {
-      if (entry.step === -1 && entry.command === "scan") await this.waitProcessed(entry);
-    }
+  // Whether the replay MUD has already played fixture step `index`.
+  private played(index: number): boolean {
+    return this.traceEntries().some((entry) => entry.step === index);
   }
 
   async send(command: string): Promise<void> {
@@ -183,35 +177,39 @@ export class WalkDriver {
     return `mode=${expected.mode}${reason} pending=0 confidence=${expected.confidence} at=${p.x},${p.y},${p.l}`;
   }
 
-  // Plays fixture step `index` through the input box (or waits for a server
+  // Plays fixture step `index` through the input box (or releases a server
   // push), waits until mudhost processed the answer and then until the mapper
   // settles in the expected state (also when that state equals the previous
   // one, as after a look: the processed answer is what makes that meaningful).
+  //
+  // A push is released at once, whatever mudhost's own `scan` is doing: a room
+  // block that meets an open scan capture reaches the room detector (the scan
+  // capture ends at the format's exits line). With `--push-on-scan` the MUD
+  // plays the next push the moment a scan arrives, before the driver releases
+  // it; the state after this step is then gone before it can be read, and only
+  // the next step's state (and the final map) can be checked.
   async play(index: number, options: { checkState?: boolean; releasePushes?: boolean } = {}): Promise<void> {
     const step = this.walk.steps[index];
     if (step.cmd) await this.send(step.cmd);
-    else if (options.releasePushes !== false) {
-      // A room block pushed while mudhost's own `scan` capture is open is
-      // swallowed (a known defect, see KNOWN_DEFECTS in mapper-walks.spec.ts).
-      // mudhost exposes no "scan pending" state and when it scans follows its
-      // own rules, so leave it pushQuietMs to send one (0 reproduces the
-      // defect), then wait deterministically until every scan the MUD received
-      // was processed, which closes the capture.
-      if (this.pushQuietMs > 0) {
-        await this.page.waitForTimeout(this.pushQuietMs);
-        await this.waitScansProcessed();
-      }
-      this.stack.releasePush(index);
-    }
+    else if (options.releasePushes !== false) this.stack.releasePush(index);
     await this.waitProcessed(await this.waitForStep(index));
     const expected = this.walk.expect.steps[index];
+    const next = this.walk.steps[index + 1];
+    const overtaken = () => next !== undefined && !next.cmd && this.played(index + 1);
     if (options.checkState !== false) {
-      await expect.poll(() => this.state(), {
+      const want = WalkDriver.describe(expected);
+      await expect.poll(async () => {
+        const got = await this.state();
+        return got !== want && overtaken() ? want : got;
+      }, {
         message: `${this.walk.name}: state after step ${index} (${step.kind} ${step.cmd ?? "push"})`,
         intervals: [20, 40, 80, 160], timeout: 10_000,
-      }).toBe(WalkDriver.describe(expected));
+      }).toBe(want);
     }
-    if (expected.rearm) await this.arm();
+    if (expected.rearm) {
+      if (overtaken()) throw new Error(`${this.walk.name}: step ${index + 1} was pushed before OBS could be re-armed after step ${index}`);
+      await this.arm();
+    }
   }
 
   // Recorded rooms of the fixture's zone, as {x,y,l,hint}.

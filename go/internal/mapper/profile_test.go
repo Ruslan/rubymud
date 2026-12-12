@@ -1000,6 +1000,30 @@ func TestRMUDScanConfigMatchesObservedSixDirections(t *testing.T) {
 	}
 }
 
+// A room exits line inside a scan reply window ends the window (the session
+// hands the block to the detector); RoomLine is the format's own exits rule,
+// not a pattern of the session's.
+func TestScanConfigRoomLineIsTheFormatsExitsLine(t *testing.T) {
+	scan, _ := MustCompile(RMUDSpec()).Scan()
+	for _, line := range []string{"[ Exits: N ]", "  [ Exits: N E (S) ]", "[ Exits: none ]"} {
+		if !scan.RoomLine(line) {
+			t.Errorf("RoomLine(%q) = false, want the RMUD exits line recognized", line)
+		}
+	}
+	for _, line := range []string{"", " На севере: Тропа.", "Шуршун дремлет здесь.", "[ Exits", "9900ж 9800б Выходы:С> "} {
+		if scan.RoomLine(line) {
+			t.Errorf("RoomLine(%q) = true, want only the exits line", line)
+		}
+	}
+
+	spec := RMUDSpec()
+	spec.Exits = ExitsSpec{Guard: "Obvious exits:", Pattern: `^Obvious exits:\s*(.*)$`, NoneToken: "none"}
+	other, _ := MustCompile(spec).Scan()
+	if other.RoomLine("[ Exits: N ]") || !other.RoomLine("Obvious exits: north") {
+		t.Error("RoomLine does not follow the profile's exits rule")
+	}
+}
+
 func TestScanSpecValidationAndLegacyAbsence(t *testing.T) {
 	base := RMUDSpec()
 	base.Scan = nil

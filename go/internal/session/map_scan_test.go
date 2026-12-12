@@ -332,7 +332,10 @@ func TestMapRecordingAutoScanBlankResponseClosesCapture(t *testing.T) {
 	}
 }
 
-func TestMapRecordingAutoScanIsolatesDetectorAndCancelsOnOutboundCommand(t *testing.T) {
+// The other half of the contract is pinned by
+// TestMapRecordingAutoScanEndsAtAPushedRoomBlockAndHandsItToTheDetector: only
+// the format's exits line ends the window early.
+func TestMapRecordingAutoScanKeepsItsWholeReplyFromTheDetectorAndCancelsOnOutboundCommand(t *testing.T) {
 	s, conn, messages := scanHarness(t)
 	if _, err := s.StartMapRecording(); err != nil {
 		t.Fatal(err)
@@ -355,9 +358,11 @@ func TestMapRecordingAutoScanIsolatesDetectorAndCancelsOnOutboundCommand(t *test
 	}
 
 	// The scan response is discarded after another outbound command, and every
-	// line through its blank boundary stays outside the room detector.
-	s.observeIncomingLine("На востоке: stale scan.", "На востоке: stale scan.")
-	s.observeIncomingLine("", "")
+	// line through its blank boundary — direction lines and what the MUD
+	// interleaves alike — stays outside the room detector.
+	for _, line := range []string{"На востоке: stale scan.", "Шуршун дремлет здесь.", ""} {
+		s.observeIncomingLine(line, line)
+	}
 	if spy.feeds != 0 {
 		t.Fatalf("scan response reached room detector %d times", spy.feeds)
 	}
