@@ -126,60 +126,88 @@ Code: `go/internal/storage/log_archive*.go`, `go/internal/logarchive` (names,
   main database's live bytes per row, `(page_count - freelist_count) *
   page_size / (max(id) - min(id) + 1)`. That share includes indexes and
   overlays, and slightly overcounts by the non-log tables (map etc.).
-- **Id ranges, not time ranges.** An archive holds exactly the ids
-  `(previous boundary, boundary]`, all older than its window end. Committed
-  state lives in `app_settings`: `logs.archive.boundary_id`,
-  `logs.archive.through` (window end), `logs.archive.committed` (JSON list of
-  `{name, min_id, max_id}`), `logs.archive.last_rotation_at`,
-  `logs.archive.pending` (file being written) and `logs.archive.failures` /
-  `logs.archive.last_failure_at` (retry backoff).
-- **What readers trust.** Only files named in the committed list are read,
-  and only if their `archive_meta` ids match the list; anything else in
-  `logs/` is ignored. The main database is read without the rows that are
-  archived already: `id > boundary OR created_at >= through`
-  (`logSource.mainFilter`), so a crash between committing an archive and
-  deleting its rows never shows a line twice, and a row newer than the window
-  is never hidden whatever its id.
-- **Ids never fall back into archives.** SQLite numbers a new row
-  `max(id)+1`. The newest line is never archived (`ThroughID < max(id)`), so
-  rotation never empties the table, and a command hint, which goes on the
-  latest line, never lands on an archived line. Deleting a session can still
-  remove the newest lines: `DeleteSession` (and `Open`, and every rotation)
-  then sets `Store.logIDFloor`, and the next `appendLogEntry` gives its row an
-  explicit id above the boundary (one extra query, once). The delete step
-  only removes rows inside the committed id chain that predate `through`.
+- **Id ranges, not time ranges.** An archive takes the lines with ids in
+  `(after, through]` that predate its window end. Committed state lives in
+  `app_settings`: `logs.archive.committed` (JSON list of `{name, min_id,
+  max_id, after_id, through_id, window_to, redo}`), `logs.archive.boundary_id`
+  (largest id any range covers; never goes down), `logs.archive.through`
+  (newest window end), `logs.archive.last_rotation_at`,
+  `logs.archive.pending` / `logs.archive.pending_through` (the archive being
+  written and the top of its window, from before the build until the commit)
+  and `logs.archive.failures` / `logs.archive.last_failure_at` (backoff).
+- **What readers trust.** Only files named in the committed list (not redo)
+  are read, and only if their `archive_meta` ids match the list; anything
+  else in `logs/` is ignored. The main database is read without the rows an
+  archive holds: a row inside an archive's id range and older than that
+  archive's own window end (`logSource.mainFilter`); any other row is shown.
+  When the ranges run gap-free from id 1 and no other row sits inside one,
+  that is just `id > boundary`, which keeps the id index bounded while
+  archived rows wait for deletion; otherwise the filter lists every range.
+- **New ids stay above the archives.** `appendLogEntry` inserts with one
+  statement whose id is `NULL` (SQLite's `max(id)+1`) unless that would fall
+  at or below `max(boundary_id, pending_through)`, then that + 1: deleting the
+  session that held the newest lines, or a second process, cannot put a new
+  line inside an archive or the window being archived. Cost on a disk store:
+  about 208 µs per append against 187 µs without the check
+  (`BenchmarkAppendLogEntryWithArchives`). The build copies only lines older
+  than the window end, so a line that got in anyway stays in the main
+  database. Lines inside a range that the archive does not hold (written by
+  an older build) are renumbered above all ids in one transaction
+  (`healReusedLogIDs`: copy, move overlays and events, delete; at `Open` and
+  at the start and commit of every rotation), with one log line. The newest
+  line is never archived (`ThroughID < max(id)`), so the table never
+  empties. A command hint never anchors on a line at or below that floor
+  (checked again inside its write transaction): a session whose newest line
+  is archived gets no hint, as one with no output yet.
+- **Session ids are never reused.** `sessions.id` has no `AUTOINCREMENT`, so
+  a `BeforeCreate` hook gives each new session an id above
+  `app_settings` `sessions.max_id` (seeded at `Open`): a deleted session's
+  archived lines must not show up under a new session.
 - **Rotation steps** (all under an exclusive lock on `logs/.rotate.lock`,
   `flock` / `LockFileEx`; a second process on the same data dir skips):
-  sort out leftovers (below); check free space in `logs/` (at least 2x the
-  window estimate); `ATTACH` `.building-<name>` in `logs/` on a connection of
-  its own, create the schema and indexes, then `INSERT ... SELECT` the window
-  in id order (autocommit, writes only the attached file; with the indexes in
-  place first nothing is sorted into temp files and no `VACUUM` is needed);
-  compress to `<name>.tmp` (`O_EXCL`), fsync, rename without replacing
-  (`MoveFileEx` with `MOVEFILE_WRITE_THROUGH` on Windows); reopen it through
-  the VFS and check metadata, `quick_check` and a content fingerprint against
-  the main database (row count, `sum(id)`, `sum(length(raw_text))`,
-  `sum(length(plain_text))`, overlay count); commit; delete the rows in
-  adaptive batches (100 rows, 20 ms pauses, each write kept near 20 ms;
-  overlays go by `ON DELETE CASCADE`); then `PRAGMA incremental_vacuum` steps
-  that start at 64 pages and double or halve to stay near 20 ms. Build,
-  compression and verify follow the context, so closing the store stops a
-  rotation quickly; only files this run created are removed on failure.
-  Measured on a real-size copy (2.82M lines, 1.2 GB): build 45 s (116 MB
-  archive; without the `VACUUM INTO` copy 131 MB), verify 6-15 s, delete
-  10.5 min with the longest batch 22 ms; later one- and three-day rotations
-  0.8 s and 1.5 s, incremental vacuum steps 2-3.5 ms (a fixed 1024-page step:
-  22 ms).
+  sort out leftovers (below); renumber stray lines; stop if backing off;
+  delete what earlier archives left (below); plan; check free space in
+  `logs/` (2.5x the window estimate); record `pending` / `pending_through`;
+  `ATTACH` `.building-<name>` in `logs/` on a connection of its own, create
+  the schema and indexes, `INSERT ... SELECT` the window's lines older than
+  its end in id order (autocommit, writes only the attached file; no sort
+  spills into temp files), `VACUUM logarch INTO` a compact copy next to it
+  (116 MB instead of 131 MB on the real-size copy, 2 s more); compress to
+  `<name>.tmp` (`O_EXCL`), fsync, rename without replacing (`MoveFileEx`
+  with `MOVEFILE_WRITE_THROUGH` on Windows); reopen it through the VFS and
+  check metadata, `quick_check` and a content fingerprint against the main
+  database (row count, `sum(id)`, text lengths, overlay count, over the same
+  lines); commit; delete the rows in adaptive batches (100 rows, 20 ms
+  pauses, each write kept near 20 ms; overlays go by `ON DELETE CASCADE`);
+  then `PRAGMA incremental_vacuum` steps that start at 64 pages and double or
+  halve to stay near 20 ms. Build, compression and verify follow the
+  context, so closing the store stops a rotation quickly; only files this
+  run created are removed on failure. Measured on a real-size copy (2.82M
+  lines, 1.2 GB): build 45-51 s, verify 6-15 s, delete 10.5 min with the
+  longest batch 22 ms; later one- and three-day rotations 0.8 s and 1.5 s,
+  incremental vacuum steps 2-3.5 ms (a fixed 1024-page step: 22 ms).
+- **Deleting archived lines** (`deleteArchivedLines`): per archive, only rows
+  inside its own range older than its own window end, and only after its
+  file passed the metadata check and `quick_check` (skipped for the archive
+  this run just verified). An unreadable file stops the deletes and the run
+  backs off; a missing file, or a committed file found damaged under its
+  `.tmp` name (quarantined), turns the entry into redo: its lines left in
+  the main database stay visible and the next run archives them again under
+  the same name, whatever the size and interval (a redo entry with no lines
+  left is dropped). So deleting an archive by hand before its lines have
+  left the main database brings them back in the next archive.
 - **Leftovers** (`recoverArchiveDir`, start of every run): `.building-*` is
   removed; a `.tmp` whose name is committed but whose final file is missing
-  is renamed into place and checked; any other `.tmp` is removed (its lines
-  are still in the main database); an archive file not in the committed list
-  (half-written, or from a database restored from backup) is moved to
-  `logs/quarantine/` with one log line, never deleted. `pending` is cleared
-  only after that succeeded.
-- **Failures** (build, verify, commit, free space) are counted; the next try
-  waits 1 h, then 2 h, 4 h ... up to 24 h. A cancelled run (shutdown) is not
-  a failure.
+  is renamed into place and checked (damaged: quarantine and redo); any other
+  `.tmp` is removed (its lines are still in the main database); an archive
+  file not in the committed list (half-written, or from a database restored
+  from backup) is moved to `logs/quarantine/` with one log line saying why.
+  Nothing in `quarantine/` is ever deleted automatically; the archiver logs
+  its file count and size when it starts. `pending` is cleared only after
+  that succeeded.
+- **Failures** (build, verify, commit, free space, an unreadable archive
+  before its delete) are counted; the next run waits 1 h, then 2 h, 4 h ...
+  up to 24 h. A cancelled run (shutdown) is not a failure.
 - **Archive file:** plain SQLite (`log_entries`, `log_overlays`,
   `archive_meta`; indexes on session/id, session/created_at,
   session/window/id, overlays by entry and by type; no FTS) compressed in the
@@ -194,8 +222,10 @@ Code: `go/internal/storage/log_archive*.go`, `go/internal/logarchive` (names,
   one UTC day per query on an archive). Up to 4 archives stay open (LRU, idle
   close after 2 min); on Windows files are opened with `FILE_SHARE_DELETE` so
   the user can delete one while it is open.
-- **Who reads archives:** search (`SearchLogsDetailed*`, main first, then
-  archives newest first; the `before_id` cursor carries into older files), the
+- **Who reads archives:** search (`SearchLogsPage`: sources newest first,
+  pages merged by id, so the `before_id` cursor never skips a source that
+  can still hold newer matches; a source page cut at the match limit keeps
+  everything above its floor), the
   date-range view (`LogRangeByDate`), both exports (`StreamExportLog`,
   `StreamPlainLog`), search context (`LogContext`, crosses file edges) and MCP
   `mud_search` / `mud_get_output_range`. Restore, paging, the game loop and
@@ -205,8 +235,10 @@ Code: `go/internal/storage/log_archive*.go`, `go/internal/logarchive` (names,
   silently. A committed file that cannot be read (corrupt, metadata disagrees
   with its name or the committed ids, overlapping) is skipped with one log
   line and retried after 5 minutes (`archiveRetryAfter`), and the reader says
-  so: `LogSearchPage.Incomplete` (`incomplete` in the search JSON, a note in
-  Settings -> Logs), `ArchiveReadReport` from the exports and the MCP range.
+  so: `LogSearchPage.Incomplete` (`incomplete` in the search JSON),
+  `LogRangeByDateReport` (`incomplete` in the date view JSON; both show a
+  note in Settings -> Logs), `ArchiveReadReport` from the exports and the MCP
+  range.
   The .txt and HTML exports end with an "Export incomplete" line (the status
   is sent already when the stream reaches an archive), MCP results end with a
   note.
