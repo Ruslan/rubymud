@@ -122,8 +122,8 @@ func TestSyntheticValueTypes(t *testing.T) {
 	b.int8("Y", -5)     // Int8-encoded coord, negative
 	b.int32("DX", 1000) // Int32
 	b.shortStrProp("Exits", "(N) E S W")
-	b.shortStrProp("Hint", "Городской банк") // CP1251 text
-	b.lstr("Description", "Полное описание комнаты банка.")
+	b.shortStrProp("Hint", "Меняльная лавка") // CP1251 text
+	b.lstr("Description", "Полное описание меняльной лавки.")
 	b.boolProp("ChN", false)
 	b.boolProp("ChE", true)
 	b.boolProp("ChS", true)
@@ -150,10 +150,10 @@ func TestSyntheticValueTypes(t *testing.T) {
 	if r.DX != 1000 {
 		t.Errorf("DX = %d, want 1000 (int32)", r.DX)
 	}
-	if r.Hint != "Городской банк" {
+	if r.Hint != "Меняльная лавка" {
 		t.Errorf("Hint = %q (CP1251 decode failed)", r.Hint)
 	}
-	if r.Desc != "Полное описание комнаты банка." {
+	if r.Desc != "Полное описание меняльной лавки." {
 		t.Errorf("Desc = %q (LString decode failed)", r.Desc)
 	}
 	if r.Exits != "(N) E S W" {
@@ -229,10 +229,10 @@ func TestSyntheticNFDZoneNameNormalized(t *testing.T) {
 	// A zone name in NFD (decomposed "й" = "и" + combining breve) must normalize
 	// to NFC so automaps seams resolve. Build the same room in both forms and
 	// assert the stored zone is NFC.
-	nfd := norm.NFD.String("Хилло")
-	if nfd == norm.NFC.String("Хилло") {
-		// "Хилло" has no decomposable chars; use a name that does ("й").
-		nfd = norm.NFD.String("Балифой")
+	nfd := norm.NFD.String("Брумвель")
+	if nfd == norm.NFC.String("Брумвель") {
+		// "Брумвель" has no decomposable chars; use a name that does ("й").
+		nfd = norm.NFD.String("Жмыхорай")
 	}
 	nfc := norm.NFC.String(nfd)
 	b := newTPF0("TMudRoom2")
@@ -252,21 +252,21 @@ func TestSyntheticNFDZoneNameNormalized(t *testing.T) {
 func TestSyntheticAutomapsSeam(t *testing.T) {
 	b := newTPF0("TMudRoom2")
 	b.int8("Tag", 1)
-	b.set("AutoMaps.Strings", []string{"Море Сирриона|на восток|163"})
-	r := ParseMM2("Хилло", b.bytes())[0]
-	if !strSliceEq(r.Automaps, []string{"Море Сирриона|на восток|163"}) {
+	b.set("AutoMaps.Strings", []string{"Море Ульвирона|на восток|163"})
+	r := ParseMM2("Брумвель", b.bytes())[0]
+	if !strSliceEq(r.Automaps, []string{"Море Ульвирона|на восток|163"}) {
 		t.Fatalf("Automaps = %v", r.Automaps)
 	}
 	zone, cmd, tag, ok := parseSeam(r.Automaps[0])
-	if !ok || zone != "Море Сирриона" || cmd != "на восток" || tag != 163 {
+	if !ok || zone != "Море Ульвирона" || cmd != "на восток" || tag != 163 {
 		t.Errorf("parseSeam = (%q,%q,%d,%v)", zone, cmd, tag, ok)
 	}
 }
 
 func TestParseSeamTrailingPipe(t *testing.T) {
 	// The corpus has "Zone|command|tag|" (trailing empty part) — must still parse.
-	zone, cmd, tag, ok := parseSeam("Балифор - шхуна Антимодия|на запад|67|")
-	if !ok || zone != "Балифор - шхуна Антимодия" || cmd != "на запад" || tag != 67 {
+	zone, cmd, tag, ok := parseSeam("Зурмаор - шхуна Квельмира|на запад|67|")
+	if !ok || zone != "Зурмаор - шхуна Квельмира" || cmd != "на запад" || tag != 67 {
 		t.Errorf("parseSeam trailing = (%q,%q,%d,%v)", zone, cmd, tag, ok)
 	}
 }
@@ -295,24 +295,24 @@ func TestFingerprintDoorMarkersStripped(t *testing.T) {
 
 func TestFingerprintIgnoresMissingSpaceAfterSentencePunctuation(t *testing.T) {
 	// Real map drift: the imported description joined a wrapped line as
-	// "Шелси.На", while the current server prints the corrected "Шелси. На".
+	// "Квармби.На", while the current server prints the corrected "Квармби. На".
 	// Sentence-separator whitespace is typography, not room identity.
 	stored := Fingerprint(
-		"У Нового Побережья",
-		"Вы в Новом море. Дальше на западе виднеются очертания острова Шелси.На\r\nюге раскинулись берега Нового Побережья.",
+		"У Дальней Отмели",
+		"Вы в Дальнем море. Дальше на западе темнеет силуэт острова Квармби.На\r\nюге тянутся берега Дальней Отмели.",
 		"N E W",
 	)
 	live := Fingerprint(
-		"У Нового Побережья",
-		"Вы в Новом море. Дальше на западе виднеются очертания острова Шелси. На юге раскинулись берега Нового Побережья.",
+		"У Дальней Отмели",
+		"Вы в Дальнем море. Дальше на западе темнеет силуэт острова Квармби. На юге тянутся берега Дальней Отмели.",
 		"N E W",
 	)
 	if stored != live {
 		t.Fatalf("sentence-spacing-only fingerprints differ:\n stored=%s\n live=%s", stored, live)
 	}
 	changed := Fingerprint(
-		"У Нового Побережья",
-		"Вы в Новом море. Дальше на востоке виднеются очертания острова Шелси. На юге раскинулись берега Нового Побережья.",
+		"У Дальней Отмели",
+		"Вы в Дальнем море. Дальше на востоке темнеет силуэт острова Квармби. На юге тянутся берега Дальней Отмели.",
 		"N E W",
 	)
 	if stored == changed {

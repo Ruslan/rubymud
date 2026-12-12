@@ -50,12 +50,12 @@ func feedBlock(t *testing.T, acc *Accumulator, block string) RoomEvent {
 }
 
 // Fixture 1 — doors all directions + down (following, empty queue).
-const fixture1 = `Вы последовали за Ринтаом на север.
-Кают-компания
-..|..................      Вы стоите в большой, ярко освещенной каюте. Большой
-.[ ]-[ ]-[ ]......... круглый стол на двенадцать персон приколочен к полу в центре
-..|...|...|.......... комнаты, несколько столов поменьше расставлены по углам. Густой
-.[ ]-[ ]-[ ]......... запах спирта мешает Вам дышать.
+const fixture1 = `Вы последовали за Брамзелем на север.
+Кормовая каюта
+..|..................      Вы стоите в тесной, тускло освещенной каюте. Длинная
+.[ ]-[ ]-[ ]......... скамья на восемь гребцов прибита к палубе вдоль борта,
+..|...|...|.......... над ней на крюках покачиваются мотки смоленой веревки. Резкий
+.[ ]-[ ]-[ ]......... запах дегтя щиплет Вам глаза.
 ..|...|...|..........
 .[v].[ ]-[v]-[ ].....
 ..|...|...|...|......
@@ -66,26 +66,26 @@ const fixture1 = `Вы последовали за Ринтаом на севе�
 [ Exits: (N) (E) S (W) (D) ]`
 
 // Fixture 2 — dead end none, brief desc.
-const fixture2 = `Шалаш
-..|.......|...|......      Это легкое сооружение из веток - место отдыха свободных от
--[ ].....[ ].[ ]..... стражи воинов. Ветви искусно сплетены между собой, так что
-..|...........|...... этому шалашу нипочем и довольно сильный дождь. Несколько охапок
--[ ]-[ ]-[ ]-[ ]-[ ]- сена на полу приглашают Вас отдохнуть на них.
+const fixture2 = `Шатёр
+..|.......|...|......      Это легкий навес из жердей и шкур - стоянка пастухов,
+-[ ].....[ ].[ ]..... перегоняющих отары. Шкуры туго стянуты ремнями, так что
+..|...........|...... этому шатру не страшен и затяжной ливень. Несколько тюков
+-[ ]-[ ]-[ ]-[ ]-[ ]- войлока на земле зовут Вас прилечь на них.
 ..............|...|..
 .........[*].[ ]-[ ].
 .....................
 [ Exits: none ]`
 
 // Fixture 3 — stairs up U, glyph [^].
-const fixture3 = `Постоялый двор "У Аджойса"
-..|..................      В помещении постоялого двора довольно многолюдно. В
-.[ ]................. просторном зале установлено несколько больших деревянных
-..|.................. столов, за которыми многочисленные путешественники едят и пьют,
-.[ ]-[ ]............. обсуждая свершившиеся и будущие сделки. Несколько людей, по
-..|.................. виду - наемников, играют в кости в углу. Хозяин заведения, сам
-.[ ].....[^]......... старик Аджойс, обозревает зал из-за барной стойки. С кухни за
-..|.......|.......... его спиной доносятся вкусные запахи. Крутая лестница ведет на
--[ ]-[ ]-[ ]-[ ]..... второй этаж, где расположены комнаты постояльцев.
+const fixture3 = `Ночлежный дом "У Ольдриса"
+..|..................      В общем зале ночлежного дома шумно и тесно. Вдоль
+.[ ]................. закопченных стен тянутся длинные дубовые лавки, на которых
+..|.................. усталые погонщики дремлют, завернувшись в плащи, и спорят
+.[ ]-[ ]............. о ценах на соль и шерсть. Двое бродячих лудильщиков, по
+..|.................. виду - братья, чинят котел у очага. Хозяин ночлежки, сам
+.[ ].....[^]......... толстяк Ольдрис, пересчитывает медяки за стойкой. Из
+..|.......|.......... погреба тянет кислым квасом. Узкая лестница ведет на
+-[ ]-[ ]-[ ]-[ ]..... чердак, где хозяин сдает лежанки постояльцам.
 ..|...|...|..........
 .[ ]-[ ]-[ ].........
 ..|...|...|..........
@@ -94,16 +94,16 @@ const fixture3 = `Постоялый двор "У Аджойса"
 func TestParserFixture1_DoorsAndDown(t *testing.T) {
 	acc := NewAccumulator(BuiltinRMUD())
 	ev := feedBlock(t, acc, fixture1)
-	if ev.Hint != "Кают-компания" {
-		t.Errorf("hint = %q, want Кают-компания", ev.Hint)
+	if ev.Hint != "Кормовая каюта" {
+		t.Errorf("hint = %q, want Кормовая каюта", ev.Hint)
 	}
 	if ev.Exits != "(N) (E) S (W) (D)" {
 		t.Errorf("exits = %q, want (N) (E) S (W) (D)", ev.Exits)
 	}
-	if !strings.Contains(ev.Desc, "ярко освещенной каюте") {
+	if !strings.Contains(ev.Desc, "тускло освещенной каюте") {
 		t.Errorf("desc missing prose start: %q", ev.Desc)
 	}
-	if !strings.Contains(ev.Desc, "мешает Вам дышать") {
+	if !strings.Contains(ev.Desc, "щиплет Вам глаза") {
 		t.Errorf("desc missing prose end: %q", ev.Desc)
 	}
 	if strings.Contains(ev.Desc, "[") || strings.Contains(ev.Desc, "|") {
@@ -114,13 +114,13 @@ func TestParserFixture1_DoorsAndDown(t *testing.T) {
 func TestParserFixture2_NoneBrief(t *testing.T) {
 	acc := NewAccumulator(BuiltinRMUD())
 	ev := feedBlock(t, acc, fixture2)
-	if ev.Hint != "Шалаш" {
-		t.Errorf("hint = %q, want Шалаш", ev.Hint)
+	if ev.Hint != "Шатёр" {
+		t.Errorf("hint = %q, want Шатёр", ev.Hint)
 	}
 	if ev.Exits != "none" {
 		t.Errorf("exits = %q, want none", ev.Exits)
 	}
-	if !strings.Contains(ev.Desc, "легкое сооружение из веток") {
+	if !strings.Contains(ev.Desc, "легкий навес из жердей") {
 		t.Errorf("desc missing: %q", ev.Desc)
 	}
 }
@@ -128,13 +128,13 @@ func TestParserFixture2_NoneBrief(t *testing.T) {
 func TestParserFixture3_StairsUp(t *testing.T) {
 	acc := NewAccumulator(BuiltinRMUD())
 	ev := feedBlock(t, acc, fixture3)
-	if ev.Hint != `Постоялый двор "У Аджойса"` {
+	if ev.Hint != `Ночлежный дом "У Ольдриса"` {
 		t.Errorf("hint = %q", ev.Hint)
 	}
 	if ev.Exits != "S U" {
 		t.Errorf("exits = %q, want S U", ev.Exits)
 	}
-	if !strings.Contains(ev.Desc, "постоялого двора довольно многолюдно") {
+	if !strings.Contains(ev.Desc, "ночлежного дома шумно и тесно") {
 		t.Errorf("desc missing: %q", ev.Desc)
 	}
 }
@@ -162,7 +162,7 @@ func TestParserExitsGrammar(t *testing.T) {
 		}
 	}
 	// Non-exits lines must not match.
-	for _, bad := range []string{"Кают-компания", "220ж 86б Выходы:ВЗ>", "[ Not exits ]"} {
+	for _, bad := range []string{"Кормовая каюта", "347ж 52б Выходы:ВЗ>", "[ Not exits ]"} {
 		if _, ok := ParseExits(bad); ok {
 			t.Errorf("ParseExits(%q) should not match", bad)
 		}
@@ -177,7 +177,7 @@ func TestBuiltinRMUDObscuredRoomDoesNotInventTitleOrDescription(t *testing.T) {
 	var got RoomEvent
 	var ok bool
 	for _, line := range []string{
-		"301ж 109б 12375791о 1374м Выходы:СЮ>",
+		"482ж 137б 64810253о 2915м Выходы:СЮ>",
 		"Здесь кромешная тьма.",
 		"[ Exits: N E S W ]",
 	} {
@@ -217,7 +217,7 @@ func TestParserANSIAndCRStripping(t *testing.T) {
 	// the pipeline — and confirm the exits line's CR is trimmed by the accumulator.
 	acc := NewAccumulator(BuiltinRMUD())
 	rawLines := []string{
-		"Тихая комната",
+		"Глухая каморка",
 		".[ ].....      Простая комната.",
 		"\x1b[0;36m[ Exits: N E S W ]\x1b[0;0m\r",
 	}
@@ -231,7 +231,7 @@ func TestParserANSIAndCRStripping(t *testing.T) {
 	if !got {
 		t.Fatal("no room event emitted")
 	}
-	if ev.Hint != "Тихая комната" {
+	if ev.Hint != "Глухая каморка" {
 		t.Errorf("hint = %q", ev.Hint)
 	}
 	if ev.Exits != "N E S W" {

@@ -235,16 +235,16 @@ func TestFindPathFlagsDoor(t *testing.T) {
 // TestFindPathPresumedDoorFromTargetReverseFace is the live field case: hop N
 // into a cell whose SOUTH face records the door, while the SOURCE has no door on
 // N. The same physical door was recorded one-sided; the emitter must PRESUME it.
-// Mirrors Хилло (7,-4)->(6,-4) with (6,-4) doors=S walking N (N: x-1).
+// Mirrors Брумвель (7,-4)->(6,-4) with (6,-4) doors=S walking N (N: x-1).
 func TestFindPathPresumedDoorFromTargetReverseFace(t *testing.T) {
 	rooms := []storage.Room{
 		// (7,-4) source "A" — exits N (no door recorded on this face).
-		mkRoom("Хилло", 7, -4, 0, 1, "A", "a", "N", chMask("N")),
+		mkRoom("Брумвель", 7, -4, 0, 1, "A", "a", "N", chMask("N")),
 		// (6,-4) target "B" — records a door on its SOUTH face: exits "(S)".
-		mkRoom("Хилло", 6, -4, 0, 2, "B", "b", "(S)", chMask("S")),
+		mkRoom("Брумвель", 6, -4, 0, 2, "B", "b", "(S)", chMask("S")),
 	}
 	idx := buildTestIndex(1, rooms)
-	res := idx.FindPath(Coord{"Хилло", 7, -4, 0}, func(r *IndexRoom) bool {
+	res := idx.FindPath(Coord{"Брумвель", 7, -4, 0}, func(r *IndexRoom) bool {
 		return r.Hint == "B"
 	})
 	if !res.Reachable || len(res.Steps) != 1 {

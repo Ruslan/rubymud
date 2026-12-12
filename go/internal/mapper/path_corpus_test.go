@@ -74,32 +74,71 @@ func chListToMask(list []string) int {
 	return mask
 }
 
-// findRoomByHint returns the first room in a zone whose hint matches exactly.
-func findRoomByHint(idx *Index, zone, hint string) *IndexRoom {
+// The private corpus is real map data, so these goldens name its rooms by map
+// tag and cell, never by their text. corpusTown is the zone of the corpus'
+// harbour-gate hub (tag 2 at (0,-4,0)); the routes below all run inside it.
+func corpusTown(t *testing.T, idx *Index) string {
+	t.Helper()
+	zone := ""
 	for _, r := range idx.Rooms() {
-		if r.Zone == zone && r.Hint == hint {
+		if r.Tag != nil && *r.Tag == 2 && r.Coord.X == 0 && r.Coord.Y == -4 && r.Coord.L == 0 {
+			if zone != "" {
+				t.Fatalf("corpus landmark (tag 2 at 0,-4,0) is not unique")
+			}
+			zone = r.Coord.Zone
+		}
+	}
+	if zone == "" {
+		t.Fatalf("corpus landmark (tag 2 at 0,-4,0) missing")
+	}
+	return zone
+}
+
+// corpusRoomAt returns the room of the zone with the given tag at (x,y,0).
+func corpusRoomAt(t *testing.T, idx *Index, zone string, tag, x, y int) *IndexRoom {
+	t.Helper()
+	for _, r := range idx.Rooms() {
+		if r.Coord.Zone == zone && r.Tag != nil && *r.Tag == tag && r.Coord.X == x && r.Coord.Y == y && r.Coord.L == 0 {
 			return r
 		}
 	}
+	t.Fatalf("corpus missing tag %d at (%d,%d,0) in the landmark zone", tag, x, y)
 	return nil
 }
 
-// TestCorpusRouteBankEntryDirection is the golden case: a route into Городской
-// банк (Хилло, ch=S-only) must ENTER from the south, i.e. the last emitted
-// command is с (N) from the bank's south neighbor — NOT в (E), which the old
-// visual-delta derivation wrongly emitted via a blank-Exits cell.
+// sameNamed matches every room of the goal's zone named like the goal (the
+// to_hint-style target the router is given).
+func sameNamed(goal *IndexRoom) func(*IndexRoom) bool {
+	return func(r *IndexRoom) bool { return r.Zone == goal.Zone && r.Hint == goal.Hint }
+}
+
+// Corpus cells of the landmark zone: tag, x, y (all at l=0).
+var (
+	corpusHub      = [3]int{2, 0, -4}  // harbour gate, a hub
+	corpusStreet   = [3]int{33, 0, -6} // main street
+	corpusBank     = [3]int{99, -5, -8}
+	corpusHallEnd  = [3]int{32, 2, -5} // south end of a hall, exit N only
+	corpusInnFront = [3]int{30, 1, -6}
+	corpusInn      = [3]int{31, 1, -5}
+)
+
+func corpusCell(t *testing.T, idx *Index, zone string, cell [3]int) *IndexRoom {
+	t.Helper()
+	return corpusRoomAt(t, idx, zone, cell[0], cell[1], cell[2])
+}
+
+// TestCorpusRouteBankEntryDirection is the golden case: a route into the town
+// bank (ch=S-only) must ENTER from the south, i.e. the last emitted command is
+// с (N) from the bank's south neighbor — NOT в (E), which the old visual-delta
+// derivation wrongly emitted via a blank-Exits cell.
 func TestCorpusRouteBankEntryDirection(t *testing.T) {
 	idx := loadCorpus(t)
-	start := findRoomByHint(idx, "Хилло", "Главная улица")
-	bank := findRoomByHint(idx, "Хилло", "Городской банк")
-	if start == nil || bank == nil {
-		t.Fatalf("corpus missing Главная улица or Городской банк")
-	}
-	res := idx.FindPath(start.Coord, func(r *IndexRoom) bool {
-		return r.Zone == "Хилло" && r.Hint == "Городской банк"
-	})
+	town := corpusTown(t, idx)
+	start := corpusCell(t, idx, town, corpusStreet)
+	bank := corpusCell(t, idx, town, corpusBank)
+	res := idx.FindPath(start.Coord, sameNamed(bank))
 	if !res.Reachable {
-		t.Fatalf("bank unreachable from Главная улица: %+v", res)
+		t.Fatalf("bank unreachable from the main street: %+v", res)
 	}
 	last := res.Steps[len(res.Steps)-1]
 	if last.Command != "n" {
@@ -111,22 +150,18 @@ func TestCorpusRouteBankEntryDirection(t *testing.T) {
 }
 
 // TestCorpusRouteBankMultiHopReachesInside is the multi-hop dead-end golden: a
-// far-start to_hint-style route to Городской банк (single-exit S) must NOT stop
-// on the bank's neighbor. It must end "…в; с" (the axis-changing final turn) and
+// far-start to_hint-style route to the bank (single-exit S) must NOT stop on
+// the bank's neighbor. It must end "…в; с" (the axis-changing final turn) and
 // terminate AT the bank cell (-5,-8,0). This covers the dropped-final-turn bug
 // that the 1-hop entry golden above cannot catch.
 func TestCorpusRouteBankMultiHopReachesInside(t *testing.T) {
 	idx := loadCorpus(t)
-	start := findRoomByHint(idx, "Хилло", "Портовые ворота") // a far Хилло start
-	bank := findRoomByHint(idx, "Хилло", "Городской банк")
-	if start == nil || bank == nil {
-		t.Fatalf("corpus missing Портовые ворота or Городской банк")
-	}
-	res := idx.FindPath(start.Coord, func(r *IndexRoom) bool {
-		return r.Zone == "Хилло" && r.Hint == "Городской банк"
-	})
+	town := corpusTown(t, idx)
+	start := corpusCell(t, idx, town, corpusHub) // a far start
+	bank := corpusCell(t, idx, town, corpusBank)
+	res := idx.FindPath(start.Coord, sameNamed(bank))
 	if !res.Reachable {
-		t.Fatalf("bank unreachable from Портовые ворота: %+v", res)
+		t.Fatalf("bank unreachable from the harbour gate: %+v", res)
 	}
 	// Must terminate INSIDE the bank, not on its neighbor.
 	assertRouteReachesGoal(t, idx, start.Coord, res, bank.Coord)
@@ -134,61 +169,45 @@ func TestCorpusRouteBankMultiHopReachesInside(t *testing.T) {
 	if last := res.Steps[len(res.Steps)-1]; last.Command != "n" {
 		t.Errorf("final hop into bank = %q, want %q (с)", last.Command, "n")
 	}
-	if bank.Coord != (Coord{"Хилло", -5, -8, 0}) {
-		t.Fatalf("corpus bank coord unexpected: %+v", bank.Coord)
-	}
 }
 
 // TestCorpusRouteYuzhnayaMultiHopReachesInside is the second dead-end golden:
-// route to "Южная часть зала" (single-exit N) from a far start must end inside
-// it at (2,-5,0) and include the final turn, not stop on the neighbor.
+// route to the south end of a hall (single-exit N) from a far start must end
+// inside it at (2,-5,0) and include the final turn, not stop on the neighbor.
 func TestCorpusRouteYuzhnayaMultiHopReachesInside(t *testing.T) {
 	idx := loadCorpus(t)
-	start := findRoomByHint(idx, "Хилло", "Портовые ворота")
-	yuzh := findRoomByHint(idx, "Хилло", "Южная часть зала")
-	if start == nil || yuzh == nil {
-		t.Fatalf("corpus missing Портовые ворота or Южная часть зала")
-	}
-	res := idx.FindPath(start.Coord, func(r *IndexRoom) bool {
-		return r.Zone == "Хилло" && r.Hint == "Южная часть зала"
-	})
+	town := corpusTown(t, idx)
+	start := corpusCell(t, idx, town, corpusHub)
+	hall := corpusCell(t, idx, town, corpusHallEnd)
+	res := idx.FindPath(start.Coord, sameNamed(hall))
 	if !res.Reachable {
-		t.Fatalf("Южная часть зала unreachable: %+v", res)
+		t.Fatalf("hall end unreachable: %+v", res)
 	}
-	assertRouteReachesGoal(t, idx, start.Coord, res, yuzh.Coord)
+	assertRouteReachesGoal(t, idx, start.Coord, res, hall.Coord)
 	assertRouteInvariant(t, idx, start.Coord, res)
 	if last := res.Steps[len(res.Steps)-1]; last.Command != "s" {
-		t.Errorf("final hop into Южная = %q, want %q (ю — its only exit is N, enter from north going S)", last.Command, "s")
-	}
-	if yuzh.Coord != (Coord{"Хилло", 2, -5, 0}) {
-		t.Fatalf("corpus Южная coord unexpected: %+v", yuzh.Coord)
+		t.Errorf("final hop into the hall end = %q, want %q (ю — its only exit is N, enter from north going S)", last.Command, "s")
 	}
 }
 
-// TestCorpusRouteGostinitsaEntryDirection asserts the Гостиница-Хилло entry
-// (real entrance is в/E, per live ground truth) is emitted correctly when
-// approached from Перед гостиницей (its west neighbor).
+// TestCorpusRouteGostinitsaEntryDirection asserts the inn entry (real entrance
+// is в/E, per live ground truth) is emitted correctly when approached from the
+// cell in front of the inn (its west neighbor).
 func TestCorpusRouteGostinitsaEntryDirection(t *testing.T) {
 	idx := loadCorpus(t)
-	start := findRoomByHint(idx, "Хилло", "Перед гостиницей")
-	if start == nil {
-		t.Fatalf("corpus missing Перед гостиницей")
-	}
-	res := idx.FindPath(start.Coord, func(r *IndexRoom) bool {
-		return r.Zone == "Хилло" && r.Hint == "Гостиница Хилло"
-	})
+	town := corpusTown(t, idx)
+	start := corpusCell(t, idx, town, corpusInnFront)
+	inn := corpusCell(t, idx, town, corpusInn)
+	res := idx.FindPath(start.Coord, sameNamed(inn))
 	if !res.Reachable {
-		t.Fatalf("Гостиница unreachable: %+v", res)
+		t.Fatalf("inn unreachable: %+v", res)
 	}
-	gost := findRoomByHint(idx, "Хилло", "Гостиница Хилло")
 	last := res.Steps[len(res.Steps)-1]
 	if last.Command != "e" {
-		t.Errorf("Гостиница entry command = %q, want %q (в/E)", last.Command, "e")
+		t.Errorf("inn entry command = %q, want %q (в/E)", last.Command, "e")
 	}
 	assertRouteInvariant(t, idx, start.Coord, res)
-	if gost != nil {
-		assertRouteReachesGoal(t, idx, start.Coord, res, gost.Coord)
-	}
+	assertRouteReachesGoal(t, idx, start.Coord, res, inn.Coord)
 }
 
 // assertRouteInvariant is the strong, server-independent correctness check:

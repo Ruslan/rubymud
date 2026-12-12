@@ -24,7 +24,7 @@ import (
 // resolve can no longer single the current cell out.
 func twinCellIndex() *Index {
 	rooms := []storage.Room{
-		mkRoom("Z", 0, 0, 0, 1, "Коридор", "пыльный коридор", "E", 0),
+		mkRoom("Z", 0, 0, 0, 1, "Коридор", "коридор в копоти", "E", 0),
 		mkRoom("Z", 0, 1, 0, 2, "Тестовая келья", "аскетичная келья", "W", 0),
 		mkRoom("Z", 5, 5, 0, 3, "Тестовая келья", "аскетичная келья", "W", 0), // far twin
 	}
@@ -35,8 +35,8 @@ func twinCellIndex() *Index {
 // different room beyond them.
 func identicalCorridorIndex() *Index {
 	return buildTestIndex(1, []storage.Room{
-		mkRoom("Z", 0, 0, 0, 1, "Коридор", "пыльный коридор", "E W", 0),
-		mkRoom("Z", 0, 1, 0, 2, "Коридор", "пыльный коридор", "E W", 0),
+		mkRoom("Z", 0, 0, 0, 1, "Коридор", "коридор в копоти", "E W", 0),
+		mkRoom("Z", 0, 1, 0, 2, "Коридор", "коридор в копоти", "E W", 0),
 		mkRoom("Z", 0, 2, 0, 3, "Коридор", "коридор у лестницы", "W", 0),
 	})
 }
@@ -76,7 +76,7 @@ func TestTrackerLookInPlaceDoesNotJumpToAdjacentTwin(t *testing.T) {
 	tr.Anchor(Coord{"Z", 0, 0, 0})
 
 	tr.NoteCommand()
-	pos, _ := tr.Reconcile(ev("Коридор", "пыльный коридор", "E W"))
+	pos, _ := tr.Reconcile(ev("Коридор", "коридор в копоти", "E W"))
 	if pos.Confidence != Green || pos.Coord != (Coord{"Z", 0, 0, 0}) {
 		t.Fatalf("look in place beside an identical twin = %+v, want green on the current cell", pos)
 	}
@@ -92,7 +92,7 @@ func TestTrackerCommandlessMoveIntoIdenticalNeighbourStillMoves(t *testing.T) {
 	tr := NewTracker(identicalCorridorIndex())
 	tr.Anchor(Coord{"Z", 0, 0, 0})
 
-	pos, _ := tr.Reconcile(ev("Коридор", "пыльный коридор", "E W"))
+	pos, _ := tr.Reconcile(ev("Коридор", "коридор в копоти", "E W"))
 	if pos.Confidence != Green || pos.Coord != (Coord{"Z", 0, 1, 0}) {
 		t.Fatalf("commandless move into the identical neighbour = %+v, want green on it", pos)
 	}
@@ -112,7 +112,7 @@ func TestTrackerQueuedStepIntoIdenticalNeighbourMoves(t *testing.T) {
 
 	tr.PushMove("E")
 	tr.NoteCommand()
-	pos, _ := tr.Reconcile(ev("Коридор", "пыльный коридор", "E W"))
+	pos, _ := tr.Reconcile(ev("Коридор", "коридор в копоти", "E W"))
 	if pos.Confidence != Green || pos.Coord != (Coord{"Z", 0, 1, 0}) {
 		t.Fatalf("queued step into the identical neighbour = %+v, want green on it", pos)
 	}
@@ -129,8 +129,8 @@ func TestTrackerLookQueuedBehindAStepIsStillALook(t *testing.T) {
 
 	tr.PushMove("E")
 	tr.NoteCommand()
-	tr.Reconcile(ev("Коридор", "пыльный коридор", "E W"))
-	pos, _ := tr.Reconcile(ev("Коридор", "пыльный коридор", "E W"))
+	tr.Reconcile(ev("Коридор", "коридор в копоти", "E W"))
+	pos, _ := tr.Reconcile(ev("Коридор", "коридор в копоти", "E W"))
 	if pos.Confidence != Green || pos.Coord != (Coord{"Z", 0, 1, 0}) {
 		t.Fatalf("look answered after the step = %+v, want green on (0,1)", pos)
 	}
@@ -143,8 +143,8 @@ func TestTrackerOneCommandAnswersOneBlock(t *testing.T) {
 	tr.Anchor(Coord{"Z", 0, 0, 0})
 
 	tr.NoteCommand()
-	tr.Reconcile(ev("Коридор", "пыльный коридор", "E W")) // the look
-	pos, _ := tr.Reconcile(ev("Коридор", "пыльный коридор", "E W"))
+	tr.Reconcile(ev("Коридор", "коридор в копоти", "E W")) // the look
+	pos, _ := tr.Reconcile(ev("Коридор", "коридор в копоти", "E W"))
 	if pos.Coord != (Coord{"Z", 0, 1, 0}) {
 		t.Fatalf("a block with nothing sent after the look = %+v, want the commandless move east", pos)
 	}
@@ -181,9 +181,9 @@ func TestTrackerCommandlessMoveBetweenIdenticalUnrecordedRoomsIsLost(t *testing.
 	tr := NewTracker(linearIndex())
 	tr.Anchor(Coord{"Z", 2, 0, 0})
 	tr.PushMove("S")
-	tr.Reconcile(ev("Лес", "густой лес", "N S"))
+	tr.Reconcile(ev("Лес", "дремучий бурелом", "N S"))
 
-	pos, _ := tr.Reconcile(ev("Лес", "густой лес", "N S"))
+	pos, _ := tr.Reconcile(ev("Лес", "дремучий бурелом", "N S"))
 	if pos.Confidence != Red || pos.EventDescribesCell {
 		t.Fatalf("commandless move between identical unrecorded rooms = %+v, want 🔴 (not recordable)", pos)
 	}
@@ -197,24 +197,24 @@ func TestTrackerLookAfterStepOntoUnrecordedGroundDoesNotReturnToDeparture(t *tes
 	// the departure cell mapped, the unique fingerprint) took us straight back.
 	for name, rooms := range map[string][]storage.Room{
 		"departure has a mapped twin": {
-			mkRoom("Z", 0, 0, 0, 1, "Коридор", "пыльный коридор", "E W", 0),
-			mkRoom("Z", 0, 1, 0, 2, "Коридор", "пыльный коридор", "E W", 0),
+			mkRoom("Z", 0, 0, 0, 1, "Коридор", "коридор в копоти", "E W", 0),
+			mkRoom("Z", 0, 1, 0, 2, "Коридор", "коридор в копоти", "E W", 0),
 		},
 		"departure is unique in the map": {
-			mkRoom("Z", 0, 1, 0, 2, "Коридор", "пыльный коридор", "E W", 0),
+			mkRoom("Z", 0, 1, 0, 2, "Коридор", "коридор в копоти", "E W", 0),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tr := NewTracker(buildTestIndex(1, rooms))
 			tr.Anchor(Coord{"Z", 0, 1, 0})
 			tr.PushMove("E")
-			step, _ := tr.Reconcile(ev("Коридор", "пыльный коридор", "E W"))
+			step, _ := tr.Reconcile(ev("Коридор", "коридор в копоти", "E W"))
 			if step.Confidence != Yellow || step.Coord != (Coord{"Z", 0, 2, 0}) {
 				t.Fatalf("precondition: step onto unrecorded (0,2) = %+v", step)
 			}
 
 			tr.NoteCommand()
-			pos, _ := tr.Reconcile(ev("Коридор", "пыльный коридор", "E W"))
+			pos, _ := tr.Reconcile(ev("Коридор", "коридор в копоти", "E W"))
 			if pos.Confidence != Yellow || pos.Coord != (Coord{"Z", 0, 2, 0}) || !pos.EventDescribesCell {
 				t.Fatalf("look after the step = %+v, want the same recordable 🟡 (0,2)", pos)
 			}
@@ -232,21 +232,21 @@ func TestTrackerLookOnUnrecordedGroundYieldsToMatchingMappedNeighbour(t *testing
 	// record would have written the room there).
 	rooms := []storage.Room{
 		mkRoom("Z", 0, 0, 0, 1, "Кладовая", "полки до потолка", "N D", 0),
-		mkRoom("Z", -1, 0, 0, 2, "Первый этаж", "просторный холл", "S", 0),
+		mkRoom("Z", -1, 0, 0, 2, "Ярус под лестницей", "просторный холл", "S", 0),
 	}
 	tr := NewTracker(buildTestIndex(1, rooms))
 	tr.Anchor(Coord{"Z", 0, 0, 0})
 	tr.PushMove("D") // refused by the server, never cancelled
 	tr.PushMove("N")
-	tr.Reconcile(ev("Первый этаж", "просторный холл", "S")) // consumes the phantom D
-	tr.NoteCommand()                                        // "см", answered with the phantom N still queued
-	wrong, _ := tr.Reconcile(ev("Первый этаж", "просторный холл", "S"))
+	tr.Reconcile(ev("Ярус под лестницей", "просторный холл", "S")) // consumes the phantom D
+	tr.NoteCommand()                                               // "см", answered with the phantom N still queued
+	wrong, _ := tr.Reconcile(ev("Ярус под лестницей", "просторный холл", "S"))
 	if wrong.Coord != (Coord{"Z", -1, 0, -1}) {
 		t.Fatalf("precondition: phantom step should leave the guess a level low, got %+v", wrong)
 	}
 
 	tr.NoteCommand() // "см"
-	pos, _ := tr.Reconcile(ev("Первый этаж", "просторный холл", "S"))
+	pos, _ := tr.Reconcile(ev("Ярус под лестницей", "просторный холл", "S"))
 	if pos.Confidence != Green || pos.Coord != (Coord{"Z", -1, 0, 0}) {
 		t.Fatalf("look on unrecorded ground = %+v, want the matching mapped cell above", pos)
 	}
@@ -364,18 +364,18 @@ func TestTrackerRefusedStepThenLooksHealsToTheMappedCell(t *testing.T) {
 	// look the player sent after it, so it is no evidence the server accepted a
 	// move — the hall must not be excluded as the step's departure.
 	tr := NewTracker(buildTestIndex(1, []storage.Room{
-		mkRoom("Z", 0, 0, 0, 1, "Зал", "каменный зал", "N", 0),
+		mkRoom("Z", 0, 0, 0, 1, "Зал", "гулкий зал", "N", 0),
 	}))
 	tr.Anchor(Coord{"Z", 0, 0, 0})
 	tr.PushMove("N") // refused, never cancelled
 	tr.NoteCommand() // "см"
-	first, _ := tr.Reconcile(ev("Зал", "каменный зал", "N"))
+	first, _ := tr.Reconcile(ev("Зал", "гулкий зал", "N"))
 	if first.Coord != (Coord{"Z", -1, 0, 0}) {
 		t.Fatalf("precondition: the phantom step should put the guess north, got %+v", first)
 	}
 
 	tr.NoteCommand() // "см"
-	pos, _ := tr.Reconcile(ev("Зал", "каменный зал", "N"))
+	pos, _ := tr.Reconcile(ev("Зал", "гулкий зал", "N"))
 	if pos.Confidence != Green || pos.Coord != (Coord{"Z", 0, 0, 0}) {
 		t.Fatalf("second look after a refused step = %+v, want 🟢 back on the hall", pos)
 	}
@@ -388,18 +388,18 @@ func TestTrackerCommandBeforeAStepIsAnsweredBeforeIt(t *testing.T) {
 	// door, that block answers nothing — it is a move.
 	tr := NewTracker(buildTestIndex(1, []storage.Room{
 		mkRoom("Z", 0, 0, 0, 1, "Холл", "просторный холл", "E", 0),
-		mkRoom("Z", 0, 1, 0, 2, "Коридор", "пыльный коридор", "E W", 0),
-		mkRoom("Z", 0, 2, 0, 3, "Коридор", "пыльный коридор", "E W", 0),
+		mkRoom("Z", 0, 1, 0, 2, "Коридор", "коридор в копоти", "E W", 0),
+		mkRoom("Z", 0, 2, 0, 3, "Коридор", "коридор в копоти", "E W", 0),
 	}))
 	tr.Anchor(Coord{"Z", 0, 0, 0})
 	tr.NoteCommand() // chat
 	tr.PushMove("E")
-	step, _ := tr.Reconcile(ev("Коридор", "пыльный коридор", "E W"))
+	step, _ := tr.Reconcile(ev("Коридор", "коридор в копоти", "E W"))
 	if step.Confidence != Green || step.Coord != (Coord{"Z", 0, 1, 0}) {
 		t.Fatalf("precondition: the step = %+v", step)
 	}
 
-	pos, _ := tr.Reconcile(ev("Коридор", "пыльный коридор", "E W")) // followed east
+	pos, _ := tr.Reconcile(ev("Коридор", "коридор в копоти", "E W")) // followed east
 	if pos.Confidence != Green || pos.Coord != (Coord{"Z", 0, 2, 0}) {
 		t.Fatalf("follow after chat and a step = %+v, want 🟢 on the identical cell east", pos)
 	}
@@ -415,7 +415,7 @@ func TestTrackerCommandOutsideTheReplyWindowIsNotALook(t *testing.T) {
 	tr.NoteCommand()
 	clock.advance(lookReplyWindow + time.Millisecond)
 
-	pos, _ := tr.Reconcile(ev("Коридор", "пыльный коридор", "E W"))
+	pos, _ := tr.Reconcile(ev("Коридор", "коридор в копоти", "E W"))
 	if pos.Confidence != Green || pos.Coord != (Coord{"Z", 0, 1, 0}) {
 		t.Fatalf("block after the reply window = %+v, want the move to the identical cell east", pos)
 	}
@@ -429,7 +429,7 @@ func TestTrackerCommandInsideTheReplyWindowIsALook(t *testing.T) {
 	tr.NoteCommand()
 	clock.advance(lookReplyWindow)
 
-	pos, _ := tr.Reconcile(ev("Коридор", "пыльный коридор", "E W"))
+	pos, _ := tr.Reconcile(ev("Коридор", "коридор в копоти", "E W"))
 	if pos.Confidence != Green || pos.Coord != (Coord{"Z", 0, 0, 0}) {
 		t.Fatalf("look answered within the reply window = %+v, want the current cell", pos)
 	}

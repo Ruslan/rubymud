@@ -44,7 +44,7 @@ func RMUDDetectorInfo() DetectorInfo {
 func newRMUDDetector() RoomDetector {
 	return NewSpecDetector(BuiltinRMUD(), RMUDDetectorInfo()).
 		WithConformance(
-			StrippedLine(".[ ]-[ ]......... круглый стол на двенадцать персон"),
+			StrippedLine(".[ ]-[ ]......... длинная скамья на восемь гребцов"),
 			ConformanceCase{
 				Name: "block_with_minimap_column",
 				Feed: strippedLines(
@@ -59,22 +59,22 @@ func newRMUDDetector() RoomDetector {
 				Name: "dead_end_reports_none",
 				Feed: strippedLines(
 					"",
-					"Тихая комната",
+					"Глухая каморка",
 					"Простая комната.",
 					"[ Exits: ]",
 				),
-				Want: []RoomEvent{{Hint: "Тихая комната", Desc: "Простая комната.", Exits: "none"}},
+				Want: []RoomEvent{{Hint: "Глухая каморка", Desc: "Простая комната.", Exits: "none"}},
 			},
 			ConformanceCase{
 				Name: "doors_are_preserved_verbatim",
 				Feed: strippedLines(
 					"",
-					"Кают-компания",
+					"Кормовая каюта",
 					".[ ]-[ ]....   Вы стоите в большой каюте.",
 					"[ Exits: (N) (E) S (W) (D) ]",
 				),
 				Want: []RoomEvent{{
-					Hint:  "Кают-компания",
+					Hint:  "Кормовая каюта",
 					Desc:  "Вы стоите в большой каюте.",
 					Exits: "(N) (E) S (W) (D)",
 				}},

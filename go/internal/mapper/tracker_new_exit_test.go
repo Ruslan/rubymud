@@ -28,7 +28,7 @@ func newExitIndex(rooms ...storage.Room) *Index { return buildTestIndex(1, rooms
 func plazaRooms() []storage.Room {
 	return []storage.Room{
 		mkRoom("Z", -1, 0, 0, 1, "Тропа в вереске", "вереск по колено", "S", chMask("S")),
-		mkRoom("Z", 0, 0, 0, 2, "Каменная площадка", "щебень и мох", "E S W", chMask("E", "S", "W")),
+		mkRoom("Z", 0, 0, 0, 2, "Гранитный уступ", "щебень и мох", "E S W", chMask("E", "S", "W")),
 		mkRoom("Z", 0, 1, 0, 3, "Сухой овраг", "песок и корни", "W", chMask("W")),
 	}
 }
@@ -52,7 +52,7 @@ func TestNewLiveExitOnDivergedArrival(t *testing.T) {
 	tr.Anchor(Coord{"Z", -1, 0, 0})
 	tr.PushMove("S")
 
-	pos, _ := tr.Reconcile(ev("Каменная площадка", "щебень и мох", "N E S W"))
+	pos, _ := tr.Reconcile(ev("Гранитный уступ", "щебень и мох", "N E S W"))
 	if pos.Coord != (Coord{"Z", 0, 0, 0}) || pos.Confidence != Yellow || !pos.EventDescribesCell {
 		t.Fatalf("diverged arrival = %+v, want the step-5a 🟡 at the plaza (unchanged semantics)", pos)
 	}
@@ -63,17 +63,17 @@ func TestNewLiveExitKeptByALookAndClearedWhenItCloses(t *testing.T) {
 	tr := NewTracker(newExitIndex(plazaRooms()...))
 	tr.Anchor(Coord{"Z", -1, 0, 0})
 	tr.PushMove("S")
-	tr.Reconcile(ev("Каменная площадка", "щебень и мох", "N E S W"))
+	tr.Reconcile(ev("Гранитный уступ", "щебень и мох", "N E S W"))
 
 	tr.NoteCommand() // a look
-	pos, changed := tr.Reconcile(ev("Каменная площадка", "щебень и мох", "N E S W"))
+	pos, changed := tr.Reconcile(ev("Гранитный уступ", "щебень и мох", "N E S W"))
 	if changed || pos.Confidence != Yellow || pos.Coord != (Coord{"Z", 0, 0, 0}) {
 		t.Fatalf("look with the exit still open = %+v changed=%v, want the same 🟡", pos, changed)
 	}
 	wantNew(t, "look, exit still open", pos, "N")
 
 	tr.NoteCommand() // the passage shut again: the block reads as mapped
-	pos, changed = tr.Reconcile(ev("Каменная площадка", "щебень и мох", "E S W"))
+	pos, changed = tr.Reconcile(ev("Гранитный уступ", "щебень и мох", "E S W"))
 	if !changed || pos.Confidence != Green {
 		t.Fatalf("look with the mapped exits = %+v changed=%v, want 🟢 (existing step-0 rule)", pos, changed)
 	}
@@ -84,7 +84,7 @@ func TestNewLiveExitClearsWhenThePlayerLeaves(t *testing.T) {
 	tr := NewTracker(newExitIndex(plazaRooms()...))
 	tr.Anchor(Coord{"Z", -1, 0, 0})
 	tr.PushMove("S")
-	tr.Reconcile(ev("Каменная площадка", "щебень и мох", "N E S W"))
+	tr.Reconcile(ev("Гранитный уступ", "щебень и мох", "N E S W"))
 	tr.PushMove("E")
 	pos, _ := tr.Reconcile(ev("Сухой овраг", "песок и корни", "W"))
 	if pos.Coord != (Coord{"Z", 0, 1, 0}) || pos.Confidence != Green {
@@ -97,11 +97,11 @@ func TestNewLiveExitIgnoresTheCellsOwnConnectivityBits(t *testing.T) {
 	// The cell's own CH says N although its exits line does not: the map already
 	// knows that passage as this cell's, so printing it is not news.
 	rooms := plazaRooms()
-	rooms[1] = mkRoom("Z", 0, 0, 0, 2, "Каменная площадка", "щебень и мох", "E S W", chMask("N", "E", "S", "W"))
+	rooms[1] = mkRoom("Z", 0, 0, 0, 2, "Гранитный уступ", "щебень и мох", "E S W", chMask("N", "E", "S", "W"))
 	tr := NewTracker(newExitIndex(rooms...))
 	tr.Anchor(Coord{"Z", -1, 0, 0})
 	tr.PushMove("S")
-	pos, _ := tr.Reconcile(ev("Каменная площадка", "щебень и мох", "N E S W"))
+	pos, _ := tr.Reconcile(ev("Гранитный уступ", "щебень и мох", "N E S W"))
 	wantNew(t, "CH-backed exit", pos)
 }
 
@@ -111,7 +111,7 @@ func TestNewLiveExitIgnoresTheCellsOwnConnectivityBits(t *testing.T) {
 // the map never drew U. Those paths must report it too.
 func inconsistentPlaza() []storage.Room {
 	rooms := plazaRooms()
-	r := mkRoom("Z", 0, 0, 0, 2, "Каменная площадка", "щебень и мох", "E S W U", chMask("E", "S", "W"))
+	r := mkRoom("Z", 0, 0, 0, 2, "Гранитный уступ", "щебень и мох", "E S W U", chMask("E", "S", "W"))
 	r.EDirs = `["E","S","W"]`
 	rooms[1] = r
 	return rooms
@@ -121,7 +121,7 @@ func TestNewLiveExitOnAConfirmedGreenStep(t *testing.T) {
 	tr := NewTracker(newExitIndex(inconsistentPlaza()...))
 	tr.Anchor(Coord{"Z", -1, 0, 0})
 	tr.PushMove("S")
-	pos, _ := tr.Reconcile(ev("Каменная площадка", "щебень и мох", "E S W U"))
+	pos, _ := tr.Reconcile(ev("Гранитный уступ", "щебень и мох", "E S W U"))
 	if pos.Confidence != Green || pos.Coord != (Coord{"Z", 0, 0, 0}) {
 		t.Fatalf("confirmed step = %+v, want 🟢 (a new exit must not demote it)", pos)
 	}
@@ -132,7 +132,7 @@ func TestNewLiveExitOnAGreenNeighbourMatch(t *testing.T) {
 	tr := NewTracker(newExitIndex(inconsistentPlaza()...))
 	tr.Anchor(Coord{"Z", -1, 0, 0})
 	// Nothing sent: the server moved the player (following).
-	pos, _ := tr.Reconcile(ev("Каменная площадка", "щебень и мох", "E S W U"))
+	pos, _ := tr.Reconcile(ev("Гранитный уступ", "щебень и мох", "E S W U"))
 	if pos.Confidence != Green || pos.Coord != (Coord{"Z", 0, 0, 0}) {
 		t.Fatalf("neighbour match = %+v, want 🟢", pos)
 	}
@@ -142,7 +142,7 @@ func TestNewLiveExitOnAGreenNeighbourMatch(t *testing.T) {
 func TestNewLiveExitOnAUniqueFingerprintResync(t *testing.T) {
 	tr := NewTracker(newExitIndex(inconsistentPlaza()...))
 	// No position at all: only the unique fingerprint can place us.
-	pos, _ := tr.Reconcile(ev("Каменная площадка", "щебень и мох", "E S W U"))
+	pos, _ := tr.Reconcile(ev("Гранитный уступ", "щебень и мох", "E S W U"))
 	if pos.Confidence != Green || pos.Coord != (Coord{"Z", 0, 0, 0}) {
 		t.Fatalf("fingerprint resync = %+v, want 🟢", pos)
 	}
@@ -153,7 +153,7 @@ func TestNewLiveExitOnALookInPlace(t *testing.T) {
 	tr := NewTracker(newExitIndex(inconsistentPlaza()...))
 	tr.Anchor(Coord{"Z", 0, 0, 0})
 	tr.NoteCommand()
-	pos, _ := tr.Reconcile(ev("Каменная площадка", "щебень и мох", "E S W U"))
+	pos, _ := tr.Reconcile(ev("Гранитный уступ", "щебень и мох", "E S W U"))
 	if pos.Confidence != Green || pos.Coord != (Coord{"Z", 0, 0, 0}) {
 		t.Fatalf("look in place = %+v, want the same 🟢", pos)
 	}
@@ -169,7 +169,7 @@ func TestNewLiveExitIgnoresDeclaredMutableExits(t *testing.T) {
 	tr := NewTracker(newExitIndex(rooms...))
 	tr.Anchor(Coord{"Z", -1, 0, 0})
 	tr.PushMove("S")
-	pos, _ := tr.Reconcile(ev("Каменная площадка", "щебень и мох", "E S W D"))
+	pos, _ := tr.Reconcile(ev("Гранитный уступ", "щебень и мох", "E S W D"))
 	if pos.Confidence != Green || len(pos.ExitsAddedLive) != 1 {
 		t.Fatalf("mutable landing = %+v, want 🟢 with the existing +D diff", pos)
 	}
@@ -179,7 +179,7 @@ func TestNewLiveExitIgnoresDeclaredMutableExits(t *testing.T) {
 func TestNewLiveExitOnAnUnmarkedCurrentRoomVariant(t *testing.T) {
 	tr := NewTracker(newExitIndex(plazaRooms()...))
 	tr.Anchor(Coord{"Z", 0, 0, 0})
-	pos, _ := tr.Reconcile(ev("Каменная площадка", "щебень и мох", "N E S W"))
+	pos, _ := tr.Reconcile(ev("Гранитный уступ", "щебень и мох", "N E S W"))
 	if pos.Confidence != Yellow || pos.Coord != (Coord{"Z", 0, 0, 0}) {
 		t.Fatalf("unmarked variant = %+v, want the existing 🟡", pos)
 	}
@@ -213,14 +213,14 @@ func TestNewLiveExitFollowsATopologyRewrite(t *testing.T) {
 	tr := NewTracker(newExitIndex(rooms...))
 	tr.Anchor(Coord{"Z", -1, 0, 0})
 	tr.PushMove("S")
-	tr.Reconcile(ev("Каменная площадка", "щебень и мох", "N E S W"))
+	tr.Reconcile(ev("Гранитный уступ", "щебень и мох", "N E S W"))
 
 	// An unrelated write rebuilds the index: still standing there, still new.
 	tr.SetIndexPreservingPosition(newExitIndex(rooms...))
 	wantNew(t, "unrelated rewrite", tr.Position(), "N")
 
 	// «Обновить клетку из живого стейта» records N: no longer new.
-	rooms[1] = mkRoom("Z", 0, 0, 0, 2, "Каменная площадка", "щебень и мох", "N E S W", chMask("N", "E", "S", "W"))
+	rooms[1] = mkRoom("Z", 0, 0, 0, 2, "Гранитный уступ", "щебень и мох", "N E S W", chMask("N", "E", "S", "W"))
 	tr.SetIndexPreservingPosition(newExitIndex(rooms...))
 	wantNew(t, "after recording the exit", tr.Position())
 
@@ -307,7 +307,7 @@ func TestNewLiveExitAnchorElsewhereForgetsTheBlock(t *testing.T) {
 	tr := NewTracker(newExitIndex(plazaRooms()...))
 	tr.Anchor(Coord{"Z", -1, 0, 0})
 	tr.PushMove("S")
-	pos, _ := tr.Reconcile(ev("Каменная площадка", "щебень и мох", "N E S W"))
+	pos, _ := tr.Reconcile(ev("Гранитный уступ", "щебень и мох", "N E S W"))
 	wantNew(t, "precondition", pos, "N")
 
 	tr.Anchor(Coord{"Z", 0, 1, 0})

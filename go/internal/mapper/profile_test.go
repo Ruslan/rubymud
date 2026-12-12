@@ -375,10 +375,10 @@ func TestStripModes(t *testing.T) {
 func TestRMUDDescriptionStripsLiveMinimapColumn(t *testing.T) {
 	acc := NewAccumulator(BuiltinRMUD())
 	lines := []string{
-		"Еле заметная тропинка",
-		".....................      Карниз становится все уже, и уже вряд ли два",
-		"..................... человека иогли бы разойтись на нем. А впереди какие-то",
-		"..................... зловещие развалины преградили дорогу...",
+		"Едва видная стёжка",
+		".....................      Уступ сужается с каждым шагом, и вскоре двоим",
+		"..................... путникам тут уже не разминуться. А впереди какие-то",
+		"..................... мрачные руины перегородили тропу...",
 		"[ Exits: E W ]",
 	}
 	var got RoomEvent
@@ -391,8 +391,8 @@ func TestRMUDDescriptionStripsLiveMinimapColumn(t *testing.T) {
 	if !ok {
 		t.Fatal("live RMUD room block was not emitted")
 	}
-	want := "Карниз становится все уже, и уже вряд ли два человека иогли бы разойтись на нем. А впереди какие-то зловещие развалины преградили дорогу..."
-	if got.Hint != "Еле заметная тропинка" || got.Desc != want || got.Exits != "E W" {
+	want := "Уступ сужается с каждым шагом, и вскоре двоим путникам тут уже не разминуться. А впереди какие-то мрачные руины перегородили тропу..."
+	if got.Hint != "Едва видная стёжка" || got.Desc != want || got.Exits != "E W" {
 		t.Fatalf("room event=%+v, want cleaned description %q", got, want)
 	}
 }
@@ -458,15 +458,15 @@ func TestBlockStopBlank(t *testing.T) {
 	ev, ok := feedLines(t, p, []string{
 		"Ты убил крысу.",
 		"", // blank separator: everything above is not part of the block
-		"Кают-компания",
+		"Кормовая каюта",
 		".[ ].....      Простая комната.",
 		"[ Exits: N ]",
 	})
 	if !ok {
 		t.Fatal("no event")
 	}
-	if ev.Hint != "Кают-компания" {
-		t.Errorf("hint = %q, want Кают-компания (blank must bound the block)", ev.Hint)
+	if ev.Hint != "Кормовая каюта" {
+		t.Errorf("hint = %q, want Кормовая каюта (blank must bound the block)", ev.Hint)
 	}
 	if strings.Contains(ev.Desc, "крысу") {
 		t.Errorf("desc leaked past the blank stop: %q", ev.Desc)
@@ -479,16 +479,16 @@ func TestBlockStopBlank(t *testing.T) {
 func TestBlockPreambleAboveHeaderExcluded(t *testing.T) {
 	p := BuiltinRMUD()
 	ev, ok := feedLines(t, p, []string{
-		"Вы последовали за Ринтаом на север.",
-		"Кают-компания",
-		".[ ]-[ ]....... Большой круглый стол.",
+		"Вы последовали за Брамзелем на север.",
+		"Кормовая каюта",
+		".[ ]-[ ]....... Длинная скамья гребцов.",
 		"[ Exits: N ]",
 	})
 	if !ok {
 		t.Fatal("no event")
 	}
-	if ev.Hint != "Кают-компания" {
-		t.Errorf("hint = %q, want Кают-компания (preamble must be excluded)", ev.Hint)
+	if ev.Hint != "Кормовая каюта" {
+		t.Errorf("hint = %q, want Кормовая каюта (preamble must be excluded)", ev.Hint)
 	}
 	if strings.Contains(ev.Desc, "последовали") {
 		t.Errorf("preamble leaked into desc: %q", ev.Desc)
@@ -502,12 +502,12 @@ func TestBlockPreambleAboveHeaderExcluded(t *testing.T) {
 		return s
 	}())
 	ev2, _ := feedLines(t, first, []string{
-		"Вы последовали за Ринтаом на север.",
-		"Кают-компания",
-		".[ ]-[ ]....... Большой круглый стол.",
+		"Вы последовали за Брамзелем на север.",
+		"Кормовая каюта",
+		".[ ]-[ ]....... Длинная скамья гребцов.",
 		"[ Exits: N ]",
 	})
-	if ev2.Hint != "Вы последовали за Ринтаом на север." {
+	if ev2.Hint != "Вы последовали за Брамзелем на север." {
 		t.Errorf("header=first hint = %q, want the preamble line", ev2.Hint)
 	}
 }
@@ -553,7 +553,7 @@ func TestTortillaPromptPresetMatchesRealPrompts(t *testing.T) {
 		return s
 	}())
 	for _, prompt := range []string{
-		"220ж 86б 511510о 1546м Зап:3 Выходы:ВЗ>",
+		"347ж 52б 839264о 9437м Зап:3 Выходы:ВЗ>",
 		"100H 100M 100V>",
 	} {
 		if !p.promptRE.MatchString(prompt) {
@@ -561,7 +561,7 @@ func TestTortillaPromptPresetMatchesRealPrompts(t *testing.T) {
 		}
 	}
 	for _, notPrompt := range []string{
-		"Кают-компания",
+		"Кормовая каюта",
 		"[ Exits: N E S W ]",
 	} {
 		if p.promptRE.MatchString(notPrompt) {
@@ -571,16 +571,16 @@ func TestTortillaPromptPresetMatchesRealPrompts(t *testing.T) {
 	// And it works as a block stop.
 	ev, ok := feedLines(t, p, []string{
 		"Ты убил крысу.",
-		"220ж 86б 511510о 1546м Зап:3 Выходы:ВЗ>",
-		"Кают-компания",
+		"347ж 52б 839264о 9437м Зап:3 Выходы:ВЗ>",
+		"Кормовая каюта",
 		".[ ].....      Простая комната.",
 		"[ Exits: N ]",
 	})
 	if !ok {
 		t.Fatal("no event")
 	}
-	if ev.Hint != "Кают-компания" {
-		t.Errorf("hint = %q, want Кают-компания", ev.Hint)
+	if ev.Hint != "Кормовая каюта" {
+		t.Errorf("hint = %q, want Кормовая каюта", ev.Hint)
 	}
 	if strings.Contains(ev.Desc, "крысу") {
 		t.Errorf("desc leaked past the prompt stop: %q", ev.Desc)
@@ -784,8 +784,8 @@ func TestZeroProfileIsInertNotExplosive(t *testing.T) {
 // pipe event the tracker relies on to stay pipe-safe.
 func TestRingResetAfterEmit(t *testing.T) {
 	acc := NewAccumulator(BuiltinRMUD())
-	first, ok := feedLinesAcc(acc, []string{"Кают-компания", ".[ ].....      Простая комната.", "[ Exits: N ]"})
-	if !ok || first.Hint != "Кают-компания" {
+	first, ok := feedLinesAcc(acc, []string{"Кормовая каюта", ".[ ].....      Простая комната.", "[ Exits: N ]"})
+	if !ok || first.Hint != "Кормовая каюта" {
 		t.Fatalf("first block = %+v", first)
 	}
 	second, ok := acc.Feed("[ Exits: S ]")
@@ -804,14 +804,14 @@ func TestRingResetAfterEmit(t *testing.T) {
 // exits line stops being detected.
 func TestIndentedExitsLineStillDetected(t *testing.T) {
 	acc := NewAccumulator(BuiltinRMUD())
-	ev, ok := feedLinesAcc(acc, []string{"Кают-компания", ".[ ].....      Простая комната.", "   [ Exits: N E ]  "})
+	ev, ok := feedLinesAcc(acc, []string{"Кормовая каюта", ".[ ].....      Простая комната.", "   [ Exits: N E ]  "})
 	if !ok {
 		t.Fatal("indented exits line not detected")
 	}
 	if ev.Exits != "N E" {
 		t.Errorf("exits = %q, want N E", ev.Exits)
 	}
-	if ev.Hint != "Кают-компания" {
+	if ev.Hint != "Кормовая каюта" {
 		t.Errorf("hint = %q", ev.Hint)
 	}
 }
@@ -823,15 +823,15 @@ func TestWhitespaceOnlyLineIsBlankStop(t *testing.T) {
 	ev, ok := feedLinesAcc(acc, []string{
 		"Ты убил крысу.",
 		"    ", // whitespace-only separator
-		"Кают-компания",
+		"Кормовая каюта",
 		".[ ].....      Простая комната.",
 		"[ Exits: N ]",
 	})
 	if !ok {
 		t.Fatal("no event")
 	}
-	if ev.Hint != "Кают-компания" {
-		t.Errorf("hint = %q, want Кают-компания (whitespace-only line must stop the scan)", ev.Hint)
+	if ev.Hint != "Кормовая каюта" {
+		t.Errorf("hint = %q, want Кормовая каюта (whitespace-only line must stop the scan)", ev.Hint)
 	}
 	if strings.Contains(ev.Desc, "крысу") {
 		t.Errorf("desc leaked past the whitespace-only stop: %q", ev.Desc)
@@ -858,14 +858,14 @@ func TestNoneTokenIsCaseInsensitive(t *testing.T) {
 func TestHeaderAndDescAreTrimmed(t *testing.T) {
 	acc := NewAccumulator(BuiltinRMUD())
 	ev, ok := feedLinesAcc(acc, []string{
-		"   Кают-компания   ",
+		"   Кормовая каюта   ",
 		"Простая комната.   ",
 		"[ Exits: N ]",
 	})
 	if !ok {
 		t.Fatal("no event")
 	}
-	if ev.Hint != "Кают-компания" {
+	if ev.Hint != "Кормовая каюта" {
 		t.Errorf("hint = %q, want trimmed", ev.Hint)
 	}
 	if ev.Desc != "Простая комната." {
@@ -1076,10 +1076,10 @@ func TestFeedNonExitsLineDoesNotAllocate(t *testing.T) {
 	acc := NewAccumulator(BuiltinRMUD())
 	// Prime the ring to steady state so append never grows it.
 	for i := 0; i < BuiltinRMUD().MaxLines(); i++ {
-		acc.Feed(".[ ]-[ ]......... круглый стол на двенадцать персон")
+		acc.Feed(".[ ]-[ ]......... длинная скамья на восемь гребцов")
 	}
 	got := testing.AllocsPerRun(200, func() {
-		acc.Feed(".[ ]-[ ]......... круглый стол на двенадцать персон")
+		acc.Feed(".[ ]-[ ]......... длинная скамья на восемь гребцов")
 	})
 	if got != 0 {
 		t.Errorf("Feed allocated %v times per non-exits line, want 0", got)
@@ -1088,7 +1088,7 @@ func TestFeedNonExitsLineDoesNotAllocate(t *testing.T) {
 
 func BenchmarkFeedNonExitsLine(b *testing.B) {
 	acc := NewAccumulator(BuiltinRMUD())
-	line := ".[ ]-[ ]......... круглый стол на двенадцать персон приколочен к полу"
+	line := ".[ ]-[ ]......... длинная скамья на восемь гребцов прибита к палубе"
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		acc.Feed(line)

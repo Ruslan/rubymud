@@ -82,12 +82,12 @@ func TestTrackerSuccessfulStep(t *testing.T) {
 
 func TestTrackerUnmarkedCurrentRoomExitChangeIsNotTrusted(t *testing.T) {
 	rooms := []storage.Room{
-		mkRoom("Хилло", -2, -7, 0, 1, "В окружении ящиков", "Небольшой закуток окружен ящиками.", "none", 0),
+		mkRoom("Брумвель", -2, -7, 0, 1, "Среди бочонков", "Тесный угол заставлен бочонками.", "none", 0),
 	}
 	tr := NewTracker(buildTestIndex(1, rooms))
-	tr.Anchor(Coord{"Хилло", -2, -7, 0})
+	tr.Anchor(Coord{"Брумвель", -2, -7, 0})
 
-	pos, _ := tr.Reconcile(ev("В окружении ящиков", "Небольшой закуток окружен ящиками.", "D"))
+	pos, _ := tr.Reconcile(ev("Среди бочонков", "Тесный угол заставлен бочонками.", "D"))
 	if pos.Confidence == Green {
 		t.Fatalf("unmarked exit-only change was trusted as the same room: %+v", pos)
 	}
@@ -95,14 +95,14 @@ func TestTrackerUnmarkedCurrentRoomExitChangeIsNotTrusted(t *testing.T) {
 
 func TestTrackerUnmarkedCurrentExitChangeCannotReanchorToDistantFingerprintTwin(t *testing.T) {
 	rooms := []storage.Room{
-		mkRoom("Хилло", 0, 0, 0, 1, "Одинаковая", "То же описание.", "N", chMask("N")),
-		mkRoom("Хилло", 10, 10, 0, 2, "Одинаковая", "То же описание.", "E", chMask("E")),
+		mkRoom("Брумвель", 0, 0, 0, 1, "Одинаковая", "То же описание.", "N", chMask("N")),
+		mkRoom("Брумвель", 10, 10, 0, 2, "Одинаковая", "То же описание.", "E", chMask("E")),
 	}
 	tr := NewTracker(buildTestIndex(1, rooms))
-	tr.Anchor(Coord{"Хилло", 0, 0, 0})
+	tr.Anchor(Coord{"Брумвель", 0, 0, 0})
 
 	pos, _ := tr.Reconcile(ev("Одинаковая", "То же описание.", "E"))
-	if pos.Coord != (Coord{"Хилло", 0, 0, 0}) || pos.Confidence != Yellow {
+	if pos.Coord != (Coord{"Брумвель", 0, 0, 0}) || pos.Confidence != Yellow {
 		t.Fatalf("unmarked exit change jumped to distant fingerprint twin: %+v", pos)
 	}
 	if len(pos.ExitsAddedLive) != 1 || pos.ExitsAddedLive[0] != "E" || len(pos.ExitsRemovedMap) != 1 || pos.ExitsRemovedMap[0] != "N" {
@@ -111,13 +111,13 @@ func TestTrackerUnmarkedCurrentExitChangeCannotReanchorToDistantFingerprintTwin(
 }
 
 func TestTrackerMarkedMutableExitMayChangeAtCurrentRoom(t *testing.T) {
-	room := mkRoom("Хилло", -2, -7, 0, 1, "В окружении ящиков", "Небольшой закуток окружен ящиками.", "none", 0)
+	room := mkRoom("Брумвель", -2, -7, 0, 1, "Среди бочонков", "Тесный угол заставлен бочонками.", "none", 0)
 	room.MutableExits = `["D"]`
 	tr := NewTracker(buildTestIndex(1, []storage.Room{room}))
-	tr.Anchor(Coord{"Хилло", -2, -7, 0})
+	tr.Anchor(Coord{"Брумвель", -2, -7, 0})
 
-	pos, _ := tr.Reconcile(ev("В окружении ящиков", "Небольшой закуток окружен ящиками.", "D"))
-	if !pos.Valid || pos.Coord != (Coord{"Хилло", -2, -7, 0}) || pos.Confidence != Green || !pos.EventDescribesCell {
+	pos, _ := tr.Reconcile(ev("Среди бочонков", "Тесный угол заставлен бочонками.", "D"))
+	if !pos.Valid || pos.Coord != (Coord{"Брумвель", -2, -7, 0}) || pos.Confidence != Green || !pos.EventDescribesCell {
 		t.Fatalf("marked mutable exit lost the anchor: %+v", pos)
 	}
 	if len(pos.ExitsAddedLive) != 1 || pos.ExitsAddedLive[0] != "D" {
@@ -126,18 +126,18 @@ func TestTrackerMarkedMutableExitMayChangeAtCurrentRoom(t *testing.T) {
 }
 
 func TestTrackerKnownLandingWithMarkedMutableExitStaysGreen(t *testing.T) {
-	box := mkRoom("Хилло", -2, -7, 0, 2, "В окружении ящиков", "Небольшой закуток окружен ящиками.", "none", 0)
+	box := mkRoom("Брумвель", -2, -7, 0, 2, "Среди бочонков", "Тесный угол заставлен бочонками.", "none", 0)
 	box.MutableExits = `["D"]`
 	rooms := []storage.Room{
-		mkRoom("Хилло", -3, -7, 0, 1, "Проход между ящиками", "Паутина и пыль.", "S", chMask("S")),
+		mkRoom("Брумвель", -3, -7, 0, 1, "Лаз между бочонками", "Плесень и сырость.", "S", chMask("S")),
 		box,
 	}
 	tr := NewTracker(buildTestIndex(1, rooms))
-	tr.Anchor(Coord{"Хилло", -3, -7, 0})
+	tr.Anchor(Coord{"Брумвель", -3, -7, 0})
 	tr.PushMove("S")
 
-	pos, _ := tr.Reconcile(ev("В окружении ящиков", "Небольшой закуток окружен ящиками.", "D"))
-	if pos.Confidence != Green || pos.Coord != (Coord{"Хилло", -2, -7, 0}) || tr.PendingCount() != 0 {
+	pos, _ := tr.Reconcile(ev("Среди бочонков", "Тесный угол заставлен бочонками.", "D"))
+	if pos.Confidence != Green || pos.Coord != (Coord{"Брумвель", -2, -7, 0}) || tr.PendingCount() != 0 {
 		t.Fatalf("known dynamic-exit landing = %+v pending=%d", pos, tr.PendingCount())
 	}
 	if len(pos.ExitsAddedLive) != 1 || pos.ExitsAddedLive[0] != "D" {
@@ -318,17 +318,17 @@ func TestTrackerFingerprintResolveUniqueHint(t *testing.T) {
 }
 
 func TestTrackerIndexRecomputesStaleStoredFingerprint(t *testing.T) {
-	room := mkRoom("Новое море", -9, 10, 0, 75, "У Нового Побережья",
-		"Вы в Новом море. Дальше на западе виднеются очертания острова Шелси.На\r\nюге раскинулись берега Нового Побережья.", "N E W", chMask("N", "E", "W"))
+	room := mkRoom("Дальнее море", -9, 10, 0, 75, "У Дальней Отмели",
+		"Вы в Дальнем море. Дальше на западе темнеет силуэт острова Квармби.На\r\nюге тянутся берега Дальней Отмели.", "N E W", chMask("N", "E", "W"))
 	// Fingerprint is derived cache data. Existing SQLite rows may carry a value
 	// produced by an older normalization rule, so an index rebuild must not trust
 	// the persisted value over the room's source fields.
 	room.Fingerprint = "stale-fingerprint-from-older-host"
 
 	tr := NewTracker(buildTestIndex(1, []storage.Room{room}))
-	pos, _ := tr.Reconcile(ev("У Нового Побережья",
-		"Вы в Новом море. Дальше на западе виднеются очертания острова Шелси. На юге раскинулись берега Нового Побережья.", "N E W"))
-	if !pos.Valid || pos.Confidence != Green || pos.Coord != (Coord{"Новое море", -9, 10, 0}) {
+	pos, _ := tr.Reconcile(ev("У Дальней Отмели",
+		"Вы в Дальнем море. Дальше на западе темнеет силуэт острова Квармби. На юге тянутся берега Дальней Отмели.", "N E W"))
+	if !pos.Valid || pos.Confidence != Green || pos.Coord != (Coord{"Дальнее море", -9, 10, 0}) {
 		t.Fatalf("stale stored fingerprint prevented live resync: %+v", pos)
 	}
 }
@@ -351,23 +351,23 @@ func TestTrackerFingerprintResolveNonUniqueHintUniqueDesc(t *testing.T) {
 // TestTrackerUnmappedEdgeStepStaysYellowNotFarGreen is the worst-outcome twin-
 // tower repro: a dead-reckoning step over an edge the MAP does not record must
 // NOT text-select-jump-green to a far unique-hint cell. Position 🟢 at (-6,-4,0)
-// "Северо-восточный угол города" (map ch=SW, NO U); command вв (U) predicts the
-// EMPTY cell (-6,-4,1). The arriving "Смотровая площадка" is unique in the STALE
+// "Угол у северной стены" (map ch=SW, NO U); command вв (U) predicts the
+// EMPTY cell (-6,-4,1). The arriving "Сторожевая башенка" is unique in the STALE
 // map at a far (9,-3,1) — but the world has TWO towers. Must be 🟡 at the dead-
 // reckoning coord (-6,-4,1), NOT 🟢 at (9,-3,1).
 func TestTrackerUnmappedEdgeStepStaysYellowNotFarGreen(t *testing.T) {
 	rooms := []storage.Room{
-		mkRoom("Хилло", -6, -4, 0, 103, "Северо-восточный угол города", "ne corner", "S W", chMask("S", "W")),
-		// The stale map records only ONE "Смотровая площадка", far away at (9,-3,1).
-		mkRoom("Хилло", 9, -3, 1, 50, "Смотровая площадка", "watchtower", "D", chMask("D")),
+		mkRoom("Брумвель", -6, -4, 0, 103, "Угол у северной стены", "ne corner", "S W", chMask("S", "W")),
+		// The stale map records only ONE "Сторожевая башенка", far away at (9,-3,1).
+		mkRoom("Брумвель", 9, -3, 1, 50, "Сторожевая башенка", "watchtower", "D", chMask("D")),
 	}
 	tr := NewTracker(buildTestIndex(1, rooms))
-	tr.Anchor(Coord{"Хилло", -6, -4, 0})
+	tr.Anchor(Coord{"Брумвель", -6, -4, 0})
 	if tr.Position().Confidence != Green {
 		t.Fatalf("anchor not green: %+v", tr.Position())
 	}
 	tr.PushMove("U") // вв — the map has no U edge here; predicted (-6,-4,1) is empty
-	pos, _ := tr.Reconcile(ev("Смотровая площадка", "watchtower", "D"))
+	pos, _ := tr.Reconcile(ev("Сторожевая башенка", "watchtower", "D"))
 
 	if pos.Confidence == Green {
 		t.Fatalf("must NOT green-anchor on an unmapped-edge step (text-selector jump), got %+v", pos)
@@ -375,10 +375,10 @@ func TestTrackerUnmappedEdgeStepStaysYellowNotFarGreen(t *testing.T) {
 	if pos.Confidence != Yellow {
 		t.Errorf("unmapped-edge dead-reckoning step should be YELLOW, got %+v", pos)
 	}
-	if pos.Coord == (Coord{"Хилло", 9, -3, 1}) {
+	if pos.Coord == (Coord{"Брумвель", 9, -3, 1}) {
 		t.Errorf("must NOT jump to the far unique-hint twin cell (9,-3,1): %+v", pos)
 	}
-	if pos.Coord != (Coord{"Хилло", -6, -4, 1}) {
+	if pos.Coord != (Coord{"Брумвель", -6, -4, 1}) {
 		t.Errorf("should hold the dead-reckoning coord (-6,-4,1), got %+v", pos.Coord)
 	}
 	if !strings.Contains(pos.Reason, "not in map") {
@@ -415,12 +415,12 @@ func TestTrackerFingerprintFullyAmbiguousNoResync(t *testing.T) {
 	// Two identical rooms (same hint+desc+exits) => fingerprint collides => no
 	// auto-resync; with no position we stay red/unknown (never green).
 	rooms := []storage.Room{
-		mkRoom("Z", 0, 0, 0, 1, "Портовый склад", "ящики и тюки", "E W", 0),
-		mkRoom("Z", 5, 5, 0, 2, "Портовый склад", "ящики и тюки", "E W", 0),
+		mkRoom("Z", 0, 0, 0, 1, "Пристанный амбар", "ящики и тюки", "E W", 0),
+		mkRoom("Z", 5, 5, 0, 2, "Пристанный амбар", "ящики и тюки", "E W", 0),
 	}
 	idx := buildTestIndex(1, rooms)
 	tr := NewTracker(idx)
-	pos, _ := tr.Reconcile(ev("Портовый склад", "ящики и тюки", "E W"))
+	pos, _ := tr.Reconcile(ev("Пристанный амбар", "ящики и тюки", "E W"))
 	if pos.Confidence != Red {
 		t.Errorf("ambiguous fingerprint from no-position must stay red, got %+v", pos)
 	}
@@ -429,12 +429,12 @@ func TestTrackerFingerprintFullyAmbiguousNoResync(t *testing.T) {
 func TestTrackerUsesDescriptionFingerprintToChooseSameNamedNeighbor(t *testing.T) {
 	rooms := []storage.Room{
 		mkRoom("Z", 0, 0, 0, 1, "Старт", "начало", "E S", chMask("E", "S")),
-		mkRoom("Z", 0, 1, 0, 2, "Еле заметная тропинка", "тропа вдоль карниза", "N W", chMask("N", "W")),
-		mkRoom("Z", 1, 0, 0, 3, "Еле заметная тропинка", "тропа среди камней", "N W", chMask("N", "W")),
+		mkRoom("Z", 0, 1, 0, 2, "Едва видная стёжка", "тропа вдоль карниза", "N W", chMask("N", "W")),
+		mkRoom("Z", 1, 0, 0, 3, "Едва видная стёжка", "тропа среди камней", "N W", chMask("N", "W")),
 	}
 	tr := NewTracker(buildTestIndex(1, rooms))
 	tr.Anchor(Coord{"Z", 0, 0, 0})
-	pos, _ := tr.Reconcile(ev("Еле заметная тропинка", "тропа среди камней", "N W"))
+	pos, _ := tr.Reconcile(ev("Едва видная стёжка", "тропа среди камней", "N W"))
 	if pos.Confidence != Green || pos.Coord != (Coord{"Z", 1, 0, 0}) {
 		t.Fatalf("description fingerprint chose %+v, want south same-named room", pos)
 	}
@@ -498,29 +498,29 @@ func TestTrackerUniqueNeighborStillGreen(t *testing.T) {
 	}
 }
 
-// hubPipeIndex builds the exact live repro (Хилло north corridor from Портовые
+// hubPipeIndex builds the exact live repro (Брумвель north corridor from Портовые
 // ворота): a hub with a pipe run to its north.
 //
-//	(0,-4)  tag=2   ch=ENSW  "Портовые ворота"      HUB
+//	(0,-4)  tag=2   ch=ENSW  "Пристанные ворота"      HUB
 //	(-1,-4) pipe    ch=NS    ""                      untagged narrow corridor
-//	(-2,-4) tag=93  ch=NS    "Невдалеке от портовых ворот"
-//	(-3,-4) tag=94  ch=NS    "Вдоль живой изгороди"
+//	(-2,-4) tag=93  ch=NS    "Неподалёку от пристанных ворот"
+//	(-3,-4) tag=94  ch=NS    "Вдоль колючей ограды"
 //
 // Axis: N = x-1. One physical `север` from the hub jumps the length-1 pipe and
-// lands directly at "Невдалеке" (-2,-4); the MUD emits ONE event for that cell.
+// lands directly at "Неподалёку" (-2,-4); the MUD emits ONE event for that cell.
 func hubPipeIndex() *Index {
 	rooms := []storage.Room{
-		mkRoom("Хилло", 0, -4, 0, 2, "Портовые ворота", "hub", "N E S W", chMask("N", "E", "S", "W")),
-		mkRoom("Хилло", -1, -4, 0, 0, "", "", "N S", chMask("N", "S"), withPipe()),
-		mkRoom("Хилло", -2, -4, 0, 93, "Невдалеке от портовых ворот", "near gates", "N S", chMask("N", "S")),
-		mkRoom("Хилло", -3, -4, 0, 94, "Вдоль живой изгороди", "along the hedge", "N S", chMask("N", "S")),
+		mkRoom("Брумвель", 0, -4, 0, 2, "Пристанные ворота", "hub", "N E S W", chMask("N", "E", "S", "W")),
+		mkRoom("Брумвель", -1, -4, 0, 0, "", "", "N S", chMask("N", "S"), withPipe()),
+		mkRoom("Брумвель", -2, -4, 0, 93, "Неподалёку от пристанных ворот", "near gates", "N S", chMask("N", "S")),
+		mkRoom("Брумвель", -3, -4, 0, 94, "Вдоль колючей ограды", "along the hedge", "N S", chMask("N", "S")),
 		// Fingerprint-colliding decoys elsewhere in the zone, so these targets do
 		// NOT auto-resync (step 3) — this forces the step through the dead-reckoning
 		// PREDICTION path (step 1) alone, exactly as live. Without the pipe-skip fix,
 		// prediction lands on the pipe cell and flaps 🔴; auto-resync can no longer
 		// mask it.
-		mkRoom("Хилло", 20, 20, 0, 200, "Невдалеке от портовых ворот", "near gates", "N S", chMask("N", "S")),
-		mkRoom("Хилло", 21, 21, 0, 201, "Портовые ворота", "hub", "N E S W", chMask("N", "E", "S", "W")),
+		mkRoom("Брумвель", 20, 20, 0, 200, "Неподалёку от пристанных ворот", "near gates", "N S", chMask("N", "S")),
+		mkRoom("Брумвель", 21, 21, 0, 201, "Пристанные ворота", "hub", "N E S W", chMask("N", "E", "S", "W")),
 	}
 	return buildTestIndex(1, rooms)
 }
@@ -529,22 +529,22 @@ func hubPipeIndex() *Index {
 // `север` step from the hub (0,-4) that jumps a length-1 pipe must land 🟢 at the
 // first tagged cell past the pipe (-2,-4) on the FIRST step — no red flap.
 // Before the fix: dead-reckoning predicted the pipe cell (-1,-4), whose empty
-// hint mismatched the "Невдалеке" event -> false 🔴 frozen at (0,-4).
+// hint mismatched the "Неподалёку" event -> false 🔴 frozen at (0,-4).
 func TestTrackerHubIntoPipeNoRedFlap(t *testing.T) {
 	tr := NewTracker(hubPipeIndex())
-	tr.Anchor(Coord{"Хилло", 0, -4, 0})
+	tr.Anchor(Coord{"Брумвель", 0, -4, 0})
 	if tr.Position().Confidence != Green {
 		t.Fatalf("anchor not green: %+v", tr.Position())
 	}
 	tr.PushMove("N") // север
-	pos, changed := tr.Reconcile(ev("Невдалеке от портовых ворот", "near gates", "N S"))
+	pos, changed := tr.Reconcile(ev("Неподалёку от пристанных ворот", "near gates", "N S"))
 	if !changed {
 		t.Fatal("expected change on the hub->pipe step")
 	}
 	if pos.Confidence != Green {
 		t.Errorf("hub->pipe step should be GREEN (no red flap), got %+v", pos)
 	}
-	if pos.Coord != (Coord{"Хилло", -2, -4, 0}) {
+	if pos.Coord != (Coord{"Брумвель", -2, -4, 0}) {
 		t.Errorf("should land on the first tagged cell past the pipe (-2,-4), got %+v", pos.Coord)
 	}
 	if tr.PendingCount() != 0 {
@@ -556,10 +556,10 @@ func TestTrackerHubIntoPipeNoRedFlap(t *testing.T) {
 // -> hub): a `юг` from (-2,-4) jumps the pipe and lands 🟢 at the hub (0,-4).
 func TestTrackerCorridorThroughPipeToHub(t *testing.T) {
 	tr := NewTracker(hubPipeIndex())
-	tr.Anchor(Coord{"Хилло", -2, -4, 0})
+	tr.Anchor(Coord{"Брумвель", -2, -4, 0})
 	tr.PushMove("S") // юг: S = x+1, jumps pipe (-1,-4) to hub (0,-4)
-	pos, _ := tr.Reconcile(ev("Портовые ворота", "hub", "N E S W"))
-	if pos.Confidence != Green || pos.Coord != (Coord{"Хилло", 0, -4, 0}) {
+	pos, _ := tr.Reconcile(ev("Пристанные ворота", "hub", "N E S W"))
+	if pos.Confidence != Green || pos.Coord != (Coord{"Брумвель", 0, -4, 0}) {
 		t.Errorf("corridor->pipe->hub should be green at hub (0,-4), got %+v", pos)
 	}
 }
@@ -627,30 +627,30 @@ func TestTrackerLongPipeRunCrossesZoneBoundary(t *testing.T) {
 }
 
 // TestTrackerSupersetMismatchDegradesToYellow is the graceful-degradation golden
-// (the live Хилло repro): name+desc MATCH but the live game reports a SUPERSET of
+// (the live Брумвель repro): name+desc MATCH but the live game reports a SUPERSET of
 // the map's exits (a room grew a U exit over years of new content). The known
 // direction plus matching stable text confirm position 🟢 while exposing +U as
 // a topology difference.
 func TestTrackerSupersetMismatchDegradesToYellow(t *testing.T) {
-	// (-4,-4) tag=95 "Вдоль живой изгороди" [NSW]; N -> (-5,-4) pipe; -> (-6,-4)
-	// tag=103 "Северо-восточный угол города" ch=[SW]. Live event exits = S W U.
+	// (-4,-4) tag=95 "Вдоль колючей ограды" [NSW]; N -> (-5,-4) pipe; -> (-6,-4)
+	// tag=103 "Угол у северной стены" ch=[SW]. Live event exits = S W U.
 	rooms := []storage.Room{
-		mkRoom("Хилло", -4, -4, 0, 95, "Вдоль живой изгороди", "hedge", "N S W", chMask("N", "S", "W")),
-		mkRoom("Хилло", -5, -4, 0, 0, "", "", "N S", chMask("N", "S"), withPipe()),
-		mkRoom("Хилло", -6, -4, 0, 103, "Северо-восточный угол города", "ne corner", "S W", chMask("S", "W")),
+		mkRoom("Брумвель", -4, -4, 0, 95, "Вдоль колючей ограды", "hedge", "N S W", chMask("N", "S", "W")),
+		mkRoom("Брумвель", -5, -4, 0, 0, "", "", "N S", chMask("N", "S"), withPipe()),
+		mkRoom("Брумвель", -6, -4, 0, 103, "Угол у северной стены", "ne corner", "S W", chMask("S", "W")),
 	}
 	tr := NewTracker(buildTestIndex(1, rooms))
-	tr.Anchor(Coord{"Хилло", -4, -4, 0})
+	tr.Anchor(Coord{"Брумвель", -4, -4, 0})
 	tr.PushMove("N") // север
 	// Live event: name+desc match the assumed cell, but exits are a superset (S W U).
-	pos, changed := tr.Reconcile(ev("Северо-восточный угол города", "ne corner", "S W U"))
+	pos, changed := tr.Reconcile(ev("Угол у северной стены", "ne corner", "S W U"))
 	if !changed {
 		t.Fatal("expected a change on the superset-mismatch step")
 	}
 	if pos.Confidence != Yellow {
 		t.Fatalf("superset mismatch with pending must degrade to YELLOW, got %+v", pos)
 	}
-	if pos.Coord != (Coord{"Хилло", -6, -4, 0}) {
+	if pos.Coord != (Coord{"Брумвель", -6, -4, 0}) {
 		t.Errorf("should assume the predicted cell (-6,-4), got %+v", pos.Coord)
 	}
 	// Exit diff: +U live (game has U, map lacks it), nothing removed.

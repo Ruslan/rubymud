@@ -45,7 +45,7 @@ func TestDefaultDetectorIsRMUD(t *testing.T) {
 // Accumulator+BuiltinRMUD, and this pins that the registry's default is that
 // exact thing rather than a lookalike.
 func TestDefaultDetectorParsesIdenticallyToBuiltinRMUD(t *testing.T) {
-	lines := []string{"", "Кают-компания", ".[ ]-[ ]....   Вы стоите в большой каюте.", "[ Exits: (N) E S ]"}
+	lines := []string{"", "Кормовая каюта", ".[ ]-[ ]....   Вы стоите в большой каюте.", "[ Exits: (N) E S ]"}
 
 	acc := mapper.NewAccumulator(mapper.BuiltinRMUD())
 	var viaAcc mapper.RoomEvent
@@ -207,7 +207,7 @@ func toString(v any) string { return fmt.Sprint(v) }
 // numbers, so keep them measuring the same thing.
 func BenchmarkFeedNonExitsLineViaDetector(b *testing.B) {
 	det, _ := mapper.NewDetector(mapper.DefaultDetectorKey)
-	line := mapper.StrippedLine(".[ ]-[ ]......... круглый стол на двенадцать персон приколочен к полу")
+	line := mapper.StrippedLine(".[ ]-[ ]......... длинная скамья на восемь гребцов прибита к палубе")
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		det.Feed(line)

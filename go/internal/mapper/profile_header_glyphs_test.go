@@ -80,14 +80,14 @@ func TestGlyphsDriveTheHeaderUnderFixedWidth(t *testing.T) {
 	p := MustCompile(fixedWidthHeaderSpec(RMUDGlyphs))
 	ev, ok := feedLines(t, p, []string{
 		"Вы последовали за Гномом на север.",
-		"Тронный зал",
+		"Гербовый зал",
 		"  [ ]-[ ]   Огромный зал с троном.",
 		"Obvious exits: north.",
 	})
 	if !ok {
 		t.Fatal("no event")
 	}
-	if ev.Hint != "Тронный зал" {
+	if ev.Hint != "Гербовый зал" {
 		t.Errorf("hint = %q, want the room name (not the movement preamble)", ev.Hint)
 	}
 }

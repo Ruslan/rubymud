@@ -267,7 +267,7 @@ func TestRefusalCheckDoesNotAllocate(t *testing.T) {
 		t.Skip("the race detector's instrumentation allocates")
 	}
 	det := NewSpecDetector(BuiltinRMUD(), RMUDDetectorInfo())
-	line := "Скороход Ольвен стоит здесь, опираясь на посох."
+	line := "Скороход Ольвен дремлет тут, привалившись к посоху."
 	if n := testing.AllocsPerRun(200, func() { DetectorRefuses(det, line) }); n != 0 {
 		t.Fatalf("refusal check allocates %.1f times per line", n)
 	}
@@ -275,7 +275,7 @@ func TestRefusalCheckDoesNotAllocate(t *testing.T) {
 
 func BenchmarkRefusalOrdinaryLine(b *testing.B) {
 	det := NewSpecDetector(BuiltinRMUD(), RMUDDetectorInfo())
-	line := "Скороход Ольвен стоит здесь, опираясь на посох."
+	line := "Скороход Ольвен дремлет тут, привалившись к посоху."
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		DetectorRefuses(det, line)
@@ -288,7 +288,7 @@ func BenchmarkRefusalOrdinaryLineLegacyRule(b *testing.B) {
 	spec := RMUDSpec()
 	spec.Refusals = nil
 	det := NewSpecDetector(MustCompile(spec), RMUDDetectorInfo())
-	line := "Скороход Ольвен стоит здесь, опираясь на посох."
+	line := "Скороход Ольвен дремлет тут, привалившись к посоху."
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		DetectorRefuses(det, line)
