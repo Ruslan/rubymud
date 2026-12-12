@@ -156,6 +156,8 @@ func DikuENSpec() ProfileSpec {
 			// anyway. Saying `first` states the intent instead of relying on that.
 			Rule: HeaderFirst,
 		},
+		// The stock look command and its stock one-letter abbreviation.
+		LookCommands: []string{"look", "l"},
 		// The movement refusals the Diku family shares in its stock source:
 		// "Alas, you cannot go that way..." (Diku/Circle) / "...that way." (Merc/ROM);
 		// a closed door is "The <door> seems to be closed." / "It seems to be

@@ -710,6 +710,20 @@ func detectorRefuses(det mapper.RoomDetector, stripped string) (refused bool, pa
 	return mapper.DetectorRefuses(det, stripped), nil
 }
 
+// detectorLooks is mapper.DetectorLooks behind the same recover as
+// feedDetector: a contributed detector may implement it.
+func detectorLooks(det mapper.RoomDetector, command string) (look bool, panicked any) {
+	defer func() {
+		if r := recover(); r != nil {
+			look, panicked = false, r
+		}
+	}()
+	if det == nil {
+		return false, nil
+	}
+	return mapper.DetectorLooks(det, command), nil
+}
+
 // recoverFromDetectorPanic is the response to a panicking detector: log it with
 // a stack, fall THIS session back to the default detector, and report through
 // the SAME channel a non-compiling spec already uses — the mapper_profile

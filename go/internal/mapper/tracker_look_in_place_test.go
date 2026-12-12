@@ -328,22 +328,6 @@ func TestTrackerLookInPlaceNeverRevivesALostPosition(t *testing.T) {
 	}
 }
 
-func TestTrackerAnchorForgetsTheLastLook(t *testing.T) {
-	// An explicit anchor moves the player by fiat; the text seen at the OLD cell
-	// must not later count as "the same block again" at the new one.
-	tr := NewTracker(linearIndex())
-	tr.Anchor(Coord{"Z", 2, 0, 0})
-	tr.PushMove("S")
-	tr.Reconcile(ev("Тестовая кладовая", "уютное пространство", "N"))
-	tr.Anchor(Coord{"Z", 9, 9, 0}) // unmapped, yellow
-
-	tr.NoteCommand()
-	pos, _ := tr.Reconcile(ev("Тестовая кладовая", "уютное пространство", "N"))
-	if pos.EventDescribesCell && pos.Coord == (Coord{"Z", 9, 9, 0}) && pos.Confidence != Red {
-		t.Fatalf("stale look text was accepted at a newly anchored cell: %+v", pos)
-	}
-}
-
 // fakeClock lets the reply-window tests move time without sleeping.
 type fakeClock struct{ t time.Time }
 

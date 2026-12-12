@@ -174,6 +174,18 @@ topology write or reconciliation conflict, and the next visible reverse step can
 restore green normally. The Room Formats editor manages the markers one exact
 line per row. Do not broaden them into regexes or feed them into fingerprints.
 
+## Mapper Look Commands
+
+A declarative room format may list `look_commands`: whole player commands
+(case-insensitive, no arguments) that make the server reprint the current room
+(builtin RMUD: «см», «смо» … «смотреть», `look`; diku-en: `look`, `l`). The
+session asks the format for every command it writes. After "I'm here" on a cell
+the map does not have, only the block that answers such a command becomes that
+cell's room for «Записать комнату»; chat or an action answered by a pushed room
+does not. An empty list means no look is known: the anchored cell then gets its
+room only by walking into it. The Room Formats editor manages the list one
+command per row.
+
 The reconciliation dialog keeps Cancel/Escape as a non-mutating close, and also
 offers an explicit “Discard observation and stop OBS” action. It uses the normal
 recording-stop endpoint; a failed stop leaves the immutable conflict visible.

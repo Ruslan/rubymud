@@ -140,6 +140,17 @@ describe('mapper profile form <-> spec', () => {
     expect(formToSpec(form).obscured_lines).toBeUndefined();
   });
 
+  it('round-trips look commands one per line and omits an empty list', () => {
+    const form = specToForm({ ...rmudSpec, look_commands: ['см', 'look'] });
+    expect(form.look_commands).toBe('см\nlook');
+    expect(formToSpec(form).look_commands).toEqual(['см', 'look']);
+    form.look_commands = ' смо \n\n l ';
+    expect(formToSpec(form).look_commands).toEqual(['смо', 'l']);
+    form.look_commands = ' \n ';
+    expect(formToSpec(form).look_commands).toBeUndefined();
+    expect(formToSpec(emptyMapperProfileForm()).look_commands).toBeUndefined();
+  });
+
   it('round-trips and independently copies alternative exits rules', () => {
     const source = roundTripCases[2].spec;
     const form = specToForm(source);

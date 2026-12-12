@@ -51,6 +51,9 @@ func (a *Accumulator) Profile() Profile { return a.profile }
 // profile (see Profile.IsRefusal). Per-line hot path.
 func (a *Accumulator) IsRefusal(stripped string) bool { return a.profile.IsRefusal(stripped) }
 
+// IsLookCommand asks the accumulator's profile in place (no profile copy).
+func (a *Accumulator) IsLookCommand(command string) bool { return a.profile.IsLookCommand(command) }
+
 // AtBlockBoundary reports whether the accumulator is currently BETWEEN blocks
 // rather than part-way through one: either nothing has been buffered since the
 // last emit, or the most recent line was a block stop. The profile-swap path

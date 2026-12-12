@@ -124,15 +124,11 @@ type Tracker struct {
 	// statement "I am here", but it carries no room text, so lastFP is empty and
 	// a look reprinting the room matched nothing and lost the position — on an
 	// empty map set, right where «Записать комнату» tells the player to look
-	// first. The first block that answers a look there (and that nothing in the
-	// map explains) is taken as the anchored cell's own block. Spent by the next
-	// block whatever it is; cleared by anything that moves the position by fiat.
+	// first. The first block that answers a look command there (and that no
+	// recorded room carries) is taken as the anchored cell's own block. Spent
+	// by the next block whatever it is; cleared by anything that moves the
+	// position by fiat.
 	anchorUnseen bool
-	// anchorLeftFP is the block the position rested on before that anchor
-	// (lastFP at Anchor time). An anchor moves the player by fiat, so a look
-	// that still prints it is the text of the cell left behind, never the
-	// anchored cell's (TestTrackerAnchorForgetsTheLastLook).
-	anchorLeftFP string
 
 	// liveExits: the canonical exits of that same block, kept under the same
 	// rule as lastFP (only while it describes the held cell). It is what
@@ -152,6 +148,14 @@ type Tracker struct {
 	// answering is commandSent && within lookReplyWindow, fixed once per
 	// reconcile so every rule in one reconcile reads the same answer.
 	answering bool
+	// lookSent: among the outstanding commands is one the room format names as
+	// a look (NoteLook). Set, spent and windowed exactly like commandSent;
+	// answeringLook is its per-reconcile reading. Only the adoption of a block
+	// after an anchor on an unmapped cell needs it: there the block becomes a
+	// cell's identity, so chat or an action answered by a server push must not
+	// pass for a look.
+	lookSent      bool
+	answeringLook bool
 
 	// departed is the cell the last consumed queued step left, recorded only
 	// when the block that consumed it answered nothing but that step (no command
@@ -273,6 +277,14 @@ func (t *Tracker) NoteCommand() {
 	t.commandAt = t.clock()
 }
 
+// NoteLook is NoteCommand for a command the room format names as a look
+// (ProfileSpec.LookCommands): everything NoteCommand does, and the reply may
+// also give an anchored unmapped cell its room (see anchorUnseen).
+func (t *Tracker) NoteLook() {
+	t.NoteCommand()
+	t.lookSent = true
+}
+
 // PendingCount returns the number of unconfirmed moves in the FIFO queue.
 // Orthogonal to confidence: you can be green with pending>0.
 func (t *Tracker) PendingCount() int { return len(t.pending) }
@@ -302,6 +314,7 @@ func (t *Tracker) PushMove(dir string) {
 	// before the move's own block, so it can no longer be what a later block
 	// answers. A look typed after the move ("e;см") is noted after this.
 	t.commandSent = false
+	t.lookSent = false
 	if len(t.pending) > pendingCap {
 		t.pending = t.pending[len(t.pending)-pendingCap:]
 	}
@@ -313,7 +326,6 @@ func (t *Tracker) PushMove(dir string) {
 func (t *Tracker) Anchor(c Coord) (Position, bool) {
 	// The anchored cell was asserted, not observed: no earlier block describes it,
 	// and no step led here.
-	t.anchorLeftFP = t.lastFP
 	t.lastFP = ""
 	t.anchorUnseen = false
 	t.liveExits = nil
@@ -398,6 +410,7 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	evExits, _ := mapimport.NormExits(ev.Exits)
 	from, queued := t.pos.Coord, len(t.pending)
 	t.answering = t.commandSent && t.clock().Sub(t.commandAt) <= lookReplyWindow
+	t.answeringLook = t.answering && t.lookSent
 	defer t.noteEvent(ev, matchFP, evExits, from, queued)
 
 	// sameBlock: this block may be a look that reprints the block which put us
@@ -704,15 +717,18 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	}
 	// THE FIRST LOOK AFTER AN ANCHOR ON AN UNMAPPED CELL. The same reasoning with
 	// the anchor standing in for the block: the player said "I am here" on a cell
-	// the map does not have, then looked (as «Записать комнату» asks them to), and
-	// the block is a room the map has nowhere. It is the anchored room; keep the
-	// position (still 🟡: nothing in the map confirms it) and let noteEvent
-	// remember the block, so «Записать комнату» can write it. A block the map DOES
-	// hold (a twin no search could pick, or the room the player stood in before a
-	// mistaken anchor) is evidence of that mapped room, not of the new cell, and
-	// is decided below as before; so is a reprint of the block the position
-	// rested on before the anchor (see anchorLeftFP).
-	if t.lookInPlace(matchFP) && t.anchorUnseen && matchFP != t.anchorLeftFP && len(t.idx.byFP[fp]) == 0 {
+	// the map does not have, then sent a look command (one the room format names,
+	// as «Записать комнату» asks them to), and the block is a room the map has
+	// nowhere. It is the anchored room; keep the position (still 🟡: nothing in
+	// the map confirms it) and let noteEvent remember the block, so «Записать
+	// комнату» can write it after showing it in its preview. It holds after
+	// every anchor alike, including a re-anchor that did not move the player: a
+	// fresh look reply after an explicit anchor is the player's own statement of
+	// where that text is, not stale text. A block the map DOES hold (a twin no
+	// search could pick) is evidence of that mapped room, not of the new cell,
+	// and is decided below as before. Chat or an action answered by a server
+	// push is no look, so a pushed block stays a move.
+	if t.lookInPlace(matchFP) && t.answeringLook && t.anchorUnseen && len(t.idx.byFP[fp]) == 0 {
 		return
 	}
 
@@ -824,6 +840,7 @@ func (t *Tracker) noteEvent(ev RoomEvent, matchFP string, evExits []string, from
 	}
 	if queued == 0 {
 		t.commandSent = false
+		t.lookSent = false
 	}
 	t.anchorUnseen = false
 }

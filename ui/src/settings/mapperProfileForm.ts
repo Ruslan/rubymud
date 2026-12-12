@@ -64,6 +64,8 @@ export interface MapperProfileForm {
   scan_prefix_d: string;
   // Exact visibility-loss markers, one server line per textarea line.
   obscured_lines: string;
+  // Look commands, one whole command per textarea line.
+  look_commands: string;
   // Movement-refusal regexes, one per textarea line.
   refusals: string;
   // True while the profile still has NO refusals field (stored before it
@@ -127,6 +129,7 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     scan_prefix_u: '',
     scan_prefix_d: '',
     obscured_lines: '',
+    look_commands: '',
     // A new format states its own list; empty means it recognizes no refusals.
     refusals: '',
     refusals_legacy: false,
@@ -170,6 +173,7 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     scan_prefix_u: scanPrefixes.get('U') ?? '',
     scan_prefix_d: scanPrefixes.get('D') ?? '',
     obscured_lines: (spec.obscured_lines ?? []).join('\n'),
+    look_commands: (spec.look_commands ?? []).join('\n'),
     refusals: (spec.refusals ?? []).join('\n'),
     // `null` is read as absent by the backend too.
     refusals_legacy: spec.refusals == null,
@@ -238,6 +242,11 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
     .map((line) => line.trim())
     .filter((line) => line !== '');
   if (obscuredLines.length > 0) spec.obscured_lines = obscuredLines;
+  const lookCommands = form.look_commands
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+  if (lookCommands.length > 0) spec.look_commands = lookCommands;
   // NOT omitempty: an explicit [] means "no refusals", while an absent key means
   // "legacy rule" — so the key is emitted for every non-legacy form, even empty.
   // Lines are trimmed; the backend rejects edge whitespace in a pattern, and a

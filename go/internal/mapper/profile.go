@@ -211,6 +211,19 @@ type ProfileSpec struct {
 	// makes the completed exits block movement evidence only: it must never be
 	// fingerprinted or written as room identity.
 	ObscuredLines []string `json:"obscured_lines,omitempty"`
+	// LookCommands are the whole commands (case-insensitive, no arguments) that
+	// make THIS mud reprint the room the player stands in — RMUD's «см» or
+	// `look`, Diku's `l`. The mapper reads a room block that answers one of them
+	// as the look it is: after an anchor on a cell the map does not have, that
+	// block becomes the cell's room (what «Записать комнату» then writes). Any
+	// other command — chat, an action, a look at an object («смо короб») — is
+	// not a look, so a block the server pushes meanwhile is not adopted.
+	//
+	// It lives here for DoorOpen's reason: the verbs are the server's, not the
+	// user's interface language. Empty (or absent, as in a format stored before
+	// the field existed) means "no look command known": an anchored unmapped
+	// cell then gets its room only by walking into it, as before.
+	LookCommands []string `json:"look_commands,omitempty"`
 	// DoorOpen is the command template a ROUTE sends to open a door it has no
 	// per-edge opening command for. Two optional placeholders stand for the hop's
 	// direction — "{dir}" the Russian word ("откр две {dir}" on RMUD), "{dir_en}"
@@ -293,6 +306,20 @@ func legacyRefusal(stripped string) bool {
 	return false
 }
 
+// maxLookCommands bounds ProfileSpec.LookCommands: one map lookup per player
+// command, but a stored profile should not grow without limit.
+const maxLookCommands = 16
+
+// IsLookCommand reports whether a player command (as written to the server,
+// whitespace trimmed, compared case-insensitively) is one of this format's
+// look commands. One map lookup; nothing for a format that names none.
+func (p *Profile) IsLookCommand(command string) bool {
+	if len(p.looks) == 0 {
+		return false
+	}
+	return p.looks[strings.ToLower(strings.TrimSpace(command))]
+}
+
 // maxRefusalPatterns bounds the per-line refusal check, which every incoming
 // line pays. RMUD needs nine; 32 leaves room without letting a stored profile
 // grow the per-line check without limit.
@@ -322,6 +349,7 @@ func (s ProfileSpec) clone() ProfileSpec {
 		out.Scan = &scan
 	}
 	out.ObscuredLines = append([]string(nil), s.ObscuredLines...)
+	out.LookCommands = append([]string(nil), s.LookCommands...)
 	if s.Refusals != nil {
 		// Explicitly non-nil even when empty: `[]` and absent mean different things.
 		out.Refusals = refusalList(*s.Refusals...)
@@ -361,6 +389,8 @@ type Profile struct {
 	stopPrompt bool
 	scan       *ScanConfig
 	obscured   []string
+	// looks holds LookCommands lowercased; nil when the format names none.
+	looks map[string]bool
 	// refusalREs are the refusal patterns (explicit or legacy), compiled once.
 	// Deliberately separate rather than one alternation: Go's regexp recognizes a
 	// top-level `^` and rejects a non-matching line at its first byte, but a `^`
@@ -583,6 +613,33 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		}
 		seenObscured[line] = true
 		p.obscured = append(p.obscured, line)
+	}
+
+	// --- look commands ---
+	if len(spec.LookCommands) > maxLookCommands {
+		return fail("at most %d look commands are allowed", maxLookCommands)
+	}
+	for _, configured := range spec.LookCommands {
+		command := strings.ToLower(strings.TrimSpace(configured))
+		if command == "" {
+			return fail("look commands must not be empty")
+		}
+		if strings.ContainsAny(command, "\r\n\x00") {
+			return fail("look command %q must be exactly one line", command)
+		}
+		if utf8.RuneCountInString(command) > 64 {
+			return fail("look command %q is longer than 64 characters", command)
+		}
+		if _, movement := MoveDir(command); movement {
+			return fail("look command %q is a movement command", command)
+		}
+		if p.looks[command] {
+			return fail("duplicate look command %q", command)
+		}
+		if p.looks == nil {
+			p.looks = make(map[string]bool, len(spec.LookCommands))
+		}
+		p.looks[command] = true
 	}
 
 	// --- movement refusals ---
@@ -869,6 +926,11 @@ func RMUDSpec() ProfileSpec {
 			},
 		},
 		ObscuredLines: []string{"Здесь кромешная тьма."},
+		// «смотреть» and the prefixes the server accepts for it; «см» and «смо»
+		// are what players type (a session log answers them with the room block
+		// 88% and 100% of the time). «осмотреться» («ог») is NOT a look: it
+		// prints a direction listing, not the room. `look` is accepted as well.
+		LookCommands: []string{"см", "смо", "смот", "смотр", "смотре", "смотрет", "смотреть", "look"},
 		// RMUD's own door verb. It lives HERE and nowhere else — see the field's
 		// comment for why a global constant was the wrong home. The direction word is
 		// an optional argument to `откр две` on RMUD, and mandatory when a room holds

@@ -257,7 +257,7 @@ func (s *Session) writeCommandPayload(payload []byte) (int, error) {
 	s.cancelMapScanForOutbound()
 	n, err := s.conn.Write(payload)
 	if err == nil && n == len(payload) {
-		s.noteMapCommandSent()
+		s.noteMapCommandSent(string(payload))
 	}
 	return n, err
 }
@@ -265,15 +265,28 @@ func (s *Session) writeCommandPayload(payload []byte) (int, error) {
 // noteMapCommandSent tells the tracker that the next block arriving with an
 // empty move queue may answer a player command (and so may be a look) rather
 // than a move the server made on its own — provided no move is queued after it
-// and the block comes within mapper.lookReplyWindow. Mapper-owned writes (route
-// hops, the scan probe) and the player's scan command, whose reply the capture
-// swallows, never call it. Caller holds mapWalkIOMu, not mapMu.
-func (s *Session) noteMapCommandSent() {
+// and the block comes within mapper.lookReplyWindow. Whether the command is a
+// look in the full sense (one the room format names in LookCommands, whose
+// reply may give an anchored unmapped cell its room) is the format's call, not
+// this code's. Mapper-owned writes (route hops, the scan probe) and the
+// player's scan command, whose reply the capture swallows, never call it.
+// Caller holds mapWalkIOMu, not mapMu.
+func (s *Session) noteMapCommandSent(command string) {
 	s.mapMu.Lock()
-	if s.mapTracker != nil {
+	if s.mapTracker == nil {
+		s.mapMu.Unlock()
+		return
+	}
+	look, panicked := detectorLooks(s.mapDetector, command)
+	if look {
+		s.mapTracker.NoteLook()
+	} else {
 		s.mapTracker.NoteCommand()
 	}
 	s.mapMu.Unlock()
+	if panicked != nil {
+		s.recoverFromDetectorPanic(panicked)
+	}
 }
 
 // reserveManualMapMove claims the physical-hop slot before any history or UI

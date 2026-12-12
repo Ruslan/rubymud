@@ -84,6 +84,9 @@ func (d *SpecDetector) DoorOpenTemplate() string { return d.acc.Profile().DoorOp
 // would copy the whole compiled profile on every incoming line.
 func (d *SpecDetector) IsMoveRefusal(stripped string) bool { return d.acc.IsRefusal(stripped) }
 
+// IsLookCommand implements LookMatcher from ProfileSpec.LookCommands.
+func (d *SpecDetector) IsLookCommand(command string) bool { return d.acc.IsLookCommand(command) }
+
 // ScanConfig implements ScanProvider using this declarative profile's optional
 // server probe contract.
 func (d *SpecDetector) ScanConfig() (ScanConfig, bool) { return d.acc.Profile().Scan() }

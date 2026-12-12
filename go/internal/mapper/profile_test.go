@@ -1024,6 +1024,46 @@ func TestScanConfigRoomLineIsTheFormatsExitsLine(t *testing.T) {
 	}
 }
 
+// Look commands are the format's own words for "reprint this room": whole
+// commands, case-insensitive, never a look at an object or a look-around.
+func TestProfileLookCommands(t *testing.T) {
+	rmud := MustCompile(RMUDSpec())
+	for _, command := range []string{"см", "СМ", " смо ", "смотреть", "look"} {
+		if !rmud.IsLookCommand(command) {
+			t.Errorf("RMUD IsLookCommand(%q) = false", command)
+		}
+	}
+	for _, command := range []string{"", "с", "смо короб", "ог", "осмотреться", "say см", "n"} {
+		if rmud.IsLookCommand(command) {
+			t.Errorf("RMUD IsLookCommand(%q) = true", command)
+		}
+	}
+	diku := MustCompile(DikuENSpec())
+	if !diku.IsLookCommand("l") || !diku.IsLookCommand("LOOK") || diku.IsLookCommand("см") {
+		t.Error("diku-en look commands are look and l")
+	}
+
+	none := RMUDSpec()
+	none.LookCommands = nil
+	if p := MustCompile(none); p.IsLookCommand("см") {
+		t.Error("a format without look commands recognized one")
+	}
+
+	for name, looks := range map[string][]string{
+		"empty":     {" "},
+		"multiline": {"см\nсм"},
+		"movement":  {"север"},
+		"duplicate": {"look", "LOOK"},
+		"too many":  {"a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8"},
+	} {
+		spec := RMUDSpec()
+		spec.LookCommands = looks
+		if _, err := Compile(spec); err == nil {
+			t.Errorf("%s look commands %q compiled", name, looks)
+		}
+	}
+}
+
 func TestScanSpecValidationAndLegacyAbsence(t *testing.T) {
 	base := RMUDSpec()
 	base.Scan = nil

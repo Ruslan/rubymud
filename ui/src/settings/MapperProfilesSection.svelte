@@ -285,6 +285,21 @@
         </label>
       </div>
 
+      <h4 class="group-title">{i18n.t('lookHeading')}</h4>
+      <p class="section-note">{i18n.t('lookHelp')}</p>
+      <div class="form-row">
+        <label class="field wide">
+          {i18n.t('lookLabel')}
+          <textarea
+            rows="3"
+            bind:value={mapperForm.look_commands}
+            on:blur={validateMapperProfileDraft}
+            placeholder={i18n.t('lookPlaceholder')}
+            aria-label={i18n.t('lookAria')}
+          ></textarea>
+        </label>
+      </div>
+
       <h4 class="group-title">{i18n.t('refusalsHeading')}</h4>
       <p class="section-note">{i18n.t('refusalsHelp')}</p>
       <div class="form-row">

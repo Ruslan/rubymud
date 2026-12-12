@@ -259,6 +259,24 @@ func DetectorRefuses(det RoomDetector, stripped string) bool {
 	return false
 }
 
+// LookMatcher is an OPTIONAL interface a detector implements to say which
+// player commands make THIS mud reprint the current room (ProfileSpec.
+// LookCommands for declarative formats). It runs once per command the player
+// sends, never per incoming line. A detector that does not implement it knows
+// no look command.
+type LookMatcher interface {
+	IsLookCommand(command string) bool
+}
+
+// DetectorLooks asks a detector whether a player command is a look, false for
+// a detector (or a nil one) that does not answer.
+func DetectorLooks(det RoomDetector, command string) bool {
+	if d, ok := det.(LookMatcher); ok {
+		return d.IsLookCommand(command)
+	}
+	return false
+}
+
 // ScanProvider is an OPTIONAL capability of a room detector. Declarative room
 // formats use it to describe a bounded, server-specific surroundings probe.
 // Contributed detectors and legacy profiles simply leave scanning disabled.
