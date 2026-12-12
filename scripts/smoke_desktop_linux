@@ -86,7 +86,7 @@ pid=$!
 wait_for 30 log_has "RubyMUD desktop serving" || fail "server did not start"
 port=$(sed -n 's|.*RubyMUD desktop serving http://127\.0\.0\.1:\([0-9]*\)/.*|\1|p' "$LOG" | head -1)
 [ -n "$port" ] || fail "no serving port in the log"
-curl -fsS "http://127.0.0.1:$port/" | grep -q "API_TOKEN" || fail "index on 127.0.0.1:$port did not answer"
+curl -fsS --max-time 10 "http://127.0.0.1:$port/" | grep -q "API_TOKEN" || fail "index on 127.0.0.1:$port did not answer"
 [ "$(cat "$DATA/desktop-port")" = "$port" ] || fail "desktop-port does not name the serving port"
 wait_for 30 log_has "websocket upgraded" || fail "the window did not load the UI (no WebSocket from WebKitGTK)"
 echo "server on 127.0.0.1:$port, window connected"
@@ -103,7 +103,7 @@ wait_for 15 not_running || fail "app did not exit"
 wait "$pid" || true
 log_has "RubyMUD stopped" || fail "no clean shutdown in the log"
 [ ! -e "$DATA/mudhost.db-wal" ] || fail "database was not closed (WAL left behind)"
-if curl -fsS -o /dev/null "http://127.0.0.1:$port/" 2>/dev/null; then
+if curl -fsS --max-time 3 -o /dev/null "http://127.0.0.1:$port/" 2>/dev/null; then
 	fail "server still answering after quit"
 fi
 

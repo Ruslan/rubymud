@@ -79,6 +79,7 @@ jobs:
   # RubyMUD.app for macOS (universal arm64 + x86_64), zipped as RubyMUD-mac.zip.
   desktop-mac:
     runs-on: macos-latest
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v4
@@ -122,6 +123,7 @@ jobs:
   # smoke test below needs a (costlier) Windows runner.
   desktop-windows:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v4
@@ -161,6 +163,7 @@ jobs:
   desktop-windows-smoke:
     needs: desktop-windows
     runs-on: windows-latest
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v4
@@ -182,6 +185,7 @@ jobs:
   # binary runs on any distribution with glibc 2.35 or newer.
   desktop-linux:
     runs-on: ubuntu-22.04
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v4
@@ -232,6 +236,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'push' && needs.release.result == 'success' }}
     needs: [release, desktop-mac, desktop-windows-smoke, desktop-linux]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     permissions:
       contents: write
