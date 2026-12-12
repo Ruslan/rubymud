@@ -34,6 +34,9 @@ func TestRMUDRefusalsCoverTheServersMoveReplies(t *testing.T) {
 		"Сделать это во сне, что ли?",
 		"Вы слишком расслаблены, и Вам сейчас не до этого.",
 		"Для этого необходимо встать на ноги.",
+		// Knocked down in a fight: the move (and anything else the position
+		// forbids) is answered with this instead of the room.
+		"Вам следует встать на ноги!",
 		"Не получится, Вы сражаетесь за свою жизнь!",
 	} {
 		if !refuses(t, p, line) {

@@ -321,7 +321,7 @@ func (p *Profile) IsLookCommand(command string) bool {
 }
 
 // maxRefusalPatterns bounds the per-line refusal check, which every incoming
-// line pays. RMUD needs nine; 32 leaves room without letting a stored profile
+// line pays. RMUD needs ten; 32 leaves room without letting a stored profile
 // grow the per-line check without limit.
 const maxRefusalPatterns = 32
 
@@ -976,6 +976,13 @@ var RMUDRefusalPatterns = []string{
 	`^Сделать это во сне, что ли\?$`,                       // sleeping
 	`^Вы слишком расслаблены, и Вам сейчас не до этого\.$`, // resting
 	`^Для этого необходимо встать на ноги\.$`,              // sitting
+	// Knocked down in a fight (a bash): the gate's reply while the player lies
+	// on the ground. Missing from the list until a replay of the field log
+	// found moves answered with it and no room, the next look then reading the
+	// unchanged room as that step. It answers the attempt to stand and combat
+	// skills as well (5386 lines, about 90 with a step queued), the same
+	// residual risk as the position refusals around it.
+	`^Вам следует встать на ноги!$`,
 	`^Не получится, Вы сражаетесь за свою жизнь!$`,         // fighting
 }
 
