@@ -560,3 +560,26 @@ func TestArchivesLiveInAnAwkwardlyNamedDirectory(t *testing.T) {
 		t.Fatalf("search = %v", got)
 	}
 }
+
+func TestOneIncrementalVacuumStepFreesItsWholeBudget(t *testing.T) {
+	f := newArchiveFixture(t, "")
+	f.s.db.Exec(`PRAGMA auto_vacuum=INCREMENTAL`)
+	f.s.db.Exec(`VACUUM`)
+	text := strings.Repeat("ridge lantern ", 40)
+	for i := 0; i < 2000; i++ {
+		f.line(day(2026, 3, 1, 0, 0).Add(time.Duration(i)*time.Second), text)
+	}
+	f.s.db.Exec(`DELETE FROM log_entries`)
+	var free int64
+	f.s.db.Raw(`PRAGMA freelist_count`).Scan(&free)
+	if free < 50 || free > 1024 {
+		t.Fatalf("freelist = %d pages, want a few hundred", free)
+	}
+	if err := f.s.incrementalVacuumStep(1024); err != nil {
+		t.Fatal(err)
+	}
+	f.s.db.Raw(`PRAGMA freelist_count`).Scan(&free)
+	if free != 0 {
+		t.Fatalf("one step left %d free pages", free)
+	}
+}

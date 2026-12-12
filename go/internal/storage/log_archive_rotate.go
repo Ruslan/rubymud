@@ -648,7 +648,7 @@ func (s *Store) incrementalVacuum(ctx context.Context, cfg LogArchiveConfig, res
 		if free == 0 {
 			return nil
 		}
-		if err := s.db.Exec(fmt.Sprintf(`PRAGMA incremental_vacuum(%d)`, cfg.VacuumPages)).Error; err != nil {
+		if err := s.incrementalVacuumStep(cfg.VacuumPages); err != nil {
 			return err
 		}
 		select {
@@ -657,6 +657,20 @@ func (s *Store) incrementalVacuum(ctx context.Context, cfg LogArchiveConfig, res
 		case <-time.After(cfg.DeletePause):
 		}
 	}
+}
+
+// incrementalVacuumStep frees up to pages free pages. The pragma frees one
+// page per sqlite3_step, and the driver's Exec steps a statement only once, so
+// the step is run as a query and drained.
+func (s *Store) incrementalVacuumStep(pages int) error {
+	rows, err := s.db.Raw(fmt.Sprintf(`PRAGMA incremental_vacuum(%d)`, pages)).Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+	}
+	return rows.Err()
 }
 
 // convertToIncrementalVacuum runs once, at startup, after the first rotation
