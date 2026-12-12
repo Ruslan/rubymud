@@ -2,26 +2,20 @@
 
 This document tracks issues that were not fully resolved by the current server-side fix for WebSocket broadcast hangs.
 
-## 1. Per-client WebSocket write queue
+## 1. Per-client WebSocket write queue — done
 
-Current state:
-
-- `broadcastMsg` sends messages to clients sequentially.
-- `SetWriteDeadline(10s)` limits how long one client can block, but other clients may still wait up to 10 seconds.
-- This is acceptable with a small number of clients, but architecturally one slow client can still impact others.
-
-What to do:
-
-- Add a buffered message channel for each client.
-- Start a dedicated writer goroutine for each WebSocket client.
-- `broadcastMsg` should only enqueue messages into each client queue in a non-blocking way.
-- If a client queue is full, close that client connection and detach the client.
-- Preserve message ordering within each individual client.
-
-Expected result:
-
-- One stalled or slow client does not delay the MUD read loop or other clients.
-- Backpressure is isolated to the specific client.
+Each WebSocket connection owns a `session.Outbox` (`go/internal/session/outbox.go`),
+created in `handleWebSocket` (`go/internal/web/server.go`). Session broadcasts,
+app-level listener events, and the handler's own replies and restore all call
+its `Send`, which encodes the message and appends it to a bounded queue without
+waiting; one writer goroutine per connection does every frame write with a 10s
+deadline, so per-connection order is the order of `Send` calls. The bound is
+`session.DefaultOutboxLimit` = 4096 messages (the reasoning is in the comment
+there). A full queue, a write error or a write deadline closes that socket and
+detaches the client at once; it reconnects and restores history from SQLite.
+`broadcastMsg` never waits on a socket, so one stalled client no longer delays
+the MUD read loop or the other clients. Tests: `go/internal/session/outbox_test.go`
+and `go/internal/web/ws_slow_client_test.go` (real WebSocket endpoint).
 
 ## 2. VM reload synchronization
 
@@ -68,7 +62,7 @@ What to do:
 - Add metrics or structured logs for:
   - WS write duration per client;
   - detach count by write error;
-  - size of future per-client queues;
+  - per-client queue length (`Outbox.Len`);
   - DB write duration in the read loop;
   - VM reload duration.
 - Add a health/debug endpoint for active sessions:
