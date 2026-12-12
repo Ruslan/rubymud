@@ -3,6 +3,8 @@ package firstrun
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -196,6 +198,35 @@ func TestApplyCustomServerDefaults(t *testing.T) {
 	}
 }
 
+// An IPv6 address is accepted bare or in brackets and stored in brackets, so
+// the session's "host:port" dial address is valid; host names and IPv4 stay
+// as typed.
+func TestApplyCustomServerHosts(t *testing.T) {
+	for _, tc := range []struct{ host, stored string }{
+		{"test.invalid", "test.invalid"},
+		{"127.0.0.1", "127.0.0.1"},
+		{"::1", "[::1]"},
+		{"[::1]", "[::1]"},
+		{"2001:DB8::1", "[2001:db8::1]"},
+		{"fe80::1%eth0", "[fe80::1%eth0]"},
+		{"[fe80::1%eth0]", "[fe80::1%eth0]"},
+	} {
+		t.Run(tc.host, func(t *testing.T) {
+			store := openTestStore(t)
+			if err := Apply(store, Choice{Preset: Custom, Language: "en", Server: &Server{Name: "Test Location", Host: tc.host, Port: 4000}}); err != nil {
+				t.Fatal(err)
+			}
+			sessions, _ := store.ListSessions()
+			if len(sessions) != 1 || sessions[0].MudHost != tc.stored {
+				t.Fatalf("sessions = %+v, want host %q", sessions, tc.stored)
+			}
+			if _, _, err := net.SplitHostPort(fmt.Sprintf("%s:%d", sessions[0].MudHost, sessions[0].MudPort)); err != nil {
+				t.Fatalf("dial address: %v", err)
+			}
+		})
+	}
+}
+
 // A refused choice names the field and writes nothing.
 func TestApplyRefusesInvalidChoices(t *testing.T) {
 	valid := func() *Server { return &Server{Name: "Test Location", Host: "test.invalid", Port: 4000, MCCP: true} }
@@ -217,6 +248,13 @@ func TestApplyRefusesInvalidChoices(t *testing.T) {
 		{"empty host", Choice{Preset: Custom, Language: "en", Server: with(func(s *Server) { s.Host = " " })}, "host", "host_required"},
 		{"host with scheme", Choice{Preset: Custom, Language: "en", Server: with(func(s *Server) { s.Host = "telnet://test.invalid" })}, "host", "host_invalid"},
 		{"host with space", Choice{Preset: Custom, Language: "en", Server: with(func(s *Server) { s.Host = "test invalid" })}, "host", "host_invalid"},
+		{"host with port", Choice{Preset: Custom, Language: "en", Server: with(func(s *Server) { s.Host = "mud.example.org:4000" })}, "host", "host_has_port"},
+		{"IPv4 with port", Choice{Preset: Custom, Language: "en", Server: with(func(s *Server) { s.Host = "127.0.0.1:4000" })}, "host", "host_has_port"},
+		{"IPv6 with port", Choice{Preset: Custom, Language: "en", Server: with(func(s *Server) { s.Host = "[::1]:4000" })}, "host", "host_has_port"},
+		{"colon in a name", Choice{Preset: Custom, Language: "en", Server: with(func(s *Server) { s.Host = "test.invalid:telnet" })}, "host", "host_invalid"},
+		{"brackets around a name", Choice{Preset: Custom, Language: "en", Server: with(func(s *Server) { s.Host = "[test.invalid]" })}, "host", "host_invalid"},
+		{"brackets around IPv4", Choice{Preset: Custom, Language: "en", Server: with(func(s *Server) { s.Host = "[127.0.0.1]" })}, "host", "host_invalid"},
+		{"unclosed bracket", Choice{Preset: Custom, Language: "en", Server: with(func(s *Server) { s.Host = "[::1" })}, "host", "host_invalid"},
 		{"host too long", Choice{Preset: Custom, Language: "en", Server: with(func(s *Server) { s.Host = strings.Repeat("a", MaxHostBytes+1) })}, "host", "host_invalid"},
 		{"port zero", Choice{Preset: Custom, Language: "en", Server: with(func(s *Server) { s.Port = 0 })}, "port", "port_range"},
 		{"port high", Choice{Preset: Custom, Language: "en", Server: with(func(s *Server) { s.Port = 65536 })}, "port", "port_range"},

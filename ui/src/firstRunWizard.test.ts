@@ -235,6 +235,29 @@ describe('first-run wizard', () => {
     expect(alert().textContent).toBe('Enter a host name or IP address, without a port or protocol.');
   });
 
+  it('refuses a port in the host field before asking the server', async () => {
+    const { choose, finish, alert, byLabel, submit } = setup();
+    choose('custom');
+    byLabel('Name').value = 'Test Location';
+    byLabel('Host').value = 'mud.example.org:4000';
+    finish().click();
+    await flush();
+    expect(submit).not.toHaveBeenCalled();
+    expect(alert().textContent).toBe('Put the port in the Port field; enter only the host name here, such as mud.example.org.');
+    expect(byLabel('Host').getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('shows the server refusing a port in the host field', async () => {
+    const submit = vi.fn(async () => jsonResponse(400, { error: 'host_has_port', field: 'host' }));
+    const { choose, finish, alert, byLabel } = setup({ submit, locale: 'ru' });
+    choose('custom');
+    byLabel('Название').value = 'Test Location';
+    byLabel('Адрес').value = 'test.invalid';
+    finish().click();
+    await flush();
+    expect(alert().textContent).toBe('Порт укажите в поле «Порт», а здесь — только имя хоста, например mud.example.org.');
+  });
+
   it('goes on to the app when setup was already done elsewhere (409)', async () => {
     const { choose, finish, onDone } = setup({ submit: vi.fn(async () => jsonResponse(409, { error: 'first_run_done' })) });
     choose('empty');
@@ -271,6 +294,14 @@ describe('first-run wizard', () => {
     expect(checkCustomForm({ ...base, name: 'ж'.repeat(65) })?.key).toBe('wizardErrorNameTooLong');
     expect(checkCustomForm({ ...base, name: 'ж'.repeat(64) })).toBeNull();
     expect(checkCustomForm({ ...base, host: '' })?.field).toBe('host');
+    for (const host of ['mud.example.org:4000', '127.0.0.1:4000', '[::1]:4000', ' test.invalid:23 ']) {
+      expect(checkCustomForm({ ...base, host }), host).toEqual({ field: 'host', key: 'wizardErrorHostHasPort' });
+    }
+    for (const host of ['telnet://test.invalid', 'test invalid', '-test.invalid', '[test.invalid]', 'test.invalid:telnet', 'a'.repeat(256)]) {
+      expect(checkCustomForm({ ...base, host }), host).toEqual({ field: 'host', key: 'wizardErrorHostInvalid' });
+    }
+    // IPv6 is left to the server, which knows the address syntax.
+    for (const host of ['127.0.0.1', 'Test-Location.invalid', '::1', '[::1]', 'fe80::1%eth0']) expect(checkCustomForm({ ...base, host }), host).toBeNull();
     for (const port of ['0', '65536', '', '40a0', '-1']) expect(checkCustomForm({ ...base, port })?.key, port).toBe('wizardErrorPortRange');
     expect(buildChoice('rmud', 'en', base)).toEqual({ preset: 'rmud', language: 'en' });
   });

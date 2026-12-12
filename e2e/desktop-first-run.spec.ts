@@ -61,6 +61,13 @@ test("custom server: wizard → session on the five-room MUD → connect via the
   expect(stack.query("SELECT id FROM sessions")).toEqual([]);
   expect(marker(stack)).toBe("");
 
+  // So is a port typed into the address: it has a field of its own.
+  await dialog.getByLabel("Host", { exact: true }).fill("mud.example.org:4000");
+  await dialog.getByRole("button", { name: "Finish" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Put the port in the Port field; enter only the host name here, such as mud.example.org.");
+  await expect(dialog.getByLabel("Host", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  expect(stack.query("SELECT id FROM sessions")).toEqual([]);
+
   await dialog.getByLabel("Host", { exact: true }).fill("127.0.0.1");
   // Typing into the refused field clears its error at once.
   await expect(dialog.getByRole("alert")).toBeHidden();

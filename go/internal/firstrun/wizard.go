@@ -3,6 +3,7 @@ package firstrun
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -142,8 +143,9 @@ func (s Server) session() (storage.FirstRunSession, error) {
 	if host == "" {
 		return storage.FirstRunSession{}, inputError("host", "host_required")
 	}
-	if !validHost(host) {
-		return storage.FirstRunSession{}, inputError("host", "host_invalid")
+	host, problem := checkHost(host)
+	if problem != "" {
+		return storage.FirstRunSession{}, inputError("host", problem)
 	}
 	if s.Port < 1 || s.Port > 65535 {
 		return storage.FirstRunSession{}, inputError("port", "port_range")
@@ -167,20 +169,78 @@ func (s Server) session() (storage.FirstRunSession, error) {
 	}, nil
 }
 
-// validHost accepts a host name or an IP address without a port or scheme:
-// letters, digits, dots, hyphens and (IPv6) colons.
-func validHost(host string) bool {
+// checkHost accepts a host name, an IPv4 address or an IPv6 address (bare
+// or in brackets, with an optional zone) without a port or scheme. It returns
+// the host to store, an IPv6 address in brackets because the session dials
+// "host:port", or the error code: host_has_port for "name:4000" (the port has
+// a field of its own), host_invalid for anything else it refuses.
+func checkHost(host string) (string, string) {
 	if len(host) > MaxHostBytes {
+		return "", "host_invalid"
+	}
+	if strings.ContainsAny(host, ":[]") {
+		if addr, ok := ipv6Host(host); ok {
+			if stored := "[" + addr.String() + "]"; len(stored) <= MaxHostBytes {
+				return stored, ""
+			}
+			return "", "host_invalid"
+		}
+		if i := strings.LastIndexByte(host, ':'); i > 0 && allDigits(host[i+1:]) {
+			if before := host[:i]; validHostName(before) || isBracketedIPv6(before) {
+				return "", "host_has_port"
+			}
+		}
+		return "", "host_invalid"
+	}
+	if !validHostName(host) {
+		return "", "host_invalid"
+	}
+	return host, ""
+}
+
+// validHostName accepts a host name or an IPv4 address: letters, digits,
+// dots and hyphens, not starting with a dot or a hyphen.
+func validHostName(host string) bool {
+	if host == "" {
 		return false
 	}
 	for _, r := range host {
 		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == ':':
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-':
 		default:
 			return false
 		}
 	}
 	return !strings.HasPrefix(host, ".") && !strings.HasPrefix(host, "-")
+}
+
+// ipv6Host parses an IPv6 address, bare or in brackets.
+func ipv6Host(host string) (netip.Addr, bool) {
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil || !addr.Is6() {
+		return netip.Addr{}, false
+	}
+	return addr, true
+}
+
+func isBracketedIPv6(host string) bool {
+	_, ok := ipv6Host(host)
+	return ok && strings.HasPrefix(host, "[")
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // normalizeCommands keeps one command per line with \n line ends and drops

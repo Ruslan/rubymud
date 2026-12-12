@@ -56,6 +56,13 @@ export interface FirstRunWizard {
 
 // Must match go/internal/firstrun (MaxNameRunes); the server checks again.
 export const MAX_NAME_CHARS = 64;
+// go/internal/firstrun.MaxHostBytes (a DNS name; the host is ASCII).
+const MAX_HOST_CHARS = 253;
+const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9.-]*$/;
+// Looks like an IPv6 address (hex digits, colons, dots, an optional %zone),
+// bare or in brackets; the server parses it for real.
+const IPV6_LIKE = /^(?=[^:]*:)[0-9A-Fa-f:.]+(%[^\]\s]+)?$|^\[(?=[^:]*:)[0-9A-Fa-f:.]+(%[^\]\s]+)?\]$/;
+const IPV6_LIKE_BRACKETED = /^\[(?=[^:]*:)[0-9A-Fa-f:.]+(%[^\]\s]+)?\]$/;
 // The room format an own server starts with. A session cannot go without one
 // (an empty reference means RMUD's, mapref.DefaultDetectorKey), so an
 // arbitrary MUD gets the generic Diku-family builtin rather than RMUD's.
@@ -81,6 +88,7 @@ const errorKeys: Readonly<Record<string, UiMessageKey>> = {
   name_invalid: 'wizardErrorNameInvalid',
   host_required: 'wizardErrorHostRequired',
   host_invalid: 'wizardErrorHostInvalid',
+  host_has_port: 'wizardErrorHostHasPort',
   port_range: 'wizardErrorPortRange',
   commands_too_long: 'wizardErrorCommandsTooLong',
   format_unknown: 'wizardErrorFormatUnknown',
@@ -111,10 +119,26 @@ export function checkCustomForm(values: CustomFormValues): FormProblem | null {
   const name = values.name.trim();
   if (!name) return { field: 'name', key: 'wizardErrorNameRequired' };
   if ([...name].length > MAX_NAME_CHARS) return { field: 'name', key: 'wizardErrorNameTooLong' };
-  if (!values.host.trim()) return { field: 'host', key: 'wizardErrorHostRequired' };
+  const host = values.host.trim();
+  if (!host) return { field: 'host', key: 'wizardErrorHostRequired' };
+  const hostKey = hostProblem(host);
+  if (hostKey) return { field: 'host', key: hostKey };
   const port = values.port.trim();
   if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) return { field: 'port', key: 'wizardErrorPortRange' };
   return null;
+}
+
+// hostProblem mirrors go/internal/firstrun's checkHost for what it can tell
+// without parsing IPv6: a host name or IPv4 address (letters, digits, dots,
+// hyphens), or "name:port" / "[address]:port", which gets its own message
+// since the port has a field of its own. A host with a colon or brackets
+// that is neither goes to the server, which accepts an IPv6 address.
+function hostProblem(host: string): UiMessageKey | null {
+  if (host.length > MAX_HOST_CHARS) return 'wizardErrorHostInvalid';
+  if (!/[:[\]]/.test(host)) return HOST_NAME.test(host) ? null : 'wizardErrorHostInvalid';
+  const port = /^(.*):\d+$/.exec(host);
+  if (port && (HOST_NAME.test(port[1]!) || IPV6_LIKE_BRACKETED.test(port[1]!))) return 'wizardErrorHostHasPort';
+  return IPV6_LIKE.test(host) ? null : 'wizardErrorHostInvalid';
 }
 
 export function buildChoice(preset: string, language: Locale, values?: CustomFormValues): FirstRunChoice {
