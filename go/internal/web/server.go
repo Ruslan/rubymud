@@ -72,6 +72,9 @@ type Server struct {
 	hostGuardPort                 atomic.Pointer[string] // set by Serve; see host_guard.go
 	downloadLinks                 downloadLinkStore      // one-time links for the system browser
 	updates                       *updatecheck.Checker   // "a new version is out"; see SetUpdateChecker
+	// wsOutboxLimit bounds each WebSocket's send queue; 0 means
+	// session.DefaultOutboxLimit. Tests shrink it.
+	wsOutboxLimit int
 }
 
 // MCPConfig holds command-line/environment overrides for MCP. Enabled and Token
@@ -2871,6 +2874,10 @@ func (s *Server) disconnectSession(w http.ResponseWriter, r *http.Request) {
 
 // Websockets
 
+// wsWriteTimeout bounds one frame write. A client whose TCP window stays full
+// that long is closed and reconnects.
+const wsWriteTimeout = 10 * time.Second
+
 func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	log.Printf("websocket connect requested: remote=%s path=%s", r.RemoteAddr, r.URL.Path)
 	ws, err := s.upgrader.Upgrade(w, r, nil)
@@ -2880,13 +2887,28 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("websocket upgraded: remote=%s", r.RemoteAddr)
 
-	var writeMu sync.Mutex
-	writeJSON := func(msg session.ServerMsg) error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		return ws.WriteJSON(localizeMapperServerMsg(s.mapperLanguage(), msg))
-	}
+	// Every frame this connection gets goes through its one outbox: session
+	// broadcasts, app-level listener events, and the replies and restore
+	// written below. Its writer goroutine is the socket's only data writer
+	// (gorilla's automatic pong uses WriteControl, which may run alongside), so
+	// the order of Send calls is the order on the wire, and a client that stops
+	// reading costs nobody else anything: past the queue bound it is cut off.
+	remote := ws.RemoteAddr().String()
+	outbox := session.NewOutbox(session.OutboxConfig{
+		Name:  remote,
+		Limit: s.wsOutboxLimit,
+		Encode: func(msg session.ServerMsg) ([]byte, error) {
+			return json.Marshal(localizeMapperServerMsg(s.mapperLanguage(), msg))
+		},
+		Write: func(data []byte) error {
+			_ = ws.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
+			return ws.WriteMessage(websocket.TextMessage, data)
+		},
+		// Closing the socket also ends the read loop below, which runs the
+		// one cleanup path.
+		CloseConn: func() { _ = ws.Close() },
+	})
+	writeJSON := outbox.Send
 
 	var currentSess *session.Session
 	var clientID int
@@ -2899,7 +2921,8 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() {
 		detach()
-		_ = ws.Close()
+		outbox.Close()
+		<-outbox.Done()
 	}()
 
 	sessIDStr := r.URL.Query().Get("session_id")
@@ -2917,13 +2940,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	// App-level events (map sets, active map set, language) reach this tab
 	// through the listener whenever it has no live session to fan them out,
 	// e.g. a first-run window importing maps before it ever connected.
-	appEvents := s.manager.AddListener(urlSessionID, func(msg session.ServerMsg) error {
-		if err := writeJSON(msg); err != nil {
-			_ = ws.Close()
-			return err
-		}
-		return nil
-	})
+	appEvents := s.manager.AddListener(urlSessionID, outbox.Send)
 	defer appEvents.Remove()
 
 	var initialStatus string
@@ -2945,13 +2962,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		// Attach before taking restore snapshots. A route completion that races
 		// restore is then delivered to this client; UI generation checks discard
 		// any older active snapshot rather than leaving a phantom Stop button.
-		clientID = currentSess.AttachClient(ws.RemoteAddr().String(), func(msg session.ServerMsg) error {
-			if err := writeJSON(msg); err != nil {
-				_ = ws.Close()
-				return err
-			}
-			return nil
-		})
+		clientID = currentSess.AttachClient(remote, outbox.Send)
 		appEvents.Attach(urlSessionID, currentSess)
 		if err := s.sendRestoreState(currentSess, writeJSON); err != nil {
 			log.Printf("websocket restore state failed: %v", err)
@@ -2979,13 +2990,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 						log.Printf("websocket status send failed: %v", err)
 						return
 					}
-					clientID = sess.AttachClient(ws.RemoteAddr().String(), func(msg session.ServerMsg) error {
-						if err := writeJSON(msg); err != nil {
-							_ = ws.Close()
-							return err
-						}
-						return nil
-					})
+					clientID = sess.AttachClient(remote, outbox.Send)
 					appEvents.Attach(id, sess)
 					if err := s.sendRestoreState(sess, writeJSON); err != nil {
 						log.Printf("websocket restore state failed: %v", err)
@@ -3158,8 +3163,9 @@ func (s *Server) sendRestoreState(sess *session.Session, writeJSON func(session.
 	}
 	hotkeysDuration = time.Since(hotkeysStarted)
 
-	// Measure only the direct writeJSON calls. Snapshot construction and the
-	// in-memory profile/room lookups remain outside this stage.
+	// Measure only the direct writeJSON calls (encoding and queueing for the
+	// connection's writer). Snapshot construction and the in-memory
+	// profile/room lookups remain outside this stage.
 	writeJSONMeasured := func(message session.ServerMsg) error {
 		started := time.Now()
 		err := writeJSON(message)
