@@ -66,6 +66,14 @@ export interface MapperProfileForm {
   obscured_lines: string;
   // Look commands, one whole command per textarea line.
   look_commands: string;
+  // Movement commands per direction, words separated by spaces; the first is
+  // what a route sends. All six empty = the field is absent (default words).
+  move_n: string;
+  move_e: string;
+  move_s: string;
+  move_w: string;
+  move_u: string;
+  move_d: string;
   // Movement-refusal regexes, one per textarea line.
   refusals: string;
   // True while the profile still has NO refusals field (stored before it
@@ -130,6 +138,12 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     scan_prefix_d: '',
     obscured_lines: '',
     look_commands: '',
+    move_n: '',
+    move_e: '',
+    move_s: '',
+    move_w: '',
+    move_u: '',
+    move_d: '',
     // A new format states its own list; empty means it recognizes no refusals.
     refusals: '',
     refusals_legacy: false,
@@ -174,6 +188,12 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     scan_prefix_d: scanPrefixes.get('D') ?? '',
     obscured_lines: (spec.obscured_lines ?? []).join('\n'),
     look_commands: (spec.look_commands ?? []).join('\n'),
+    move_n: (spec.move_commands?.N ?? []).join(' '),
+    move_e: (spec.move_commands?.E ?? []).join(' '),
+    move_s: (spec.move_commands?.S ?? []).join(' '),
+    move_w: (spec.move_commands?.W ?? []).join(' '),
+    move_u: (spec.move_commands?.U ?? []).join(' '),
+    move_d: (spec.move_commands?.D ?? []).join(' '),
     refusals: (spec.refusals ?? []).join('\n'),
     // `null` is read as absent by the backend too.
     refusals_legacy: spec.refusals == null,
@@ -247,6 +267,18 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
     .map((line) => line.trim())
     .filter((line) => line !== '');
   if (lookCommands.length > 0) spec.look_commands = lookCommands;
+  // Movement commands: all six blank leaves the field absent (the default
+  // vocabulary). Otherwise every direction is sent, an empty one as [], so the
+  // backend names the direction that still needs a word instead of the form
+  // silently dropping it.
+  const moveDirections = [
+    ['N', form.move_n], ['E', form.move_e], ['S', form.move_s],
+    ['W', form.move_w], ['U', form.move_u], ['D', form.move_d],
+  ] as const;
+  const moveWords = moveDirections.map(([dir, text]) => [dir, text.split(/[\s,]+/).filter((word) => word !== '')] as const);
+  if (moveWords.some(([, words]) => words.length > 0)) {
+    spec.move_commands = Object.fromEntries(moveWords);
+  }
   // NOT omitempty: an explicit [] means "no refusals", while an absent key means
   // "legacy rule" — so the key is emitted for every non-legacy form, even empty.
   // Lines are trimmed; the backend rejects edge whitespace in a pattern, and a

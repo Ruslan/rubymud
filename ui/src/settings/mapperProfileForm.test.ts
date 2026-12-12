@@ -151,6 +151,22 @@ describe('mapper profile form <-> spec', () => {
     expect(formToSpec(emptyMapperProfileForm()).look_commands).toBeUndefined();
   });
 
+  it('round-trips movement commands per direction and omits all-empty', () => {
+    const moves = { N: ['n', 'north'], E: ['e'], S: ['s'], W: ['w'], U: ['u', 'up'], D: ['d'] };
+    const form = specToForm({ ...rmudSpec, move_commands: moves });
+    expect(form.move_n).toBe('n north');
+    expect(form.move_u).toBe('u up');
+    expect(formToSpec(form).move_commands).toEqual(moves);
+    form.move_n = '  сев,  north ';
+    expect(formToSpec(form).move_commands?.N).toEqual(['сев', 'north']);
+    // One blank direction is still sent (as []) so the backend can name it.
+    form.move_d = ' ';
+    expect(formToSpec(form).move_commands?.D).toEqual([]);
+    for (const field of ['move_n', 'move_e', 'move_s', 'move_w', 'move_u', 'move_d'] as const) form[field] = '';
+    expect(formToSpec(form).move_commands).toBeUndefined();
+    expect(formToSpec(emptyMapperProfileForm()).move_commands).toBeUndefined();
+  });
+
   it('round-trips and independently copies alternative exits rules', () => {
     const source = roundTripCases[2].spec;
     const form = specToForm(source);

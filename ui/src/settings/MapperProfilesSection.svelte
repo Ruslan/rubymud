@@ -47,6 +47,16 @@
     ['W', 'scan_prefix_w'], ['U', 'scan_prefix_u'], ['D', 'scan_prefix_d'],
   ] as const;
 
+  const moveFields = [
+    ['N', 'move_n'], ['E', 'move_e'], ['S', 'move_s'],
+    ['W', 'move_w'], ['U', 'move_u'], ['D', 'move_d'],
+  ] as const;
+
+  function setMoveWords(field: typeof moveFields[number][1], value: string) {
+    mapperForm[field] = value;
+    mapperForm = mapperForm;
+  }
+
   function setScanPrefix(field: typeof scanPrefixFields[number][1], value: string) {
     mapperForm[field] = value;
     mapperForm = mapperForm;
@@ -298,6 +308,24 @@
             aria-label={i18n.t('lookAria')}
           ></textarea>
         </label>
+      </div>
+
+      <h4 class="group-title">{i18n.t('movesHeading')}</h4>
+      <p class="section-note">{i18n.t('movesHelp')}</p>
+      <div class="form-row scan-fields">
+        {#each moveFields as [dir, field]}
+          <label class="field">
+            {i18n.t('movesLabel', { dir })}
+            <input
+              type="text"
+              value={mapperForm[field]}
+              on:input={(event) => setMoveWords(field, (event.currentTarget as HTMLInputElement).value)}
+              on:blur={validateMapperProfileDraft}
+              placeholder={i18n.t('movesPlaceholder')}
+              aria-label={i18n.t('movesAria', { dir })}
+            />
+          </label>
+        {/each}
       </div>
 
       <h4 class="group-title">{i18n.t('refusalsHeading')}</h4>

@@ -215,6 +215,12 @@ export interface MapperSpec {
   obscured_lines?: string[];
   /** Whole commands that make the server reprint the current room (look). */
   look_commands?: string[];
+  /**
+   * This mud's movement commands per canonical direction; the first word of each
+   * is what a route sends. Absent means the default vocabulary (Russian and
+   * English words); present, all six directions must be listed.
+   */
+  move_commands?: Partial<Record<'N' | 'S' | 'E' | 'W' | 'U' | 'D', string[]>>;
   // The command a computed ROUTE sends to open a door it has no per-edge command
   // for, "{dir}" / "{dir_en}" standing for the hop's direction. Like the scan
   // probe above, it is here because the format
