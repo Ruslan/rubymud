@@ -125,6 +125,8 @@
   // Logs State
   let logEntries: LogEntry[] = [];
   let logTotal = 0;
+  // An archived period in the date range could not be read.
+  let logsIncomplete = false;
   let logPage = 1;
   let logLimit = 100;
   // Logs tab state is mirrored into the URL query (?from&to&q) so a refresh
@@ -1156,6 +1158,7 @@
         const data = await api.fetchLogsRequest(selectedSessionID, from, to, logPage, logLimit);
         logEntries = data.entries || [];
         logTotal = data.total || 0;
+        logsIncomplete = data.incomplete === true;
     } catch (e) {
         console.error('Failed to fetch logs', e);
     } finally {
@@ -2086,6 +2089,9 @@
         {/if}
 
       {:else}
+        {#if logsIncomplete}
+            <div class="search-incomplete-note" role="status">{i18n.t('logsIncomplete')}</div>
+        {/if}
         <div class="log-container">
             {#each logEntries as entry}
                 <div class="log-line">

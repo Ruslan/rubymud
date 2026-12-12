@@ -1619,7 +1619,7 @@ func (s *Server) listLogs(w http.ResponseWriter, r *http.Request) {
 		to.Time = t
 	}
 
-	entries, total, err := s.store.LogRangeByDate(id, from, to, limit, (page-1)*limit)
+	entries, total, report, err := s.store.LogRangeByDateReport(id, from, to, limit, (page-1)*limit)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -1631,6 +1631,8 @@ func (s *Server) listLogs(w http.ResponseWriter, r *http.Request) {
 		"total":   total,
 		"page":    page,
 		"limit":   limit,
+		// Some archived period in the range could not be read.
+		"incomplete": report.Incomplete,
 	})
 }
 
