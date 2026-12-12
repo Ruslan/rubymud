@@ -36,6 +36,11 @@ type TraceEntry struct {
 	To           int    `json:"to"`
 	Moved        bool   `json:"moved"`
 	AtUnixMilli  int64  `json:"at_unix_milli"`
+	// Prompt is the prompt line (trailing space trimmed) that ends this
+	// answer. mudhost runs the room detector on each line before it logs it,
+	// so once mudhost's log holds this prompt (after the command was sent) it
+	// has seen the whole answer.
+	Prompt string `json:"prompt"`
 }
 
 // ServerOptions tune presentation timing only.
@@ -279,17 +284,17 @@ func (ss *session) play(index int, command string) error {
 		exits := step.ObservedExits(room)
 		ss.current, ss.exits = step.To, exits
 		entry.To, entry.Moved = step.To, step.Kind != StepLook
-		if err := ss.s.appendTrace(ss.id, entry); err != nil {
+		if err := ss.appendTrace(entry); err != nil {
 			return err
 		}
 		return ss.sendRoom(SayLines(step.Say), room, exits, step.Dark)
 	case StepRefused:
-		if err := ss.s.appendTrace(ss.id, entry); err != nil {
+		if err := ss.appendTrace(entry); err != nil {
 			return err
 		}
 		return ss.sendLines(RefusalLine(step.Refuse))
 	default:
-		if err := ss.s.appendTrace(ss.id, entry); err != nil {
+		if err := ss.appendTrace(entry); err != nil {
 			return err
 		}
 		return ss.sendLines(SayLines(step.Say)...)
@@ -303,7 +308,7 @@ func (ss *session) unscripted(command string) error {
 	entry := TraceEntry{Step: -1, Command: command, From: from, To: from}
 	lower := strings.ToLower(strings.TrimSpace(command))
 	if lower == "scan" {
-		if err := ss.s.appendTrace(ss.id, entry); err != nil {
+		if err := ss.appendTrace(entry); err != nil {
 			return err
 		}
 		return ss.sendScan()
@@ -311,7 +316,7 @@ func (ss *session) unscripted(command string) error {
 	if dir, ok := mapper.MoveDir(command); ok {
 		to, known := ss.s.world.transitions[from][dir]
 		if !known {
-			if err := ss.s.appendTrace(ss.id, entry); err != nil {
+			if err := ss.appendTrace(entry); err != nil {
 				return err
 			}
 			return ss.sendLines(RefusalLine(RefuseNoExit))
@@ -319,12 +324,12 @@ func (ss *session) unscripted(command string) error {
 		room := ss.s.world.rooms[to]
 		ss.current, ss.exits = to, room.Exits
 		entry.To, entry.Moved = to, true
-		if err := ss.s.appendTrace(ss.id, entry); err != nil {
+		if err := ss.appendTrace(entry); err != nil {
 			return err
 		}
 		return ss.sendRoom(nil, room, room.Exits, false)
 	}
-	if err := ss.s.appendTrace(ss.id, entry); err != nil {
+	if err := ss.appendTrace(entry); err != nil {
 		return err
 	}
 	if fixtureVerbs[lower] && (lower == "см" || lower == "смотреть" || lower == "look") {
@@ -385,6 +390,14 @@ func (ss *session) write(text string) error {
 	}
 	_, err := io.WriteString(ss.conn, text)
 	return err
+}
+
+// appendTrace records an answer before it is written, with the prompt that
+// will end it: every answer ends with exactly one prompt, built from the exits
+// the session holds once the answer has moved it (set before this call).
+func (ss *session) appendTrace(entry TraceEntry) error {
+	entry.Prompt = strings.TrimRight(RenderPrompt(ss.exits, ss.tick+1), " ")
+	return ss.s.appendTrace(ss.id, entry)
 }
 
 func (s *Server) appendTrace(connection uint64, entry TraceEntry) error {

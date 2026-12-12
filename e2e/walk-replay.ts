@@ -27,12 +27,17 @@ export function loadWalk(path: string): WalkFixture {
   return JSON.parse(readFileSync(resolve(repoRoot, path), "utf8")) as WalkFixture;
 }
 
-type Trace = { step: number; command: string };
+type Trace = { sequence: number; step: number; command: string; prompt: string };
 
 export class WalkDriver {
   private token = "";
-  private traceSeen = 0;
+  // Answers proven processed: trace sequence -> mudhost log id of their
+  // prompt. An answer's prompt is looked for after the prompt of the latest
+  // proven answer that the MUD wrote before it.
+  private proven = new Map<number, number>([[0, 0]]);
 
+  // pushQuietMs: how long to leave mudhost to send its own `scan` after the
+  // previous answer before a server push is released (see play).
   constructor(readonly page: Page, readonly stack: LiveStack, readonly walk: WalkFixture, readonly pushQuietMs = 150) {}
 
   private get session(): number { return this.stack.seed.session_id; }
@@ -111,10 +116,51 @@ export class WalkDriver {
   }
 
   // Waits until the replay MUD has played fixture step `index`.
-  async waitForStep(index: number): Promise<void> {
-    await expect.poll(() => this.traceEntries().some((entry) => entry.step === index), {
+  async waitForStep(index: number): Promise<Trace> {
+    let played: Trace | undefined;
+    await expect.poll(() => (played = this.traceEntries().find((entry) => entry.step === index)) !== undefined, {
       message: `${this.walk.name}: the replay MUD never played step ${index}`, intervals: [20, 40, 80], timeout: 10_000,
     }).toBe(true);
+    return played!;
+  }
+
+  // Waits until mudhost has logged the prompt that ends `answer`. mudhost
+  // runs the room detector and the tracker on every line before it logs that
+  // line, so the logged prompt proves the whole answer (room block, refusal,
+  // message) was processed, not merely written by the MUD. Prompts repeat only
+  // every 60 answers, and are looked for after the previous proven answer.
+  async waitProcessed(answer: Trace): Promise<void> {
+    if (this.proven.has(answer.sequence)) return;
+    let start = 0;
+    for (const [sequence, logId] of this.proven) {
+      if (sequence < answer.sequence) start = Math.max(start, logId);
+    }
+    let found = 0;
+    await expect.poll(async () => {
+      let after = start;
+      for (;;) {
+        const response = await this.page.request.get(
+          `${this.stack.baseURL}/api/sessions/${this.session}/logs/live?after_id=${after}&limit=1000`, { headers: this.headers() });
+        const body = await response.json() as { entries: Array<{ id: number; text: string }>; has_more: boolean; latest_id: number };
+        const hit = body.entries.find((entry) => entry.text.trimEnd() === answer.prompt);
+        if (hit) { found = hit.id; return true; }
+        if (!body.has_more) return false;
+        after = body.latest_id;
+      }
+    }, {
+      message: `${this.walk.name}: mudhost never logged the prompt ending answer #${answer.sequence} (${answer.command || "push"})`,
+      intervals: [10, 20, 40, 80], timeout: 10_000,
+    }).toBe(true);
+    this.proven.set(answer.sequence, found);
+  }
+
+  // Waits until every `scan` the MUD has answered was processed too: mudhost's
+  // scan capture is closed once its answer's blank line went through, so a push
+  // released after this cannot fall into it.
+  private async waitScansProcessed(): Promise<void> {
+    for (const entry of this.traceEntries()) {
+      if (entry.step === -1 && entry.command === "scan") await this.waitProcessed(entry);
+    }
   }
 
   async send(command: string): Promise<void> {
@@ -138,18 +184,26 @@ export class WalkDriver {
   }
 
   // Plays fixture step `index` through the input box (or waits for a server
-  // push) and waits until the mapper settles in the designed state.
+  // push), waits until mudhost processed the answer and then until the mapper
+  // settles in the expected state (also when that state equals the previous
+  // one, as after a look: the processed answer is what makes that meaningful).
   async play(index: number, options: { checkState?: boolean; releasePushes?: boolean } = {}): Promise<void> {
     const step = this.walk.steps[index];
     if (step.cmd) await this.send(step.cmd);
     else if (options.releasePushes !== false) {
-      // Let the mapper's own `scan` round trip for the previous room finish
-      // first: a room block pushed while that capture is open is swallowed (a
-      // known defect, see KNOWN_DEFECTS in mapper-walks.spec.ts). 0 reproduces it.
-      if (this.pushQuietMs > 0) await this.page.waitForTimeout(this.pushQuietMs);
+      // A room block pushed while mudhost's own `scan` capture is open is
+      // swallowed (a known defect, see KNOWN_DEFECTS in mapper-walks.spec.ts).
+      // mudhost exposes no "scan pending" state and when it scans follows its
+      // own rules, so leave it pushQuietMs to send one (0 reproduces the
+      // defect), then wait deterministically until every scan the MUD received
+      // was processed, which closes the capture.
+      if (this.pushQuietMs > 0) {
+        await this.page.waitForTimeout(this.pushQuietMs);
+        await this.waitScansProcessed();
+      }
       this.stack.releasePush(index);
     }
-    await this.waitForStep(index);
+    await this.waitProcessed(await this.waitForStep(index));
     const expected = this.walk.expect.steps[index];
     if (options.checkState !== false) {
       await expect.poll(() => this.state(), {

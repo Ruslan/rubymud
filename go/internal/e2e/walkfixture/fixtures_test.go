@@ -100,3 +100,24 @@ func TestCommittedFixtureRoomsParseWithTheRMUDProfile(t *testing.T) {
 		}
 	}
 }
+
+// Every room the expectation records in the walk's main frame sits exactly
+// where dead reckoning over the walk's real moves put it: autorecord keeps the
+// walked geometry (rooms in a relocation frame have no fixed offset).
+func TestCommittedFixtureExpectationKeepsTheWalkGeometry(t *testing.T) {
+	for _, path := range committedFixtures(t) {
+		f, err := LoadFixture(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range f.Expect.Rooms {
+			room, ok := f.RoomByID(r.Room)
+			if !ok {
+				t.Fatalf("%s: expected room %d is not a fixture room", filepath.Base(path), r.Room)
+			}
+			if room.Frame == 0 && (room.X != r.X || room.Y != r.Y || room.L != r.L) {
+				t.Errorf("%s room %d: expected at %d,%d,%d, walked at %d,%d,%d", filepath.Base(path), r.Room, r.X, r.Y, r.L, room.X, room.Y, room.L)
+			}
+		}
+	}
+}

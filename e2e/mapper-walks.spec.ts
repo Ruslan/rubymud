@@ -16,15 +16,17 @@ import { WalkDriver, coordKey, loadWalk, type WalkFixture } from "./walk-replay"
 const FIXTURE_DIR = process.env.WALK_FIXTURE_DIR ?? "e2e/fixtures/walks";
 const fixtures = readdirSync(join(repoRoot, FIXTURE_DIR)).filter((name) => name.endsWith(".json")).sort();
 
-const stacks: LiveStack[] = [];
-let failed = false;
-test.afterEach(async ({}, testInfo) => { if (testInfo.status !== testInfo.expectedStatus) failed = true; });
-test.afterAll(async () => {
-  const preserve = failed || process.env.KEEP_E2E_ARTIFACTS === "1";
-  for (const stack of stacks) {
-    const target = await stack.cleanup(preserve);
-    if (target) console.log(`E2E artifacts: ${target}`);
-  }
+// Each walk's stack (mudhost + replay MUD) is stopped at the end of its own
+// test; its run directory is kept (tmp/e2e-artifacts) only when that test
+// failed or KEEP_E2E_ARTIFACTS=1.
+let current: LiveStack | undefined;
+test.afterEach(async ({}, testInfo) => {
+  const stack = current;
+  current = undefined;
+  if (!stack) return;
+  const preserve = testInfo.status !== testInfo.expectedStatus || process.env.KEEP_E2E_ARTIFACTS === "1";
+  const target = await stack.cleanup(preserve);
+  if (target) console.log(`E2E artifacts: ${target}`);
 });
 
 // Fixtures whose walk shows a mapper defect are listed here with the reason;
@@ -49,7 +51,7 @@ for (const file of fixtures) {
     test.setTimeout(120_000);
     const knownDefect = Boolean(KNOWN_DEFECTS[walk.name]);
     const stack = await LiveStack.start({ walkFixture: path, pushOnScan: knownDefect });
-    stacks.push(stack);
+    current = stack;
     await page.context().addInitScript(() => {
       localStorage.setItem("pane-layout", JSON.stringify({
         columns: [{ id: "col-e2e", panes: [{ id: "pane-main", buffer: "main" }, { id: "pane-map", buffer: "~map" }], rowSizes: [45, 55] }],
@@ -82,14 +84,8 @@ function expectRecordedMap(driver: WalkDriver, walk: WalkFixture): void {
   const edge = (e: { from: { x: number; y: number; l: number }; dir: string; to: { x: number; y: number; l: number }; door?: boolean }) =>
     `${coordKey(e.from)} ${e.dir} -> ${coordKey(e.to)}${e.door ? " door" : ""}`;
   expect(driver.recordedEdges().map(edge).sort(), "recorded autorecord passages").toEqual(walk.expect.edges.map(edge).sort());
-
-  // The recorded geometry is the walk's own: a room recorded in the walk's
-  // main frame sits exactly where dead reckoning over the real moves put it.
-  for (const r of walk.expect.rooms) {
-    const room = driver.room(r.room);
-    if (room.frame) continue;
-    expect(coordKey(r), `room ${room.id} "${room.hint}" geometry`).toBe(coordKey(room));
-  }
+  // That the expected coordinates are the walk's own geometry is a property
+  // of the fixture, checked in Go (TestCommittedFixtureExpectationKeepsTheWalkGeometry).
 }
 
 function byAt(a: { at: string }, b: { at: string }): number {
