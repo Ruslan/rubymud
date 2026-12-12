@@ -41,7 +41,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("migrations failed: %w", err)
 	}
 
-	store := &Store{db: db, dbPath: dbPath}
+	store := &Store{db: db, dbPath: dbPath, dsn: dsn}
 	if err := store.BackfillMissingSessionProfiles(); err != nil {
 		return nil, err
 	}
@@ -78,6 +78,9 @@ func Open(path string) (*Store, error) {
 	// mostly free pages, and one VACUUM turns on incremental auto-vacuum.
 	if err := store.convertToIncrementalVacuum(); err != nil {
 		log.Printf("log archives: one-time VACUUM failed, the file keeps its size: %v", err)
+	}
+	if err := store.refreshLogIDFloor(store.db); err != nil {
+		return nil, fmt.Errorf("log id floor: %w", err)
 	}
 
 	if dbPath != "" {

@@ -1008,11 +1008,11 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			content, isError = err.Error(), true
 			break
 		}
-		entries, err := s.store.LogRangeBeforeAcrossArchives(sid, buffer, *args.BeforeID, args.Limit)
+		entries, report, err := s.store.LogRangeBeforeAcrossArchives(sid, buffer, *args.BeforeID, args.Limit)
 		if err != nil {
 			return nil, err
 		}
-		content = s.formatMcpEntries(entries, "", s.resolveRequestLocation(sid, args.Tz))
+		content = s.formatMcpEntries(entries, "", s.resolveRequestLocation(sid, args.Tz)) + mcpArchiveNote(report.Incomplete)
 		s.mcpRememberCursor(mcpSessionID, sid, buffer, mcpMaxEntryID(entries))
 
 	case "mud_search":
@@ -1059,10 +1059,11 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			content, isError = err.Error(), true
 			break
 		}
-		groups, _, err := s.store.SearchLogsDetailedForBuffer(sid, buffer, *args.Query, contextLines, args.BeforeID)
+		page, err := s.store.SearchLogsPage(sid, buffer, *args.Query, contextLines, args.BeforeID)
 		if err != nil {
 			return nil, err
 		}
+		groups := page.Groups
 
 		if len(groups) == 0 {
 			content = "No matches found."
@@ -1079,6 +1080,7 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			}
 			s.mcpRememberCursor(mcpSessionID, sid, buffer, mcpMaxEntryID(shown))
 		}
+		content += mcpArchiveNote(page.Incomplete)
 
 	case "mud_send_command":
 		var args struct {

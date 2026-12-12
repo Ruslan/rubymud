@@ -1,8 +1,9 @@
 package storage
 
 // Readers that cover the main database and the log archives together (see
-// log_archive.go). An archive that fails while being read is skipped with one
-// log line, never reported to the caller.
+// log_archive.go). An archive that cannot be read is skipped and logged, and
+// the result says so (Incomplete), so a reader never mistakes a gap for an
+// empty period.
 
 import (
 	"time"
@@ -10,11 +11,22 @@ import (
 	"gorm.io/gorm"
 )
 
+// ArchiveReadReport tells a reader whether some committed archive in its
+// range could not be read.
+type ArchiveReadReport struct {
+	Incomplete bool
+	Unreadable []string
+}
+
+func (set *logSourceSet) report() ArchiveReadReport {
+	return ArchiveReadReport{Incomplete: set.incomplete(), Unreadable: append([]string(nil), set.unreadable...)}
+}
+
 // forEachLogSourceInRange calls fn for every archive whose window meets
 // [from, to] (zero: unbounded), oldest first, then for the main database. fn
 // reports whether its error came from reading the source; such an archive is
-// skipped, any other error ends the walk.
-func (s *Store) forEachLogSourceInRange(from, to SQLiteTime, fn func(logSource) (fromSource bool, err error)) error {
+// skipped and reported, any other error ends the walk.
+func (s *Store) forEachLogSourceInRange(from, to SQLiteTime, fn func(logSource) (fromSource bool, err error)) (ArchiveReadReport, error) {
 	var f, t time.Time
 	if !from.Time.IsZero() {
 		f = from.Time
@@ -24,19 +36,19 @@ func (s *Store) forEachLogSourceInRange(from, to SQLiteTime, fn func(logSource) 
 	}
 	set, err := s.logSources(f, t)
 	if err != nil {
-		return err
+		return ArchiveReadReport{}, err
 	}
 	defer set.release()
 	for _, src := range set.archives() {
 		if fromSource, err := fn(src); err != nil {
 			if !fromSource {
-				return err
+				return set.report(), err
 			}
-			s.archives.markBad(src.archive.file(), err)
+			set.fail(src, err)
 		}
 	}
 	_, err = fn(set.main())
-	return err
+	return set.report(), err
 }
 
 func dateRangeQuery(src logSource, sessionID int64, from, to SQLiteTime) *gorm.DB {
@@ -47,8 +59,8 @@ func dateRangeQuery(src logSource, sessionID int64, from, to SQLiteTime) *gorm.D
 	if !to.Time.IsZero() {
 		q = q.Where("created_at <= ?", to)
 	}
-	if src.floor > 0 {
-		q = q.Where("id > ?", src.floor)
+	if cond, args := src.mainFilter(""); cond != "" {
+		q = q.Where(cond, args...)
 	}
 	return q
 }
@@ -60,7 +72,7 @@ func (s *Store) LogRangeByDate(sessionID int64, from, to SQLiteTime, limit, offs
 	var total int64
 	entries := []LogEntry{}
 	skip := int64(offset)
-	err := s.forEachLogSourceInRange(from, to, func(src logSource) (bool, error) {
+	_, err := s.forEachLogSourceInRange(from, to, func(src logSource) (bool, error) {
 		var count int64
 		if err := dateRangeQuery(src, sessionID, from, to).Count(&count).Error; err != nil {
 			return true, err
@@ -94,8 +106,9 @@ func (s *Store) LogRangeByDate(sessionID int64, from, to SQLiteTime, limit, offs
 
 // StreamPlainLog calls fn for every visible line between from and to
 // (inclusive, zero: unbounded) in time order, archives included, without
-// holding the range in memory (the plain-text download).
-func (s *Store) StreamPlainLog(sessionID int64, from, to SQLiteTime, fn func(LogRecord) error) error {
+// holding the range in memory (the plain-text download). The report says
+// whether an archive in the range could not be read.
+func (s *Store) StreamPlainLog(sessionID int64, from, to SQLiteTime, fn func(LogRecord) error) (ArchiveReadReport, error) {
 	return s.forEachLogSourceInRange(from, to, func(src logSource) (bool, error) {
 		rows, err := dateRangeQuery(src, sessionID, from, to).Order("created_at ASC, id ASC").Rows()
 		if err != nil {
@@ -131,8 +144,8 @@ func visibleIDRangeIn(src logSource, sessionID int64, buffer string, after, befo
 	if buffer != "" {
 		q = q.Where("window_name = ?", buffer)
 	}
-	if after < src.floor {
-		after = src.floor
+	if cond, args := src.mainFilter(""); cond != "" {
+		q = q.Where(cond, args...)
 	}
 	if after > 0 {
 		q = q.Where("id > ?", after)
@@ -160,14 +173,6 @@ func visibleIDRangeIn(src logSource, sessionID int64, buffer string, after, befo
 	return entries, nil
 }
 
-// holds reports whether id belongs to src's id range.
-func (src logSource) holds(id int64) bool {
-	if src.archive != nil {
-		return id >= src.meta.MinID && id <= src.meta.MaxID
-	}
-	return id > src.floor
-}
-
 // LogContext returns up to before visible lines before entryID, the entry and
 // up to after lines following it, crossing from an archive into its
 // neighbours (or the main database) when the entry sits near the edge. It
@@ -178,26 +183,32 @@ func (s *Store) LogContext(sessionID, entryID int64, before, after int) ([]LogEn
 		return nil, err
 	}
 	defer set.release()
-	sources := append(set.archives(), set.main())
+	main := set.main()
+	sources := append(append([]logSource(nil), set.archives()...), main)
 	at := -1
-	for i, src := range sources {
-		if src.holds(entryID) {
-			at = i
+	anchor, err := visibleIDRangeIn(main, sessionID, "", entryID-1, entryID+1, false, 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(anchor) == 1 {
+		at = len(sources) - 1
+	} else {
+		for i, src := range sources[:len(sources)-1] {
+			if entryID < src.meta.MinID || entryID > src.meta.MaxID {
+				continue
+			}
+			anchor, err = visibleIDRangeIn(src, sessionID, "", entryID-1, entryID+1, false, 1)
+			if err != nil {
+				set.fail(src, err)
+				return nil, gorm.ErrRecordNotFound
+			}
+			if len(anchor) == 1 {
+				at = i
+			}
 			break
 		}
 	}
 	if at < 0 {
-		return nil, gorm.ErrRecordNotFound
-	}
-	anchor, err := visibleIDRangeIn(sources[at], sessionID, "", entryID-1, entryID+1, false, 1)
-	if err != nil {
-		if sources[at].archive != nil {
-			s.archives.markBad(sources[at].archive.file(), err)
-			return nil, gorm.ErrRecordNotFound
-		}
-		return nil, err
-	}
-	if len(anchor) == 0 {
 		return nil, gorm.ErrRecordNotFound
 	}
 
@@ -208,7 +219,7 @@ func (s *Store) LogContext(sessionID, entryID int64, before, after int) ([]LogEn
 			if sources[i].archive == nil {
 				return nil, err
 			}
-			s.archives.markBad(sources[i].archive.file(), err)
+			set.fail(sources[i], err)
 			break
 		}
 		older = append(page, older...)
@@ -220,7 +231,7 @@ func (s *Store) LogContext(sessionID, entryID int64, before, after int) ([]LogEn
 			if sources[i].archive == nil {
 				return nil, err
 			}
-			s.archives.markBad(sources[i].archive.file(), err)
+			set.fail(sources[i], err)
 			break
 		}
 		newer = append(newer, page...)
@@ -230,22 +241,21 @@ func (s *Store) LogContext(sessionID, entryID int64, before, after int) ([]LogEn
 }
 
 // LogRangeBeforeAcrossArchives returns up to limit visible lines of one
-// buffer ("" for all) older than beforeID, continuing into the archives when
-// the main database runs out (the MCP output range). Chronological order.
-func (s *Store) LogRangeBeforeAcrossArchives(sessionID int64, buffer string, beforeID int64, limit int) ([]LogEntry, error) {
+// buffer ("" for all) older than beforeID (0: newest), continuing into the
+// archives when the main database runs out (the MCP output range), in
+// chronological order, and whether an archive it needed was unreadable.
+func (s *Store) LogRangeBeforeAcrossArchives(sessionID int64, buffer string, beforeID int64, limit int) ([]LogEntry, ArchiveReadReport, error) {
 	set, err := s.logSources(time.Time{}, time.Time{})
 	if err != nil {
-		return nil, err
+		return nil, ArchiveReadReport{}, err
 	}
 	defer set.release()
-	main := set.main()
-	var out []LogEntry
-	if beforeID <= 0 || beforeID > main.floor+1 {
-		page, err := visibleIDRangeIn(main, sessionID, buffer, 0, beforeID, true, limit)
-		if err != nil {
-			return nil, err
-		}
-		out = page
+	out, err := visibleIDRangeIn(set.main(), sessionID, buffer, 0, beforeID, true, limit)
+	if err != nil {
+		return nil, ArchiveReadReport{}, err
+	}
+	if len(out) >= limit {
+		return out, ArchiveReadReport{}, nil
 	}
 	archives := set.archives()
 	for i := len(archives) - 1; i >= 0 && len(out) < limit; i-- {
@@ -255,10 +265,10 @@ func (s *Store) LogRangeBeforeAcrossArchives(sessionID int64, buffer string, bef
 		}
 		page, err := visibleIDRangeIn(src, sessionID, buffer, 0, beforeID, true, limit-len(out))
 		if err != nil {
-			s.archives.markBad(src.archive.file(), err)
+			set.fail(src, err)
 			continue
 		}
 		out = append(page, out...)
 	}
-	return out, nil
+	return out, set.report(), nil
 }

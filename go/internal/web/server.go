@@ -1699,11 +1699,12 @@ func (s *Server) listSearch(w http.ResponseWriter, r *http.Request) {
 		beforeID = 9223372036854775807
 	}
 
-	groups, cursor, err := s.store.SearchLogsDetailed(id, query, 5, beforeID)
+	page, err := s.store.SearchLogsPage(id, "", query, 5, beforeID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	groups, cursor := page.Groups, page.Cursor
 
 	loc := s.resolveRequestLocation(id, r.URL.Query().Get("tz"))
 	localGroups := make([][]logEntryWithTZ, len(groups))
@@ -1715,6 +1716,8 @@ func (s *Server) listSearch(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{
 		"groups": localGroups,
 		"cursor": cursor,
+		// Some archived period could not be read: older matches may be missing.
+		"incomplete": page.Incomplete,
 	})
 }
 
@@ -1785,10 +1788,15 @@ func (s *Server) downloadLogs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", "attachment; filename=logs.txt")
 
 	// Archived days included: the stream runs through the log archives first.
-	err = s.store.StreamPlainLog(id, from, to, func(record storage.LogRecord) error {
+	report, err := s.store.StreamPlainLog(id, from, to, func(record storage.LogRecord) error {
 		_, err := fmt.Fprintf(w, "[%s] %s\n", record.CreatedAt.Time.In(loc).Format("2006-01-02 15:04:05 -0700"), record.PlainText)
 		return err
 	})
+	// The status is sent already: an incomplete download says so in its last
+	// line instead of ending as if it were whole.
+	if trailer := exportIncompleteNote(report, err); trailer != "" {
+		fmt.Fprintf(w, "[%s]\n", trailer)
+	}
 	if err != nil {
 		log.Printf("log download: %v", err)
 	}

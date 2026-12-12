@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -9,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/glebarez/sqlite"
@@ -29,16 +29,28 @@ const (
 	LogArchiveMinInterval = 24 * time.Hour
 
 	// logArchivePendingKey names an archive being written and not committed
-	// yet; a crash leaves it behind and the next rotation removes it.
+	// yet; the next rotation moves a leftover one to quarantine.
 	logArchivePendingKey = "logs.archive.pending"
 	// logArchiveVacuumMaxBytes: the one-time VACUUM that turns on incremental
 	// auto-vacuum runs at startup only when the main database's live content
 	// is at most this big (after a first rotation), so it takes seconds.
 	logArchiveVacuumMaxBytes = 400 << 20
 	logArchiveLevel          = 11
-	// logArchiveDeleteTarget is the longest a delete batch should hold the
-	// write lock; a game line arriving meanwhile waits at most about this.
-	logArchiveDeleteTarget = 20 * time.Millisecond
+	// logArchiveWriteTarget is the longest a delete batch or an
+	// incremental_vacuum step should hold the write lock; a game line arriving
+	// meanwhile waits at most about this.
+	logArchiveWriteTarget = 20 * time.Millisecond
+	// After a failed rotation the next try waits logArchiveRetryBase, doubling
+	// with each further failure up to logArchiveRetryMax.
+	logArchiveRetryBase = time.Hour
+	logArchiveRetryMax  = 24 * time.Hour
+	// logArchiveLockName is the lock file in the archive directory that keeps
+	// two processes sharing a data directory from rotating at once.
+	logArchiveLockName = ".rotate.lock"
+	// logArchiveQuarantine is the subdirectory that receives archive files
+	// that are not part of the committed history. They are never deleted.
+	logArchiveQuarantine = "quarantine"
+	logArchiveMaxVacuum  = 8192
 )
 
 // LogArchiveConfig drives rotation. Tests and the loopback-only e2e hook
@@ -57,14 +69,21 @@ type LogArchiveConfig struct {
 	// up to 330 ms.
 	DeleteBatch int
 	DeletePause time.Duration
-	// VacuumPages are freed per incremental_vacuum step.
+	// VacuumPages is the first incremental_vacuum step; later steps double or
+	// halve to stay near logArchiveWriteTarget.
 	VacuumPages int
 	// Level is the zstd level (1-22).
 	Level int
-	// afterCopy, afterRename and afterCommit are crash-test seams.
+
+	// afterCopy, afterRename and afterCommit simulate a crash at that step:
+	// their error ends the run with nothing cleaned up and no failure counted.
 	afterCopy   func() error
 	afterRename func() error
 	afterCommit func() error
+	// tamperArchive changes the archive being built (verify tests).
+	tamperArchive func(*gorm.DB) error
+	// freeSpace reports the bytes available in a directory.
+	freeSpace func(string) (uint64, error)
 }
 
 func DefaultLogArchiveConfig() LogArchiveConfig {
@@ -75,7 +94,7 @@ func DefaultLogArchiveConfig() LogArchiveConfig {
 		MinInterval: LogArchiveMinInterval,
 		DeleteBatch: 100,
 		DeletePause: 20 * time.Millisecond,
-		VacuumPages: 1024,
+		VacuumPages: 64,
 		Level:       logArchiveLevel,
 	}
 }
@@ -100,7 +119,26 @@ func (c LogArchiveConfig) withDefaults() LogArchiveConfig {
 	if c.Level <= 0 {
 		c.Level = d.Level
 	}
+	if c.freeSpace == nil {
+		c.freeSpace = logarchive.FreeSpace
+	}
 	return c
+}
+
+// simulatedCrash marks the error of a crash seam.
+type simulatedCrash struct{ err error }
+
+func (c simulatedCrash) Error() string { return c.err.Error() }
+func (c simulatedCrash) Unwrap() error { return c.err }
+
+func crashSeam(f func() error) error {
+	if f == nil {
+		return nil
+	}
+	if err := f(); err != nil {
+		return simulatedCrash{err}
+	}
+	return nil
 }
 
 // LogRotationPlan is what a rotation would do now and why it would or would
@@ -110,49 +148,20 @@ type LogRotationPlan struct {
 	Reason string
 	// Cutoff is the window end: the last UTC midnight at least MinAge ago.
 	Cutoff time.Time
-	// From is the window start: the previous window's end, or the UTC day of
-	// the oldest line for the first rotation.
+	// From is the window start: the previous window's end (or the day of an
+	// older line left in the window, see ThroughID), or the UTC day of the
+	// oldest line for the first rotation.
 	From time.Time
 	// The window is ids (AfterID, ThroughID]: every line up to ThroughID
-	// predates Cutoff.
+	// predates Cutoff. The newest line never moves (ThroughID < max(id)):
+	// SQLite gives a new row max(id)+1, so new lines keep getting ids above
+	// the archives, and a command hint, which goes on the latest line, never
+	// lands on a line that is archived already. That line moves with the
+	// next window.
 	AfterID, ThroughID int64
 	Rows               int64
 	EstimatedBytes     int64
 	Name               string
-}
-
-type logArchiveState struct {
-	boundary int64
-	through  time.Time
-	lastRun  time.Time
-	pending  string
-}
-
-func (s *Store) logArchiveState() (logArchiveState, error) {
-	var st logArchiveState
-	var err error
-	if st.boundary, err = s.logArchiveBoundary(); err != nil {
-		return st, err
-	}
-	parse := func(key string) (time.Time, error) {
-		raw, err := s.GetSetting(key)
-		if err != nil || raw == "" {
-			return time.Time{}, err
-		}
-		t, err := time.Parse(time.RFC3339Nano, raw)
-		if err != nil {
-			return time.Time{}, fmt.Errorf("%s: %w", key, err)
-		}
-		return t.UTC(), nil
-	}
-	if st.through, err = parse(logArchiveThroughKey); err != nil {
-		return st, err
-	}
-	if st.lastRun, err = parse(logArchiveLastRunKey); err != nil {
-		return st, err
-	}
-	st.pending, err = s.GetSetting(logArchivePendingKey)
-	return st, err
 }
 
 // utcDay is the UTC midnight starting t's UTC day.
@@ -167,6 +176,15 @@ func utcDay(t time.Time) time.Time {
 // suffix compares correctly with both.
 func sqliteTimeBound(t time.Time) string {
 	return t.UTC().Format("2006-01-02T15:04:05")
+}
+
+// retryWait is how long the next rotation waits after failures failed runs.
+func retryWait(failures int) time.Duration {
+	wait := logArchiveRetryBase
+	for i := 1; i < failures && wait < logArchiveRetryMax; i++ {
+		wait *= 2
+	}
+	return min(wait, logArchiveRetryMax)
 }
 
 // PlanLogRotation decides whether a rotation is due. It reads a handful of
@@ -188,6 +206,12 @@ func (s *Store) PlanLogRotation(cfg LogArchiveConfig) (LogRotationPlan, error) {
 	now := cfg.Now().UTC()
 	plan.Cutoff = utcDay(now.Add(-cfg.MinAge))
 	plan.AfterID = st.boundary
+	if st.failures > 0 && !st.lastFailure.IsZero() {
+		if wait := retryWait(st.failures); now.Sub(st.lastFailure) < wait {
+			plan.Reason = fmt.Sprintf("%d failed rotations; next try %s after the last", st.failures, wait)
+			return plan, nil
+		}
+	}
 	if !st.lastRun.IsZero() && now.Sub(st.lastRun) <= cfg.MinInterval {
 		plan.Reason = fmt.Sprintf("last rotation %s ago", now.Sub(st.lastRun).Round(time.Minute))
 		return plan, nil
@@ -209,7 +233,8 @@ func (s *Store) PlanLogRotation(cfg LogArchiveConfig) (LogRotationPlan, error) {
 	}
 	minID, maxID := *bounds.MinID, *bounds.MaxID
 
-	// ThroughID: the last id before the first line at or after the cutoff.
+	// ThroughID: the last id before the first line at or after the cutoff,
+	// and never the newest line.
 	var sessions []int64
 	if err := s.db.Raw(`SELECT id FROM sessions`).Scan(&sessions).Error; err != nil {
 		return plan, err
@@ -224,8 +249,8 @@ func (s *Store) PlanLogRotation(cfg LogArchiveConfig) (LogRotationPlan, error) {
 			firstRecent = *id
 		}
 	}
-	plan.ThroughID = maxID
-	if firstRecent > 0 {
+	plan.ThroughID = maxID - 1
+	if firstRecent > 0 && firstRecent-1 < plan.ThroughID {
 		plan.ThroughID = firstRecent - 1
 	}
 	low := max(st.boundary, minID-1)
@@ -248,13 +273,12 @@ func (s *Store) PlanLogRotation(cfg LogArchiveConfig) (LogRotationPlan, error) {
 	span := maxID - minID + 1
 	plan.EstimatedBytes = int64(float64(plan.Rows) * float64((pageCount-freelist)*pageSize) / float64(span))
 
-	if st.through.IsZero() {
-		var oldest SQLiteTime
-		if err := s.db.Raw(`SELECT created_at FROM log_entries WHERE id > ? ORDER BY id LIMIT 1`, low).Scan(&oldest).Error; err != nil {
-			return plan, err
-		}
-		plan.From = utcDay(oldest.Time)
-	} else {
+	var oldest SQLiteTime
+	if err := s.db.Raw(`SELECT created_at FROM log_entries WHERE id > ? ORDER BY id LIMIT 1`, low).Scan(&oldest).Error; err != nil {
+		return plan, err
+	}
+	plan.From = utcDay(oldest.Time)
+	if !st.through.IsZero() && st.through.Before(plan.From) {
 		plan.From = st.through
 	}
 	if !plan.From.Before(plan.Cutoff) {
@@ -271,7 +295,10 @@ func (s *Store) PlanLogRotation(cfg LogArchiveConfig) (LogRotationPlan, error) {
 
 // LogRotationResult reports one rotation.
 type LogRotationResult struct {
-	Plan     LogRotationPlan
+	Plan LogRotationPlan
+	// Locked: another rotation on the same data directory was running, so
+	// this one did nothing.
+	Locked   bool
 	Archived bool
 	Entries  int64
 	Overlays int64
@@ -281,21 +308,25 @@ type LogRotationResult struct {
 	// MaxDeleteLock is the longest single delete batch (write lock held).
 	MaxDeleteLock time.Duration
 	// DeleteBatches counts the delete writes, SlowDeleteBatches those over
-	// logArchiveDeleteTarget.
+	// logArchiveWriteTarget.
 	DeleteBatches, SlowDeleteBatches int
-	BuildTime                        time.Duration
-	VerifyTime                       time.Duration
-	DeleteTime                       time.Duration
-	VacuumTime                       time.Duration
+	// VacuumSteps counts incremental_vacuum steps, VacuumFirstStep is the
+	// first one's page budget and MaxVacuumStep the longest.
+	VacuumSteps, VacuumFirstStep int
+	MaxVacuumStep                time.Duration
+	BuildTime                    time.Duration
+	VerifyTime                   time.Duration
+	DeleteTime                   time.Duration
+	VacuumTime                   time.Duration
 }
 
-var rotateMu sync.Map // per database path: one rotation at a time
-
 // RotateLogs finishes any interrupted rotation and runs a new one when it is
-// due. Each step is safe to interrupt: until the commit the archive is
-// ignored (and removed by the next run); after it, the main-database rows at
-// or below the boundary are hidden from the combined readers and the delete
-// resumes on the next run.
+// due. It holds an exclusive lock file in the archive directory throughout,
+// so a second process on the same data directory skips instead of
+// interfering. Each step is safe to interrupt: an archive counts only once it
+// is in the committed list (anything else is moved to quarantine by the next
+// run), and the main-database rows it holds are skipped by the combined
+// readers until the delete, which resumes on the next run, removes them.
 func (s *Store) RotateLogs(ctx context.Context, cfg LogArchiveConfig) (LogRotationResult, error) {
 	cfg = cfg.withDefaults()
 	var res LogRotationResult
@@ -303,21 +334,30 @@ func (s *Store) RotateLogs(ctx context.Context, cfg LogArchiveConfig) (LogRotati
 	if dir == "" {
 		return res, errNoArchiveDir
 	}
-	lock, _ := rotateMu.LoadOrStore(s.dbPath, &sync.Mutex{})
-	lock.(*sync.Mutex).Lock()
-	defer lock.(*sync.Mutex).Unlock()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return res, err
+	}
+	unlock, ok, err := logarchive.TryLock(filepath.Join(dir, logArchiveLockName))
+	if err != nil {
+		return res, fmt.Errorf("rotation lock: %w", err)
+	}
+	if !ok {
+		res.Locked = true
+		res.Plan.Reason = "another rotation is running on this data directory"
+		return res, nil
+	}
+	defer unlock()
+	defer s.refreshLogIDFloor(s.db)
 
 	st, err := s.logArchiveState()
 	if err != nil {
 		return res, err
 	}
-	if err := s.cleanUncommittedArchive(dir, st.pending); err != nil {
+	if err := s.recoverArchiveDir(ctx, dir, st); err != nil {
 		return res, err
 	}
-	if st.boundary > 0 {
-		if err := s.deleteArchivedLines(ctx, cfg, st.boundary, &res); err != nil {
-			return res, err
-		}
+	if err := s.deleteArchivedLines(ctx, cfg, st, &res); err != nil {
+		return res, err
 	}
 
 	plan, err := s.PlanLogRotation(cfg)
@@ -328,183 +368,337 @@ func (s *Store) RotateLogs(ctx context.Context, cfg LogArchiveConfig) (LogRotati
 		}
 		return res, err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return res, err
-	}
-	if err := s.SetSetting(logArchivePendingKey, plan.Name); err != nil {
-		return res, err
-	}
-
-	start := time.Now()
-	finalPath := filepath.Join(dir, plan.Name)
-	meta, err := s.buildLogArchive(ctx, cfg, dir, plan)
+	st, err = s.archiveWindow(ctx, cfg, dir, st, plan, &res)
 	if err != nil {
-		os.Remove(finalPath)
-		return res, fmt.Errorf("build %s: %w", plan.Name, err)
-	}
-	res.BuildTime = time.Since(start)
-	if cfg.afterRename != nil {
-		if err := cfg.afterRename(); err != nil {
-			return res, err
+		var crash simulatedCrash
+		if !errors.As(err, &crash) && ctx.Err() == nil {
+			s.recordRotationFailure(cfg, st)
 		}
+		return res, err
 	}
-
-	start = time.Now()
-	if err := s.verifyLogArchive(dir, plan, meta); err != nil {
-		os.Remove(finalPath)
-		s.SetSetting(logArchivePendingKey, "")
-		return res, fmt.Errorf("verify %s: %w", plan.Name, err)
+	if err := crashSeam(cfg.afterCommit); err != nil {
+		return res, err
 	}
-	res.VerifyTime = time.Since(start)
-	if info, err := os.Stat(finalPath); err == nil {
-		res.ArchiveBytes = info.Size()
-	}
-
-	if err := s.SetSettings(map[string]string{
-		logArchiveBoundaryKey: strconv.FormatInt(plan.ThroughID, 10),
-		logArchiveThroughKey:  plan.Cutoff.Format(time.RFC3339),
-		logArchiveLastRunKey:  cfg.Now().UTC().Format(time.RFC3339Nano),
-		logArchivePendingKey:  "",
-	}); err != nil {
-		return res, fmt.Errorf("commit %s: %w", plan.Name, err)
-	}
-	res.Archived, res.Entries, res.Overlays = true, meta.Entries, meta.Overlays
-	log.Printf("log archives: wrote %s (%d lines, %d overlays, %d KB) in %v", plan.Name, meta.Entries, meta.Overlays, res.ArchiveBytes>>10, (res.BuildTime + res.VerifyTime).Round(time.Millisecond))
-	if cfg.afterCommit != nil {
-		if err := cfg.afterCommit(); err != nil {
-			return res, err
-		}
-	}
-
-	if err := s.deleteArchivedLines(ctx, cfg, plan.ThroughID, &res); err != nil {
+	if err := s.deleteArchivedLines(ctx, cfg, st, &res); err != nil {
 		return res, err
 	}
 	err = s.incrementalVacuum(ctx, cfg, &res)
 	return res, err
 }
 
-// cleanUncommittedArchive removes what an interrupted rotation left: the
-// archive it was writing (named in the pending setting) and temporary files.
-func (s *Store) cleanUncommittedArchive(dir, pending string) error {
-	if pending != "" {
-		if _, _, ok := logarchive.ParseName(pending); ok {
-			if err := os.Remove(filepath.Join(dir, pending)); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-			log.Printf("log archives: removed %s, left by an interrupted rotation", pending)
-		}
-		if err := s.SetSetting(logArchivePendingKey, ""); err != nil {
+func (s *Store) recordRotationFailure(cfg LogArchiveConfig, st logArchiveState) {
+	n := st.failures + 1
+	log.Printf("log archives: rotation failed (%d in a row), next try in %s", n, retryWait(n))
+	if err := s.SetSettings(map[string]string{
+		logArchiveFailuresKey:    strconv.Itoa(n),
+		logArchiveLastFailureKey: cfg.Now().UTC().Format(time.RFC3339Nano),
+	}); err != nil {
+		log.Printf("log archives: cannot record the failure: %v", err)
+	}
+}
+
+// archiveWindow writes plan's window to an archive, verifies it and commits
+// it, returning the new committed state. On failure it removes only the
+// files this run created; the pending setting stays if that fails, so the
+// next run moves the file to quarantine.
+func (s *Store) archiveWindow(ctx context.Context, cfg LogArchiveConfig, dir string, st logArchiveState, plan LogRotationPlan, res *LogRotationResult) (logArchiveState, error) {
+	// At its peak the build holds two uncompressed copies (the first and the
+	// compact one); the estimate counts the window's share of the main
+	// database.
+	need := uint64(5 * max(plan.EstimatedBytes, 0) / 2)
+	free, err := cfg.freeSpace(dir)
+	if err != nil {
+		return st, fmt.Errorf("free space in %s: %w", dir, err)
+	}
+	if free < need {
+		return st, fmt.Errorf("not enough free space in %s: %d MB free, about %d MB needed", dir, free>>20, need>>20)
+	}
+	if err := s.SetSetting(logArchivePendingKey, plan.Name); err != nil {
+		return st, err
+	}
+	finalPath := filepath.Join(dir, plan.Name)
+	created := false
+	fail := func(err error) error {
+		var crash simulatedCrash
+		if errors.As(err, &crash) {
 			return err
 		}
+		if created {
+			if rmErr := os.Remove(finalPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				log.Printf("log archives: cannot remove %s after a failed rotation (the next run moves it to quarantine): %v", plan.Name, rmErr)
+				return err
+			}
+		}
+		if setErr := s.SetSetting(logArchivePendingKey, ""); setErr != nil {
+			log.Printf("log archives: cannot clear the pending archive: %v", setErr)
+		}
+		return err
 	}
+
+	start := time.Now()
+	meta, err := s.buildLogArchive(ctx, cfg, dir, plan, &created)
+	if err != nil {
+		return st, fail(fmt.Errorf("build %s: %w", plan.Name, err))
+	}
+	res.BuildTime = time.Since(start)
+	if err := crashSeam(cfg.afterRename); err != nil {
+		return st, err
+	}
+
+	start = time.Now()
+	if err := s.verifyLogArchive(ctx, dir, plan, meta); err != nil {
+		return st, fail(fmt.Errorf("verify %s: %w", plan.Name, err))
+	}
+	res.VerifyTime = time.Since(start)
+	if info, err := os.Stat(finalPath); err == nil {
+		res.ArchiveBytes = info.Size()
+	}
+
+	next := st
+	next.boundary = plan.ThroughID
+	next.through = plan.Cutoff
+	next.lastRun = cfg.Now().UTC()
+	next.committed = append(append([]committedArchive(nil), st.committed...), committedArchive{Name: plan.Name, MinID: meta.MinID, MaxID: meta.MaxID})
+	next.failures, next.lastFailure = 0, time.Time{}
+	list, err := json.Marshal(next.committed)
+	if err != nil {
+		return st, fail(err)
+	}
+	if err := s.SetSettings(map[string]string{
+		logArchiveBoundaryKey:    strconv.FormatInt(next.boundary, 10),
+		logArchiveThroughKey:     next.through.Format(time.RFC3339),
+		logArchiveLastRunKey:     next.lastRun.Format(time.RFC3339Nano),
+		logArchiveCommittedKey:   string(list),
+		logArchivePendingKey:     "",
+		logArchiveFailuresKey:    "",
+		logArchiveLastFailureKey: "",
+	}); err != nil {
+		// Not committed: the file stays pending and goes to quarantine.
+		return st, fmt.Errorf("commit %s: %w", plan.Name, err)
+	}
+	res.Archived, res.Entries, res.Overlays = true, meta.Entries, meta.Overlays
+	log.Printf("log archives: wrote %s (%d lines, %d overlays, %d KB) in %v", plan.Name, meta.Entries, meta.Overlays, res.ArchiveBytes>>10, (res.BuildTime + res.VerifyTime).Round(time.Millisecond))
+	return next, nil
+}
+
+// recoverArchiveDir sorts out what earlier runs left in the archive
+// directory, under the rotation lock: an uncompressed build copy is removed
+// (its lines are still in the main database); a committed archive whose
+// rename did not reach the disk is renamed into place and checked; any other
+// archive file that is not in the committed list (a half-written one, one
+// from a database restored from backup) is moved to quarantine/, never
+// deleted. The pending setting is cleared only once all of that succeeded.
+func (s *Store) recoverArchiveDir(ctx context.Context, dir string, st logArchiveState) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return err
+	}
+	committed := st.committedByName()
+	present := map[string]bool{}
+	for _, e := range entries {
+		present[e.Name()] = true
 	}
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasPrefix(name, ".building-") || strings.HasSuffix(name, logarchive.Suffix+".tmp") {
-			os.Remove(filepath.Join(dir, name))
+		path := filepath.Join(dir, name)
+		switch {
+		case e.IsDir():
+		case strings.HasPrefix(name, ".building-"):
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		case strings.HasSuffix(name, logarchive.Suffix+".tmp"):
+			final := strings.TrimSuffix(name, ".tmp")
+			c, isCommitted := committed[final]
+			switch {
+			case isCommitted && !present[final]:
+				if err := logarchive.RenameNoReplace(path, filepath.Join(dir, final)); err != nil {
+					return err
+				}
+				if err := logarchive.SyncDir(dir); err != nil {
+					return err
+				}
+				if err := checkCommittedArchive(ctx, dir, c); err != nil {
+					log.Printf("log archives: %s was committed but its file is damaged: %v", final, err)
+					if err := quarantineArchive(dir, final); err != nil {
+						return err
+					}
+					continue
+				}
+				log.Printf("log archives: finished renaming the committed archive %s", final)
+			case isCommitted:
+				if err := quarantineArchive(dir, name); err != nil {
+					return err
+				}
+			default:
+				// A compression that never finished: its lines are still in
+				// the main database.
+				if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+			}
+		default:
+			if _, _, ok := logarchive.ParseName(name); !ok {
+				continue
+			}
+			if _, ok := committed[name]; ok {
+				continue
+			}
+			if err := quarantineArchive(dir, name); err != nil {
+				return err
+			}
 		}
 	}
+	if st.pending == "" {
+		return nil
+	}
+	pending, _ := s.GetSetting(logArchivePendingKey)
+	if pending == "" {
+		return nil
+	}
+	return s.SetSetting(logArchivePendingKey, "")
+}
+
+// quarantineArchive moves dir/name into dir/quarantine without replacing
+// anything there.
+func quarantineArchive(dir, name string) error {
+	qdir := filepath.Join(dir, logArchiveQuarantine)
+	if err := os.MkdirAll(qdir, 0o755); err != nil {
+		return err
+	}
+	target := filepath.Join(qdir, name)
+	for i := 1; ; i++ {
+		err := logarchive.RenameNoReplace(filepath.Join(dir, name), target)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) || i > 100 {
+			return fmt.Errorf("quarantine %s: %w", name, err)
+		}
+		target = filepath.Join(qdir, fmt.Sprintf("%s.%d", name, i))
+	}
+	if err := logarchive.SyncDir(dir); err != nil {
+		return err
+	}
+	log.Printf("log archives: moved %s to %s: it is not part of the committed archives", name, target)
 	return nil
 }
 
 // buildLogArchive writes the window into dir/plan.Name: a plain SQLite file
-// built through ATTACH on one main-database connection (autocommit inserts
-// write only the attached file, so the game's writes never wait), vacuumed,
-// compressed to a .tmp file, synced and renamed into place.
-func (s *Store) buildLogArchive(ctx context.Context, cfg LogArchiveConfig, dir string, plan LogRotationPlan) (logArchiveMeta, error) {
+// built through ATTACH on a connection of its own (autocommit inserts write
+// only the attached file, so the game's writes never wait), compressed to a
+// .tmp file, synced and renamed into place without replacing anything.
+// *created reports whether dir/plan.Name is this run's file.
+func (s *Store) buildLogArchive(ctx context.Context, cfg LogArchiveConfig, dir string, plan LogRotationPlan, created *bool) (logArchiveMeta, error) {
 	meta := logArchiveMeta{From: plan.From, To: plan.Cutoff, CreatedAt: cfg.Now().UTC()}
-	building := filepath.Join(dir, ".building-"+strings.TrimSuffix(plan.Name, ".zst"))
-	os.Remove(building)
-	defer os.Remove(building)
-
-	err := s.db.Connection(func(conn *gorm.DB) error {
-		if err := conn.Exec(`ATTACH DATABASE ? AS logarch`, building).Error; err != nil {
-			return err
-		}
-		defer conn.Exec(`DETACH DATABASE logarch`)
-		for _, stmt := range []string{`PRAGMA logarch.journal_mode=OFF`, `PRAGMA logarch.synchronous=OFF`} {
-			if err := conn.Exec(stmt).Error; err != nil {
-				return err
-			}
-		}
-		for _, stmt := range logArchiveSchema {
-			if err := conn.Exec(fmt.Sprintf(stmt, "logarch")).Error; err != nil {
-				return err
-			}
-		}
-		insert := conn.Exec(`INSERT INTO logarch.log_entries SELECT id, session_id, stream, window_name, raw_text, plain_text, raw_bytes, encoding, source_type, source_id, received_at, created_at FROM main.log_entries WHERE id > ? AND id <= ? ORDER BY id`, plan.AfterID, plan.ThroughID)
-		if insert.Error != nil {
-			return insert.Error
-		}
-		meta.Entries = insert.RowsAffected
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		insert = conn.Exec(`INSERT INTO logarch.log_overlays SELECT o.id, o.log_entry_id, o.overlay_type, o.layer, o.start_offset, o.end_offset, o.payload_json, o.source_type, o.source_id, o.created_at FROM main.log_overlays o WHERE o.log_entry_id > ? AND o.log_entry_id <= ? ORDER BY o.id`, plan.AfterID, plan.ThroughID)
-		if insert.Error != nil {
-			return insert.Error
-		}
-		meta.Overlays = insert.RowsAffected
-		var ids struct{ MinID, MaxID *int64 }
-		if err := conn.Raw(`SELECT min(id) AS min_id, max(id) AS max_id FROM logarch.log_entries`).Scan(&ids).Error; err != nil {
-			return err
-		}
-		if ids.MinID == nil {
-			return errors.New("the window has no lines")
-		}
-		meta.MinID, meta.MaxID = *ids.MinID, *ids.MaxID
-		for _, stmt := range logArchiveIndexes {
-			if err := conn.Exec(fmt.Sprintf(stmt, "logarch")).Error; err != nil {
-				return err
-			}
-		}
-		for k, v := range meta.rows() {
-			if err := conn.Exec(`INSERT INTO logarch.archive_meta(key, value) VALUES (?, ?)`, k, v).Error; err != nil {
-				return err
-			}
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return conn.Exec(`VACUUM logarch`).Error
-	})
-	if err != nil {
-		return meta, err
-	}
-	if cfg.afterCopy != nil {
-		if err := cfg.afterCopy(); err != nil {
+	base := strings.TrimSuffix(plan.Name, ".zst")
+	building := filepath.Join(dir, ".building-"+base)
+	compact := filepath.Join(dir, ".building-compact-"+base)
+	for _, path := range []string{building, compact} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return meta, err
 		}
+		defer os.Remove(path)
+	}
+	if err := s.copyLogWindow(ctx, cfg, building, compact, plan, &meta); err != nil {
+		return meta, err
+	}
+	os.Remove(building)
+	if err := crashSeam(cfg.afterCopy); err != nil {
+		return meta, err
 	}
 
 	finalPath := filepath.Join(dir, plan.Name)
 	tmpPath := finalPath + ".tmp"
-	if err := compressFile(building, tmpPath, cfg.Level); err != nil {
+	if err := compressFile(ctx, compact, tmpPath, cfg.Level); err != nil {
 		os.Remove(tmpPath)
 		return meta, err
 	}
-	if err := os.Rename(tmpPath, finalPath); err != nil {
+	if err := logarchive.RenameNoReplace(tmpPath, finalPath); err != nil {
 		os.Remove(tmpPath)
 		return meta, err
 	}
-	syncDir(dir)
-	return meta, nil
+	*created = true
+	return meta, logarchive.SyncDir(dir)
 }
 
-func compressFile(src, dst string, level int) error {
+// copyLogWindow copies the window's lines and overlays into a new SQLite file
+// (building) and writes a compact copy of it to compact. Nothing goes to the
+// system temp directory: the indexes exist before the rows arrive, so no
+// index build sorts, and VACUUM INTO writes its copy straight to compact
+// (each table and index is copied in order, with full pages, where the first
+// file's index pages are left about half full).
+func (s *Store) copyLogWindow(ctx context.Context, cfg LogArchiveConfig, building, compact string, plan LogRotationPlan, meta *logArchiveMeta) error {
+	db, err := gorm.Open(sqlite.Open(withConnectionPragmas(s.dsn)), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		return err
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return err
+	}
+	defer sqlDB.Close()
+	sqlDB.SetMaxOpenConns(1)
+	conn := db.WithContext(ctx)
+
+	if err := conn.Exec(`ATTACH DATABASE ? AS logarch`, building).Error; err != nil {
+		return err
+	}
+	defer db.Exec(`DETACH DATABASE logarch`)
+	stmts := []string{`PRAGMA logarch.journal_mode=OFF`, `PRAGMA logarch.synchronous=OFF`}
+	for _, stmt := range logArchiveSchema {
+		stmts = append(stmts, fmt.Sprintf(stmt, "logarch"))
+	}
+	for _, stmt := range logArchiveIndexes {
+		stmts = append(stmts, fmt.Sprintf(stmt, "logarch"))
+	}
+	for _, stmt := range stmts {
+		if err := conn.Exec(stmt).Error; err != nil {
+			return err
+		}
+	}
+	insert := conn.Exec(`INSERT INTO logarch.log_entries SELECT id, session_id, stream, window_name, raw_text, plain_text, raw_bytes, encoding, source_type, source_id, received_at, created_at FROM main.log_entries WHERE id > ? AND id <= ? ORDER BY id`, plan.AfterID, plan.ThroughID)
+	if insert.Error != nil {
+		return insert.Error
+	}
+	meta.Entries = insert.RowsAffected
+	insert = conn.Exec(`INSERT INTO logarch.log_overlays SELECT o.id, o.log_entry_id, o.overlay_type, o.layer, o.start_offset, o.end_offset, o.payload_json, o.source_type, o.source_id, o.created_at FROM main.log_overlays o WHERE o.log_entry_id > ? AND o.log_entry_id <= ? ORDER BY o.id`, plan.AfterID, plan.ThroughID)
+	if insert.Error != nil {
+		return insert.Error
+	}
+	meta.Overlays = insert.RowsAffected
+	if cfg.tamperArchive != nil {
+		if err := cfg.tamperArchive(conn); err != nil {
+			return err
+		}
+	}
+	var ids struct{ MinID, MaxID *int64 }
+	if err := conn.Raw(`SELECT min(id) AS min_id, max(id) AS max_id FROM logarch.log_entries`).Scan(&ids).Error; err != nil {
+		return err
+	}
+	if ids.MinID == nil {
+		return errors.New("the window has no lines")
+	}
+	meta.MinID, meta.MaxID = *ids.MinID, *ids.MaxID
+	for k, v := range meta.rows() {
+		if err := conn.Exec(`INSERT INTO logarch.archive_meta(key, value) VALUES (?, ?)`, k, v).Error; err != nil {
+			return err
+		}
+	}
+	return conn.Exec(`VACUUM logarch INTO ?`, compact).Error
+}
+
+func compressFile(ctx context.Context, src, dst string, level int) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
-	if err := logarchive.Compress(out, in, level); err != nil {
+	if err := logarchive.Compress(ctx, out, in, level); err != nil {
 		out.Close()
 		return err
 	}
@@ -515,29 +709,77 @@ func compressFile(src, dst string, level int) error {
 	return out.Close()
 }
 
-// syncDir makes a rename durable where the platform allows it (not Windows).
-func syncDir(dir string) {
-	if d, err := os.Open(dir); err == nil {
-		d.Sync()
-		d.Close()
+// openArchiveFile opens dir/name through its own read-only VFS; close
+// releases both.
+func openArchiveFile(ctx context.Context, dir, name string) (db *gorm.DB, close func(), err error) {
+	v, err := logarchive.RegisterVFS(dir)
+	if err != nil {
+		return nil, nil, err
 	}
+	db, err = gorm.Open(sqlite.Open(v.DSN(name)), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		v.Close()
+		return nil, nil, err
+	}
+	sqlDB, _ := db.DB()
+	return db.WithContext(ctx), func() { sqlDB.Close(); v.Close() }, nil
+}
+
+func quickCheck(db *gorm.DB) error {
+	var check string
+	if err := db.Raw(`PRAGMA quick_check`).Scan(&check).Error; err != nil {
+		return err
+	}
+	if check != "ok" {
+		return fmt.Errorf("quick_check: %s", check)
+	}
+	return nil
+}
+
+// checkCommittedArchive checks a committed archive found under its temporary
+// name: its metadata must match the committed entry and its pages must pass
+// quick_check.
+func checkCommittedArchive(ctx context.Context, dir string, c committedArchive) error {
+	db, closeDB, err := openArchiveFile(ctx, dir, c.Name)
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+	meta, err := readLogArchiveMeta(db)
+	if err != nil {
+		return err
+	}
+	if meta.MinID != c.MinID || meta.MaxID != c.MaxID {
+		return fmt.Errorf("ids %d..%d, committed %d..%d", meta.MinID, meta.MaxID, c.MinID, c.MaxID)
+	}
+	return quickCheck(db)
+}
+
+// logWindowAggregate is a cheap fingerprint of a window's rows.
+type logWindowAggregate struct {
+	Entries, IDSum, RawLen, PlainLen int64
+	Overlays                         int64
+}
+
+func windowAggregate(db *gorm.DB, afterID, throughID int64) (logWindowAggregate, error) {
+	var agg logWindowAggregate
+	if err := db.Raw(`SELECT count(*) AS entries, coalesce(sum(id), 0) AS id_sum, coalesce(sum(length(raw_text)), 0) AS raw_len, coalesce(sum(length(plain_text)), 0) AS plain_len FROM log_entries WHERE id > ? AND id <= ?`, afterID, throughID).Scan(&agg).Error; err != nil {
+		return agg, err
+	}
+	err := db.Raw(`SELECT count(*) FROM log_overlays WHERE log_entry_id > ? AND log_entry_id <= ?`, afterID, throughID).Scan(&agg.Overlays).Error
+	return agg, err
 }
 
 // verifyLogArchive opens the new archive the way readers do and checks its
-// metadata and row counts against the main database and its pages with
-// quick_check, before anything is deleted.
-func (s *Store) verifyLogArchive(dir string, plan LogRotationPlan, built logArchiveMeta) error {
-	v, err := logarchive.RegisterVFS(dir)
+// metadata, its pages (quick_check) and a content fingerprint of its rows
+// (count, id sum, text lengths, overlay count) against the main database,
+// before anything is committed or deleted.
+func (s *Store) verifyLogArchive(ctx context.Context, dir string, plan LogRotationPlan, built logArchiveMeta) error {
+	db, closeDB, err := openArchiveFile(ctx, dir, plan.Name)
 	if err != nil {
 		return err
 	}
-	defer v.Close()
-	db, err := gorm.Open(sqlite.Open(v.DSN(plan.Name)), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		return err
-	}
-	sqlDB, _ := db.DB()
-	defer sqlDB.Close()
+	defer closeDB()
 	meta, err := readLogArchiveMeta(db)
 	if err != nil {
 		return err
@@ -546,38 +788,37 @@ func (s *Store) verifyLogArchive(dir string, plan LogRotationPlan, built logArch
 	if !meta.From.Equal(from) || !meta.To.Equal(to) || meta.MinID != built.MinID || meta.MaxID != built.MaxID {
 		return fmt.Errorf("metadata %+v does not match the window", meta)
 	}
-	var check string
-	if err := db.Raw(`PRAGMA quick_check`).Scan(&check).Error; err != nil {
+	if err := quickCheck(db); err != nil {
 		return err
 	}
-	if check != "ok" {
-		return fmt.Errorf("quick_check: %s", check)
-	}
-	var entries, overlays, mainEntries, mainOverlays int64
-	if err := db.Raw(`SELECT count(*) FROM log_entries`).Scan(&entries).Error; err != nil {
+	archived, err := windowAggregate(db, plan.AfterID, plan.ThroughID)
+	if err != nil {
 		return err
 	}
-	if err := db.Raw(`SELECT count(*) FROM log_overlays`).Scan(&overlays).Error; err != nil {
+	main, err := windowAggregate(s.db.WithContext(ctx), plan.AfterID, plan.ThroughID)
+	if err != nil {
 		return err
 	}
-	if err := s.db.Raw(`SELECT count(*) FROM log_entries WHERE id > ? AND id <= ?`, plan.AfterID, plan.ThroughID).Scan(&mainEntries).Error; err != nil {
-		return err
-	}
-	if err := s.db.Raw(`SELECT count(*) FROM log_overlays WHERE log_entry_id > ? AND log_entry_id <= ?`, plan.AfterID, plan.ThroughID).Scan(&mainOverlays).Error; err != nil {
-		return err
-	}
-	if entries != meta.Entries || overlays != meta.Overlays || entries != mainEntries || overlays != mainOverlays {
-		return fmt.Errorf("counts differ: archive %d/%d, metadata %d/%d, main database %d/%d", entries, overlays, meta.Entries, meta.Overlays, mainEntries, mainOverlays)
+	if archived != main || archived.Entries != meta.Entries || archived.Overlays != meta.Overlays {
+		return fmt.Errorf("content differs: archive %+v, main database %+v, metadata %d/%d", archived, main, meta.Entries, meta.Overlays)
 	}
 	return nil
 }
 
-// deleteArchivedLines removes archived lines (ids up to boundary) from the
-// main database in small batches, each its own short write, pausing between
-// them. Overlays go with their line (ON DELETE CASCADE). The newest line is
-// never deleted: SQLite gives a new row max(id)+1, so with the table emptied
-// the next line would reuse an archived id.
-func (s *Store) deleteArchivedLines(ctx context.Context, cfg LogArchiveConfig, boundary int64, res *LogRotationResult) error {
+// deleteArchivedLines removes archived lines from the main database in small
+// batches, each its own short write, pausing between them. A row goes only
+// if a committed archive holds its id and it predates the committed window
+// end; overlays go with their line (ON DELETE CASCADE). The newest line is
+// never deleted, so the table never empties and SQLite's max(id)+1 never
+// falls back into archived ids.
+func (s *Store) deleteArchivedLines(ctx context.Context, cfg LogArchiveConfig, st logArchiveState, res *LogRotationResult) error {
+	if st.boundary <= 0 || len(st.committed) == 0 || st.through.IsZero() {
+		return nil
+	}
+	low := st.committed[0].MinID
+	for _, c := range st.committed {
+		low = min(low, c.MinID)
+	}
 	var maxID *int64
 	if err := s.db.Raw(`SELECT id FROM log_entries ORDER BY id DESC LIMIT 1`).Scan(&maxID).Error; err != nil {
 		return err
@@ -585,43 +826,45 @@ func (s *Store) deleteArchivedLines(ctx context.Context, cfg LogArchiveConfig, b
 	if maxID == nil {
 		return nil
 	}
-	if *maxID < boundary {
-		log.Printf("log archives: newest line id %d is below the archived boundary %d; new lines could reuse archived ids", *maxID, boundary)
-	}
-	upper := min(boundary, *maxID-1)
+	upper := min(st.boundary, *maxID-1)
+	through := st.throughBound()
+	cursor := low - 1
 	start := time.Now()
 	defer func() { res.DeleteTime += time.Since(start) }()
 	// The batch adapts to keep each write short: a batch over the target
 	// halves the next one, a quick one grows it back up to DeleteBatch.
 	batch := cfg.DeleteBatch
-	for {
+	for cursor < upper {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		var last *int64
+		if err := s.db.Raw(`SELECT max(id) FROM (SELECT id FROM log_entries WHERE id > ? AND id <= ? ORDER BY id LIMIT ?)`, cursor, upper, batch).Scan(&last).Error; err != nil {
+			return err
+		}
+		if last == nil {
+			return nil
+		}
 		t := time.Now()
-		del := s.db.Exec(`DELETE FROM log_entries WHERE id IN (SELECT id FROM log_entries WHERE id <= ? ORDER BY id LIMIT ?)`, upper, batch)
+		del := s.db.Exec(`DELETE FROM log_entries WHERE id > ? AND id <= ? AND created_at < ?`, cursor, *last, through)
 		if del.Error != nil {
 			return del.Error
 		}
 		took := time.Since(t)
-		if took > res.MaxDeleteLock {
-			res.MaxDeleteLock = took
-		}
+		cursor = *last
+		res.MaxDeleteLock = max(res.MaxDeleteLock, took)
 		res.DeleteBatches++
-		if took > logArchiveDeleteTarget {
+		if took > logArchiveWriteTarget {
 			res.SlowDeleteBatches++
 		}
 		res.Deleted += del.RowsAffected
-		if del.RowsAffected < int64(batch) {
-			return nil
-		}
 		switch {
-		case took > logArchiveDeleteTarget && batch > 10:
+		case took > logArchiveWriteTarget && batch > 10:
 			batch /= 2
-		case took < logArchiveDeleteTarget/4 && batch < cfg.DeleteBatch:
+		case took < logArchiveWriteTarget/4 && batch < cfg.DeleteBatch:
 			batch = min(cfg.DeleteBatch, batch*2)
 		}
-		if cfg.DeletePause > 0 {
+		if cfg.DeletePause > 0 && cursor < upper {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -629,10 +872,14 @@ func (s *Store) deleteArchivedLines(ctx context.Context, cfg LogArchiveConfig, b
 			}
 		}
 	}
+	return nil
 }
 
-// incrementalVacuum returns free pages to the file system in small steps when
-// the database uses incremental auto-vacuum (see convertToIncrementalVacuum).
+// incrementalVacuum returns free pages to the file system when the database
+// uses incremental auto-vacuum (see convertToIncrementalVacuum), in steps
+// that each hold the write lock about logArchiveWriteTarget at most: the
+// first step frees cfg.VacuumPages pages, a quick step doubles the next one
+// and a slow one halves it.
 func (s *Store) incrementalVacuum(ctx context.Context, cfg LogArchiveConfig, res *LogRotationResult) error {
 	var mode int
 	if err := s.db.Raw(`PRAGMA auto_vacuum`).Scan(&mode).Error; err != nil || mode != 2 {
@@ -640,6 +887,8 @@ func (s *Store) incrementalVacuum(ctx context.Context, cfg LogArchiveConfig, res
 	}
 	start := time.Now()
 	defer func() { res.VacuumTime += time.Since(start) }()
+	pages := cfg.VacuumPages
+	res.VacuumFirstStep = pages
 	for {
 		var free int64
 		if err := s.db.Raw(`PRAGMA freelist_count`).Scan(&free).Error; err != nil {
@@ -648,8 +897,18 @@ func (s *Store) incrementalVacuum(ctx context.Context, cfg LogArchiveConfig, res
 		if free == 0 {
 			return nil
 		}
-		if err := s.incrementalVacuumStep(cfg.VacuumPages); err != nil {
+		t := time.Now()
+		if err := s.incrementalVacuumStep(ctx, pages); err != nil {
 			return err
+		}
+		took := time.Since(t)
+		res.VacuumSteps++
+		res.MaxVacuumStep = max(res.MaxVacuumStep, took)
+		switch {
+		case took > logArchiveWriteTarget && pages > 8:
+			pages /= 2
+		case took < logArchiveWriteTarget/4 && pages < logArchiveMaxVacuum:
+			pages *= 2
 		}
 		select {
 		case <-ctx.Done():
@@ -662,8 +921,8 @@ func (s *Store) incrementalVacuum(ctx context.Context, cfg LogArchiveConfig, res
 // incrementalVacuumStep frees up to pages free pages. The pragma frees one
 // page per sqlite3_step, and the driver's Exec steps a statement only once, so
 // the step is run as a query and drained.
-func (s *Store) incrementalVacuumStep(pages int) error {
-	rows, err := s.db.Raw(fmt.Sprintf(`PRAGMA incremental_vacuum(%d)`, pages)).Rows()
+func (s *Store) incrementalVacuumStep(ctx context.Context, pages int) error {
+	rows, err := s.db.WithContext(ctx).Raw(fmt.Sprintf(`PRAGMA incremental_vacuum(%d)`, pages)).Rows()
 	if err != nil {
 		return err
 	}
@@ -673,10 +932,80 @@ func (s *Store) incrementalVacuumStep(pages int) error {
 	return rows.Err()
 }
 
+// refreshLogIDFloor sets the id floor for new lines (Store.logIDFloor) from
+// the committed boundary and the largest id left in log_entries. db may be a
+// transaction that just deleted lines.
+func (s *Store) refreshLogIDFloor(db *gorm.DB) error {
+	if s.LogArchiveDir() == "" {
+		return nil
+	}
+	var boundary *string
+	if err := db.Raw(`SELECT value FROM app_settings WHERE key = ?`, logArchiveBoundaryKey).Scan(&boundary).Error; err != nil {
+		return err
+	}
+	b := int64(0)
+	if boundary != nil && *boundary != "" {
+		var err error
+		if b, err = strconv.ParseInt(*boundary, 10, 64); err != nil {
+			return err
+		}
+	}
+	var maxID *int64
+	if err := db.Raw(`SELECT id FROM log_entries ORDER BY id DESC LIMIT 1`).Scan(&maxID).Error; err != nil {
+		return err
+	}
+	if b > 0 && (maxID == nil || *maxID < b) {
+		s.logIDFloor.Store(b)
+	} else {
+		s.logIDFloor.Store(0)
+	}
+	return s.refreshLogIDReuse(db, b)
+}
+
+// refreshLogIDReuse sets Store.logIDsReused: whether a line at or below the
+// boundary is newer than the archived window. Each session's probe walks
+// log_entries_session_created_idx over the lines newer than the window only.
+func (s *Store) refreshLogIDReuse(db *gorm.DB, boundary int64) error {
+	if boundary <= 0 {
+		s.logIDsReused.Store(false)
+		return nil
+	}
+	var through *string
+	if err := db.Raw(`SELECT value FROM app_settings WHERE key = ?`, logArchiveThroughKey).Scan(&through).Error; err != nil {
+		return err
+	}
+	if through == nil || *through == "" {
+		s.logIDsReused.Store(false)
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, *through)
+	if err != nil {
+		return err
+	}
+	var sessions []int64
+	if err := db.Raw(`SELECT id FROM sessions`).Scan(&sessions).Error; err != nil {
+		return err
+	}
+	for _, sid := range sessions {
+		var found int64
+		if err := db.Raw(`SELECT count(*) FROM (SELECT 1 FROM log_entries WHERE session_id = ? AND created_at >= ? AND id <= ? LIMIT 1)`, sid, sqliteTimeBound(t), boundary).Scan(&found).Error; err != nil {
+			return err
+		}
+		if found > 0 {
+			s.logIDsReused.Store(true)
+			return nil
+		}
+	}
+	s.logIDsReused.Store(false)
+	return nil
+}
+
 // convertToIncrementalVacuum runs once, at startup, after the first rotation
 // has emptied most of the file: a full VACUUM is the only way to turn on
 // PRAGMA auto_vacuum=INCREMENTAL, and it is quick only once the live content
 // is small. Afterwards every rotation shrinks the file with incremental_vacuum.
+// The pragma and the VACUUM must run on the same connection: the new mode is
+// a setting of that connection until its VACUUM applies it.
 func (s *Store) convertToIncrementalVacuum() error {
 	if s.dbPath == "" {
 		return nil
@@ -689,11 +1018,18 @@ func (s *Store) convertToIncrementalVacuum() error {
 	if err != nil || boundary == 0 {
 		return err
 	}
-	var minID, maxID *int64
+	var minID *int64
 	s.db.Raw(`SELECT id FROM log_entries ORDER BY id LIMIT 1`).Scan(&minID)
-	s.db.Raw(`SELECT id FROM log_entries ORDER BY id DESC LIMIT 1`).Scan(&maxID)
-	if minID != nil && *minID <= boundary && *minID != *maxID {
-		return nil // archived lines still being deleted; next start
+	if minID != nil && *minID <= boundary {
+		var stillArchived int64
+		st, err := s.logArchiveState()
+		if err != nil {
+			return err
+		}
+		s.db.Raw(`SELECT count(*) FROM (SELECT 1 FROM log_entries WHERE id <= ? AND created_at < ? LIMIT 1)`, boundary, st.throughBound()).Scan(&stillArchived)
+		if stillArchived > 0 {
+			return nil // archived lines still being deleted; next start
+		}
 	}
 	var pageSize, pageCount, freelist int64
 	s.db.Raw(`PRAGMA page_size`).Scan(&pageSize)
@@ -706,14 +1042,28 @@ func (s *Store) convertToIncrementalVacuum() error {
 	}
 	start := time.Now()
 	log.Printf("log archives: compacting the main database once (%d MB live of %d MB) to enable incremental vacuum", live>>20, (pageCount*pageSize)>>20)
-	if err := s.db.Exec(`PRAGMA auto_vacuum=INCREMENTAL`).Error; err != nil {
+	sqlDB, err := s.db.DB()
+	if err != nil {
 		return err
 	}
-	if err := s.db.Exec(`VACUUM`).Error; err != nil {
+	ctx := context.Background()
+	conn, err := sqlDB.Conn(ctx)
+	if err != nil {
 		return err
 	}
-	s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
-	s.db.Raw(`PRAGMA page_count`).Scan(&pageCount)
+	defer conn.Close()
+	for _, stmt := range []string{`PRAGMA auto_vacuum=INCREMENTAL`, `VACUUM`, `PRAGMA wal_checkpoint(TRUNCATE)`} {
+		if _, err := conn.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("%s: %w", stmt, err)
+		}
+	}
+	if err := conn.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&mode); err != nil {
+		return err
+	}
+	if mode != 2 {
+		return fmt.Errorf("auto_vacuum is %d after VACUUM", mode)
+	}
+	conn.QueryRowContext(ctx, `PRAGMA page_count`).Scan(&pageCount)
 	log.Printf("log archives: main database compacted to %d MB in %v", (pageCount*pageSize)>>20, time.Since(start).Round(time.Millisecond))
 	return nil
 }
@@ -727,6 +1077,7 @@ type logArchiver struct {
 // StartLogArchiver checks for a due rotation after startDelay and then every
 // interval, until the store closes. Rotation never blocks the game: it runs
 // on its own goroutine and writes the main database only in short batches.
+// Closing the store cancels a running rotation; the next start finishes it.
 func (s *Store) StartLogArchiver(cfg LogArchiveConfig, startDelay, interval time.Duration) {
 	if s.LogArchiveDir() == "" || s.archiver != nil {
 		return
@@ -745,8 +1096,8 @@ func (s *Store) StartLogArchiver(cfg LogArchiveConfig, startDelay, interval time
 			case <-timer.C:
 			}
 			res, err := s.RotateLogs(ctx, cfg)
-			if err != nil && !errors.Is(err, context.Canceled) {
-				log.Printf("log archives: rotation failed: %v", err)
+			if err != nil && ctx.Err() == nil {
+				log.Printf("log archives: %v", err)
 			} else if res.Deleted > 0 {
 				log.Printf("log archives: removed %d archived lines from the main database (longest batch %v)", res.Deleted, res.MaxDeleteLock.Round(time.Microsecond))
 			}

@@ -3,6 +3,7 @@ package web
 import (
 	"embed"
 	"fmt"
+	"html"
 	"net/http"
 	"strings"
 	"time"
@@ -105,7 +106,7 @@ func (s *Server) exportLogHTML(w http.ResponseWriter, r *http.Request) {
 	var firstMS int64
 	haveFirst := false
 	rowCount := 0
-	streamErr := s.store.StreamExportLog(opts, func(item storage.ExportStreamItem) error {
+	report, streamErr := s.store.StreamExportLogReport(opts, func(item storage.ExportStreamItem) error {
 		ms := int64(0)
 		if !haveFirst {
 			firstMS = item.CreatedAt.Time.UnixMilli()
@@ -126,6 +127,9 @@ func (s *Server) exportLogHTML(w http.ResponseWriter, r *http.Request) {
 
 	// The stream can only fail mid-document (headers already sent), so we can't
 	// change the status code; log and close the document as best-effort.
+	if note := exportIncompleteNote(report, streamErr); note != "" {
+		fmt.Fprintf(w, "<div class=\"export-incomplete\" role=\"alert\">%s</div>\n", html.EscapeString(note))
+	}
 	fmt.Fprint(w, "</pre>\n</div>\n")
 	// Phase 2 replay script at the very end of <body> so the whole log DOM is
 	// already parsed. Purely additive: the file above is a complete static log.

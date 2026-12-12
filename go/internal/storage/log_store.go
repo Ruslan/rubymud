@@ -61,7 +61,22 @@ func (s *Store) appendLogEntry(sessionID int64, buffer, rawText, plainText, sour
 		CreatedAt:  nowSQLiteTime(),
 		ReceivedAt: nowSQLiteTime(),
 	}
+	var floor int64
 	err := s.db.Transaction(func(tx *gorm.DB) error {
+		// Read inside the write transaction: a DeleteSession that sets the
+		// floor holds the write lock until it has.
+		floor = s.logIDFloor.Load()
+		if floor > 0 {
+			// Every line above the archives is gone: max(id)+1 would reuse
+			// an archived id (see Store.logIDFloor).
+			var maxID *int64
+			if err := tx.Raw(`SELECT id FROM log_entries ORDER BY id DESC LIMIT 1`).Scan(&maxID).Error; err != nil {
+				return err
+			}
+			if maxID == nil || *maxID < floor {
+				entry.ID = floor + 1
+			}
+		}
 		if err := tx.Create(&entry).Error; err != nil {
 			return err
 		}
@@ -77,6 +92,9 @@ func (s *Store) appendLogEntry(sessionID int64, buffer, rawText, plainText, sour
 		}
 		return nil
 	})
+	if err == nil && floor > 0 {
+		s.logIDFloor.CompareAndSwap(floor, 0)
+	}
 	return entry.ID, err
 }
 
@@ -607,9 +625,10 @@ type ExportStreamOptions struct {
 	From            SQLiteTime
 	To              SQLiteTime
 	IncludeCommands bool
-	// afterID skips rows at or below the committed archive boundary when the
-	// main database is read (they are served from their archive).
-	afterID int64
+	// floor and through skip the main-database rows that are archived
+	// already (id at or below floor and older than through; see logSource).
+	floor   int64
+	through string
 	// chunkFrom/chunkTo ("" for open) cut an archive export into days:
 	// created_at >= chunkFrom AND created_at < chunkTo.
 	chunkFrom, chunkTo string
@@ -642,9 +661,9 @@ func buildExportUnion(opts ExportStreamOptions) (string, []any) {
 		outputSQL += " AND created_at <= ?"
 		args = append(args, opts.To)
 	}
-	if opts.afterID > 0 {
-		outputSQL += " AND id > ?"
-		args = append(args, opts.afterID)
+	if cond, condArgs := (logSource{floor: opts.floor, through: opts.through}).mainFilter(""); cond != "" {
+		outputSQL += " AND " + cond
+		args = append(args, condArgs...)
 	}
 	if opts.chunkFrom != "" {
 		outputSQL += " AND created_at >= ?"
@@ -675,9 +694,9 @@ func buildExportUnion(opts ExportStreamOptions) (string, []any) {
 		cmdSQL += " AND o.created_at <= ?"
 		args = append(args, opts.To)
 	}
-	if opts.afterID > 0 {
-		cmdSQL += " AND le.id > ?"
-		args = append(args, opts.afterID)
+	if cond, condArgs := (logSource{floor: opts.floor, through: opts.through}).mainFilter("le"); cond != "" {
+		cmdSQL += " AND " + cond
+		args = append(args, condArgs...)
 	}
 	if opts.chunkFrom != "" {
 		cmdSQL += " AND o.created_at >= ?"
@@ -724,9 +743,16 @@ func decodeCommandItem(item *ExportStreamItem) error {
 // then the main database; their id ranges and windows do not overlap, so the
 // concatenation stays in time order.
 func (s *Store) StreamExportLog(opts ExportStreamOptions, fn func(ExportStreamItem) error) error {
+	_, err := s.StreamExportLogReport(opts, fn)
+	return err
+}
+
+// StreamExportLogReport is StreamExportLog that also reports whether an
+// archive in the range could not be read (the stream then lacks its lines).
+func (s *Store) StreamExportLogReport(opts ExportStreamOptions, fn func(ExportStreamItem) error) (ArchiveReadReport, error) {
 	return s.forEachLogSourceInRange(opts.From, opts.To, func(src logSource) (bool, error) {
 		sourceOpts := opts
-		sourceOpts.afterID = src.floor
+		sourceOpts.floor, sourceOpts.through = src.floor, src.through
 		if src.archive == nil {
 			return streamExportFrom(src.db, sourceOpts, fn)
 		}
@@ -876,33 +902,44 @@ func escapeGlob(s string) string {
 }
 
 func (s *Store) SearchLogsDetailed(sessionID int64, query string, contextLines int, beforeID int64) ([][]LogEntry, int64, error) {
-	return s.searchLogsDetailed(sessionID, "", query, contextLines, beforeID)
+	page, err := s.SearchLogsPage(sessionID, "", query, contextLines, beforeID)
+	return page.Groups, page.Cursor, err
 }
 
 // SearchLogsDetailedForBuffer searches only one exact window, including the
 // surrounding context and command hints anchored in that window.
 func (s *Store) SearchLogsDetailedForBuffer(sessionID int64, buffer, query string, contextLines int, beforeID int64) ([][]LogEntry, int64, error) {
-	return s.searchLogsDetailed(sessionID, buffer, query, contextLines, beforeID)
+	page, err := s.SearchLogsPage(sessionID, buffer, query, contextLines, beforeID)
+	return page.Groups, page.Cursor, err
 }
 
-// searchLogsDetailed returns the newest page of matches older than beforeID
-// (0: no bound). It searches the main database first and then the archives,
-// newest first, and returns the first source's page that has matches: the
-// sources hold disjoint, ordered id ranges, so the returned cursor (the
-// oldest match id) carries the next page on into older sources.
-func (s *Store) searchLogsDetailed(sessionID int64, buffer, query string, contextLines int, beforeID int64) ([][]LogEntry, int64, error) {
+// LogSearchPage is one page of search results. Incomplete means an archive
+// the page needed could not be read, so older matches may be missing.
+type LogSearchPage struct {
+	Groups [][]LogEntry
+	Cursor int64
+	ArchiveReadReport
+}
+
+// SearchLogsPage returns the newest page of matches older than beforeID (0:
+// no bound) in one buffer ("" for all). It searches the main database first
+// and then the archives, newest first, and returns the first source's page
+// that has matches: the sources hold disjoint, ordered id ranges, so the
+// returned cursor (the oldest match id) carries the next page on into older
+// sources.
+func (s *Store) SearchLogsPage(sessionID int64, buffer, query string, contextLines int, beforeID int64) (LogSearchPage, error) {
 	pattern := searchGlobPattern(query)
 	set, err := s.logSources(time.Time{}, time.Time{})
 	if err != nil {
-		return nil, 0, err
+		return LogSearchPage{}, err
 	}
 	defer set.release()
 
 	main := set.main()
-	if beforeID <= 0 || beforeID > main.floor+1 {
+	if beforeID <= 0 || beforeID > main.floor+1 || main.through != "" {
 		groups, cursor, err := searchLogsIn(main, sessionID, buffer, pattern, contextLines, beforeID)
 		if err != nil || len(groups) > 0 {
-			return groups, cursor, err
+			return LogSearchPage{Groups: groups, Cursor: cursor}, err
 		}
 	}
 	archives := set.archives()
@@ -913,14 +950,14 @@ func (s *Store) searchLogsDetailed(sessionID int64, buffer, query string, contex
 		}
 		groups, cursor, err := searchLogsIn(src, sessionID, buffer, pattern, contextLines, beforeID)
 		if err != nil {
-			s.archives.markBad(src.archive.file(), err)
+			set.fail(src, err)
 			continue
 		}
 		if len(groups) > 0 {
-			return groups, cursor, nil
+			return LogSearchPage{Groups: groups, Cursor: cursor, ArchiveReadReport: set.report()}, nil
 		}
 	}
-	return nil, 0, nil
+	return LogSearchPage{ArchiveReadReport: set.report()}, nil
 }
 
 // searchGlobPattern builds a case-insensitive Unicode GLOB pattern: GLOB is
@@ -957,8 +994,8 @@ func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contex
 	if beforeID > 0 {
 		db = db.Where("id < ?", beforeID)
 	}
-	if src.floor > 0 {
-		db = db.Where("id > ?", src.floor)
+	if cond, args := src.mainFilter(""); cond != "" {
+		db = db.Where(cond, args...)
 	}
 	// Limit results per page to 50 matches to avoid overwhelming the UI
 	if err := db.Order("id DESC").Limit(50).Pluck("id", &textMatchIDs).Error; err != nil {
@@ -973,16 +1010,18 @@ func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contex
 		commandScopeSQL += " AND window_name = ?"
 		commandScopeArgs = append(commandScopeArgs, buffer)
 	}
-	commandScopeSQL += " AND " + visibleLogEntrySQL + ")"
+	commandScopeSQL += " AND " + visibleLogEntrySQL
+	if cond, args := src.mainFilter(""); cond != "" {
+		commandScopeSQL += " AND " + cond
+		commandScopeArgs = append(commandScopeArgs, args...)
+	}
+	commandScopeSQL += ")"
 	cmdDB := src.db.Model(&LogOverlay{}).
 		Where("overlay_type = 'command_hint' AND payload_json GLOB ?", pattern).
 		Where(commandScopeSQL, commandScopeArgs...)
 
 	if beforeID > 0 {
 		cmdDB = cmdDB.Where("log_entry_id < ?", beforeID)
-	}
-	if src.floor > 0 {
-		cmdDB = cmdDB.Where("log_entry_id > ?", src.floor)
 	}
 	if err := cmdDB.Order("log_entry_id DESC").Limit(50).Pluck("log_entry_id", &cmdMatchIDs).Error; err != nil {
 		return nil, 0, err
@@ -1013,9 +1052,9 @@ func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contex
 			args = append(args, buffer)
 		}
 		scope += " AND NOT EXISTS (SELECT 1 FROM log_overlays gag WHERE gag.log_entry_id = " + alias + ".id AND gag.overlay_type = 'gag')"
-		if src.floor > 0 {
-			scope += " AND " + alias + ".id > ?"
-			args = append(args, src.floor)
+		if cond, condArgs := src.mainFilter(alias); cond != "" {
+			scope += " AND " + cond
+			args = append(args, condArgs...)
 		}
 		return scope, args
 	}

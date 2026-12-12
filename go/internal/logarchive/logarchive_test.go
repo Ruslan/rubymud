@@ -2,6 +2,7 @@ package logarchive
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -73,7 +74,7 @@ func buildArchive(t *testing.T, dir, name string, rows int) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := CompressFrames(out, bytes.NewReader(raw), 3, 8192); err != nil {
+	if err := CompressFrames(context.Background(), out, bytes.NewReader(raw), 3, 8192); err != nil {
 		t.Fatal(err)
 	}
 	out.Close()
@@ -171,5 +172,51 @@ func TestAMissingArchiveFailsToOpenCleanly(t *testing.T) {
 		if err := db.QueryRow(`SELECT count(*) FROM sqlite_master`).Scan(&n); err == nil {
 			t.Fatal("a missing archive opened")
 		}
+	}
+}
+
+func TestTryLockIsExclusive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".rotate.lock")
+	release, ok, err := TryLock(path)
+	if err != nil || !ok {
+		t.Fatalf("first lock: %v %v", ok, err)
+	}
+	if _, ok, err := TryLock(path); err != nil || ok {
+		t.Fatalf("second lock while held: ok=%v err=%v", ok, err)
+	}
+	release()
+	release2, ok, err := TryLock(path)
+	if err != nil || !ok {
+		t.Fatalf("lock after release: %v %v", ok, err)
+	}
+	release2()
+}
+
+func TestRenameNoReplaceKeepsAnExistingTarget(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	os.WriteFile(a, []byte("new"), 0o644)
+	os.WriteFile(b, []byte("committed"), 0o644)
+	if err := RenameNoReplace(a, b); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("rename over an existing file: %v", err)
+	}
+	if got, _ := os.ReadFile(b); string(got) != "committed" {
+		t.Fatalf("target overwritten: %q", got)
+	}
+	os.Remove(b)
+	if err := RenameNoReplace(a, b); err != nil {
+		t.Fatal(err)
+	}
+	if free, err := FreeSpace(dir); err != nil || free == 0 {
+		t.Fatalf("free space %d %v", free, err)
+	}
+}
+
+func TestCompressStopsWhenCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var out bytes.Buffer
+	if err := Compress(ctx, &out, bytes.NewReader(make([]byte, 1<<20)), 3); !errors.Is(err, context.Canceled) {
+		t.Fatalf("compress after cancel: %v", err)
 	}
 }

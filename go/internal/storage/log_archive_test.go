@@ -211,10 +211,10 @@ func TestRotationConditions(t *testing.T) {
 	t.Run("more than 24 hours since the last rotation", func(t *testing.T) {
 		f := newArchiveFixture(t, "")
 		f.line(day(2026, 3, 1, 0, 0), "copper first")
+		f.line(day(2026, 3, 13, 10, 0), "copper second")
 		if _, err := f.s.RotateLogs(context.Background(), testConfig(now)); err != nil {
 			t.Fatal(err)
 		}
-		f.line(day(2026, 3, 13, 10, 0), "copper second")
 		f.line(day(2026, 3, 22, 10, 0), "copper newest")
 		later := now.Add(24 * time.Hour)
 		if plan, _ := f.s.PlanLogRotation(testConfig(later)); plan.Due {
@@ -278,7 +278,7 @@ func TestArchivedLinesStayFindableAndExportable(t *testing.T) {
 	if err != nil || len(ctx) != 3 || ctx[2].PlainText != "harbor tide returns" {
 		t.Fatalf("context = %v err %v", ctx, err)
 	}
-	older, err := f.s.LogRangeBeforeAcrossArchives(f.sid, "main", 0, 10)
+	older, _, err := f.s.LogRangeBeforeAcrossArchives(f.sid, "main", 0, 10)
 	if err != nil || len(older) != 3 || older[0].PlainText != "harbor bell rings" {
 		t.Fatalf("range across archives = %v err %v", older, err)
 	}
@@ -430,7 +430,17 @@ func TestRotationSurvivesACrashAtEveryStep(t *testing.T) {
 			}
 			files, _ := logarchive.List(f.s.LogArchiveDir())
 			entries, _ := os.ReadDir(f.s.LogArchiveDir())
-			if len(files) != 1 || len(entries) != 1 {
+			// The archive, the lock file and, when the crash left a whole
+			// uncommitted archive, quarantine/ holding it.
+			want := 2
+			if step == "after rename" {
+				want = 3
+				stray, _ := os.ReadDir(filepath.Join(f.s.LogArchiveDir(), "quarantine"))
+				if len(stray) != 1 {
+					t.Fatalf("quarantine holds %v", stray)
+				}
+			}
+			if len(files) != 1 || len(entries) != want {
 				t.Fatalf("archive directory holds %v", entries)
 			}
 			var overlays int64
@@ -575,7 +585,7 @@ func TestOneIncrementalVacuumStepFreesItsWholeBudget(t *testing.T) {
 	if free < 50 || free > 1024 {
 		t.Fatalf("freelist = %d pages, want a few hundred", free)
 	}
-	if err := f.s.incrementalVacuumStep(1024); err != nil {
+	if err := f.s.incrementalVacuumStep(context.Background(), 1024); err != nil {
 		t.Fatal(err)
 	}
 	f.s.db.Raw(`PRAGMA freelist_count`).Scan(&free)

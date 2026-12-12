@@ -7,6 +7,7 @@
 package logarchive
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -103,20 +104,34 @@ func List(dir string) ([]File, error) {
 
 // Compress writes src (a plain SQLite file) to dst in the seekable format at
 // zstd level (1-22, as the zstd CLI counts).
-func Compress(dst io.Writer, src io.Reader, level int) error {
-	return CompressFrames(dst, src, level, FrameSize)
+// It stops with ctx's error when ctx ends.
+func Compress(ctx context.Context, dst io.Writer, src io.Reader, level int) error {
+	return CompressFrames(ctx, dst, src, level, FrameSize)
 }
 
-// CompressFrames is Compress with an explicit frame size (measurements).
-func CompressFrames(dst io.Writer, src io.Reader, level, frameSize int) error {
+// CompressFrames is Compress with an explicit frame size.
+func CompressFrames(ctx context.Context, dst io.Writer, src io.Reader, level, frameSize int) error {
 	w, err := zstdseek.NewWriter(dst, frameSize, zstd.EncoderLevelFromZstd(level))
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(w, src); err != nil {
+	if _, err := io.Copy(w, ctxReader{ctx, src}); err != nil {
 		return err
 	}
 	return w.Close()
+}
+
+// ctxReader fails its next read once ctx has ended.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // FS is a read-only fs.FS over the archives of one directory: Open returns
