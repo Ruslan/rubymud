@@ -1,0 +1,42 @@
+# Reviewed allowlist of the repository leak check (make leakcheck-repo).
+#
+# Keep it small. Every entry is a deliberate exception: the rmud room-format
+# profile and protocol strings mudhost itself must recognise are real game text
+# by necessity. A room name, description, zone, creature, character or chat
+# line never belongs here: replace it with invented text instead.
+#
+#   path: <tracked path, or a prefix ending in />   skip the file entirely
+#   phrase: <words>                                  never report these words in sequence
+#   word: <word>                                     never report this word as a proper noun
+
+# --- rmud protocol: lines the builtin profile defines (mapper.RMUDSpec,
+# RMUDRefusalPatterns) and the tests that feed them. Stock CircleMUD messages,
+# not world text.
+phrase: Вы не можете идти в этом направлении
+phrase: Увы, Вы не можете идти
+phrase: Чтобы передвигаться в этом направлении
+phrase: Чтобы передвигаться в этом направлении, Вам необходимо иметь лодку
+phrase: Чтобы передвигаться в этом направлении, Вам необходимо уметь дышать под водой
+phrase: Там не хватает места для двоих
+phrase: Вы слишком устали
+phrase: Сделать это во сне, что ли
+phrase: Вы слишком расслаблены, и Вам сейчас не до этого
+phrase: Для этого необходимо встать на ноги
+phrase: Не получится, Вы сражаетесь за свою жизнь
+# position change around the refusal tests
+phrase: Вы встали на ноги
+# the follow preamble that precedes a room block ("Вы последовали за <кем> на север.")
+phrase: Вы последовали за
+# ObscuredLines
+phrase: Здесь кромешная тьма
+# scan prefixes (ScanDirs)
+phrase: На севере
+phrase: На востоке
+phrase: На юге
+phrase: На западе
+# prompt field label ("Зап:3")
+word: Зап
+
+# --- reviewed false positives: ordinary Russian that happens to occur in chat.
+phrase: все клиенты видят одно и то же время
+phrase: можно записать только клетку, в которой вы стоите (вы в

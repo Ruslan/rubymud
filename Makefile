@@ -15,7 +15,7 @@ SERVICE ?= rubymud
 DEPLOY_BIN ?= $(HOME)/.local/lib/rubymud/mudhost
 SERVICE_UNIT := $(HOME)/.config/systemd/user/$(SERVICE).service
 
-.PHONY: help run build go-build desktop desktop-windows test tidy db-init db-schema ui docker-build docker-run smoke-tzdata e2e-mapper-reconciliation e2e-demo e2e-fixture-leakcheck release-check bench perf-map-render service-install deploy service-logs
+.PHONY: help run build go-build desktop desktop-windows test tidy db-init db-schema ui docker-build docker-run smoke-tzdata e2e-mapper-reconciliation e2e-demo e2e-fixture-leakcheck leakcheck-repo release-check bench perf-map-render service-install deploy service-logs
 
 help:
 	@printf "Targets:\n"
@@ -35,6 +35,7 @@ help:
 	@printf "  make e2e-mapper-reconciliation           Run isolated live E2E (five-room mapper, field walks, desktop first run)\n"
 	@printf "  make e2e-demo                            Record the from-scratch mapper demo to tmp/e2e-demo/mapper-demo.mp4\n"
 	@printf "  make e2e-fixture-leakcheck               Prove walk fixtures hold no real game text (needs LEAKCHECK_DB)\n"
+	@printf "  make leakcheck-repo                      Find real game text in every tracked text file (needs LEAKCHECK_DB)\n"
 	@printf "  make release-check                       Every pre-tag gate: UI tests, Go vet/tests, build, live E2E\n"
 	@printf "  make bench                               Storage/mapper benchmarks on a generated database\n"
 	@printf "  make perf-map-render                     Map canvas frame timings in headless Chromium (synthetic data)\n"
@@ -169,6 +170,20 @@ e2e-fixture-leakcheck:
 	else \
 		cd "$(GO_DIR)" && go run -tags=walkextract ./cmd/e2e-fixture-leakcheck --db "$(abspath $(LEAKCHECK_DB))" \
 			--fixtures ../e2e/fixtures/walks --fixtures ../e2e/fixtures/demo; \
+	fi
+
+# The same database check over every tracked text file (code, tests, docs):
+# phrases, real room/zone names and proper nouns shared with the recorded logs.
+# The report quotes real text and goes to the gitignored tmp/.
+leakcheck-repo:
+	@if [ ! -f "$(LEAKCHECK_DB)" ] && [ "$(LEAKCHECK_DB_ORIGIN)" != "file" ]; then \
+		echo "leakcheck-repo: FAILED — LEAKCHECK_DB=$(LEAKCHECK_DB) does not exist" >&2; \
+		exit 1; \
+	elif [ ! -f "$(LEAKCHECK_DB)" ]; then \
+		echo "leakcheck-repo: SKIPPED — no recorded logs at the default $(LEAKCHECK_DB) (set LEAKCHECK_DB=...)"; \
+	else \
+		cd "$(GO_DIR)" && go run -tags=walkextract ./cmd/repo-leakcheck --db "$(abspath $(LEAKCHECK_DB))" \
+			--repo "$(CURDIR)" --report "$(CURDIR)/tmp/leakcheck-repo/report.txt"; \
 	fi
 
 # Every gate a release tag needs, in one command. The live E2E is not in CI, so
