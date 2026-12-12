@@ -38,7 +38,7 @@ Port: 4000
 Sends an actual ASCII BEL control character (`0x07`) before a system message:
 
 ```text
-\x07[*** СИСТЕМА: Перезагрузка через 30 минут. ***]
+\x07[*** ХРАНИТЕЛЬ: Сверка свитков через 30 минут. ***]
 ```
 
 Expected client behavior:

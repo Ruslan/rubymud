@@ -1,31 +1,31 @@
 #nop Profile: default
-#nop Description: Curated default profile built from config.rb using only TT-compatible rubymud features.
+#nop Description: Example profile showing the TT-compatible rubymud features. All game messages, items and names here are invented.
 #nop rubymud:profile {"version":"1","exported":"2026-04-22T23:50:00Z"}
 
 #nop This file intentionally shows the features that survive Ruby config -> .tt export/import.
 #nop Ruby-only block aliases, transform lambdas, say/wecho/window routing, and alias-to-local-command tricks are not represented here.
 
 #nop --- Declared variables ---
-#var {сумка} {короб}
-#var {двуруч} {фламберг}
-#var {вруке} {сгусток}
+#var {котомка} {котом}
+#var {клинок} {жмыхобой}
+#var {вруке} {светляк}
 #var {щит} {щит}
-#var {прайм} {адаман.топ}
-#var {оффхенд} {сурут}
-#var {t1} {notraget}
-#var {t2} {notraget}
-#var {t3} {notraget}
-#var {t4} {notraget}
-#var {t5} {notraget}
-#var {r1} {пум}
-#var {r2} {2.пум}
-#var {r3} {3.пум}
-#var {r4} {4.пум}
+#var {прайм} {глиняный.молот}
+#var {оффхенд} {кочедык}
+#var {t1} {notarget}
+#var {t2} {notarget}
+#var {t3} {notarget}
+#var {t4} {notarget}
+#var {t5} {notarget}
+#var {r1} {брум}
+#var {r2} {2.брум}
+#var {r3} {3.брум}
+#var {r4} {4.брум}
 
 #nop --- Aliases ---
-#alias {уу} {у %1;пари}
-#alias {сняя} {сня %1;пол %1 $сумка}
-#alias {надее} {взя %1 $сумка;наде %1}
+#alias {тт} {тык %1;финт}
+#alias {прятк} {сня %1;пол %1 $котомка}
+#alias {достань} {взя %1 $котомка;наде %1}
 #nop TODO(0.0.7.2): uncomment after alias->local-#command support lands.
 #nop #alias {вар} {#var %0}
 #nop #alias {ц1} {#var {t1} {%1}}
@@ -33,43 +33,43 @@
 #nop #alias {ц3} {#var {t3} {%1}}
 #nop #alias {ц4} {#var {t4} {%1}}
 #nop #alias {ц5} {#var {t5} {%1}}
-#nop #alias {вращщ} {#showme {ВРАЩАЮ!};вращ}
-#alias {вращщ} {вращ}
-#alias {мод0} {сня $двуруч;пол $двуруч $сумка;сня $вруке;пол $вруке $сумка;сня $щит;пол $щит $сумка;сня $прайм;пол $прайм $сумка;сня $оффхенд;пол $оффхенд $сумка}
-#alias {моддву} {взя $двуруч $сумка;дву $двуруч}
-#alias {модбаш} {взя $прайм $сумка;воор $прайм;взя $щит $сумка;наде $щит;взя $вруке $сумка;д $вруке}
-#alias {модтанк} {взя $прайм $сумка;воор $прайм;взя $оффхенд $сумка;д $оффхенд}
+#nop #alias {вихрьь} {#showme {ВИХРЬ!};вихрь}
+#alias {вихрьь} {вихрь}
+#alias {разгруз} {сня $клинок;пол $клинок $котомка;сня $вруке;пол $вруке $котомка;сня $щит;пол $щит $котомка;сня $прайм;пол $прайм $котомка;сня $оффхенд;пол $оффхенд $котомка}
+#alias {взмах} {взя $клинок $котомка;дву $клинок}
+#alias {стойка} {взя $прайм $котомка;воор $прайм;взя $щит $котомка;наде $щит;взя $вруке $котомка;д $вруке}
+#alias {заслон} {взя $прайм $котомка;воор $прайм;взя $оффхенд $котомка;д $оффхенд}
 #alias {ггбаф} {гг %1;#woutput {buffs} {[$TIME] %2}}
 #nop Ruby block aliases intentionally not migrated, even for 0.0.7.2: флуд, путь, путьназад, статус_переменных.
 
 #nop --- Group-gated automation migrated from if <var> == '1' ---
 #nop rubymud:rule {"group_name":"лид"}
-#action {^Ворота закрыты} {откр воро}
+#action {^Створка закрыта} {откр створ}
 #nop rubymud:rule {"group_name":"лид"}
 #action {R\.I\.P\.$} {взя все *.тру}
 
-#nop rubymud:rule {"group_name":"пари"}
-#action {^Вам не удалось парировать} {пари}
-#nop rubymud:rule {"group_name":"пари"}
-#action {^Вы чуть не потеряли равновесие и сбились с боевого ритма} {пари}
+#nop rubymud:rule {"group_name":"финт"}
+#action {^Ваш финт провалился} {финт}
+#nop rubymud:rule {"group_name":"финт"}
+#action {^Жмыхорка сбила Вам дыхание, и выпад пропал зря} {финт}
 
-#nop rubymud:rule {"group_name":"баш"}
-#action {удара, Вы не удержали равновесия и упали!$} {вста;соск;вста;сби;вста;вскоч}
-#nop rubymud:rule {"group_name":"баш"}
-#action {на землю своим сокрушающим ударом!$} {соск;сби;вста;вскоч}
+#nop rubymud:rule {"group_name":"подсечка"}
+#action {подсечки, Вы шлепнулись в глину!$} {вста;соск;вста;сби;вста;вскоч}
+#nop rubymud:rule {"group_name":"подсечка"}
+#action {в глину своим тяжелым щитом!$} {соск;сби;вста;вскоч}
 
-#nop rubymud:rule {"group_name":"вращ"}
-#action {^Вы подняли свое оружие над головой и начали быстро его вращать} {вста;вращ}
+#nop rubymud:rule {"group_name":"вихрь"}
+#action {^Вы закрутили жмыхобой над собой гудящим колесом} {вста;вихрь}
 
 #nop --- Always-on combat and utility triggers ---
-#action {отказывается передвигаться в этом направлении.$} {соск}
-#action {Белый аист пришел} {привет аист}
-#action {^Вам следует встать на ноги!} {вста}
-#action {^Вы полетели на землю} {вста}
-#action {^Вы не удержали равновесия и упали!} {вста}
-#action {выбил (.*) из Ваших рук своим мощным ударом} {взя %1;воор %1}
-#action {^Вы замерли на месте, не в силах шелохнуться!} {преодолеть}
-#action {^Вы попытались преодолеть парализующую магию усилием воли.} {преодолеть}
+#action {упирается и не идет в эту сторону.$} {соск}
+#action {Хмарный сыч прилетел} {привет сыч}
+#action {^Сначала поднимитесь из глины!} {вста}
+#action {^Вы кубарем покатились в глину} {вста}
+#action {^Вы поскользнулись и шлепнулись в глину!} {вста}
+#action {вырвал (.*) у Вас из рук ловким рывком} {взя %1;воор %1}
+#action {^Хмарь сковала Вас, не шевельнуться!} {преодолеть}
+#action {^Вы рванулись из хмари что было сил.} {преодолеть}
 #action {группе: "вст"} {прос;вст}
 #action {группе: "рест"} {отд}
 #nop Group chat routed into buffer `chat` via local #woutput.
@@ -78,86 +78,86 @@
 #action {^([^":\r\n]+?) сказа(л|ла) группе: "([^"\r\n]*)"$} {#woutput {chat} {[$TIME] %1 сказа%2 группе: %3}}
 #action {^([^":\r\n]+?) сказа(л|ла) Вам: "([^"\r\n]*)"$} {#woutput {chat} {[$TIME] %1 сказа%2 Вам: %3}}
 #action {^Вы произнесли: "([^"\r\n]*)"$} {#woutput {chat} {[$TIME] Вы произнесли: %1}}
-#action {^([^":\r\n]+?) произнес(ла|ло|): "([^"\r\n]*)"$} {#woutput {chat} {[$TIME] %1 произнес%2: %3}}
+#action {^([^":\r\n]+?) произнес(ло|ла|): "([^"\r\n]*)"$} {#woutput {chat} {[$TIME] %1 произнес%2: %3}}
 
 #nop Kill feed routed into buffer `kills` via local #woutput.
 #action {^(.+?) мертв(?:а|о|ы)?! R\.I\.P\.$} {#woutput {kills} {[$TIME] %0}}
 #action {^Вы получили \d+ очк(?:о|а|ов) опыта\.$} {#woutput {kills} {[$TIME] %0}}
 
 #nop --- Buff and status notifications migrated as plain triggers ---
-#action {^Волшебная поддержка закончилась.} {ггбаф {<<< -Эйд >>>} {-Эйд}}
-#action {^Вы почувствовали себя неуклюжим, как обычно.} {ггбаф {<<< -Кошка >>>} {-Кошка}}
-#action {^Вы почувствовали себя слабее.} {ггбаф {<<< -Сила >>>} {-Сила}}
-#action {^Закончив полет, Вы плавно опустились на землю.} {ггбаф {<<< -Флай >>>} {-Флай}}
-#action {^Яркий свет вокруг Вас погас.} {ггбаф {<<< -Санк >>>} {-Санк}}
-#action {^Вы почувствовали, как магия, удерживающая Вас, рассеялась!} {ггбаф {<<< -Холд >>>} {-Холд}}
-#action {^Восстанавливающая силы энергия иссякла.} {ггбаф {<<< -Аксель >>>} {-Аксель}}
-#action {^Незримые доспехи вокруг Вас растаяли.} {ггбаф {<<< -Доспех >>>} {-Доспех}}
-#action {Ваше тело уменьшилось до своего обычного размера.} {ггбаф {<<< -Лажа >>>} {-Лажа}}
-#action {^Вы почувствовали, что менее защищены от холодных атак.} {ггбаф {<<< -Протект фром колд >>>} {-Протект фром колд}}
-#action {^Вы почувствовали, что менее защищены от огненных атак.} {ггбаф {<<< -Протект фром файр >>>} {-Протект фром файр}}
-#action {^Ваши глаза перестали видеть!} {ггбаф {<<< Ослеп >>>} {Ослеп}}
-#action {^Ваше зрение вернулось!} {ггбаф {<<< Прозрел >>>} {Прозрел}}
-#action {^Вы вдруг обнаружили, как сложна жизнь, и как много полезного вы о ней знаете!} {ггбаф {<<< -Тупость >>>} {-Тупость}}
-#action {^Ваши жабры высохли и отвалились.} {ггбаф {<<< -Жабры >>>} {-Жабры}}
-#action {^Ощущение необыкновенной свободы и легкости движений исчезло.} {ггбаф {<<< -Фри экшн >>>} {-Фри экшн}}
-#action {^Приятный легкий зуд во всем теле прекратился.} {ггбаф {<<< -Порог Смерти >>>} {-Порог Смерти}}
-#action {^Ощущение праведности прошло.} {ггбаф {<<< -Блес>>>} {-Блес}}
-#action {^Вы почувствовали себя под защитой от сил зла\.} {#woutput {buffs} {[$TIME] +ЗОЗ}}
-#action {^Вы почувствовали, что менее защищены от сил зла.} {ггбаф {<<< -ЗОЗ>>>} {-ЗОЗ}}
-#nop --- Возложение notifications ---
-#action {^Ваши руки вновь наполнила исцеляющая сила.} {ггбаф {++ Готов Возлагать ++} {+Возложить}}
-#action {^Вы произнесли короткую молитву и прикоснулись} {ггбаф {-- Возложение --} {-Возложить}}
-#nop TTS notification for Возложение ready.
-#action {^Ваши руки вновь наполнила исцеляющая сила.} {#tts {ready}}
-#action {^Вы сняли с себя окровавленные повязки\.} {#woutput {buffs} {[$TIME] -Перевязка}}
-#action {(.+) рассыпал\p{L}+ в пыль в Ваших руках.} {ггбаф {%1 распался} {%1 распался}}
+#action {^Жмыховый отвар перестал греть.} {ггбаф {<<< -Отвар >>>} {-Отвар}}
+#action {^Ловкость хорька покинула Ваши пальцы.} {ггбаф {<<< -Хорек >>>} {-Хорек}}
+#action {^Медвежья хватка ослабла.} {ггбаф {<<< -Хватка >>>} {-Хватка}}
+#action {^Перья на Ваших пятках облетели.} {ггбаф {<<< -Перо >>>} {-Перо}}
+#action {^Светлячковый ореол вокруг Вас померк.} {ггбаф {<<< -Ореол >>>} {-Ореол}}
+#action {^Глиняные путы на Вас рассыпались!} {ггбаф {<<< -Путы >>>} {-Путы}}
+#action {^Бодрящий звон в ушах утих.} {ггбаф {<<< -Звон >>>} {-Звон}}
+#action {^Кора на Вашей коже осыпалась.} {ггбаф {<<< -Кора >>>} {-Кора}}
+#action {Вы снова стали своего обычного роста.} {ггбаф {<<< -Рост >>>} {-Рост}}
+#action {^Иней на Вашем плаще растаял.} {ггбаф {<<< -Защита от стужи >>>} {-Защита от стужи}}
+#action {^Сажа на Вашем плаще осыпалась.} {ггбаф {<<< -Защита от жара >>>} {-Защита от жара}}
+#action {^Хмарь застлала Вам глаза!} {ггбаф {<<< Хмарь >>>} {Хмарь}}
+#action {^Хмарь перед глазами рассеялась!} {ггбаф {<<< Ясно >>>} {Ясно}}
+#action {^Туман в голове рассеялся, и мысли снова ясны!} {ггбаф {<<< -Морок >>>} {-Морок}}
+#action {^Жабры жмыхорки на Вашей шее пропали.} {ггбаф {<<< -Жабры >>>} {-Жабры}}
+#action {^Ваши суставы перестали смазанно скользить.} {ггбаф {<<< -Смазка >>>} {-Смазка}}
+#action {^Теплое покалывание в груди угасло.} {ггбаф {<<< -Последний вздох >>>} {-Последний вздох}}
+#action {^Тихий звон оберега смолк.} {ггбаф {<<< -Оберег>>>} {-Оберег}}
+#action {^Сизая руна вспыхнула у Вас на ладони\.} {#woutput {buffs} {[$TIME] +ЖМХ}}
+#action {^Сизая руна на Вашей ладони погасла.} {ггбаф {<<< -ЖМХ>>>} {-ЖМХ}}
+#nop --- Заживление notifications ---
+#action {^Ваши ладони снова потеплели.} {ггбаф {++ Готов Заживлять ++} {+Заживить}}
+#action {^Вы приложили теплые ладони к ране} {ггбаф {-- Заживление --} {-Заживить}}
+#nop TTS notification for Заживление ready.
+#action {^Ваши ладони снова потеплели.} {#tts {ready}}
+#action {^Вы размотали присохшую тряпицу\.} {#woutput {buffs} {[$TIME] -Тряпица}}
+#action {(.+) раскрошил\p{L}+ у Вас в пальцах.} {ггбаф {%1 распался} {%1 распался}}
 
 #nop --- Tick synchronization triggers (tickon) ---
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Солнце медленно поднимается над горизонтом\.} {#tickset}
+#action {^Над жмыхорой забрезжил рассвет\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Солнце садится за горизонт\.} {#tickset}
+#action {^Хмарь над жмыхорой порозовела и погасла\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^На небе появилась луна\.} {#tickset}
+#action {^Над глиной взошел бледный серп\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Луна зашла за горизонт\.} {#tickset}
+#action {^Бледный серп утонул в хмари\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Ночь наступила\.} {#tickset}
+#action {^Сделалось темно, как в погребе\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Световой день подошел к концу\.} {#tickset}
+#action {^Сумерки опустились на жмыхору\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Облака потемнели, пошел дождь\.} {#tickset}
+#action {^Заморосил мелкий глинистый дождик\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Ветер разогнал облака, дождь прекратился\.} {#tickset}
+#action {^Дождик стих, хмарь поредела\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Гроза закончилась\.} {#tickset}
+#action {^Гром укатился за кочки\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Небо затянуло тучами\.} {#tickset}
+#action {^Хмарь сгустилась над головой\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Стало значительно теплее\.} {#tickset}
+#action {^Потянуло теплым ветром с отмели\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Пошел густой снег\.} {#tickset}
+#action {^Повалили липкие хлопья\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Вы почувствовали прилив сил\.} {#tickset}
+#action {^Вас наполнила свежая бодрость\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Вы чувствуете себя менее усталым\.} {#tickset}
+#action {^Ноги гудят уже не так сильно\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Вы проголодались\.} {#tickset}
+#action {^В животе заурчало\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Жажда мучит вас\.} {#tickset}
+#action {^Горло пересохло\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Кровь перестала течь из ваших ран\.} {#tickset}
+#action {^Ссадины на Вас подсохли\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Вы чувствуете, что действие (.*) закончилось\.} {#tickset}
+#action {^Вы ощущаете, что чары (.*) рассеялись\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^В небе сверкнула молния\.} {#tickset}
+#action {^Над кочками мигнула зарница\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Вы чувствуете, как (.*) покидает вас\.} {#tickset}
+#action {^Вы ощущаете, как (.*) уходит прочь\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Ваши силы восстановились\.} {#tickset}
+#action {^Силы вернулись к Вам сполна\.} {#tickset}
 #nop rubymud:rule {"group_name":"tickon"}
-#action {^Окончив молитвы, Вы закрыли свой молитвенник с улыбкой\.} {#tickset}
+#action {^Дочитав заговор, Вы спрятали берестяной свиток\.} {#tickset}
 
 #nop --- Button triggers ---
 #nop rubymud:rule {"is_button":true}
@@ -165,17 +165,17 @@
 #nop rubymud:rule {"is_button":true}
 #action {R.I.P.$} {взя моне *.тру}
 #nop rubymud:rule {"is_button":true}
-#action {^Угрюмый человек идет по проходу.} {уу клад}
+#action {^Чумазый жмыхарь бредет вдоль кочек.} {тт жмыхар}
 #nop rubymud:rule {"is_button":true}
-#action {^Дверь закрыта} {откр две}
+#action {^Створка закрыта} {откр створ}
 #nop rubymud:rule {"is_button":true}
-#action {^<.{6,15}>\s+([^(]+)} {сняя %1}
+#action {^<.{6,15}>\s+([^(]+)} {прятк %1}
 
 #nop --- Notification highlights (representative .tt syntax example) ---
 #nop rubymud:rule {"bold":true,"faint":false,"italic":false,"underline":false,"strikethrough":false,"blink":false,"reverse":false,"bg":""}
-#highlight {256:196} {^Ваши глаза перестали видеть!} {alerts}
+#highlight {256:196} {^Хмарь застлала Вам глаза!} {alerts}
 #nop rubymud:rule {"bold":true,"faint":false,"italic":false,"underline":false,"strikethrough":false,"blink":false,"reverse":false,"bg":""}
-#highlight {256:46} {^Ваше зрение вернулось!} {alerts}
+#highlight {256:46} {^Хмарь перед глазами рассеялась!} {alerts}
 
 #nop --- Hotkeys ---
 #nop rubymud:rule {"mobile_row":1,"mobile_order":1}
@@ -199,7 +199,7 @@
 #hotkey {f2} {пом;сби;вста}
 #hotkey {f3} {спас $r1;спас $r2;спас $r3;спас $r4}
 #hotkey {f4} {взя тру;взя все тру;брос тру}
-#hotkey {f5} {вращщ}
+#hotkey {f5} {вихрьь}
 #hotkey {f7} {сбить $t1}
 #hotkey {f8} {сбить $t2}
 #hotkey {f9} {сбить $t3}
@@ -207,7 +207,7 @@
 #hotkey {f11} {сбить $t5}
 #hotkey {f12} {зачит возвра}
 #hotkey {ctrl+q} {пну}
-#hotkey {ctrl+w} {пари}
+#hotkey {ctrl+w} {финт}
 #hotkey {ctrl+e} {сби}
 #hotkey {ctrl+a} {вста}
 #hotkey {ctrl+z} {отд}

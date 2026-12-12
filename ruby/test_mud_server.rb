@@ -22,7 +22,7 @@ def initialize_session(socket)
 end
 
 def send_bell_sequence(socket)
-  socket.write("\a[*** СИСТЕМА: Перезагрузка через 30 минут. ***]\r\n")
+  socket.write("\a[*** ХРАНИТЕЛЬ: Сверка свитков через 30 минут. ***]\r\n")
   send_line(socket, '>')
 end
 

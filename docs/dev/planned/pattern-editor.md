@@ -341,7 +341,7 @@ Request:
 {
   "syntax": "regex",
   "pattern": "(?i)$target1",
-  "sample": "Тартис стоит здесь.",
+  "sample": "Хрумзис стоит здесь.",
   "profile_id": 1,
   "rule_type": "substitution"
 }
@@ -353,7 +353,7 @@ Response:
 {
   "valid": true,
   "matched": true,
-  "effective_pattern": "(?i)Тартис",
+  "effective_pattern": "(?i)Хрумзис",
   "captures": []
 }
 ```
