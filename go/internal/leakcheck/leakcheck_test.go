@@ -102,6 +102,18 @@ func TestRealNameStandingAloneIsReported(t *testing.T) {
 	}
 }
 
+func TestHyphenatedRealNameIsOnePhrase(t *testing.T) {
+	names := map[string]string{"Северо-жмыхорский угол": "room"}
+	files := map[string]string{
+		"a.go": `hint: "Северо-жмыхорский угол",`,
+		"b.md": "граница - жмыхорский угол",
+	}
+	got := scan(t, files, nil, names, "")
+	if len(got) != 1 || got[0].Path != "a.go" || got[0].Match != "северо жмыхорский угол" {
+		t.Fatalf("findings:\n%s", kinds(got))
+	}
+}
+
 func TestOneWordZoneNameStandingAloneIsReported(t *testing.T) {
 	names := map[string]string{"Жмыхорье": "zone", "Кочки": "room"}
 	files := map[string]string{

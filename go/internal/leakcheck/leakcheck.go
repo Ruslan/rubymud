@@ -103,6 +103,9 @@ func Tokenize(text string) []Token {
 			continue
 		}
 		switch {
+		case r == '-' && i > 0 && i+size < len(text) && wordRuneBefore(text[:i]) && wordRuneAt(text[i+size:]):
+			// A hyphen inside a word ("Северо-восточный") joins its parts
+			// into one phrase; they still compare as separate words.
 		case r == '\n':
 			line++
 			initial, sep = true, true
@@ -115,6 +118,16 @@ func Tokenize(text string) []Token {
 		i += size
 	}
 	return out
+}
+
+func wordRuneBefore(s string) bool {
+	r, _ := utf8.DecodeLastRuneInString(s)
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+func wordRuneAt(s string) bool {
+	r, _ := utf8.DecodeRuneInString(s)
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
 func trigram(t []Token, i int) string { return t[i].Word + " " + t[i+1].Word + " " + t[i+2].Word }
