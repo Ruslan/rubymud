@@ -9,10 +9,15 @@ created in `handleWebSocket` (`go/internal/web/server.go`). Session broadcasts,
 app-level listener events, and the handler's own replies and restore all call
 its `Send`, which encodes the message and appends it to a bounded queue without
 waiting; one writer goroutine per connection does every frame write with a 10s
-deadline, so per-connection order is the order of `Send` calls. The bound is
-`session.DefaultOutboxLimit` = 4096 messages (the reasoning is in the comment
-there). A full queue, a write error or a write deadline closes that socket and
+deadline, so per-connection order is the order of `Send` calls. The queue is
+bounded three ways, with the reasoning in the comments there:
+`DefaultOutboxLimit` = 4096 messages, `DefaultOutboxMaxBytes` = 16 MiB of
+encoded JSON, and `DefaultOutboxMaxAge` = 30s for the oldest waiting message.
+Crossing a bound, a write error or a write deadline closes that socket and
 detaches the client at once; it reconnects and restores history from SQLite.
+The handler reads the next client request only while that client's backlog is
+under 64 messages and 1 MiB (`Outbox.WaitBelow`), so a client that stops
+reading cannot make the server run restores for it without end.
 `broadcastMsg` never waits on a socket, so one stalled client no longer delays
 the MUD read loop or the other clients. Tests: `go/internal/session/outbox_test.go`
 and `go/internal/web/ws_slow_client_test.go` (real WebSocket endpoint).
@@ -62,7 +67,7 @@ What to do:
 - Add metrics or structured logs for:
   - WS write duration per client;
   - detach count by write error;
-  - per-client queue length (`Outbox.Len`);
+  - per-client backlog (`Outbox.Backlog`);
   - DB write duration in the read loop;
   - VM reload duration.
 - Add a health/debug endpoint for active sessions:
