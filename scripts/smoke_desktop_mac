@@ -55,7 +55,11 @@ not_running || fail "RubyMUD is already running"
 old_log_inode=$(log_inode)
 
 echo "==> launch"
-open "$APP"
+# The executable inside the bundle, not `open`: LaunchServices does not hand
+# the script's environment to the app, and the update check must stay offline
+# (port 9 refuses at once; tests never reach GitHub). The second launch below
+# still goes through `open`.
+MUDHOST_TEST_UPDATE_CHECK_URL=http://127.0.0.1:9 "$BIN" >/dev/null 2>&1 &
 wait_for 30 log_has "RubyMUD desktop serving" || fail "server did not start"
 # The port this run serves on (it differs from desktop-port only when the
 # saved port was busy and the app took a temporary one).
