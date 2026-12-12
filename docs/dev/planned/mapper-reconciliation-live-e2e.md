@@ -356,12 +356,13 @@ anchor на пустой клетке, «Записать комнату» на 
 `e2e/fixtures/demo` в темпе `DEMO_STEP_MS` (280 мс) — видео Playwright
 1440×900, сконвертированное в `tmp/e2e-demo/mapper-demo.mp4`.
 
-Demo делает `look` ПОСЛЕ anchor, как просит подсказка «Записать комнату»:
-панель иногда не получает блок стартовой комнаты, пришедший сразу после
-connect («no live room received yet — look at the room first»). Раньше такой
-`look` на пустой клетке терял позицию (red), и demo смотрел до anchor; теперь
-первый осмотр после anchor на незаписанной клетке сохраняет позицию —
-`go/internal/mapper/tracker_anchor_unmapped_look_test.go`.
+Demo больше не делает `look` вокруг anchor. Он обходил две проблемы, обе
+исправлены: панель не получала блок стартовой комнаты, пришедший до `attach`
+страницы («no live room received yet»; теперь restore при `attach` присылает
+живую комнату, детерминированный repro — `e2e/map-pane-live-room.spec.ts`,
+он держит `attach`, пока mudhost не разобрал стартовую комнату), а `look` после
+anchor на пустой клетке терял позицию (теперь сохраняет —
+`go/internal/mapper/tracker_anchor_unmapped_look_test.go`).
 
 ## Артефакты
 

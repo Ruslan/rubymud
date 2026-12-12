@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: ".",
-  testMatch: ["mapper-reconciliation.spec.ts", "mapper-walks.spec.ts", "desktop-first-run.spec.ts", "update-notice.spec.ts"],
+  testMatch: ["mapper-reconciliation.spec.ts", "mapper-walks.spec.ts", "map-pane-live-room.spec.ts", "desktop-first-run.spec.ts", "update-notice.spec.ts"],
   fullyParallel: false,
   workers: 1,
   timeout: 90_000,

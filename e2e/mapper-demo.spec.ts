@@ -48,10 +48,6 @@ test("the map is written from scratch", async ({ page }, testInfo) => {
     expect(anchor.ok()).toBeTruthy();
     expect((await anchor.json()).exact).toBe(false);
     await expect(page.locator(".map-pane")).toBeVisible();
-    // Look after the anchor, as the Record room button asks: the pane can miss
-    // the start room's block that arrives on connect ("no live room received
-    // yet"). The anchored unmapped cell keeps its position through the look.
-    await driver.send("look");
     await page.waitForTimeout(1200);
     const record = page.locator(".map-pane__record");
     await expect(record).toBeEnabled({ timeout: 10_000 });

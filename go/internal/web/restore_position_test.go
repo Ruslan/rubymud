@@ -155,3 +155,35 @@ func TestRestoreStateStopsCompletedMapWalkAtHighWater(t *testing.T) {
 		t.Fatalf("restore high-water = %+v, want stopped job %d", walk, started.JobID)
 	}
 }
+
+// The page's WebSocket opens before the player connects, attached to nothing
+// (the session is not live yet). Connect starts the session's read loop at
+// once, and the MUD's first room block is parsed and broadcast to zero clients
+// before the browser's `attach` arrives. The map pane had fetched map-live-room
+// when the map set loaded — before connect — so it never learned the start
+// room, and «Записать комнату» stayed disabled with "no live room received
+// yet" (two of three demo runs). The restore that every attach sends must
+// carry the live room the session holds.
+func TestRestoreStateReplaysTheLiveRoomSeenBeforeTheBrowserAttached(t *testing.T) {
+	s, sess := setupTestServer(t)
+	if at := messageIndex(restoredMessages(t, s, sess), "room"); at >= 0 {
+		t.Fatalf("restore sent a room before any room block was parsed (index %d)", at)
+	}
+
+	setLiveRoom(t, sess, "Тестовая сторожка", "Сторожка у тестовой дороги.", "N E")
+	got := restoredMessages(t, s, sess)
+	roomAt, endAt := messageIndex(got, "room"), messageIndex(got, "restore_end")
+	if roomAt < 0 || endAt < 0 || roomAt >= endAt {
+		t.Fatalf("restore ordering: room=%d restore_end=%d; want the live room before the end", roomAt, endAt)
+	}
+	if room := got[roomAt]; room.RoomHint != "Тестовая сторожка" || room.RoomDesc != "Сторожка у тестовой дороги." || room.RoomExits != "N E" {
+		t.Fatalf("restored live room = %+v", room)
+	}
+
+	// An obscured block is movement evidence, not a room the pane may record
+	// (map-live-room reports it as unseen too).
+	setMcpUnexportedField(t, sess, "lastRoomOK", false)
+	if at := messageIndex(restoredMessages(t, s, sess), "room"); at >= 0 {
+		t.Fatalf("restore replayed a room that is not recordable (index %d)", at)
+	}
+}

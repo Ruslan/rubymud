@@ -3216,6 +3216,19 @@ func (s *Server) sendRestoreState(sess *session.Session, writeJSON func(session.
 		}
 	}
 
+	// The live room block, which the `room` broadcast delivers only to clients
+	// attached when it was parsed. The page's socket opens before the player
+	// connects and attaches only after /connect has started the read loop, so
+	// the MUD's first room usually arrives in between and reached nobody; the
+	// map pane's own map-live-room fetch ran before connect. Without this the
+	// pane offered no «Записать комнату» until the player looked or moved.
+	// Same rule as map-live-room: an obscured block is not a recordable room.
+	if room, seen := sess.LastRoomEvent(); seen {
+		if err := writeJSONMeasured(session.ServerMsg{Type: "room", RoomHint: room.Hint, RoomDesc: room.Desc, RoomExits: room.Exits}); err != nil {
+			return err
+		}
+	}
+
 	// The tracker itself is in-memory, so a page reload needs its current
 	// position replayed just like the mapper profile above. Build the snapshot
 	// under the session lock, then write it after that lock has been released.
