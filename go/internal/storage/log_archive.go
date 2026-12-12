@@ -176,6 +176,11 @@ type committedArchive struct {
 	// still in the main database stay visible, nothing deletes them, and the
 	// next rotation archives them again under the same name.
 	Redo bool `json:"redo,omitempty"`
+	// MissingSince: the file was missing when a run wanted to delete its
+	// lines. Only if it is still missing logArchiveMissingGrace later does
+	// the entry become redo (a briefly unmounted or moved directory must not
+	// turn a whole archive into a smaller one).
+	MissingSince time.Time `json:"missing_since,omitempty"`
 }
 
 // covers reports whether id is in the archive's id range.

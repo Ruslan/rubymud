@@ -17,6 +17,9 @@ type Store struct {
 	// healReusedLogIDs has not renumbered it yet. Readers then use the slower
 	// per-archive filter that keeps such lines visible (logSource.mainFilter).
 	logIDsReused atomic.Bool
+	// beforeHintWrite, when set, runs between capturing a command hint's
+	// anchor and writing it (tests).
+	beforeHintWrite func()
 
 	// The background WAL checkpointer of a disk-backed store (startWALCheckpointer);
 	// nil channels for an in-memory one. closeOnce stops it before the pool closes.

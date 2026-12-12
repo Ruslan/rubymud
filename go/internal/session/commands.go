@@ -190,11 +190,14 @@ func (s *Session) sendCommandWithTrace(command string, source string, publishMCP
 				return
 			}
 			anchor := storage.CommandHintAnchor{EntryID: hintEntryID, Buffer: hintBuffer}
-			if err := s.store.AppendCommandHintAtAnchor(anchor, cmd); err != nil {
+			written, err := s.store.AppendCommandHintAtAnchor(anchor, cmd)
+			if err != nil {
 				log.Printf("append successful MCP command hint failed: %v", err)
 				return
 			}
-			s.broadcastCommandHint(cmd, hintEntryID, hintBuffer)
+			if written {
+				s.broadcastCommandHint(cmd, hintEntryID, hintBuffer)
+			}
 		}
 		if manualMove {
 			if err := s.commitManualMapMove(cmd, dir, source); err != nil {

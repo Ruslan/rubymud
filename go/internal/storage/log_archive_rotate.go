@@ -51,6 +51,10 @@ const (
 	// that are not part of the committed history. They are never deleted.
 	logArchiveQuarantine = "quarantine"
 	logArchiveMaxVacuum  = 8192
+	// logArchiveMissingGrace is how long a committed archive must stay
+	// missing (seen by two runs at least this far apart) before its entry
+	// becomes redo.
+	logArchiveMissingGrace = time.Hour
 )
 
 // LogArchiveConfig drives rotation. Tests and the loopback-only e2e hook
@@ -678,13 +682,47 @@ func (s *Store) recoverArchiveDir(ctx context.Context, dir string, st logArchive
 }
 
 // markRedo turns the named committed archives into redo entries.
+// It logs the ids the lost file alone held: lines of its range already
+// deleted from the main database, which no archive will hold again.
 func (s *Store) markRedo(st *logArchiveState, names ...string) error {
 	committed := append([]committedArchive(nil), st.committed...)
 	for i := range committed {
 		for _, n := range names {
-			if committed[i].Name == n {
-				committed[i].Redo = true
+			if committed[i].Name != n {
+				continue
 			}
+			c := committed[i]
+			committed[i].Redo, committed[i].MissingSince = true, time.Time{}
+			var first *int64
+			if err := s.db.Raw(`SELECT id FROM log_entries WHERE id > ? AND id <= ? AND created_at < ? ORDER BY id LIMIT 1`, c.AfterID, c.ThroughID, sqliteTimeBound(c.To)).Scan(&first).Error; err != nil {
+				return err
+			}
+			switch {
+			case first == nil:
+				log.Printf("log archives: all lines of %s (ids %d..%d) were already deleted from the main database; they are only in the lost file", c.Name, c.MinID, c.MaxID)
+			case *first > c.MinID:
+				log.Printf("log archives: lines with ids %d..%d of %s were already deleted from the main database; they are only in the lost file", c.MinID, *first-1, c.Name)
+			}
+		}
+	}
+	if err := s.saveCommitted(committed, nil); err != nil {
+		return err
+	}
+	next, err := s.logArchiveState()
+	if err != nil {
+		return err
+	}
+	*st = next
+	return nil
+}
+
+// setMissingSince records (or, with a zero time, clears) when a committed
+// archive's file was first found missing.
+func (s *Store) setMissingSince(st *logArchiveState, name string, since time.Time) error {
+	committed := append([]committedArchive(nil), st.committed...)
+	for i := range committed {
+		if committed[i].Name == name {
+			committed[i].MissingSince = since
 		}
 	}
 	if err := s.saveCommitted(committed, nil); err != nil {
@@ -998,11 +1036,26 @@ func (s *Store) deleteArchivedLines(ctx context.Context, cfg LogArchiveConfig, d
 		}
 		if !verified[c.Name] {
 			if _, err := os.Stat(filepath.Join(dir, c.Name)); errors.Is(err, os.ErrNotExist) {
-				log.Printf("log archives: %s is missing while some of its lines are still in the main database; they stay there and go into the next archive", c.Name)
+				now := cfg.Now().UTC()
+				if c.MissingSince.IsZero() || now.Sub(c.MissingSince) < logArchiveMissingGrace {
+					if c.MissingSince.IsZero() {
+						log.Printf("log archives: %s is missing while some of its lines are still in the main database; they are kept, and if it is still missing in %s they go into the next archive", c.Name, logArchiveMissingGrace)
+						if err := s.setMissingSince(st, c.Name, now); err != nil {
+							return err
+						}
+					}
+					continue
+				}
+				log.Printf("log archives: %s has been missing since %s; its lines still in the main database stay there and go into the next archive", c.Name, c.MissingSince.Format(time.RFC3339))
 				if err := s.markRedo(st, c.Name); err != nil {
 					return err
 				}
 				continue
+			}
+			if !c.MissingSince.IsZero() {
+				if err := s.setMissingSince(st, c.Name, time.Time{}); err != nil {
+					return err
+				}
 			}
 			if err := checkCommittedArchive(ctx, dir, c); err != nil {
 				if ctx.Err() != nil {

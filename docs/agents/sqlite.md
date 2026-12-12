@@ -190,12 +190,16 @@ Code: `go/internal/storage/log_archive*.go`, `go/internal/logarchive` (names,
   inside its own range older than its own window end, and only after its
   file passed the metadata check and `quick_check` (skipped for the archive
   this run just verified). An unreadable file stops the deletes and the run
-  backs off; a missing file, or a committed file found damaged under its
-  `.tmp` name (quarantined), turns the entry into redo: its lines left in
-  the main database stay visible and the next run archives them again under
-  the same name, whatever the size and interval (a redo entry with no lines
-  left is dropped). So deleting an archive by hand before its lines have
-  left the main database brings them back in the next archive.
+  backs off. A missing file only gets a `missing_since` mark and keeps its
+  lines; if it is still missing on a run at least an hour later
+  (`logArchiveMissingGrace`; an unmounted or moved directory must not shrink
+  an archive), or a committed file is found damaged under its `.tmp` name
+  (quarantined), the entry turns into redo: its lines left in the main
+  database stay visible and the next run archives them again under the same
+  name, whatever the size and interval (a redo entry with no lines left is
+  dropped). The ids the lost file alone held (already deleted from the main
+  database) are logged. So deleting an archive by hand before its lines have
+  left the main database brings them back in a later archive.
 - **Leftovers** (`recoverArchiveDir`, start of every run): `.building-*` is
   removed; a `.tmp` whose name is committed but whose final file is missing
   is renamed into place and checked (damaged: quarantine and redo); any other

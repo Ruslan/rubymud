@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -648,5 +649,73 @@ func BenchmarkAppendLogEntryWithArchives(b *testing.B) {
 		if _, err := s.AppendLogEntry(sid, "main", "bench append", "bench append"); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// Third review round.
+
+// A committed archive that is missing once (an unmounted or moved directory)
+// keeps its lines and its entry; only if it is still missing an hour later
+// do its remaining lines go into a new archive.
+func TestABrieflyMissingArchiveIsNotReplaced(t *testing.T) {
+	for _, comesBack := range []bool{true, false} {
+		t.Run(fmt.Sprintf("comes back %v", comesBack), func(t *testing.T) {
+			f := newArchiveFixture(t, "")
+			f.line(day(2026, 3, 1, 10, 0), "loam one")
+			f.line(day(2026, 3, 2, 10, 0), "loam two")
+			f.line(day(2026, 3, 19, 10, 0), "loam new")
+			cfg := testConfig(day(2026, 3, 20, 5, 0))
+			cfg.afterCommit = func() error { return errors.New("simulated crash") }
+			f.s.RotateLogs(context.Background(), cfg)
+			final := filepath.Join(f.s.LogArchiveDir(), "logs-2026-03-01_2026-03-12.sqlite.zst")
+			aside := filepath.Join(t.TempDir(), "aside.zst")
+			if err := os.Rename(final, aside); err != nil {
+				t.Fatal(err)
+			}
+			f.reopen()
+			for _, at := range []time.Time{day(2026, 3, 20, 6, 0), day(2026, 3, 20, 6, 30)} {
+				res, err := f.s.RotateLogs(context.Background(), testConfig(at))
+				if err != nil || res.Archived || f.mainCount() != 3 {
+					t.Fatalf("run at %s: %+v %v, main holds %d", at.Format(time.Kitchen), res, err, f.mainCount())
+				}
+			}
+			if comesBack {
+				os.Rename(aside, final)
+				if _, err := f.s.RotateLogs(context.Background(), testConfig(day(2026, 3, 20, 7, 30))); err != nil {
+					t.Fatal(err)
+				}
+				st, _ := f.s.logArchiveState()
+				if f.mainCount() != 1 || st.committed[0].Redo || !st.committed[0].MissingSince.IsZero() {
+					t.Fatalf("after the file came back: main %d, entry %+v", f.mainCount(), st.committed[0])
+				}
+			} else {
+				res, err := f.s.RotateLogs(context.Background(), testConfig(day(2026, 3, 20, 7, 30)))
+				if err != nil || !res.Plan.Redo || !res.Archived {
+					t.Fatalf("still missing an hour later: %+v %v", res, err)
+				}
+			}
+			if got := f.found("loam"); len(got) != 3 {
+				t.Fatalf("search = %v", got)
+			}
+		})
+	}
+}
+
+// A hint whose write was declined (its line started being archived after the
+// anchor was taken) returns no anchor, so no live hint shows.
+func TestADeclinedCommandHintReturnsNoAnchor(t *testing.T) {
+	f := newArchiveFixture(t, "")
+	line := f.line(day(2026, 3, 19, 10, 0), "clay line")
+	f.s.beforeHintWrite = func() {
+		f.s.SetSetting(logArchivePendingThroughKey, strconv.FormatInt(line+10, 10))
+	}
+	id, _, err := f.s.AppendCommandHintToLatestLogEntryWithAnchor(f.sid, "look")
+	if err != nil || id != 0 {
+		t.Fatalf("declined hint returned anchor %d (%v)", id, err)
+	}
+	var hints int64
+	f.s.db.Raw(`SELECT count(*) FROM log_overlays WHERE overlay_type = 'command_hint'`).Scan(&hints)
+	if hints != 0 {
+		t.Fatalf("%d hints stored", hints)
 	}
 }

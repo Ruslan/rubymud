@@ -584,17 +584,23 @@ func (s *Store) LatestCommandHintAnchor(sessionID int64) (CommandHintAnchor, err
 
 // AppendCommandHintAtAnchor persists a canonical command on a boundary captured
 // before its transport write. It deliberately does not search for "latest"
-// again: fast MUD output may already have arrived after the command.
-func (s *Store) AppendCommandHintAtAnchor(anchor CommandHintAnchor, command string) error {
+// again: fast MUD output may already have arrived after the command. written
+// is false when nothing was stored (no command, no anchor, or the anchor is
+// being archived): callers must then not show a live hint either, it would
+// vanish on reload.
+func (s *Store) AppendCommandHintAtAnchor(anchor CommandHintAnchor, command string) (written bool, err error) {
 	command = strings.TrimSpace(command)
 	if command == "" || anchor.EntryID <= 0 {
-		return nil
+		return false, nil
 	}
 	payload, err := json.Marshal(commandOverlayPayload{Command: command})
 	if err != nil {
-		return err
+		return false, err
 	}
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	if s.beforeHintWrite != nil {
+		s.beforeHintWrite()
+	}
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		if s.LogArchiveDir() != "" {
 			// A rotation may have started archiving the anchor since it was
 			// captured; checked under the write lock, which the rotation
@@ -607,14 +613,19 @@ func (s *Store) AppendCommandHintAtAnchor(anchor CommandHintAnchor, command stri
 				return nil
 			}
 		}
-		return tx.Create(&LogOverlay{
+		if err := tx.Create(&LogOverlay{
 			LogEntryID:  anchor.EntryID,
 			OverlayType: "command_hint",
 			PayloadJSON: string(payload),
 			SourceType:  "client",
 			CreatedAt:   nowSQLiteTime(),
-		}).Error
+		}).Error; err != nil {
+			return err
+		}
+		written = true
+		return nil
 	})
+	return written, err
 }
 
 // AppendCommandHintToLatestLogEntryWithAnchor persists the legacy command-hint
@@ -633,7 +644,8 @@ func (s *Store) AppendCommandHintToLatestLogEntryWithAnchor(sessionID int64, com
 	if anchor.EntryID == 0 {
 		return 0, "", nil
 	}
-	if err := s.AppendCommandHintAtAnchor(anchor, command); err != nil {
+	written, err := s.AppendCommandHintAtAnchor(anchor, command)
+	if err != nil || !written {
 		return 0, "", err
 	}
 	return anchor.EntryID, anchor.Buffer, nil
