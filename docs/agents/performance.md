@@ -11,6 +11,17 @@ To avoid overwhelming the WebSocket and the browser's DOM during high-frequency 
 - **Thresholds**: Small groups of lines are collected over a very short window (milliseconds) and sent as a single `batch` message.
 - **Latency Tracking**: The system tracks "batch latency" to ensure that the batching itself doesn't introduce perceptible delay.
 
+## SQLite Write Path
+- `processLine` appends every game line in its own `BEGIN IMMEDIATE` transaction (the FTS5 trigger indexes it in the same commit), so a log line is durable before it is shown. Keep it that way: no batching that could lose lines already on screen.
+- Per-connection PRAGMAs (`synchronous=NORMAL`, `foreign_keys=ON`, the `wal_autocheckpoint` fallback) are driver `_pragma` DSN parameters (`storage.withConnectionPragmas`), because `database/sql` opens extra connections whenever callers overlap. A `db.Exec("PRAGMA ...")` reaches one connection only.
+- A disk-backed `Store` checkpoints the WAL from its own goroutine once a second (`PRAGMA wal_checkpoint(PASSIVE)`); commits only checkpoint past 10000 WAL pages. The checkpoint's fsync used to stall the game line that crossed 1000 pages.
+- There is no `ANALYZE` data, so the planner guesses. Check hot queries with `EXPLAIN QUERY PLAN` on a large copy; a unary `+column` keeps a weak predicate out of index selection (see `displayOverlaysSQL`).
+- The tracker index is rebuilt from SQLite after every topology write. Room fingerprints are memoized across rebuilds (`mapper.fingerprintMemo`); the remaining cost is reading the rooms and edges.
+
+## Benchmarks
+- `make bench`: Go benchmarks of the storage/mapper hot paths (append, restore, paging, log search, index rebuild, zone load, room search, route) on a generated database (`go/internal/perfgen`, invented text only). `PERF_LOG_LINES` sizes the log.
+- `make perf-map-render`: map canvas zone-switch and pan/zoom frame timings plus long tasks in headless Chromium, against a throwaway `bin/mudhost` serving a generated database (`scripts/perf/map_render`). `scripts/perf/map_render_bench.mjs <url>` can also be pointed at a stand on a database copy (never the live service).
+
 ## UI Performance
 - **DOM Pruning**: The UI maintains a maximum number of rendered lines (e.g., 5000). When this limit is reached, it prunes the oldest lines to keep the DOM light and responsive.
 - **Direct DOM Updates**: The main log renderer uses Vanilla TS and direct DOM manipulation instead of a reactive framework to ensure maximum speed.
