@@ -116,9 +116,13 @@ type Session struct {
 	// rather than one per incoming line. Both are cleared by an explicit
 	// LoadMapperProfile. mapDetectorDisabled is also set when no detector could be
 	// built at all, so a nil detector never reaches the hot path.
-	mapProfileMu         sync.Mutex
-	mapMu                sync.Mutex
-	mapDetector          mapper.RoomDetector
+	mapProfileMu sync.Mutex
+	mapMu        sync.Mutex
+	mapDetector  mapper.RoomDetector
+	// mapMoves is the movement vocabulary of mapDetector's format (see
+	// syncFormatRulesLocked), readable without mapMu by the command path; nil
+	// means the default vocabulary.
+	mapMoves             atomic.Pointer[mapper.MoveTable]
 	mapDetectorFellBack  bool
 	mapDetectorDisabled  bool
 	mapTracker           *mapper.Tracker

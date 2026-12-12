@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"rubymud/go/internal/mapimport"
-	"rubymud/go/internal/mapper"
 )
 
 // Selection names one window of a raw walk to turn into a fixture. Title and
@@ -305,7 +304,7 @@ func doorOpener(cmd string) (string, bool) {
 		return "", false
 	}
 	for _, f := range fields[1:] {
-		if _, ok := mapper.MoveDir(f); ok && len([]rune(f)) > 1 {
+		if _, ok := rmudMoveDir(f); ok && len([]rune(f)) > 1 {
 			return "откр две " + f, true
 		}
 	}

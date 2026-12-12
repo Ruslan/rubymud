@@ -323,7 +323,7 @@ func (t *Tracker) CurrentRoom() *IndexRoom {
 
 // PushMove enqueues a detected outgoing movement direction (canonical letter).
 // Called from the move-detection point after alias/VM expansion. Directions that
-// are not movement are filtered by the caller (MoveDir).
+// are not movement are filtered by the caller (the session format's MoveTable).
 func (t *Tracker) PushMove(dir string) {
 	if _, ok := dirDelta[dir]; !ok {
 		return
@@ -657,7 +657,7 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 		if e := t.deniedFace(t.pos.Coord, dir); e {
 			lost := t.pos.Coord
 			t.pos = Position{Valid: true, Coord: lost, Confidence: Red,
-				Reason: "step " + DirRU(dir) + " crosses a face YOU marked as no-passage — the map cannot follow it. " +
+				Reason: "step " + dir + " crosses a face YOU marked as no-passage — the map cannot follow it. " +
 					"Clear that mark (edge editor in ~map, or mud_room_mark_edge mark=\"auto\") if the passage is real, then re-anchor."}
 			t.pending = t.pending[:0]
 			return
@@ -684,7 +684,7 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 				Valid:      true,
 				Coord:      assumed,
 				Confidence: Yellow,
-				Reason:     "assumed " + coordStr(assumed) + " by " + DirRU(dir) + " — edge/cell not in map (map may be outdated)",
+				Reason:     "assumed " + coordStr(assumed) + " by " + dir + " — edge/cell not in map (map may be outdated)",
 				// The event describes the room we just walked into, which IS this
 				// dead-reckoned coord — this is the "draw a new room" case.
 				EventDescribesCell: true,
@@ -706,7 +706,7 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 		if hintAgrees {
 			// (a) exits diverged, hint matches -> 🟡 assumed cell + diff.
 			added, removed := exitDiff(assumedRoom.EDirs, evExits)
-			reason := "assumed " + coordStr(assumed) + " by " + DirRU(dir) + " (exits diverged — map may be outdated)"
+			reason := "assumed " + coordStr(assumed) + " by " + dir + " (exits diverged — map may be outdated)"
 			if d := formatExitDiff(added, removed); d != "" {
 				reason += "; exits " + d
 			}
@@ -1099,8 +1099,11 @@ func (t *Tracker) skipPipeRun(c Coord, dir string) (Coord, bool) {
 }
 
 // seamDir maps a seam command ("на восток", "восток", "в") to a canonical dir.
+// A seam command is a word of the IMPORTED map file, not of the server the
+// session talks to, so it is read with the default vocabulary (see
+// defaultMoveCommands), never with the session's format.
 func seamDir(cmd string) string {
-	if d, ok := MoveDir(cmd); ok {
+	if d, ok := defaultMoves.MoveDir(cmd); ok {
 		return d
 	}
 	// Multi-word seam command: take the last token (e.g. "на восток" -> "восток").
@@ -1108,9 +1111,13 @@ func seamDir(cmd string) string {
 	if len(fields) == 0 {
 		return ""
 	}
-	last := fields[len(fields)-1]
-	return moveWords[last]
+	d, _ := defaultMoves.MoveDir(fields[len(fields)-1])
+	return d
 }
+
+// SeamDir is seamDir for callers outside the package that annotate an imported
+// seam command with its direction (MCP, the map pane payload).
+func SeamDir(cmd string) string { return seamDir(cmd) }
 
 // neighborMatch searches all grid neighbors and seam targets of c for a room
 // matching the event while following or teleporting with an empty queue. It collects

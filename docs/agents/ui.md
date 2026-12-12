@@ -184,7 +184,26 @@ the map does not have, only the block that answers such a command becomes that
 cell's room for «Записать комнату»; chat or an action answered by a pushed room
 does not. An empty list means no look is known: the anchored cell then gets its
 room only by walking into it. The Room Formats editor manages the list one
-command per row.
+command per row. A look is also awaited longer than other commands (up to 15 s
+from the look itself instead of 3 s from the latest command): a server still
+processing earlier commands answers it late, and the late reply is still the
+look's. Later chat does not extend a look's window, and an anchor forgets every
+command sent before it.
+
+## Mapper Movement Commands
+
+`move_commands` maps each canonical direction (`N`, `S`, `E`, `W`, `U`, `D`) to
+the format's one-word step commands; the first word of each is what a route
+sends. The session reads the vocabulary from its format (lock-free, swapped
+with the format) to decide which written commands are steps, and validates edge
+phrases and opening commands against it; a format validates its look and scan
+commands against its own words. Absent means the default vocabulary in
+`mapper/dirs.go` (Russian and English), the only list of movement commands in
+the Go code (`dirWordRU` in `path.go` only renders the `{dir}` argument of a
+door command). The Room Formats editor shows six inputs, words separated by spaces; all
+six blank leaves the field absent. The map pane's `SEAM_MOVE_WORDS` mirrors only
+the seam-command reading of imported `.mm2` maps (`mapper.SeamDir`), which
+always uses the default vocabulary.
 
 The reconciliation dialog keeps Cancel/Escape as a non-mutating close, and also
 offers an explicit “Discard observation and stop OBS” action. It uses the normal

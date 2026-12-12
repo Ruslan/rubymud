@@ -1250,17 +1250,7 @@ func containsStr(list []string, v string) bool {
 }
 
 // seamDirFor maps a seam command to a canonical direction letter for annotation
-// (best-effort; empty if it does not map to a single direction).
-func seamDirFor(cmd string) string {
-	if d, ok := mapper.MoveDir(cmd); ok {
-		return d
-	}
-	fields := strings.Fields(strings.ToLower(cmd))
-	if len(fields) == 0 {
-		return ""
-	}
-	if d, ok := mapper.MoveDir(fields[len(fields)-1]); ok {
-		return d
-	}
-	return ""
-}
+// (best-effort; empty if it does not map to a single direction). It is the
+// router's own reading (mapper.SeamDir), so the annotation names the direction
+// a route actually sends.
+func seamDirFor(cmd string) string { return mapper.SeamDir(cmd) }

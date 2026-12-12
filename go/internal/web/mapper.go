@@ -1313,7 +1313,7 @@ func (s *Server) mapEdgeAttrs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, mapperReasonBody(locale, false, key, nil))
 		return
 	}
-	if args, refused := edgeCommandsRefusalArgs(patch); refused {
+	if args, refused := edgeCommandsRefusalArgs(s.sessionMoves(id), patch); refused {
 		writeJSON(w, mapperReasonBody(locale, false, appi18n.MapperEdgeMovementCommand, args))
 		return
 	}
@@ -1427,7 +1427,7 @@ func (s *Server) mapPortal(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, mapperReasonBody(locale, false, key, nil))
 		return
 	}
-	if args, refused := edgeCommandsRefusalArgs(attrs); refused {
+	if args, refused := edgeCommandsRefusalArgs(s.sessionMoves(id), attrs); refused {
 		writeJSON(w, mapperReasonBody(locale, false, appi18n.MapperEdgeMovementCommand, args))
 		return
 	}
@@ -1644,28 +1644,40 @@ func (s *Server) mapZoneMove(w http.ResponseWriter, r *http.Request) {
 // mud_room_mark_edge — because it is the only thing standing between the two.
 //
 // WHY THIS IS A REFUSAL AND NOT A NOTE. Everything a route emits goes out through
-// the normal command path, where Session.observeOutgoingMove asks mapper.MoveDir
-// whether each command is a step and pushes it onto the tracker's pending queue if
-// it is. A one-word value like "вверх" or "u" therefore does not merely fail to
+// the normal command path, where the session asks its room format's movement
+// vocabulary (mapper.ProfileSpec.MoveCommands) whether each command is a step,
+// and pushes it onto the tracker's pending queue if it is. A one-word value like "вверх" or "u" therefore does not merely fail to
 // open a door — it injects a PHANTOM STEP and moves the tracker's idea of where the
 // player is standing. That is position corruption, silent, and it survives until a
 // re-anchor. A phrase that is a direction is also pointless: the direction letter
 // already expresses it.
 //
 // It lives in web, not in storage, because storage cannot import mapper (mapper
-// imports storage) and re-stating mapper's movement-word table here would be the
-// exact drift that table is single for.
-func validateEdgeCommand(field, v string) string {
+// imports storage) and re-stating a movement-word table here would be the exact
+// drift the format's single table exists to prevent. `moves` is the vocabulary
+// of the session the edit is made through (sessionMoves): the words that session
+// would take for a step are the ones that would corrupt its position.
+func validateEdgeCommand(moves *mapper.MoveTable, field, v string) string {
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return ""
 	}
-	if dir, ok := mapper.MoveDir(v); ok {
+	if dir, ok := moves.MoveDir(v); ok {
 		return fmt.Sprintf("%s %q is a movement command (direction %s): the route would send it, "+
 			"the tracker would count it as a step, and your position would drift. "+
 			"Use a command that is not a bare direction.", field, v, dir)
 	}
 	return ""
+}
+
+// sessionMoves is the movement vocabulary of session id's room format, or the
+// default one when the session is not connected (an edit then fails on that
+// anyway, after this check).
+func (s *Server) sessionMoves(id int64) *mapper.MoveTable {
+	if sess, ok := s.manager.GetSession(id); ok {
+		return sess.Moves()
+	}
+	return nil
 }
 
 // trimmedPtr trims a supplied text attribute, preserving "omitted" (nil). Trimming
@@ -1681,14 +1693,14 @@ func trimmedPtr(p *string) *string {
 
 // edgeCommandsRefusal validates both free-text members of a patch at once, so the
 // two write surfaces cannot check different halves of it.
-func edgeCommandsRefusal(patch storage.EdgeAttrPatch) string {
+func edgeCommandsRefusal(moves *mapper.MoveTable, patch storage.EdgeAttrPatch) string {
 	if patch.Phrase != nil {
-		if r := validateEdgeCommand("traversal phrase", *patch.Phrase); r != "" {
+		if r := validateEdgeCommand(moves, "traversal phrase", *patch.Phrase); r != "" {
 			return r
 		}
 	}
 	if patch.OpenCmd != nil {
-		if r := validateEdgeCommand("opening command", *patch.OpenCmd); r != "" {
+		if r := validateEdgeCommand(moves, "opening command", *patch.OpenCmd); r != "" {
 			return r
 		}
 	}
@@ -1698,7 +1710,7 @@ func edgeCommandsRefusal(patch storage.EdgeAttrPatch) string {
 // edgeCommandsRefusalArgs is the stable REST counterpart of the historical
 // English helper above. MCP retains the old string contract; REST renders the
 // same refusal from field/value/direction without translating the MUD command.
-func edgeCommandsRefusalArgs(patch storage.EdgeAttrPatch) (map[string]any, bool) {
+func edgeCommandsRefusalArgs(moves *mapper.MoveTable, patch storage.EdgeAttrPatch) (map[string]any, bool) {
 	checks := []struct {
 		field string
 		value *string
@@ -1714,7 +1726,7 @@ func edgeCommandsRefusalArgs(patch storage.EdgeAttrPatch) (map[string]any, bool)
 		if value == "" {
 			continue
 		}
-		if direction, movement := mapper.MoveDir(value); movement {
+		if direction, movement := moves.MoveDir(value); movement {
 			return map[string]any{"field": check.field, "value": value, "direction": direction}, true
 		}
 	}

@@ -26,12 +26,14 @@ const (
 // A single PathStep may span several map cells when it crosses a pipe corridor
 // (the server traverses a whole pipe run with one command; see collapsePipeRuns).
 //
-// Command is the CANONICAL ENGLISH move to send (n/s/e/w/u/d) for BOTH grid hops
-// AND seams. English is the de-facto standard (RMUD accepts n/s/e/w alongside
-// с/ю/в/з) and avoids clashing with client verb-aliases — crucially, a seam's raw
-// .mm2 command "на восток" is parsed by the client as the verb "надеть" (wear)
-// and derails the route, so we emit "e" instead and keep the raw command in
-// SeamCommand for annotation. Dir carries the same english letter (or "" if a
+// Command is the session format's STEP COMMAND for the direction (the first word
+// of ProfileSpec.MoveCommands, see Index.SetMoves) for BOTH grid hops AND seams:
+// n/s/e/w/u/d for rmud, diku-en and the default vocabulary. The English letter is
+// the de-facto standard (RMUD accepts n/s/e/w alongside с/ю/в/з) and avoids
+// clashing with client verb-aliases — crucially, a seam's raw .mm2 command "на
+// восток" is parsed by the client as the verb "надеть" (wear) and derails the
+// route, so we emit the direction instead and keep the raw command in
+// SeamCommand for annotation. Dir carries the canonical english letter (or "" if a
 // seam command could not be parsed to a direction — then Command falls back to
 // the raw SeamCommand and SeamUnparsed is set so it is flagged, not silently
 // emitted as an unusable token).
@@ -40,7 +42,7 @@ type PathStep struct {
 	// deliberately retained after pipe-run collapse: one command may span several
 	// cells, but confirmation must match the final landing cell, not the first.
 	To           Coord
-	Command      string   // canonical english move to send ("n/s/e/w/u/d"); grid AND seam
+	Command      string   // the format's step command for Dir ("n/s/e/w/u/d" by default); grid AND seam
 	Dir          string   // canonical EN direction letter ("n/s/e/w/u/d"); "" if a seam couldn't be parsed
 	Seam         bool     // true when this hop crosses a zone seam
 	SeamCommand  string   // raw .mm2 seam command ("на восток") — annotation only, not emitted
@@ -232,7 +234,7 @@ func (idx *Index) worldNeighbors(c Coord, ignoreVetoes bool) (out []worldNeighbo
 			continue
 		}
 		door, openAct, openDelay, locked := doorOnHop(r, nb, dir, idx.doorOpen)
-		cmd := strings.ToLower(dir)
+		cmd := idx.stepCommand(dir)
 		exact := e.Kind == storage.EdgeKindCorridor
 		if exact {
 			cmd = e.Command
@@ -275,7 +277,7 @@ func (idx *Index) worldNeighbors(c Coord, ignoreVetoes bool) (out []worldNeighbo
 		// direction, fall back to the raw command but flag it (don't silently emit
 		// an unusable token).
 		enDir := seamDir(e.Command) // canonical UPPER letter, or "" if unparsable
-		cmd := strings.ToLower(enDir)
+		cmd := idx.stepCommand(enDir)
 		unparsed := false
 		if enDir == "" {
 			cmd = e.Command

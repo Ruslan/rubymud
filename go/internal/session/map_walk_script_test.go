@@ -138,6 +138,27 @@ func TestMapWalkDoorOpenerUsesAliasesVariablesAndSemicolons(t *testing.T) {
 	}
 }
 
+// A traversal phrase is sent as a script while the tracker queues the edge's
+// own direction. A phrase that the session's CURRENT room format reads as a
+// step ("вверх" on an S edge) would move the player one way while the map
+// expects another, so the walk is refused before anything is written. The same
+// phrase under a format that does not move with it is an ordinary phrase.
+func TestMapWalkRefusesAPhraseThatIsAMoveInTheCurrentFormat(t *testing.T) {
+	s, conn, to := phraseWalkHarness(t, "вверх")
+	st := s.StartMapWalk(to)
+	if st.Active || st.Reason == "" || conn.String() != "" {
+		t.Fatalf("movement-word phrase walk = %+v writes=%q, want refused before any write", st, conn.String())
+	}
+
+	s, conn, to = phraseWalkHarness(t, "вверх")
+	diku := mapper.BuiltinDikuEN()
+	s.mapMoves.Store(diku.Moves())
+	st = s.StartMapWalk(to)
+	if !st.Active || conn.String() != "вверх\n" {
+		t.Fatalf("phrase that is no step in this format = %+v writes=%q, want it sent", st, conn.String())
+	}
+}
+
 func TestMapWalkDoorOpenerRefusesZeroCommandsBeforeWrite(t *testing.T) {
 	s, conn := doorMapWalkHarness(t)
 	s.mapMu.Lock()

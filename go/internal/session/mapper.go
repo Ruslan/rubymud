@@ -51,7 +51,7 @@ func (s *Session) LoadActiveMapSet() {
 	} else {
 		s.mapTracker.SetIndex(idx)
 	}
-	s.syncDoorOpenLocked()
+	s.syncFormatRulesLocked()
 	recordingState := s.mapRecordingStateLocked()
 	s.mapMu.Unlock()
 	if recordingWasActive {
@@ -95,7 +95,7 @@ func (s *Session) LoadActiveMapSetUnlocked() {
 	} else {
 		s.mapTracker.SetIndex(idx)
 	}
-	s.syncDoorOpenLocked()
+	s.syncFormatRulesLocked()
 	state := s.mapRecordingStateLocked()
 	s.mapMu.Unlock()
 	if recordingWasActive {
@@ -103,9 +103,12 @@ func (s *Session) LoadActiveMapSetUnlocked() {
 	}
 }
 
-// syncDoorOpenLocked points the freshly-installed index at the session's room-format
-// profile door-opening template (mapper.ProfileSpec.DoorOpen), so a route can open a
-// door the map has no per-edge command for.
+// syncFormatRulesLocked points the session and the freshly-installed index at the
+// rules of the session's room format that are about what is SENT to the server:
+// the door-opening template (mapper.ProfileSpec.DoorOpen), so a route can open a
+// door the map has no per-edge command for, and the movement vocabulary
+// (mapper.ProfileSpec.MoveCommands), which says which sent commands are steps and
+// what a route sends for each hop.
 //
 // It runs at BOTH ends of the pairing — every index swap and every profile install —
 // because the two change independently: switching map sets rebuilds the index under
@@ -114,12 +117,42 @@ func (s *Session) LoadActiveMapSetUnlocked() {
 // door verb, or none at all, until the other happened to fire.
 //
 // Caller holds mapMu; both s.mapDetector and the tracker's index are read under it.
-func (s *Session) syncDoorOpenLocked() {
+func (s *Session) syncFormatRulesLocked() {
+	moves := detectorMoves(s.mapDetector)
+	s.mapMoves.Store(moves)
 	if s.mapTracker == nil {
 		return
 	}
-	s.mapTracker.Index().SetDoorOpenTemplate(mapper.DetectorDoorOpen(s.mapDetector))
+	idx := s.mapTracker.Index()
+	idx.SetDoorOpenTemplate(mapper.DetectorDoorOpen(s.mapDetector))
+	idx.SetMoves(moves)
 }
+
+// detectorMoves is mapper.DetectorMoves behind a recover: a contributed detector
+// is third-party code. One that panics here walks with the default vocabulary;
+// its Feed will meet the panic boundary soon enough.
+func detectorMoves(det mapper.RoomDetector) (moves *mapper.MoveTable) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("mapper: detector Moves panicked, using the default movement commands: %v", r)
+			moves = mapper.DefaultMoves()
+		}
+	}()
+	return mapper.DetectorMoves(det)
+}
+
+// moveDir asks the session's room format whether a command written to the
+// server is a step, and which way (mapper.MoveTable.MoveDir). Lock-free: the
+// vocabulary is swapped whole by syncFormatRulesLocked, and before any format
+// is installed it is the default one.
+func (s *Session) moveDir(cmd string) (string, bool) {
+	return s.mapMoves.Load().MoveDir(cmd)
+}
+
+// Moves is the session's movement vocabulary for the web layer, which validates
+// map edits against the words the session will judge the route's commands by.
+// nil (no format installed yet) reads as the default vocabulary.
+func (s *Session) Moves() *mapper.MoveTable { return s.mapMoves.Load() }
 
 // buildActiveIndex reads the session's active set from storage and builds its
 // tracker index (with the DT-annotation overlay applied), or nil when there is
@@ -417,7 +450,7 @@ func (s *Session) installDetectorLocked(res resolvedDetector) {
 	s.mapProfileName = res.name
 	s.mapProfileErr = res.warn
 	// The new profile may open doors differently (or not describe them at all).
-	s.syncDoorOpenLocked()
+	s.syncFormatRulesLocked()
 }
 
 // mapperProfileMsgLocked builds the room-format status broadcast. Caller holds
@@ -541,7 +574,7 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 		def := s.defaultDetector()
 		if def.det == nil {
 			s.mapDetectorDisabled = true
-			s.syncDoorOpenLocked()
+			s.syncFormatRulesLocked()
 			s.mapMu.Unlock()
 			s.broadcastAll(toBroadcast)
 			return
@@ -550,7 +583,7 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 		// Transient — the next LoadMapperProfile corrects it either way — but a session
 		// that maps for a while off this lazily installed default would meanwhile route
 		// with whatever template the PREVIOUS detector had. Two assignments, one place.
-		s.syncDoorOpenLocked()
+		s.syncFormatRulesLocked()
 	}
 
 	// Movement refusal: head-cancel the queue, no position move. WHICH lines are
@@ -775,7 +808,7 @@ func (s *Session) recoverFromDetectorPanic(r any) {
 		// the broadcast below) correctly said doors do not open — promise and behaviour
 		// pulled apart, which is the whole failure mode that took this template out of a
 		// global constant.
-		s.syncDoorOpenLocked()
+		s.syncFormatRulesLocked()
 		msg := s.mapperProfileMsgLocked()
 		recordingState := s.mapRecordingStateLocked()
 		s.mapMu.Unlock()
@@ -814,7 +847,7 @@ func (s *Session) recoverFromDetectorPanic(r any) {
 	// not at all. installDetectorLocked (which does this) is deliberately skipped
 	// here — asking the just-crashed detector AtBlockBoundary() would re-enter the
 	// code that crashed — so the sync has to be repeated by hand.
-	s.syncDoorOpenLocked()
+	s.syncFormatRulesLocked()
 	msg := s.mapperProfileMsgLocked()
 	recordingState := s.mapRecordingStateLocked()
 	s.mapMu.Unlock()
@@ -836,7 +869,7 @@ func (s *Session) broadcastAll(msgs []ServerMsg) {
 // expansion) for each command actually written to the MUD. If the command is a
 // movement direction it is pushed onto the tracker's FIFO pending-moves queue.
 func (s *Session) observeOutgoingMove(cmd, source string) {
-	dir, ok := mapper.MoveDir(cmd)
+	dir, ok := s.moveDir(cmd)
 	if !ok {
 		return
 	}
@@ -1078,7 +1111,7 @@ func (s *Session) reloadPreservingPositionWithBroadcast(broadcast bool) {
 	} else {
 		s.mapTracker.SetIndexPreservingPosition(idx)
 	}
-	s.syncDoorOpenLocked()
+	s.syncFormatRulesLocked()
 	s.mapMu.Unlock()
 	if broadcast {
 		s.BroadcastMapPosition()
@@ -1366,7 +1399,7 @@ func (s *Session) reloadPreservingPositionAfterZoneMove(move storage.ZoneMoveInp
 		}
 		s.mapTracker.SetIndexPreservingPosition(idx)
 	}
-	s.syncDoorOpenLocked()
+	s.syncFormatRulesLocked()
 	s.mapMu.Unlock()
 	s.BroadcastMapPosition()
 }

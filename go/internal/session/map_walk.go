@@ -234,8 +234,17 @@ func (s *Session) planMapWalk(id uint64, to mapper.Coord) MapWalkState {
 		if step.Locked {
 			return s.finishMapWalkPlan(id, "route crosses a door marked locked; unlock it before auto-walk")
 		}
+		// A phrase is sent as a script while the tracker queues the edge's own
+		// direction. Edits refuse a phrase that is a step, but against the format
+		// the session had THEN; the format may have changed since, so the walk
+		// asks the current one.
+		if step.Phrase != "" {
+			if dir, move := s.moveDir(strings.TrimSpace(step.Phrase)); move {
+				return s.finishMapWalkPlan(id, "traversal phrase \""+step.Phrase+"\" is a movement command ("+dir+") in this room format; take the passage by its direction or change the phrase")
+			}
+		}
 		if step.OpenAction != "" {
-			if _, move := mapper.MoveDir(strings.TrimSpace(step.OpenAction)); move {
+			if _, move := s.moveDir(strings.TrimSpace(step.OpenAction)); move {
 				return s.finishMapWalkPlan(id, "door-opening command is a bare movement direction")
 			}
 		}
@@ -496,7 +505,7 @@ func (s *Session) dispatchMapWalk(id uint64) (MapWalkState, bool) {
 		return s.finishMapWalkDispatch(id, "door-opening script produced no MUD commands", false)
 	}
 	for _, command := range openCommands {
-		if _, move := mapper.MoveDir(command); move {
+		if _, move := s.moveDir(command); move {
 			return s.finishMapWalkDispatch(id, "door-opening script expands to a movement direction", false)
 		}
 	}

@@ -271,14 +271,17 @@ func TestMoveDir(t *testing.T) {
 		"вв": "U", "вверх": "U", "подняться": "U", "u": "U",
 		"вн": "D", "вниз": "D", "опуститься": "D", "d": "D",
 	}
-	for cmd, want := range cases {
-		if d, ok := MoveDir(cmd); !ok || d != want {
-			t.Errorf("MoveDir(%q) = %q,%v, want %q", cmd, d, ok, want)
+	rmud := BuiltinRMUD()
+	for name, moves := range map[string]*MoveTable{"default": DefaultMoves(), "rmud": rmud.Moves()} {
+		for cmd, want := range cases {
+			if d, ok := moves.MoveDir(cmd); !ok || d != want {
+				t.Errorf("%s MoveDir(%q) = %q,%v, want %q", name, cmd, d, ok, want)
+			}
 		}
-	}
-	for _, bad := range []string{"", "look", "открыть дверь", "смотреть на север"} {
-		if _, ok := MoveDir(bad); ok {
-			t.Errorf("MoveDir(%q) should be false", bad)
+		for _, bad := range []string{"", "look", "открыть дверь", "смотреть на север"} {
+			if _, ok := moves.MoveDir(bad); ok {
+				t.Errorf("%s MoveDir(%q) should be false", name, bad)
+			}
 		}
 	}
 }

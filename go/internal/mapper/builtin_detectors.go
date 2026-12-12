@@ -158,6 +158,17 @@ func DikuENSpec() ProfileSpec {
 		},
 		// The stock look command and its stock one-letter abbreviation.
 		LookCommands: []string{"look", "l"},
+		// The stock direction commands and their one-letter abbreviations, the
+		// letter first (what a route sends). No Russian: «с» or «вверх» mean
+		// nothing on an English Diku and must not queue a step there.
+		MoveCommands: map[string][]string{
+			"N": {"n", "north"},
+			"S": {"s", "south"},
+			"E": {"e", "east"},
+			"W": {"w", "west"},
+			"U": {"u", "up"},
+			"D": {"d", "down"},
+		},
 		// The movement refusals the Diku family shares in its stock source:
 		// "Alas, you cannot go that way..." (Diku/Circle) / "...that way." (Merc/ROM);
 		// a closed door is "The <door> seems to be closed." / "It seems to be

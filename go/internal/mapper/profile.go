@@ -224,6 +224,19 @@ type ProfileSpec struct {
 	// the field existed) means "no look command known": an anchored unmapped
 	// cell then gets its room only by walking into it, as before.
 	LookCommands []string `json:"look_commands,omitempty"`
+	// MoveCommands are THIS mud's movement commands, per canonical direction
+	// ("N", "S", "E", "W", "U", "D"): the single-word commands that take one step
+	// that way (compared case-insensitively), the FIRST of each being what a
+	// computed route sends for the direction. A command the player sends that is
+	// one of them enters the tracker's queue of steps awaiting a room; anything
+	// else is not a step. It lives here for DoorOpen's reason: «с» is north on
+	// RMUD and means nothing to an English Diku, which has "n" and "north".
+	//
+	// ABSENT IS THE DEFAULT VOCABULARY (defaultMoveCommands: the Russian and
+	// English words every format used before the field existed), so a format
+	// stored earlier keeps the behaviour it had. Present, it must name all six
+	// directions, each with at least one word; one word, one direction.
+	MoveCommands map[string][]string `json:"move_commands,omitempty"`
 	// DoorOpen is the command template a ROUTE sends to open a door it has no
 	// per-edge opening command for. Two optional placeholders stand for the hop's
 	// direction — "{dir}" the Russian word ("откр две {dir}" on RMUD), "{dir_en}"
@@ -320,6 +333,16 @@ func (p *Profile) IsLookCommand(command string) bool {
 	return p.looks[strings.ToLower(strings.TrimSpace(command))]
 }
 
+// Moves is this format's movement vocabulary (ProfileSpec.MoveCommands, or the
+// default vocabulary when the spec names none — and for the zero Profile, so a
+// session whose format failed to compile still recognises the steps it sends).
+func (p *Profile) Moves() *MoveTable {
+	if p.moves == nil {
+		return defaultMoves
+	}
+	return p.moves
+}
+
 // maxRefusalPatterns bounds the per-line refusal check, which every incoming
 // line pays. RMUD needs ten; 32 leaves room without letting a stored profile
 // grow the per-line check without limit.
@@ -350,6 +373,7 @@ func (s ProfileSpec) clone() ProfileSpec {
 	}
 	out.ObscuredLines = append([]string(nil), s.ObscuredLines...)
 	out.LookCommands = append([]string(nil), s.LookCommands...)
+	out.MoveCommands = cloneMoveCommands(s.MoveCommands)
 	if s.Refusals != nil {
 		// Explicitly non-nil even when empty: `[]` and absent mean different things.
 		out.Refusals = refusalList(*s.Refusals...)
@@ -391,6 +415,9 @@ type Profile struct {
 	obscured   []string
 	// looks holds LookCommands lowercased; nil when the format names none.
 	looks map[string]bool
+	// moves is the compiled MoveCommands, defaultMoves when the spec has none.
+	// nil only in the zero Profile, which Moves() reads as the default too.
+	moves *MoveTable
 	// refusalREs are the refusal patterns (explicit or legacy), compiled once.
 	// Deliberately separate rather than one alternation: Go's regexp recognizes a
 	// top-level `^` and rejects a non-matching line at its first byte, but a `^`
@@ -615,6 +642,16 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		p.obscured = append(p.obscured, line)
 	}
 
+	// --- movement commands --- (before every check that asks "is this a move?")
+	p.moves = defaultMoves
+	if spec.MoveCommands != nil {
+		moves, err := compileMoveCommands(spec.MoveCommands)
+		if err != nil {
+			return fail("%w", err)
+		}
+		p.moves = moves
+	}
+
 	// --- look commands ---
 	if len(spec.LookCommands) > maxLookCommands {
 		return fail("at most %d look commands are allowed", maxLookCommands)
@@ -630,7 +667,7 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		if utf8.RuneCountInString(command) > 64 {
 			return fail("look command %q is longer than 64 characters", command)
 		}
-		if _, movement := MoveDir(command); movement {
+		if _, movement := p.moves.MoveDir(command); movement {
 			return fail("look command %q is a movement command", command)
 		}
 		if p.looks[command] {
@@ -669,7 +706,7 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		if strings.ContainsAny(command, "\r\n\x00") {
 			return fail("scan command must be exactly one line")
 		}
-		if _, movement := MoveDir(command); movement {
+		if _, movement := p.moves.MoveDir(command); movement {
 			return fail("scan command %q is a movement command", command)
 		}
 		if len(spec.Scan.Directions) == 0 || len(spec.Scan.Directions) > 6 {
@@ -931,6 +968,12 @@ func RMUDSpec() ProfileSpec {
 		// 88% and 100% of the time). «осмотреться» («ог») is NOT a look: it
 		// prints a direction listing, not the room. `look` is accepted as well.
 		LookCommands: []string{"см", "смо", "смот", "смотр", "смотре", "смотрет", "смотреть", "look"},
+		// Every word a session log shows the player moving with (full words,
+		// one-letter abbreviations, «вв»/«вн», English letters and words) — the
+		// same vocabulary as the default. The English letter comes first because
+		// it is what a route sends: RMUD accepts it, and it cannot collide with a
+		// player's Russian verb aliases the way a raw .mm2 seam command does.
+		MoveCommands: DefaultMoveCommands(),
 		// RMUD's own door verb. It lives HERE and nowhere else — see the field's
 		// comment for why a global constant was the wrong home. The direction word is
 		// an optional argument to `откр две` on RMUD, and mandatory when a room holds
@@ -983,7 +1026,7 @@ var RMUDRefusalPatterns = []string{
 	// skills as well (5386 lines, about 90 with a step queued), the same
 	// residual risk as the position refusals around it.
 	`^Вам следует встать на ноги!$`,
-	`^Не получится, Вы сражаетесь за свою жизнь!$`,         // fighting
+	`^Не получится, Вы сражаетесь за свою жизнь!$`, // fighting
 }
 
 // builtinRMUD is compiled once at init; BuiltinRMUD hands out copies.

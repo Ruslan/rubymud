@@ -236,7 +236,7 @@ func (f *Fixture) Validate() error {
 		}
 		switch s.Kind {
 		case StepMove, StepRefused:
-			if d, ok := mapper.MoveDir(s.Cmd); !ok || d != s.Dir {
+			if d, ok := rmudMoveDir(s.Cmd); !ok || d != s.Dir {
 				return fmt.Errorf("step %d: %q is not the movement command for %q", i, s.Cmd, s.Dir)
 			}
 			if s.Kind == StepMove && !ids[s.To] {
@@ -250,7 +250,7 @@ func (f *Fixture) Validate() error {
 				return fmt.Errorf("step %d: unknown room %d", i, s.To)
 			}
 			if s.Cmd != "" {
-				if _, ok := mapper.MoveDir(s.Cmd); ok {
+				if _, ok := rmudMoveDir(s.Cmd); ok {
 					return fmt.Errorf("step %d: a %s must not be a movement command", i, s.Kind)
 				}
 			}
@@ -330,7 +330,7 @@ var fixtureVerbs = map[string]bool{
 
 // AllowedCommand reports whether a fixture may script this command.
 func AllowedCommand(cmd string) bool {
-	if _, ok := mapper.MoveDir(cmd); ok {
+	if _, ok := rmudMoveDir(cmd); ok {
 		return true
 	}
 	if fixtureVerbs[strings.ToLower(cmd)] {
@@ -342,7 +342,7 @@ func AllowedCommand(cmd string) bool {
 		return true
 	}
 	if rest, ok := strings.CutPrefix(cmd, opener+" "); ok {
-		_, isDir := mapper.MoveDir(rest)
+		_, isDir := rmudMoveDir(rest)
 		return isDir
 	}
 	return false

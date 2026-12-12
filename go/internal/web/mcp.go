@@ -1796,7 +1796,7 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 		// A phrase or an opening command that is a bare direction would be pushed onto
 		// the tracker's pending queue when the route emits it — a phantom step that
 		// moves the player's recorded position. Same check as the REST surface.
-		if reason := edgeCommandsRefusal(patch); reason != "" {
+		if reason := edgeCommandsRefusal(s.sessionMoves(sid), patch); reason != "" {
 			content = reason
 			isError = true
 			break
@@ -1876,7 +1876,7 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			content, isError = "provide at least one seam attribute to set.", true
 			break
 		}
-		if reason := edgeCommandsRefusal(patch); reason != "" {
+		if reason := edgeCommandsRefusal(s.sessionMoves(sid), patch); reason != "" {
 			content, isError = reason, true
 			break
 		}
@@ -1923,7 +1923,7 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			content, isError = err.Error(), true
 			break
 		}
-		if reason := edgeCommandsRefusal(attrs); reason != "" {
+		if reason := edgeCommandsRefusal(s.sessionMoves(sid), attrs); reason != "" {
 			content, isError = reason, true
 			break
 		}

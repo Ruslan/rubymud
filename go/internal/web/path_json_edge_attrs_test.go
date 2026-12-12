@@ -184,11 +184,30 @@ func TestEdgeCommandsRefuseAMovementCommand(t *testing.T) {
 		{"clearing a field", storage.EdgeAttrPatch{Phrase: strPtrW("")}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reason := edgeCommandsRefusal(tc.patch)
+			rmud := mapper.BuiltinRMUD()
+			reason := edgeCommandsRefusal(rmud.Moves(), tc.patch)
 			if (reason != "") != tc.want {
 				t.Errorf("refusal = %q, want refused=%v", reason, tc.want)
 			}
+			if def := edgeCommandsRefusal(nil, tc.patch); (def != "") != tc.want {
+				t.Errorf("a session with no format yet (default words): refusal = %q, want refused=%v", def, tc.want)
+			}
 		})
+	}
+}
+
+// The words that would corrupt the position are the session's own: on an
+// English Diku «вверх» is no step (a phrase like any other), "up" is one.
+func TestEdgeCommandsRefusalUsesTheSessionsMoveCommands(t *testing.T) {
+	diku := mapper.BuiltinDikuEN()
+	if reason := edgeCommandsRefusal(diku.Moves(), storage.EdgeAttrPatch{Phrase: strPtrW("вверх")}); reason != "" {
+		t.Errorf("diku-en refused a word it does not move with: %q", reason)
+	}
+	if reason := edgeCommandsRefusal(diku.Moves(), storage.EdgeAttrPatch{OpenCmd: strPtrW("up")}); reason == "" {
+		t.Error("diku-en accepted its own direction word as an opening command")
+	}
+	if args, refused := edgeCommandsRefusalArgs(diku.Moves(), storage.EdgeAttrPatch{Phrase: strPtrW("North")}); !refused || args["direction"] != "N" {
+		t.Errorf("REST refusal for diku-en %q: %v %v", "North", args, refused)
 	}
 }
 

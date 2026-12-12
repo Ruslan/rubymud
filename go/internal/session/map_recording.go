@@ -624,7 +624,7 @@ func (s *Session) applyMapReconciliationLocked(conflictID uint64, token string) 
 		s.mapTracker.SetIndexPreservingPosition(idx)
 	}
 	s.mapTracker.Anchor(cp.Target)
-	s.syncDoorOpenLocked()
+	s.syncFormatRulesLocked()
 	s.mapRecordingMode = MapRecordingRecording
 	s.mapRecordingReason = ""
 	s.mapRecordingConflict = nil
@@ -985,7 +985,7 @@ func (s *Session) completeMapAutorecord(job mapAutorecordJob, setID int64) {
 		s.mapRecordingWrites--
 		if s.mapTracker != nil {
 			s.mapTracker.Anchor(job.Target)
-			s.syncDoorOpenLocked()
+			s.syncFormatRulesLocked()
 		}
 		s.mapRecordingRevision++
 		scanNow = s.prepareMapScanAfterAutorecordLocked(job)

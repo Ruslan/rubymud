@@ -14,8 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
-
-	"rubymud/go/internal/mapper"
 )
 
 const (
@@ -313,7 +311,7 @@ func (ss *session) unscripted(command string) error {
 		}
 		return ss.sendScan()
 	}
-	if dir, ok := mapper.MoveDir(command); ok {
+	if dir, ok := rmudMoveDir(command); ok {
 		to, known := ss.s.world.transitions[from][dir]
 		if !known {
 			if err := ss.appendTrace(entry); err != nil {

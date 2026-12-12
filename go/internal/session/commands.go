@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/storage"
 	"rubymud/go/internal/vm"
 )
@@ -23,7 +22,7 @@ func IsMapWalkManualBarrier(err error) bool {
 
 func (s *Session) sendTriggerCommand(cmd string, entryID int64, buffer string) error {
 	log.Printf("trigger sending command: %q (entry=%d, buffer=%s)", cmd, entryID, buffer)
-	dir, manualMove := mapper.MoveDir(cmd)
+	dir, manualMove := s.moveDir(cmd)
 	if manualMove {
 		if err := s.reserveManualMapMove(); err != nil {
 			return err
@@ -88,7 +87,7 @@ func (s *Session) sendCommandWithTrace(command string, source string, publishMCP
 	}
 
 	directManualMove := false
-	if _, directManualMove = mapper.MoveDir(originalCommand); source == "input" && originalCommand != "" && !directManualMove {
+	if _, directManualMove = s.moveDir(originalCommand); source == "input" && originalCommand != "" && !directManualMove {
 		if err := s.store.AppendHistoryEntry(s.sessionID, "input", originalCommand); err != nil {
 			log.Printf("append history entry failed: %v", err)
 		}
@@ -140,7 +139,7 @@ func (s *Session) sendCommandWithTrace(command string, source string, publishMCP
 			continue
 		}
 
-		dir, manualMove := mapper.MoveDir(cmd)
+		dir, manualMove := s.moveDir(cmd)
 		if manualMove {
 			if err := s.reserveManualMapMove(); err != nil {
 				return canonicalCommands, err

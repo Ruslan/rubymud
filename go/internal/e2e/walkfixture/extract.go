@@ -8,7 +8,7 @@
 //
 // Room blocks are recognised by the real builtin `rmud` room-format profile
 // (mapper.BuiltinRMUD through mapper.SpecDetector), and moves by the mapper's own
-// movement-word table (mapper.MoveDir). There is deliberately no second parser
+// movement words (the rmud format, rmudMoveDir). There is deliberately no second parser
 // here: the fixtures must exercise exactly what the live session runs.
 package walkfixture
 
@@ -113,7 +113,7 @@ func (e *Extractor) FeedCommand(c Command) {
 	if text == "" {
 		return
 	}
-	if dir, ok := mapper.MoveDir(text); ok {
+	if dir, ok := rmudMoveDir(text); ok {
 		e.pending = append(e.pending, pendingMove{dir: dir, command: text, source: c.Source, logID: c.AnchorID})
 		return
 	}
@@ -161,6 +161,13 @@ func (e *Extractor) FeedLine(l Line) {
 	}
 	e.context = nil
 }
+
+// rmudMoves is the builtin rmud format's movement vocabulary. The walks are
+// RMUD sessions and the fixtures are served as RMUD, so every "is this a step"
+// question in this package is the rmud format's, as the live session asks it.
+var rmudMoves = func() *mapper.MoveTable { p := mapper.BuiltinRMUD(); return p.Moves() }()
+
+func rmudMoveDir(cmd string) (string, bool) { return rmudMoves.MoveDir(cmd) }
 
 func (e *Extractor) pop() pendingMove {
 	head := e.pending[0]

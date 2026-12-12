@@ -126,6 +126,24 @@ type Index struct {
 	// Empty is the normal state: only the builtin rmud profile ships a template, and
 	// an index nobody told behaves exactly as it did before doors were markup.
 	doorOpen string
+	// moves is the SESSION's movement vocabulary (ProfileSpec.MoveCommands): a
+	// route sends its StepCommand for each hop. Set like doorOpen, for the same
+	// reason; nil reads as the default vocabulary.
+	moves *MoveTable
+}
+
+// SetMoves points the index at the session's movement vocabulary. The owning
+// session must hold mapMu (the index is otherwise read-only after build).
+func (idx *Index) SetMoves(moves *MoveTable) {
+	if idx == nil {
+		return
+	}
+	idx.moves = moves
+}
+
+// stepCommand is the command a route sends for one hop in a direction.
+func (idx *Index) stepCommand(dir string) string {
+	return idx.moves.StepCommand(dir)
 }
 
 // SetDoorOpenTemplate points the index at the session's profile door template. The

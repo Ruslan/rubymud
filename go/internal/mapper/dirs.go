@@ -1,6 +1,10 @@
 package mapper
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+	"unicode/utf8"
+)
 
 // Direction letters (canonical). This is the map coordinate contract:
 //   X axis = North/South: N = x-1, S = x+1
@@ -32,15 +36,6 @@ func DirDelta(dir string) (Delta, bool) {
 	return d, ok
 }
 
-// dirRU maps a canonical letter to the RU command word used for path output and
-// mud_send_command feeding.
-var dirRU = map[string]string{
-	"N": "с", "S": "ю", "E": "в", "W": "з", "U": "вверх", "D": "вниз",
-}
-
-// DirRU returns the RU command word for a canonical direction letter.
-func DirRU(dir string) string { return dirRU[dir] }
-
 // oppositeDir maps a direction letter to its reverse (for edge reverse-
 // consistency: an edge A→B in dir d means B is entered from direction
 // opposite(d)).
@@ -51,24 +46,122 @@ var oppositeDir = map[string]string{
 // OppositeDir returns the reverse of a canonical direction letter.
 func OppositeDir(dir string) string { return oppositeDir[dir] }
 
-// moveWords maps a movement command token (RU/EN, letters or full words) to a
-// canonical direction letter. It is the authority for movement tokens consumed
-// by the tracker.
-// This is the authority for detecting movement commands at the point they are
-// written to the MUD (after alias/VM expansion).
-var moveWords = map[string]string{
-	"n": "N", "с": "N", "север": "N", "north": "N",
-	"s": "S", "ю": "S", "юг": "S", "south": "S",
-	"e": "E", "в": "E", "восток": "E", "east": "E",
-	"w": "W", "з": "W", "запад": "W", "west": "W",
-	"u": "U", "вв": "U", "вверх": "U", "подняться": "U", "up": "U",
-	"d": "D", "вн": "D", "вниз": "D", "опуститься": "D", "down": "D",
+// defaultMoveCommands is the movement vocabulary of a room format that names
+// none of its own (ProfileSpec.MoveCommands absent): every format stored before
+// the field existed, and the zero Profile. It is the table the mapper used for
+// every mud until the vocabulary moved into the format — Russian and English
+// words alike — so such a format keeps exactly the behaviour it had. The first
+// word of each direction is the command a route sends for it (the English
+// letter, as routes always did).
+//
+// It is also the vocabulary of IMPORTED seam commands ("на восток" in a .mm2
+// map, see seamDir): those are words of the map file, not of the server the
+// session is connected to.
+//
+// This is the only list of movement COMMANDS in the Go code: builtin formats
+// state theirs in their spec, and nothing else may restate one. (dirWordRU in
+// path.go is not one: it renders a direction as the ARGUMENT of a door command,
+// the "{dir}" of ProfileSpec.DoorOpen, and is reached only through a template
+// that asks for it.)
+var defaultMoveCommands = map[string][]string{
+	"N": {"n", "с", "север", "north"},
+	"S": {"s", "ю", "юг", "south"},
+	"E": {"e", "в", "восток", "east"},
+	"W": {"w", "з", "запад", "west"},
+	"U": {"u", "вв", "вверх", "подняться", "up"},
+	"D": {"d", "вн", "вниз", "опуститься", "down"},
 }
 
+// DefaultMoveCommands returns a copy of the default movement vocabulary.
+func DefaultMoveCommands() map[string][]string { return cloneMoveCommands(defaultMoveCommands) }
+
+func cloneMoveCommands(m map[string][]string) map[string][]string {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string][]string, len(m))
+	for dir, words := range m {
+		out[dir] = append([]string(nil), words...)
+	}
+	return out
+}
+
+// Bounds of an explicit movement vocabulary: one map lookup per command either
+// way, but a stored profile should not grow without limit.
+const (
+	maxMoveWordsPerDir = 16
+	maxMoveWordRunes   = 32
+)
+
+// MoveTable is a compiled movement vocabulary: which single-word commands are a
+// step in which direction, and which command a route sends for each direction.
+// Immutable once compiled; safe to share between goroutines.
+type MoveTable struct {
+	dirOf map[string]string // lowercased word -> canonical letter
+	step  map[string]string // canonical letter -> the word a route sends
+}
+
+// compileMoveCommands validates a vocabulary: exactly the six canonical
+// directions, each with at least one word; a word is one token (a step is a
+// bare direction, see MoveDir), compared lowercased and trimmed, and names one
+// direction only.
+func compileMoveCommands(spec map[string][]string) (*MoveTable, error) {
+	t := &MoveTable{dirOf: map[string]string{}, step: map[string]string{}}
+	for dir := range spec {
+		if _, ok := dirDelta[dir]; !ok {
+			return nil, fmt.Errorf("movement commands: %q is not one of N/S/E/W/U/D", dir)
+		}
+	}
+	for _, dir := range dirOrder {
+		words := spec[dir]
+		if len(words) == 0 {
+			return nil, fmt.Errorf("movement commands: %s has no command; every direction needs at least one (the first is what a route sends)", dir)
+		}
+		if len(words) > maxMoveWordsPerDir {
+			return nil, fmt.Errorf("movement commands: at most %d commands per direction", maxMoveWordsPerDir)
+		}
+		for i, configured := range words {
+			word := strings.ToLower(strings.TrimSpace(configured))
+			if word == "" {
+				return nil, fmt.Errorf("movement commands: %s has an empty command", dir)
+			}
+			if strings.ContainsAny(word, " \t\r\n\x00") {
+				return nil, fmt.Errorf("movement command %q must be one word: a step is a bare direction, a multi-word command is never one", word)
+			}
+			if utf8.RuneCountInString(word) > maxMoveWordRunes {
+				return nil, fmt.Errorf("movement command %q is longer than %d characters", word, maxMoveWordRunes)
+			}
+			if other, dup := t.dirOf[word]; dup {
+				if other == dir {
+					return nil, fmt.Errorf("movement command %q is listed twice for %s", word, dir)
+				}
+				return nil, fmt.Errorf("movement command %q is listed for both %s and %s", word, other, dir)
+			}
+			t.dirOf[word] = dir
+			if i == 0 {
+				t.step[dir] = word
+			}
+		}
+	}
+	return t, nil
+}
+
+var defaultMoves = func() *MoveTable {
+	t, err := compileMoveCommands(defaultMoveCommands)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}()
+
+// DefaultMoves is the compiled default vocabulary (see defaultMoveCommands).
+func DefaultMoves() *MoveTable { return defaultMoves }
+
 // MoveDir returns the canonical direction letter for a single command token, or
-// ("", false) if the token is not a movement command. The token is matched
-// case-insensitively and whitespace-trimmed. Only a bare direction command
-// counts — a multi-word command (e.g. "открыть дверь") is not a move.
+// ("", false) if the token is not a movement command of this vocabulary. The
+// token is matched case-insensitively and whitespace-trimmed. Only a bare
+// direction command counts — a multi-word command (e.g. "открыть дверь") is not
+// a move. A nil table is the default vocabulary.
 //
 // TWO CONSEQUENCES FOR THE HAND-DRAWN EDGE ATTRIBUTES (migration 018), both of
 // them properties of this function and worth naming where it lives:
@@ -91,15 +184,29 @@ var moveWords = map[string]string{
 //     STEP when the route emits it, moving the tracker's idea of where the player
 //     is. That corrupts the position rather than merely weakening it, so
 //     web.validateEdgeCommand refuses such a value on both write paths (REST and
-//     MCP) — a phrase that is a direction is expressible as the direction anyway.
-//     The check lives there and not in storage because storage cannot import this
-//     package (mapper already imports storage), and restating this word table there
-//     is precisely the drift the single table exists to prevent.
-func MoveDir(cmd string) (string, bool) {
+//     MCP), asking the session's own vocabulary — a phrase that is a direction is
+//     expressible as the direction anyway. The check lives there and not in
+//     storage because storage cannot import this package (mapper already imports
+//     storage), and restating a word table there is precisely the drift the
+//     single table exists to prevent.
+func (t *MoveTable) MoveDir(cmd string) (string, bool) {
+	if t == nil {
+		t = defaultMoves
+	}
 	tok := strings.ToLower(strings.TrimSpace(cmd))
 	if tok == "" || strings.ContainsAny(tok, " \t") {
 		return "", false
 	}
-	d, ok := moveWords[tok]
+	d, ok := t.dirOf[tok]
 	return d, ok
+}
+
+// StepCommand is the command a route sends for a canonical direction letter
+// (the first word the vocabulary lists for it), or "" for an unknown letter.
+// A nil table is the default vocabulary.
+func (t *MoveTable) StepCommand(dir string) string {
+	if t == nil {
+		t = defaultMoves
+	}
+	return t.step[strings.ToUpper(dir)]
 }

@@ -259,6 +259,26 @@ func DetectorRefuses(det RoomDetector, stripped string) bool {
 	return false
 }
 
+// MoveMatcher is an OPTIONAL interface a detector implements to say which
+// commands take a step on THIS mud and what a route sends for each direction
+// (ProfileSpec.MoveCommands for declarative formats). The session asks it once,
+// when the detector is installed, never per command or per line.
+type MoveMatcher interface {
+	Moves() *MoveTable
+}
+
+// DetectorMoves returns a detector's movement vocabulary, or the default one
+// for a detector (or a nil one) that does not answer or answers nil — the
+// vocabulary every format had before it could name its own.
+func DetectorMoves(det RoomDetector) *MoveTable {
+	if d, ok := det.(MoveMatcher); ok {
+		if moves := d.Moves(); moves != nil {
+			return moves
+		}
+	}
+	return defaultMoves
+}
+
 // LookMatcher is an OPTIONAL interface a detector implements to say which
 // player commands make THIS mud reprint the current room (ProfileSpec.
 // LookCommands for declarative formats). It runs once per command the player
