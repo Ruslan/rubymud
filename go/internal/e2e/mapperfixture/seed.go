@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"rubymud/go/internal/e2e/fiveroom"
+	"rubymud/go/internal/e2e/walkfixture"
+	"rubymud/go/internal/mapimport"
 	"rubymud/go/internal/storage"
 )
 
@@ -35,6 +37,13 @@ type Options struct {
 	// legacy overlap (Loop Outpost drawn on Room 4's cell) written the way older
 	// data could hold it.
 	MapDebts bool
+	// WalkFixture is an anonymized walk (e2e/fixtures/walks/*.json): only its
+	// start room is seeded, at 0/0/0 of the fixture's zone, and OBS records the
+	// rest while the walk is replayed.
+	WalkFixture string
+	// WalkEmpty seeds an empty editable map set instead (the from-scratch
+	// demo): the walk's first room is recorded by the player.
+	WalkEmpty bool
 }
 
 // Map-only rooms of the MapDebts fixture. The fake MUD never leads there.
@@ -106,7 +115,24 @@ func Seed(opts Options) (Result, error) {
 	allRooms := fiveRooms()
 	rooms := allRooms
 	archive := "e2e-five-room-loop"
-	if opts.OneWayHillo {
+	var walk *walkfixture.Fixture
+	if opts.WalkFixture != "" {
+		walk, err = walkfixture.LoadFixture(opts.WalkFixture)
+		if err != nil {
+			return Result{}, err
+		}
+		start, _ := walk.RoomByID(walk.Start)
+		dirs, doors := mapimport.NormExits(start.Exits)
+		tag := 1
+		rooms = []storage.Room{{
+			Zone: walk.Zone, Tag: &tag, Hint: start.Hint, Desc: strings.Join(start.Desc, " "), Exits: start.Exits,
+			EDirs: mustJSONStrings(dirs), Doors: mustJSONStrings(doors),
+		}}
+		archive = "e2e-walk-" + walk.Name
+		if opts.WalkEmpty {
+			rooms = nil
+		}
+	} else if opts.OneWayHillo {
 		rooms = hilloRooms()
 		archive = "e2e-hillo-one-way"
 	} else if opts.DynamicCrate {
@@ -181,6 +207,9 @@ func Seed(opts Options) (Result, error) {
 		3: {Zone: Zone, X: 0, Y: 2, L: 0},
 		4: {Zone: Zone, X: 1, Y: 2, L: 0},
 		5: {Zone: Zone, X: 1, Y: 1, L: 0},
+	}
+	if walk != nil {
+		resultRooms = map[int]storage.EdgeCell{1: {Zone: walk.Zone, X: 0, Y: 0, L: 0}}
 	}
 	if opts.OneWayHillo {
 		resultRooms = map[int]storage.EdgeCell{

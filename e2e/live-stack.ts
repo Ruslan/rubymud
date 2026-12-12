@@ -28,6 +28,17 @@ export type LiveStackOptions = {
   // Five-room loop plus a Room 1 corridor, a placed leaf annex and a legacy
   // screen overlap (see mapperfixture.Options.MapDebts).
   mapDebts?: boolean;
+  // An anonymized walk (e2e/fixtures/walks/*.json, relative to the repo root):
+  // the replay MUD serves it and only its start room is seeded.
+  walkFixture?: string;
+  // Let the replay MUD fire scripted server pushes on its own timer instead of
+  // waiting for releasePush (the demo).
+  timedPushes?: boolean;
+  // With walkFixture: a due server push goes out as soon as mudhost sends
+  // `scan`, before the scan reply (reproduces the swallowed-block defect).
+  pushOnScan?: boolean;
+  // With walkFixture: seed an empty editable map set (nothing recorded yet).
+  emptyMapSet?: boolean;
   // Extra environment for the mudhost process (e.g. the test-only release
   // feed MUDHOST_TEST_UPDATE_CHECK_URL).
   mudhostEnv?: Record<string, string>;
@@ -68,15 +79,21 @@ export class LiveStack {
     const artifactsDir = join(runDir, "artifacts");
     mkdirSync(artifactsDir, { recursive: true });
     const tracePath = join(runDir, "mud-trace.jsonl");
-    const emulator = spawn(join(repoRoot, "bin", "e2e-five-room-mud"), [
-      "--listen", "127.0.0.1:0", "--trace", tracePath,
-      ...(options.darkRoom ? ["--dark-room", String(options.darkRoom)] : []),
-      ...(options.roomBoundary ? ["--room-boundary"] : []),
-      ...(options.oneWayHillo ? ["--one-way-hillo"] : []),
-      ...(options.dynamicCrate ? ["--dynamic-crate"] : []),
-      ...(options.hiddenHatch ? ["--hidden-hatch"] : []),
-      ...(options.doorCorridor ? ["--door-corridor"] : []),
-    ], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] });
+    const emulator = options.walkFixture
+      ? spawn(join(repoRoot, "bin", "e2e-walk-mud"), [
+        "--listen", "127.0.0.1:0", "--trace", tracePath, "--fixture", resolve(repoRoot, options.walkFixture),
+        ...(options.timedPushes ? [] : ["--control", join(runDir, "control")]),
+        ...(options.pushOnScan ? ["--push-on-scan"] : []),
+      ], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] })
+      : spawn(join(repoRoot, "bin", "e2e-five-room-mud"), [
+        "--listen", "127.0.0.1:0", "--trace", tracePath,
+        ...(options.darkRoom ? ["--dark-room", String(options.darkRoom)] : []),
+        ...(options.roomBoundary ? ["--room-boundary"] : []),
+        ...(options.oneWayHillo ? ["--one-way-hillo"] : []),
+        ...(options.dynamicCrate ? ["--dynamic-crate"] : []),
+        ...(options.hiddenHatch ? ["--hidden-hatch"] : []),
+        ...(options.doorCorridor ? ["--door-corridor"] : []),
+      ], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] });
     emulator.stderr!.pipe(createWriteStream(join(artifactsDir, "emulator.log")));
     const ready = await readJSONLine(emulator, 10_000) as { ready: boolean; host: string; port: number };
     if (!ready.ready || ready.host !== "127.0.0.1" || !Number.isInteger(ready.port)) {
@@ -98,6 +115,8 @@ export class LiveStack {
       if (options.doorCorridor) seedArgs.push("--door-corridor");
       if (options.noMapSet) seedArgs.push("--no-map-set");
       if (options.mapDebts) seedArgs.push("--map-debts");
+      if (options.walkFixture) seedArgs.push("--walk", resolve(repoRoot, options.walkFixture));
+      if (options.walkFixture && options.emptyMapSet) seedArgs.push("--walk-empty");
       const output = execFileSync(join(repoRoot, "bin", "e2e-mapper-fixture"), seedArgs, { cwd: repoRoot, encoding: "utf8", timeout: 15_000 });
       seed = JSON.parse(output) as SeedResult;
     } catch (error) {
@@ -121,6 +140,13 @@ export class LiveStack {
       this.mudhost = null;
     }
     await this.startMudhost();
+  }
+
+  // Lets the walk replay MUD send scripted server push `step` (walkFixture).
+  releasePush(step: number): void {
+    const dir = join(this.runDir, "control");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `release-${step}`), "");
   }
 
   query<T = Record<string, unknown>>(sql: string): T[] {

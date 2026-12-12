@@ -24,6 +24,8 @@ func main() {
 	doorCorridor := flag.Bool("door-corridor", false, "seed only the door world's anchor room")
 	noMapSet := flag.Bool("no-map-set", false, "seed no map set; write a synthetic import ZIP into run-dir")
 	mapDebts := flag.Bool("map-debts", false, "seed the loop plus a Room 1 corridor, a placed leaf annex and a legacy screen overlap")
+	walk := flag.String("walk", "", "seed only the start room of this walk fixture (e2e/fixtures/walks)")
+	walkEmpty := flag.Bool("walk-empty", false, "with --walk: seed an empty editable map set (from-scratch demo)")
 	flag.Parse()
 	if *runDir == "" || *dbPath == "" {
 		fatal(fmt.Errorf("--run-dir and --db are required"))
@@ -31,7 +33,7 @@ func main() {
 	result, err := mapperfixture.Seed(mapperfixture.Options{
 		RunDir: *runDir, DBPath: *dbPath, MUDHost: *mudHost, MUDPort: *mudPort,
 		Autorecord: *autorecord, OneWayHillo: *oneWayHillo, DynamicCrate: *dynamicCrate, HiddenHatch: *hiddenHatch,
-		DoorCorridor: *doorCorridor, NoMapSet: *noMapSet, MapDebts: *mapDebts,
+		DoorCorridor: *doorCorridor, NoMapSet: *noMapSet, MapDebts: *mapDebts, WalkFixture: *walk, WalkEmpty: *walkEmpty,
 	})
 	if err != nil {
 		fatal(err)
