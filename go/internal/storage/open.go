@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -72,7 +73,52 @@ func Open(path string) (*Store, error) {
 		}
 	}
 
+	if dbPath != "" {
+		store.startWALCheckpointer()
+	}
 	return store, nil
+}
+
+// walCheckpointInterval is how often a disk-backed store checkpoints its WAL.
+// A variable so a test can shorten it.
+var walCheckpointInterval = time.Second
+
+// walAutocheckpointFallback is the WAL size, in pages (about 40 MB), at which a
+// committing connection still checkpoints on its own. It only matters if the
+// background checkpointer cannot keep up; at SQLite's default of 1000 pages a
+// game line commit regularly paid for the checkpoint.
+const walAutocheckpointFallback = 10000
+
+// startWALCheckpointer moves WAL checkpoints off the commit path. A checkpoint
+// copies committed pages into the database file and fsyncs it; under SQLite's
+// auto-checkpoint the commit that crossed 1000 WAL pages did that inline,
+// which on a 1.2 GB database put a 5 ms to 350 ms stall on about one game line
+// in seventy. PASSIVE never waits for readers or writers and never blocks
+// them; frames it cannot copy yet (a reader still needs them) are copied on a
+// later tick. Durability is unchanged: a commit is durable once it is in the
+// WAL, and the checkpoint only moves it.
+func (s *Store) startWALCheckpointer() {
+	s.walCheckpointStop = make(chan struct{})
+	s.walCheckpointDone = make(chan struct{})
+	go func() {
+		defer close(s.walCheckpointDone)
+		ticker := time.NewTicker(walCheckpointInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-s.walCheckpointStop:
+				return
+			case <-ticker.C:
+				var busy, logFrames, checkpointed int
+				if err := s.db.Raw("PRAGMA wal_checkpoint(PASSIVE)").Row().Scan(&busy, &logFrames, &checkpointed); err != nil {
+					continue
+				}
+				if hook := s.walCheckpointHook.Load(); hook != nil {
+					(*hook)(busy, logFrames, checkpointed)
+				}
+			}
+		}
+	}()
 }
 
 // ResolveSQLitePath returns the SQLite DSN unchanged where the driver needs it
@@ -131,6 +177,7 @@ func (s *Store) readSnapshot(fn func(tx *gorm.DB) error) error {
 var connectionPragmas = []struct{ name, value string }{
 	{"synchronous", "synchronous(NORMAL)"},
 	{"foreign_keys", "foreign_keys(1)"},
+	{"wal_autocheckpoint", fmt.Sprintf("wal_autocheckpoint(%d)", walAutocheckpointFallback)},
 }
 
 // withConnectionPragmas adds connectionPragmas as driver _pragma parameters.
@@ -387,6 +434,12 @@ func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
 	}
+	s.closeOnce.Do(func() {
+		if s.walCheckpointStop != nil {
+			close(s.walCheckpointStop)
+			<-s.walCheckpointDone
+		}
+	})
 	sqlDB, err := s.db.DB()
 	if err != nil {
 		return err

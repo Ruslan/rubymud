@@ -2,6 +2,7 @@ package storage
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"gorm.io/gorm"
 )
@@ -9,6 +10,13 @@ import (
 type Store struct {
 	db     *gorm.DB
 	dbPath string
+
+	// The background WAL checkpointer of a disk-backed store (startWALCheckpointer);
+	// nil channels for an in-memory one. closeOnce stops it before the pool closes.
+	walCheckpointStop chan struct{}
+	walCheckpointDone chan struct{}
+	walCheckpointHook atomic.Pointer[func(busy, log, checkpointed int)]
+	closeOnce         sync.Once
 
 	mcpListenersMu sync.Mutex
 	mcpListeners   map[*mcpSettingsListener]struct{}

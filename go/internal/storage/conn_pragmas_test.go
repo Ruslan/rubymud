@@ -57,17 +57,24 @@ func TestEveryPooledConnectionCarriesOpenPragmas(t *testing.T) {
 		if journal != "wal" {
 			t.Errorf("conn %d: journal_mode = %q, want wal", i, journal)
 		}
+		var autocheckpoint int
+		if err := conn.QueryRowContext(ctx, "PRAGMA wal_autocheckpoint").Scan(&autocheckpoint); err != nil {
+			t.Fatalf("conn %d wal_autocheckpoint: %v", i, err)
+		}
+		if autocheckpoint != walAutocheckpointFallback {
+			t.Errorf("conn %d: wal_autocheckpoint = %d, want the %d-page fallback", i, autocheckpoint, walAutocheckpointFallback)
+		}
 	}
 }
 
 func TestWithConnectionPragmasKeepsExplicitSettings(t *testing.T) {
 	cases := []struct{ in, want string }{
-		{"/tmp/a.db", "/tmp/a.db?_pragma=synchronous%28NORMAL%29&_pragma=foreign_keys%281%29"},
-		{"/tmp/a.db?_txlock=immediate", "/tmp/a.db?_txlock=immediate&_pragma=synchronous%28NORMAL%29&_pragma=foreign_keys%281%29"},
-		{"file:/tmp/a.db?mode=rwc", "file:/tmp/a.db?mode=rwc&_pragma=synchronous%28NORMAL%29&_pragma=foreign_keys%281%29"},
+		{"/tmp/a.db", "/tmp/a.db?_pragma=synchronous%28NORMAL%29&_pragma=foreign_keys%281%29&_pragma=wal_autocheckpoint%2810000%29"},
+		{"/tmp/a.db?_txlock=immediate", "/tmp/a.db?_txlock=immediate&_pragma=synchronous%28NORMAL%29&_pragma=foreign_keys%281%29&_pragma=wal_autocheckpoint%2810000%29"},
+		{"file:/tmp/a.db?mode=rwc", "file:/tmp/a.db?mode=rwc&_pragma=synchronous%28NORMAL%29&_pragma=foreign_keys%281%29&_pragma=wal_autocheckpoint%2810000%29"},
 		// An operator's own synchronous/foreign_keys pragma wins; the other is still added.
-		{"/tmp/a.db?_pragma=synchronous(FULL)", "/tmp/a.db?_pragma=synchronous(FULL)&_pragma=foreign_keys%281%29"},
-		{"/tmp/a.db?_pragma=foreign_keys(0)", "/tmp/a.db?_pragma=foreign_keys(0)&_pragma=synchronous%28NORMAL%29"},
+		{"/tmp/a.db?_pragma=synchronous(FULL)", "/tmp/a.db?_pragma=synchronous(FULL)&_pragma=foreign_keys%281%29&_pragma=wal_autocheckpoint%2810000%29"},
+		{"/tmp/a.db?_pragma=foreign_keys(0)", "/tmp/a.db?_pragma=foreign_keys(0)&_pragma=synchronous%28NORMAL%29&_pragma=wal_autocheckpoint%2810000%29"},
 	}
 	for _, tc := range cases {
 		if got := withConnectionPragmas(tc.in); got != tc.want {
