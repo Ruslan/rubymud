@@ -36,6 +36,9 @@ export class WalkDriver {
   // proven answer that the MUD wrote before it.
   private proven = new Map<number, number>([[0, 0]]);
 
+  // Steps whose own state the next push overtook (see play), in order.
+  readonly overtakenSteps: number[] = [];
+
   constructor(readonly page: Page, readonly stack: LiveStack, readonly walk: WalkFixture) {}
 
   private get session(): number { return this.stack.seed.session_id; }
@@ -186,8 +189,9 @@ export class WalkDriver {
   // block that meets an open scan capture reaches the room detector (the scan
   // capture ends at the format's exits line). With `--push-on-scan` the MUD
   // plays the next push the moment a scan arrives, before the driver releases
-  // it; the state after this step is then gone before it can be read, and only
-  // the next step's state (and the final map) can be checked.
+  // it; the state after this step is then gone before it can be read. Only
+  // then, and only the next step's own expected state, may stand in for it;
+  // the step goes into overtakenSteps, which the spec pins per walk.
   async play(index: number, options: { checkState?: boolean; releasePushes?: boolean } = {}): Promise<void> {
     const step = this.walk.steps[index];
     if (step.cmd) await this.send(step.cmd);
@@ -198,13 +202,21 @@ export class WalkDriver {
     const overtaken = () => next !== undefined && !next.cmd && this.played(index + 1);
     if (options.checkState !== false) {
       const want = WalkDriver.describe(expected);
+      const wantNext = next !== undefined && !next.cmd ? WalkDriver.describe(this.walk.expect.steps[index + 1]) : undefined;
+      let wasOvertaken = false;
       await expect.poll(async () => {
         const got = await this.state();
-        return got !== want && overtaken() ? want : got;
+        if (got === want) return want;
+        if (wantNext !== undefined && got === wantNext && overtaken()) {
+          wasOvertaken = true;
+          return want;
+        }
+        return got;
       }, {
         message: `${this.walk.name}: state after step ${index} (${step.kind} ${step.cmd ?? "push"})`,
         intervals: [20, 40, 80, 160], timeout: 10_000,
       }).toBe(want);
+      if (wasOvertaken) this.overtakenSteps.push(index);
     }
     if (expected.rearm) {
       if (overtaken()) throw new Error(`${this.walk.name}: step ${index + 1} was pushed before OBS could be re-armed after step ${index}`);

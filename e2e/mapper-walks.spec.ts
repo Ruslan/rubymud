@@ -41,6 +41,12 @@ const KNOWN_DEFECTS: Record<string, string> = {};
 // go/internal/session/map_scan_push_test.go.
 const PUSH_ON_SCAN = new Set(["follow-chain"]);
 
+// Steps whose own state cannot be read on such a walk: the room the step
+// reaches sends its scan at once, the MUD answers it with the next push, and
+// the driver checks that the state is that next step's (WalkDriver.play).
+// Exactly these, so a change in when the mapper scans shows up here.
+const OVERTAKEN: Record<string, number[]> = { "follow-chain": [128] };
+
 for (const file of fixtures) {
   const path = `${FIXTURE_DIR}/${file}`;
   const walk = loadWalk(path);
@@ -61,6 +67,7 @@ for (const file of fixtures) {
     await driver.connectAnchorAndArm();
 
     for (let index = 0; index < walk.steps.length; index += 1) await driver.play(index);
+    expect(driver.overtakenSteps, "steps whose state the next push overtook").toEqual(OVERTAKEN[walk.name] ?? []);
 
     expectRecordedMap(driver, walk);
     const last = walk.expect.steps[walk.steps.length - 1];
