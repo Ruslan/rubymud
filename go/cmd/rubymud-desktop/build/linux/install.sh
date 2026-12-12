@@ -19,8 +19,20 @@ chmod 755 "$bin_dir/.rubymud.new"
 mv -f "$bin_dir/.rubymud.new" "$bin_dir/rubymud"
 cp "$here/rubymud.png" "$icons/rubymud.png"
 # The menu entry needs the full path: ~/.local/bin is not always on the
-# desktop session's PATH.
-sed "s|^Exec=.*|Exec=\"$bin_dir/rubymud\"|" "$here/rubymud.desktop" > "$apps/rubymud.desktop"
+# desktop session's PATH. Quoted as the desktop entry spec asks: inside the
+# double quotes \ " ` $ get a backslash and % is doubled, then every \ is
+# doubled again (the string value escape). awk takes the line from the
+# environment, so no character of the path means anything to it.
+case "$bin_dir" in
+*'
+'*)
+	echo "install.sh: cannot install under a path with a line break: $bin_dir" >&2
+	exit 1
+	;;
+esac
+quoted=$(printf '%s\n' "$bin_dir/rubymud" | sed -e 's/[\\"`$]/\\&/g' -e 's/%/%%/g' -e 's/\\/\\\\/g')
+RUBYMUD_EXEC="Exec=\"$quoted\"" awk '/^Exec=/ { print ENVIRON["RUBYMUD_EXEC"]; next } { print }' \
+	"$here/rubymud.desktop" > "$apps/rubymud.desktop"
 
 echo "Installed:"
 echo "  $bin_dir/rubymud"
