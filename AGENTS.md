@@ -36,6 +36,7 @@ When working on this codebase, you **MUST** follow these rules:
 
 ## Releases
 - A release is a `vX.Y.Z` tag on `main`; pushing it makes `.github/workflows/release.yml` build and publish the binaries. Before 1.0, new features bump the minor version and fix-only releases the patch.
+- Tags are plain `vX.Y.Z` (no fourth number). A pre-release is `vX.Y.Z-rc.N`: any tag with a `-` is published as a GitHub pre-release, which `/releases/latest` skips, so the apps' update check never offers it.
 - **Tag only after `make release-check` passes on the commit being tagged.** It runs the UI tests, Go vet and tests, the build and the live mapper E2E. The E2E is not in CI, so this is the only place it runs.
 - Move the `[Unreleased]` entries of `CHANGELOG.md` under the new version with the date, and add an upgrade note when migrations are added.
 - A release has two kinds of download: the `mudhost-*` server binaries (job `release`, which also writes the release page from `.github/release-body.md` plus generated notes) and the desktop app: `RubyMUD-mac.zip` (job `desktop-mac`), `RubyMUD-windows.zip` (cross-built by `desktop-windows`, smoke-tested on Windows by `desktop-windows-smoke`) and `RubyMUD-linux-x86_64.tar.gz` (`desktop-linux`, built on Ubuntu 22.04 for glibc compatibility). `desktop-publish` adds each one whose build and smoke test passed to the release afterwards; a desktop failure never blocks the server assets or the other platforms.

@@ -2,9 +2,9 @@ name: Release
 
 on:
   push:
+    # Plain vX.Y.Z, or vX.Y.Z-rc.N for a pre-release (see "Create release").
     tags:
       - "v*.*.*"
-      - "v*.*.*.*"
   # Manual run (Actions → Release → Run workflow, e.g. on main): builds the
   # desktop apps (macOS, Windows, Linux) as workflow artifacts to smoke-test
   # before tagging. Nothing is published to a release.
@@ -72,6 +72,9 @@ jobs:
           # "Which file" block first; the generated notes are appended below it.
           body_path: .github/release-body.md
           generate_release_notes: true
+          # vX.Y.Z-rc.N is a pre-release, which /releases/latest (the app's
+          # update check) skips; only a plain vX.Y.Z becomes the latest.
+          prerelease: ${{ contains(github.ref_name, '-') }}
 
   # RubyMUD.app for macOS (universal arm64 + x86_64), zipped as RubyMUD-mac.zip.
   desktop-mac:
