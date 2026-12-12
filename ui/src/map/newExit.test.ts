@@ -17,7 +17,7 @@ import { parseRoomPosition } from "./wsPosition";
 
 function slim(over: Partial<SlimRoom> = {}): SlimRoom {
   return {
-    z: "Пустошь", t: 1, h: "Каменная площадка", x: 0, y: 0, l: 0, e: ["E", "S", "W"], d: [], ch: 0, se: [],
+    z: "Пустошь", t: 1, h: "Гранитный пятачок", x: 0, y: 0, l: 0, e: ["E", "S", "W"], d: [], ch: 0, se: [],
     p: false, i: null, s: false, dx: 0, dy: 0, dl: 0, img: 0, m: [], mb: [], g: ["E", "S", "W"], gf: [], ...over,
   };
 }

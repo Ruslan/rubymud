@@ -33,7 +33,7 @@ function stubCanvas(): void {
 }
 
 const room: SlimRoom = {
-  z: "Город", t: 1, h: "Восточные ворота",
+  z: "Город", t: 1, h: "Восточная застава",
   x: 0, y: 0, l: 0, e: [], d: [], ch: 0, se: [],
   p: false, i: null, s: false, dx: 0, dy: 0, dl: 0, img: 0,
   m: [], mb: [], g: [], gf: [],
@@ -82,21 +82,21 @@ describe("map pane seam chooser", () => {
 
   function gridContact(overrides: Partial<NonNullable<SlimRoom["xz"]>[number]> = {}): NonNullable<SlimRoom["xz"]>[number] {
     return {
-      dir: "E", r: "manual", p: true, z: "Ленинград", x: 3, y: 4, l: 0,
+      dir: "E", r: "manual", p: true, z: "Ленвитар", x: 3, y: 4, l: 0,
       ...overrides,
     };
   }
 
   it("renders cross-zone grid links in both directions beside a dead seam", () => {
-    (pane as unknown as { zoneNames: string[] }).zoneNames = ["Город", "Ленинград"];
+    (pane as unknown as { zoneNames: string[] }).zoneNames = ["Город", "Ленвитар"];
     const forward: SlimRoom = {
       ...room,
-      se: [{ o: 0, k: "seam", r: "parsed", p: true, tz: "Южный Эргот", c: "на запад" }],
+      se: [{ o: 0, k: "seam", r: "parsed", p: true, tz: "Южный Тальмур", c: "на запад" }],
       xz: [gridContact()],
     };
     const reverse: SlimRoom = {
       ...room,
-      z: "Ленинград",
+      z: "Ленвитар",
       x: 3,
       y: 4,
       xz: [gridContact({ dir: "W", z: "Город", x: 0, y: 0 })],
@@ -104,10 +104,10 @@ describe("map pane seam chooser", () => {
 
     clickRoom(forward);
     const forwardGrid = pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__grid-item");
-    expect(forwardGrid?.textContent).toBe("E → Ленинград (3,4,0)");
+    expect(forwardGrid?.textContent).toBe("E → Ленвитар (3,4,0)");
     expect(forwardGrid?.disabled).toBe(false);
     expect(pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-item")?.textContent)
-      .toBe("на запад → Южный Эргот");
+      .toBe("на запад → Южный Тальмур");
 
     const jumpGrid = vi.spyOn(
       pane as unknown as {
@@ -129,7 +129,7 @@ describe("map pane seam chooser", () => {
   });
 
   it("disables blocked, empty, and unknown exact grid targets", () => {
-    (pane as unknown as { zoneNames: string[] }).zoneNames = ["Город", "Ленинград"];
+    (pane as unknown as { zoneNames: string[] }).zoneNames = ["Город", "Ленвитар"];
     clickRoom({
       ...room,
       xz: [
@@ -157,7 +157,7 @@ describe("map pane seam chooser", () => {
       jumpGrid: (contact: NonNullable<SlimRoom["xz"]>[number], room: SlimRoom) => Promise<void>;
       renderer: { centerOn: (x: number, y: number, l: number) => void };
     };
-    internal.zoneNames = ["Город", "Ленинград"];
+    internal.zoneNames = ["Город", "Ленвитар"];
     const center = vi.spyOn(internal.renderer, "centerOn");
 
     await internal.jumpGrid(gridContact({ z: "Лен" }), room);
@@ -180,15 +180,15 @@ describe("map pane seam chooser", () => {
       renderer: { centerOn: (x: number, y: number, l: number) => void };
     };
     internal.mapSetID = 1;
-    internal.zoneNames = ["Город", "Ленинград"];
+    internal.zoneNames = ["Город", "Ленвитар"];
     internal.currentZone = "Город";
     const contact = gridContact();
     const center = vi.spyOn(internal.renderer, "centerOn");
     fetchMock.mockImplementation((url: string) => {
-      if (decodeURIComponent(url).includes("zone=Ленинград")) {
+      if (decodeURIComponent(url).includes("zone=Ленвитар")) {
         return Promise.resolve(jsonRes([
-          { ...room, z: "Ленинград", x: 3, y: 5, l: 0, h: "nearby decoy" },
-          { ...room, z: "Ленинград", x: 3, y: 4, l: 0, h: "exact landing" },
+          { ...room, z: "Ленвитар", x: 3, y: 5, l: 0, h: "nearby decoy" },
+          { ...room, z: "Ленвитар", x: 3, y: 4, l: 0, h: "exact landing" },
         ]));
       }
       return Promise.resolve(jsonRes({ seen: false }));
@@ -199,7 +199,7 @@ describe("map pane seam chooser", () => {
     expect(center).toHaveBeenCalledOnce();
     expect(center).toHaveBeenCalledWith(3, 4, 0);
     expect((pane as unknown as { statusText: HTMLElement }).statusText.textContent)
-      .toContain('Jumped via grid edge to "Ленинград"');
+      .toContain('Jumped via grid edge to "Ленвитар"');
   });
 
   it("does not claim success when the exact grid target room is absent", async () => {
@@ -211,13 +211,13 @@ describe("map pane seam chooser", () => {
       renderer: { centerOn: (x: number, y: number, l: number) => void };
     };
     internal.mapSetID = 1;
-    internal.zoneNames = ["Город", "Ленинград"];
+    internal.zoneNames = ["Город", "Ленвитар"];
     internal.currentZone = "Город";
     const center = vi.spyOn(internal.renderer, "centerOn");
     fetchMock.mockImplementation((url: string) => {
-      if (decodeURIComponent(url).includes("zone=Ленинград")) {
+      if (decodeURIComponent(url).includes("zone=Ленвитар")) {
         return Promise.resolve(jsonRes([
-          { ...room, z: "Ленинград", x: 3, y: 5, l: 0 },
+          { ...room, z: "Ленвитар", x: 3, y: 5, l: 0 },
         ]));
       }
       return Promise.resolve(jsonRes({ seen: false }));
@@ -227,7 +227,7 @@ describe("map pane seam chooser", () => {
 
     expect(center).not.toHaveBeenCalled();
     expect((pane as unknown as { statusText: HTMLElement }).statusText.textContent)
-      .toBe('Grid target room "Ленинград (3,4,0)" not found');
+      .toBe('Grid target room "Ленвитар (3,4,0)" not found');
   });
 
   it("does not publish a stale grid jump after a newer zone selection", async () => {
@@ -241,10 +241,10 @@ describe("map pane seam chooser", () => {
       renderer: { centerOn: (x: number, y: number, l: number) => void };
     };
     internal.mapSetID = 1;
-    internal.zoneNames = ["Город", "Ленинград"];
+    internal.zoneNames = ["Город", "Ленвитар"];
     internal.currentZone = "Город";
     fetchMock.mockImplementation((url: string) => {
-      if (decodeURIComponent(url).includes("zone=Ленинград")) return delayedTarget.promise;
+      if (decodeURIComponent(url).includes("zone=Ленвитар")) return delayedTarget.promise;
       if (decodeURIComponent(url).includes("zone=Город")) return Promise.resolve(jsonRes([{ ...room, z: "Город" }]));
       return Promise.resolve(jsonRes({ seen: false }));
     });
@@ -252,7 +252,7 @@ describe("map pane seam chooser", () => {
     const jump = internal.jumpGrid(gridContact(), room);
     await Promise.resolve();
     await internal.showZone("Город", { resetView: true });
-    delayedTarget.resolve(jsonRes([{ ...room, z: "Ленинград", x: 3, y: 4, l: 0 }]));
+    delayedTarget.resolve(jsonRes([{ ...room, z: "Ленвитар", x: 3, y: 4, l: 0 }]));
     await jump;
 
     expect(internal.currentZone).toBe("Город");
@@ -268,13 +268,13 @@ describe("map pane seam chooser", () => {
       },
       "jumpSeam",
     );
-    clickRoom(seamRoom([["Восточная дорога", "на восток", 41]]));
+    clickRoom(seamRoom([["Восточный большак", "на восток", 41]]));
 
     const menu = pane.root.querySelector(".map-cell-menu");
     const seam = menu?.querySelector<HTMLButtonElement>(".map-cell-menu__seam-item");
     expect(menu?.querySelector(".map-cell-menu__seams-toggle")).toBeNull();
     expect(menu?.textContent).not.toContain("Cross-zone transitions");
-    expect(seam?.textContent).toBe("на восток → Восточная дорога");
+    expect(seam?.textContent).toBe("на восток → Восточный большак");
     expect(seam?.title).toBe("Target tag: 41");
     expect(seam?.classList.contains("map-cell-menu__seam-item")).toBe(true);
     expect(jumpSeam).not.toHaveBeenCalled();
@@ -297,7 +297,7 @@ describe("map pane seam chooser", () => {
       "jumpSeam",
     );
     const value = seamRoom([
-      ["Восточная дорога", "на восток", 41],
+      ["Восточный большак", "на восток", 41],
       ["Северная дорога", "на север", 42],
     ]);
     clickRoom(value);
@@ -306,7 +306,7 @@ describe("map pane seam chooser", () => {
       ".map-cell-menu__seam-item",
     )].map((button) => button.textContent);
     expect(labels).toEqual([
-      "на восток → Восточная дорога",
+      "на восток → Восточный большак",
       "на север → Северная дорога",
     ]);
     expect(pane.root.querySelectorAll(".map-cell-menu__seam-item")).toHaveLength(2);
@@ -325,22 +325,22 @@ describe("map pane seam chooser", () => {
       pane as unknown as { jumpSeam: (seam: unknown, room: SlimRoom) => Promise<void> },
       "jumpSeam",
     );
-    clickRoom(seamRoom([["Восточная дорога", "на восток", 41]]));
+    clickRoom(seamRoom([["Восточный большак", "на восток", 41]]));
 
     const nav = pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-item")!;
     const props = pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!;
     expect(props.getAttribute("aria-label")).toBe(
-      "Transition properties for на восток to Восточная дорога",
+      "Transition properties for на восток to Восточный большак",
     );
     props.focus();
     expect(document.activeElement).toBe(props);
     props.click();
     expect(jumpSeam).not.toHaveBeenCalled();
     expect(pane.root.querySelector(".map-edge-menu")?.textContent).toContain(
-      "Transition: на восток → Восточная дорога",
+      "Transition: на восток → Восточный большак",
     );
 
-    clickRoom(seamRoom([["Восточная дорога", "на восток", 41]]));
+    clickRoom(seamRoom([["Восточный большак", "на восток", 41]]));
     pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-item")!.click();
     expect(jumpSeam).toHaveBeenCalledTimes(1);
     expect(nav.disabled).toBe(false);
@@ -348,8 +348,8 @@ describe("map pane seam chooser", () => {
 
   it("opens the selected seam attrs and posts its exact semantic selector", async () => {
     const value: SlimRoom = {
-      ...seamRoom([["Восточная дорога", "на восток", 41], ["Северная дорога", "teleport", 42]]),
-      se: seamRoom([["Восточная дорога", "на восток", 41], ["Северная дорога", "teleport", 42]]).se.map((s) => s.tt === 42 ? { ...s, weight: 2.5, phrase: "enter portal" } : s),
+      ...seamRoom([["Восточный большак", "на восток", 41], ["Северная дорога", "teleport", 42]]),
+      se: seamRoom([["Восточный большак", "на восток", 41], ["Северная дорога", "teleport", 42]]).se.map((s) => s.tt === 42 ? { ...s, weight: 2.5, phrase: "enter portal" } : s),
     };
     clickRoom(value);
     pane.root.querySelectorAll<HTMLButtonElement>(".map-cell-menu__seam-props")[1]!.click();
@@ -471,7 +471,7 @@ describe("map pane seam chooser", () => {
     fetchMock.mockImplementation((url: string) =>
       url.includes("map-edge-attrs") ? doorWrite.promise : Promise.resolve(jsonRes({ seen: false })),
     );
-    clickRoom(seamRoom([["Восточная дорога", "на восток", 41]]));
+    clickRoom(seamRoom([["Восточный большак", "на восток", 41]]));
     pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!.click();
 
     const door = [...pane.root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
@@ -510,12 +510,12 @@ describe("map pane seam chooser", () => {
     const writes = fetchMock.mock.calls.filter(([url]) => url.includes("map-edge-attrs"));
     expect(JSON.parse(String(writes[0]![1]!.body))).toEqual({
       zone: "Город", x: 0, y: 0, l: 0,
-      seam: { target_zone: "Восточная дорога", target_tag: 41, command: "на восток", order: 0 },
+      seam: { target_zone: "Восточный большак", target_tag: 41, command: "на восток", order: 0 },
       door: true,
     });
     expect(JSON.parse(String(writes[1]![1]!.body))).toEqual({
       zone: "Город", x: 0, y: 0, l: 0,
-      seam: { target_zone: "Восточная дорога", target_tag: 41, command: "на восток", order: 0 },
+      seam: { target_zone: "Восточный большак", target_tag: 41, command: "на восток", order: 0 },
       open_cmd: "open east gate",
     });
 
@@ -529,7 +529,7 @@ describe("map pane seam chooser", () => {
     const delayedWrite = fetchMock.mock.calls.filter(([url]) => url.includes("map-edge-attrs"))[2]!;
     expect(JSON.parse(String(delayedWrite[1]!.body))).toEqual({
       zone: "Город", x: 0, y: 0, l: 0,
-      seam: { target_zone: "Восточная дорога", target_tag: 41, command: "на восток", order: 0 },
+      seam: { target_zone: "Восточный большак", target_tag: 41, command: "на восток", order: 0 },
       open_delay_ms: 2000,
     });
   });
@@ -555,7 +555,7 @@ describe("map pane seam chooser", () => {
       }
       return rect(0, 0);
     });
-    clickRoom(seamRoom([["Восточная дорога", "на восток", 41]]));
+    clickRoom(seamRoom([["Восточный большак", "на восток", 41]]));
     pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!.click();
 
     const menu = pane.root.querySelector<HTMLElement>(".map-edge-menu")!;
@@ -581,7 +581,7 @@ describe("map pane seam chooser", () => {
       url.includes("map-edge-attrs") ? doorWrite.promise : Promise.resolve(jsonRes({ seen: false })),
     );
     const value: SlimRoom = {
-      ...seamRoom([["Восточная дорога", "на восток", 41]], { door: true, locked: true, open_cmd: "open east" }),
+      ...seamRoom([["Восточный большак", "на восток", 41]], { door: true, locked: true, open_cmd: "open east" }),
     };
     clickRoom(value);
     pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!.click();
@@ -601,7 +601,7 @@ describe("map pane seam chooser", () => {
     fetchMock.mockImplementation((url: string) => url.includes("map-edge-attrs")
       ? Promise.reject(new Error("offline"))
       : Promise.resolve(jsonRes({ seen: false })));
-    clickRoom(seamRoom([["Восточная дорога", "на восток", 41]]));
+    clickRoom(seamRoom([["Восточный большак", "на восток", 41]]));
     pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!.click();
 
     [...pane.root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
@@ -625,7 +625,7 @@ describe("map pane seam chooser", () => {
       writes++;
       return writes === 1 ? first.promise : second.promise;
     });
-    const value = seamRoom([["Восточная дорога", "на восток", 41]]);
+    const value = seamRoom([["Восточный большак", "на восток", 41]]);
     clickRoom(value);
     pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!.click();
     [...pane.root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
@@ -660,7 +660,7 @@ describe("map pane seam chooser", () => {
     fetchMock.mockImplementation((url: string) =>
       url.includes("map-edge-attrs") ? doorWrite.promise : Promise.resolve(jsonRes({ seen: false })),
     );
-    clickRoom(seamRoom([["Восточная дорога", "на восток", 41]]));
+    clickRoom(seamRoom([["Восточный большак", "на восток", 41]]));
     pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!.click();
 
     [...pane.root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
@@ -686,7 +686,7 @@ describe("map pane seam chooser", () => {
   it("uses a parseable seam direction for the default door command", () => {
     (pane as unknown as { doorOpen: string }).doorOpen = "open {dir_en}";
     const value: SlimRoom = {
-      ...seamRoom([["Восточная дорога", "на восток", 41]], { door: true }),
+      ...seamRoom([["Восточный большак", "на восток", 41]], { door: true }),
     };
     clickRoom(value);
     pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!.click();
@@ -702,13 +702,13 @@ describe("map pane seam chooser", () => {
     clickRoom(
       { ...room, se: [
         { o: 0, k: "seam", r: "parsed", p: true, tz: "broken", c: "" },
-        { o: 1, k: "seam", r: "parsed", p: true, tz: "Южная дорога", tt: 55, c: "на юг", z: "Южная дорога", x: 2, y: 3, l: 0 },
+        { o: 1, k: "seam", r: "parsed", p: true, tz: "Южный большак", tt: 55, c: "на юг", z: "Южный большак", x: 2, y: 3, l: 0 },
       ] },
     );
     const labels = [...pane.root.querySelectorAll<HTMLButtonElement>(
       ".map-cell-menu__seam-item",
     )].map((button) => button.textContent);
-    expect(labels).toEqual(["transition → broken", "на юг → Южная дорога"]);
+    expect(labels).toEqual(["transition → broken", "на юг → Южный большак"]);
     const nav = [...pane.root.querySelectorAll<HTMLButtonElement>(".map-cell-menu__seam-item")];
     const props = [...pane.root.querySelectorAll<HTMLButtonElement>(".map-cell-menu__seam-props")];
     expect(nav[0]!.disabled).toBe(true);

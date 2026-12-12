@@ -286,10 +286,10 @@ describe("MapRenderer seam clicks", () => {
     const cv = makeCanvas();
     const renderer = new MapRenderer(cv);
     const room: SlimRoom = {
-      z: "Город", t: 1, h: "Восточные ворота",
+      z: "Город", t: 1, h: "Восточная застава",
       x: 0, y: 0, l: 0, e: [], d: [], ch: 0,
       se: [
-        { o: 0, k: "seam", r: "parsed", p: true, tz: "Восточная дорога", tt: 41, c: "на восток" },
+        { o: 0, k: "seam", r: "parsed", p: true, tz: "Восточный большак", tt: 41, c: "на восток" },
         { o: 1, k: "seam", r: "parsed", p: true, tz: "Северная дорога", tt: 42, c: "на север" },
       ],
       p: false, i: null, s: false, dx: 0, dy: 0, dl: 0, img: 0,
@@ -304,7 +304,7 @@ describe("MapRenderer seam clicks", () => {
     cv.dispatchEvent(new MouseEvent("click", { clientX: 300, clientY: 200 }));
 
     expect(seen).toEqual([
-      ["Восточная дорога", "Северная дорога"],
+      ["Восточный большак", "Северная дорога"],
     ]);
   });
 });
@@ -472,9 +472,9 @@ describe("MapRenderer scanned frontier", () => {
     const lineTo = vi.spyOn(ctx, "lineTo");
     const fillText = vi.spyOn(ctx, "fillText");
     const r = new MapRenderer(cv);
-    r.setZone("Z", [slim({ h: "Перед развалинами", e: ["E"] })]);
+    r.setZone("Z", [slim({ h: "Перед курганом", e: ["E"] })]);
     r.setMarker({ x: 0, y: 0, l: 0, color: "#54e888" });
-    r.setFrontier({ zone: "Z", x: 0, y: 0, l: 0, hints: [{ dir: "E", hint: "Еле заметная тропинка." }] });
+    r.setFrontier({ zone: "Z", x: 0, y: 0, l: 0, hints: [{ dir: "E", hint: "Едва видная стёжка." }] });
     r.centerOn(0, 0, 0);
     (r as unknown as { view: { s: number; ox: number; oy: number } }).view = { s: 1, ox: 300, oy: 200 };
     (r as unknown as { paint(): void }).paint();
@@ -484,7 +484,7 @@ describe("MapRenderer scanned frontier", () => {
     // centre x=330; a full-cell outline would draw the unknown far face x=337.5.
     expect(lineTo.mock.calls.some(([x]) => x === 322.5)).toBe(true);
     expect([...moveTo.mock.calls, ...lineTo.mock.calls].some(([x]) => Number(x) > 330)).toBe(false);
-    expect(fillText.mock.calls.some(([text]) => String(text).includes("Еле заметная"))).toBe(true);
+    expect(fillText.mock.calls.some(([text]) => String(text).includes("Едва видная"))).toBe(true);
     expect(r.pick(330, 200)).toBeNull();
   });
 
@@ -499,12 +499,12 @@ describe("MapRenderer scanned frontier", () => {
       set: (value) => { fillStyle = String(value); },
     });
     vi.spyOn(ctx, "fillText").mockImplementation((text) => {
-      if (String(text).includes("Черная дыра")) labelColors.push(fillStyle);
+      if (String(text).includes("Сырой лаз")) labelColors.push(fillStyle);
     });
     const r = new MapRenderer(cv);
-    r.setZone("Хилло", [slim({ h: "В окружении ящиков" })]);
+    r.setZone("Кремнедол", [slim({ h: "Среди бочонков" })]);
     r.setMarker({ x: 0, y: 0, l: 0, color: "#54e888" });
-    r.setFrontier({ zone: "Хилло", x: 0, y: 0, l: 0, hints: [{ dir: "D", hint: "Черная дыра в полу ведет в темноту." }] });
+    r.setFrontier({ zone: "Кремнедол", x: 0, y: 0, l: 0, hints: [{ dir: "D", hint: "Сырой лаз в полу уходит во мрак." }] });
     r.centerOn(0, 0, 0);
     (r as unknown as { paint(): void }).paint();
 

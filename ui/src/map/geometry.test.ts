@@ -70,14 +70,14 @@ describe('normalized seams', () => {
         room({
           se: [
             { o: 0, k: 'seam', r: 'parsed', p: true, tz: 'broken', c: '' },
-            { o: 1, k: 'seam', r: 'parsed', p: true, tz: 'Восточные ворота', tt: 49, c: 'на восток' },
+            { o: 1, k: 'seam', r: 'parsed', p: true, tz: 'Восточная застава', tt: 49, c: 'на восток' },
             { o: 2, k: 'seam', r: 'manual', p: true, tz: 'Северная дорога', tt: 73, c: 'на север' },
           ],
         }),
       ),
     ).toEqual([
       { zone: 'broken', command: '', tag: null, source: 'parsed', passable: true, order: 0, to: undefined },
-      { zone: 'Восточные ворота', command: 'на восток', tag: 49, source: 'parsed', passable: true, order: 1, to: undefined },
+      { zone: 'Восточная застава', command: 'на восток', tag: 49, source: 'parsed', passable: true, order: 1, to: undefined },
       { zone: 'Северная дорога', command: 'на север', tag: 73, source: 'manual', passable: true, order: 2, to: undefined },
     ]);
   });
@@ -141,9 +141,9 @@ describe('bounds and levels', () => {
 
 describe('searchByHint', () => {
   it('is case-insensitive substring over hints', () => {
-    const rooms = [room({ h: 'Банк Утехи' }), room({ h: 'Оружейная лавка' }), room({ h: 'банковский свод' })];
+    const rooms = [room({ h: 'Банк Мирволы' }), room({ h: 'Скобяная лавка' }), room({ h: 'банковский свод' })];
     const hits = searchByHint(rooms, 'банк');
-    expect(hits.map((r) => r.h)).toEqual(['Банк Утехи', 'банковский свод']);
+    expect(hits.map((r) => r.h)).toEqual(['Банк Мирволы', 'банковский свод']);
   });
   it('empty query yields nothing', () => {
     expect(searchByHint([room({ h: 'x' })], '  ')).toEqual([]);
@@ -151,19 +151,19 @@ describe('searchByHint', () => {
 });
 
 describe('findZoneName', () => {
-  const zones = ['Утеха', 'Дороги вокруг Балифора', 'Балифор - Лесок'];
+  const zones = ['Мирвола', 'Дороги вокруг Тальмура', 'Тальмур - Лесок'];
   it('exact match wins', () => {
-    expect(findZoneName('Утеха', zones)).toBe('Утеха');
+    expect(findZoneName('Мирвола', zones)).toBe('Мирвола');
   });
   it('partial/containment match falls back (first containing zone wins)', () => {
-    expect(findZoneName('Дороги вокруг Балифора и дальше', zones)).toBe('Дороги вокруг Балифора');
-    // "Балифор" is a substring of the first zone that contains it, so array
+    expect(findZoneName('Дороги вокруг Тальмура и дальше', zones)).toBe('Дороги вокруг Тальмура');
+    // "Тальмур" is a substring of the first zone that contains it, so array
     // order decides — this documents the tolerant-but-first-match behavior.
-    expect(findZoneName('Балифор', zones)).toBe('Дороги вокруг Балифора');
-    expect(findZoneName('Лесок', zones)).toBe('Балифор - Лесок');
+    expect(findZoneName('Тальмур', zones)).toBe('Дороги вокруг Тальмура');
+    expect(findZoneName('Лесок', zones)).toBe('Тальмур - Лесок');
   });
   it('returns null when nothing matches', () => {
-    expect(findZoneName('Кринн', zones)).toBeNull();
+    expect(findZoneName('Ворсинг', zones)).toBeNull();
   });
 });
 
@@ -171,15 +171,15 @@ describe('parseZoneList', () => {
   it('extracts zone names from the object-shaped API response', () => {
     // GET /api/map-sets/{id}/zones returns [{zone, room_count}], not string[].
     const raw = [
-      { zone: 'Балифор', room_count: 227 },
-      { zone: 'Хилло', room_count: 162 },
+      { zone: 'Тальмур', room_count: 227 },
+      { zone: 'Кремнедол', room_count: 162 },
     ];
     expect(parseZoneList(raw)).toEqual([
-      { zone: 'Балифор', room_count: 227 },
-      { zone: 'Хилло', room_count: 162 },
+      { zone: 'Тальмур', room_count: 227 },
+      { zone: 'Кремнедол', room_count: 162 },
     ]);
     // Names must be plain strings (guards against the "[object Object]" bug).
-    expect(parseZoneList(raw).map((z) => z.zone)).toEqual(['Балифор', 'Хилло']);
+    expect(parseZoneList(raw).map((z) => z.zone)).toEqual(['Тальмур', 'Кремнедол']);
   });
   it('tolerates a bare string[] shape and drops empty/garbage entries', () => {
     expect(parseZoneList(['A', '', 'B'])).toEqual([
