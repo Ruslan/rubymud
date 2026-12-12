@@ -2878,6 +2878,16 @@ func (s *Server) disconnectSession(w http.ResponseWriter, r *http.Request) {
 // that long is closed and reconnects.
 const wsWriteTimeout = 10 * time.Second
 
+// The handler serves a client's next request only while at most this much of
+// what it was sent is still waiting. A reading client's queue is near empty
+// between requests; a restore is seven messages, and restore_begin, the big
+// one, is usually already being written. So only a client that has stopped
+// reading waits here.
+const (
+	wsRequestBacklogMessages = 64
+	wsRequestBacklogBytes    = 1 << 20
+)
+
 func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	log.Printf("websocket connect requested: remote=%s path=%s", r.RemoteAddr, r.URL.Path)
 	ws, err := s.upgrader.Upgrade(w, r, nil)
@@ -2892,7 +2902,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	// written below. Its writer goroutine is the socket's only data writer
 	// (gorilla's automatic pong uses WriteControl, which may run alongside), so
 	// the order of Send calls is the order on the wire, and a client that stops
-	// reading costs nobody else anything: past the queue bound it is cut off.
+	// reading costs nobody else anything: past the outbox bounds it is cut off.
 	remote := ws.RemoteAddr().String()
 	outbox := session.NewOutbox(session.OutboxConfig{
 		Name:  remote,
@@ -2971,6 +2981,17 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for {
+		// Read the next request only once this client has taken most of what
+		// it was sent. A client that stops reading but keeps asking (each
+		// attach is DB work and a restore_begin of up to hundreds of KB) would
+		// otherwise pile replies up to the outbox bounds; this way it is held
+		// back by its own TCP window, as when replies were written here
+		// directly. Commands stay in order, and the wait ends as soon as the
+		// connection does.
+		if err := outbox.WaitBelow(wsRequestBacklogMessages, wsRequestBacklogBytes, session.DefaultOutboxMaxAge); err != nil {
+			log.Printf("websocket %s: not reading requests: %v", remote, err)
+			return
+		}
 		_, payload, err := ws.ReadMessage()
 		if err != nil {
 			log.Printf("websocket read failed: %v", err)

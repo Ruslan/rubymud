@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -306,4 +307,96 @@ func tail(seqs []int) []int {
 		return seqs[len(seqs)-5:]
 	}
 	return seqs
+}
+
+// A client that stops reading but keeps sending requests must not make the
+// server do unbounded work for it. Before the outbox, a reply blocked the
+// handler once the client's TCP window filled, so it stopped serving
+// requests. Each attach runs a restore (DB reads and a restore_begin of up to
+// hundreds of KB); queued replies must hold the handler back the same way.
+func TestWebSocketNonReadingClientCannotPileUpRestores(t *testing.T) {
+	s, sess := setupTestServer(t)
+	// History worth ~60 KB per restore_begin, as a real session has, so the
+	// socket buffers hold only a restore or two.
+	line := strings.Repeat("history line ", 23) // ~300 bytes
+	for i := 0; i < 200; i++ {
+		text := fmt.Sprintf("%d %s", i, line)
+		if _, err := s.store.AppendLogEntry(sess.SessionID(), "main", text, text); err != nil {
+			t.Fatalf("AppendLogEntry: %v", err)
+		}
+	}
+	var restores atomic.Int32
+	s.restoreAfterCursorHook = func(*session.Session) error {
+		restores.Add(1)
+		return nil
+	}
+
+	ts := httptest.NewUnstartedServer(s.httpServer.Handler)
+	ts.Listener = smallBufferListener{ts.Listener}
+	ts.Start()
+	t.Cleanup(ts.Close)
+
+	dialer := websocket.Dialer{
+		NetDial: func(network, addr string) (net.Conn, error) {
+			c, err := net.Dial(network, addr)
+			if err != nil {
+				return nil, err
+			}
+			if tc, ok := c.(*net.TCPConn); ok {
+				_ = tc.SetReadBuffer(4096)
+			}
+			return c, nil
+		},
+	}
+	sessionID := sess.SessionID()
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws?token=" + s.apiToken + "&session_id=" + strconv.FormatInt(sessionID, 10)
+	conn, _, err := dialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	for {
+		var msg session.ServerMsg
+		if err := conn.ReadJSON(&msg); err != nil {
+			t.Fatalf("initial restore: %v", err)
+		}
+		if msg.Type == "restore_end" {
+			break
+		}
+	}
+	restores.Store(0)
+
+	// From here on the client never reads, and asks for 300 restores.
+	const attaches = 300
+	go func() {
+		frame := []byte(fmt.Sprintf(`{"method":"attach","sess_id":%d}`, sessionID))
+		for i := 0; i < attaches; i++ {
+			conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			if err := conn.WriteMessage(websocket.TextMessage, frame); err != nil {
+				return
+			}
+		}
+	}()
+
+	time.Sleep(1500 * time.Millisecond)
+	served := restores.Load()
+	time.Sleep(500 * time.Millisecond)
+	if later := restores.Load(); later != served {
+		t.Fatalf("restores still being served to a non-reading client: %d, then %d", served, later)
+	}
+	if served > 24 { // the backlog threshold and the socket buffers let a handful through
+		t.Fatalf("served %d of %d restores to a client that reads nothing", served, attaches)
+	}
+	t.Logf("restores served to the non-reading client: %d of %d", served, attaches)
+
+	// Hanging up ends the held-back handler promptly: cleanup is not wedged.
+	conn.Close()
+	deadline := time.Now().Add(3 * time.Second)
+	for sess.ClientCount() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("handler still attached 3s after the client hung up (clients=%d)", sess.ClientCount())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
