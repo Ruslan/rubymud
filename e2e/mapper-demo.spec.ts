@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 
 import { LiveStack, repoRoot } from "./live-stack";
-import { WalkDriver, loadWalk } from "./walk-replay";
+import { WalkDriver, loadWalk, type WalkFixture } from "./walk-replay";
 
 const WALK = process.env.DEMO_WALK ?? "e2e/fixtures/demo/demo-route.json";
 const STEP_MS = Number(process.env.DEMO_STEP_MS ?? "280");
@@ -83,19 +83,9 @@ test("the map is written from scratch", async ({ page }, testInfo) => {
       .toEqual([{ n: walk.expect.rooms.length }]);
 
     // Step back to show the whole map.
-    await caption(page, `Done: ${walk.expect.rooms.length} rooms recorded from an empty map`, "Zooming out");
-    const canvas = page.locator(".map-pane__canvas");
-    const box = await canvas.boundingBox();
-    if (box) {
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      for (let i = 0; i < 14; i += 1) {
-        await page.mouse.wheel(0, 240);
-        await page.waitForTimeout(250);
-      }
-      // Park the pointer outside the canvas so no room tooltip covers the map.
-      await page.mouse.move(box.x + box.width / 2, box.y - 30);
-    }
-    await page.waitForTimeout(3000);
+    await caption(page, `Done: ${walk.expect.rooms.length} rooms recorded from an empty map`, "The whole map that was written");
+    await showWholeMap(page, walk);
+    await page.waitForTimeout(4000);
   } finally {
     await page.close();
     const video = page.video();
@@ -128,4 +118,45 @@ async function caption(page: import("@playwright/test").Page, title: string, sub
     (box.querySelector("[data-title]") as HTMLElement).textContent = t;
     (box.querySelector("[data-sub]") as HTMLElement).textContent = s;
   }, [title, sub]);
+}
+
+// Frames every room the walk recorded on the player's floor. The pane has no
+// fit-to-zone command, so this does what a person would: re-centre on the
+// player (Follow off and on), zoom out to the renderer's minimum scale (a
+// known cell pitch: CELL 30 px x 0.2), drag the middle of the recorded rooms
+// to the middle of the canvas, and zoom back in around it until the rooms
+// fill most of the pane.
+async function showWholeMap(page: import("@playwright/test").Page, walk: WalkFixture): Promise<void> {
+  const canvas = page.locator(".map-pane__canvas");
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error("map canvas is not visible");
+  const last = walk.expect.steps[walk.expect.steps.length - 1].position;
+  const rooms = walk.expect.rooms.filter((r) => r.l === last.l);
+  const minCol = Math.min(...rooms.map((r) => r.y)), maxCol = Math.max(...rooms.map((r) => r.y));
+  const minRow = Math.min(...rooms.map((r) => r.x)), maxRow = Math.max(...rooms.map((r) => r.x));
+
+  const follow = page.locator(".map-pane__follow input");
+  await follow.uncheck();
+  await follow.check();
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  await page.mouse.move(cx, cy);
+  for (let i = 0; i < 40; i += 1) {
+    await page.mouse.wheel(0, 240);
+    await page.waitForTimeout(40);
+  }
+  const minScale = 0.2, cell = 30 * minScale;
+  const dx = (last.y - (minCol + maxCol) / 2) * cell;
+  const dy = (last.x - (minRow + maxRow) / 2) * cell;
+  await page.mouse.down();
+  await page.mouse.move(cx + dx, cy + dy, { steps: 30 });
+  await page.mouse.up();
+  await page.mouse.move(cx, cy);
+  const fit = 0.85 * Math.min(box.width / ((maxCol - minCol + 2) * 30), box.height / ((maxRow - minRow + 2) * 30));
+  const zoomIns = Math.max(0, Math.floor(Math.log(Math.min(6, fit) / minScale) / Math.log(1.12)));
+  for (let i = 0; i < zoomIns; i += 1) {
+    await page.mouse.wheel(0, -240);
+    await page.waitForTimeout(120);
+  }
+  // Park the pointer outside the canvas so no room tooltip covers the map.
+  await page.mouse.move(cx, box.y - 30);
 }
