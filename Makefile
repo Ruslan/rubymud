@@ -15,7 +15,7 @@ SERVICE ?= rubymud
 DEPLOY_BIN ?= $(HOME)/.local/lib/rubymud/mudhost
 SERVICE_UNIT := $(HOME)/.config/systemd/user/$(SERVICE).service
 
-.PHONY: help run build go-build desktop desktop-windows test tidy db-init db-schema ui docker-build docker-run smoke-tzdata e2e-mapper-reconciliation release-check service-install deploy service-logs
+.PHONY: help run build go-build desktop desktop-windows test tidy db-init db-schema ui docker-build docker-run smoke-tzdata e2e-mapper-reconciliation release-check bench perf-map-render service-install deploy service-logs
 
 help:
 	@printf "Targets:\n"
@@ -34,6 +34,8 @@ help:
 	@printf "  make smoke-tzdata                        Verify timezones persist in the alpine runtime image\n"
 	@printf "  make e2e-mapper-reconciliation           Run isolated live E2E (five-room mapper, desktop first run)\n"
 	@printf "  make release-check                       Every pre-tag gate: UI tests, Go vet/tests, build, live E2E\n"
+	@printf "  make bench                               Storage/mapper benchmarks on a generated database\n"
+	@printf "  make perf-map-render                     Map canvas frame timings in headless Chromium (synthetic data)\n"
 	@printf "  make service-install                     Install and enable the systemd --user unit\n"
 	@printf "  make deploy                              Build, install to DEPLOY_BIN, restart the live service\n"
 	@printf "  make service-logs                        Follow the live service journal\n"
@@ -131,6 +133,18 @@ smoke-tzdata:
 # never uses data/mudhost.db.
 e2e-mapper-reconciliation:
 	scripts/e2e_mapper_reconciliation
+
+# Benchmarks of the storage and mapper hot paths (log append, restore, log
+# search, index rebuild, zone load, route) on a generated synthetic database
+# (go/internal/perfgen). PERF_LOG_LINES sizes the log, BENCH filters.
+BENCH ?= .
+bench:
+	cd "$(GO_DIR)" && go test ./internal/perfgen -run '^$$' -bench '$(BENCH)' -benchmem
+
+# Map renderer frame timings in headless Chromium against a throwaway mudhost
+# serving a generated database on a loopback port (scripts/perf/map_render).
+perf-map-render: build
+	scripts/perf/map_render
 
 # Every gate a release tag needs, in one command. The live E2E is not in CI, so
 # this target is what keeps it from being skipped: tag only after it passes on
