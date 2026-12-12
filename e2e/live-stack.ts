@@ -19,7 +19,7 @@ export type LiveStackOptions = {
   autorecord?: boolean;
   darkRoom?: number;
   roomBoundary?: boolean;
-  oneWayHillo?: boolean;
+  oneWayRavine?: boolean;
   dynamicCrate?: boolean;
   hiddenHatch?: boolean;
   doorCorridor?: boolean;
@@ -89,7 +89,7 @@ export class LiveStack {
         "--listen", "127.0.0.1:0", "--trace", tracePath,
         ...(options.darkRoom ? ["--dark-room", String(options.darkRoom)] : []),
         ...(options.roomBoundary ? ["--room-boundary"] : []),
-        ...(options.oneWayHillo ? ["--one-way-hillo"] : []),
+        ...(options.oneWayRavine ? ["--one-way-ravine"] : []),
         ...(options.dynamicCrate ? ["--dynamic-crate"] : []),
         ...(options.hiddenHatch ? ["--hidden-hatch"] : []),
         ...(options.doorCorridor ? ["--door-corridor"] : []),
@@ -109,7 +109,7 @@ export class LiveStack {
         "--mud-host", ready.host, "--mud-port", String(ready.port),
       ];
       if (options.autorecord) seedArgs.push("--autorecord");
-      if (options.oneWayHillo) seedArgs.push("--one-way-hillo");
+      if (options.oneWayRavine) seedArgs.push("--one-way-ravine");
       if (options.dynamicCrate) seedArgs.push("--dynamic-crate");
       if (options.hiddenHatch) seedArgs.push("--hidden-hatch");
       if (options.doorCorridor) seedArgs.push("--door-corridor");

@@ -9,13 +9,13 @@ import (
 )
 
 const (
-	HilloZone        = "Хилло"
-	HilloSourceHint  = "Вдоль оврага"
-	HilloSourceDesc  = "Ряд высоких холмов, заросший довольно густым лесом, протянулся от моря на востоке до Гор-Стражей на западе. Овраги пересекают его тут и там, а по их дну текут ручейки, впадающие в речку и непосредственно в море. Один из таких оврагов преградил вам путь на восток - поглядев вниз, вы решили отказаться от геройства."
-	HilloSourceExits = "N W"
-	HilloTargetHint  = "Лесистое предгорье"
-	HilloTargetDesc  = "Полоска редколесья разделяет речку и высокие пики Гор-Стражей. Пройти здесь довольно легко, вот только надо внимательно смотреть под ноги - спрятанные в листве камни грозят вам многочисленными шишками и синяками."
-	HilloTargetExits = "N S W"
+	RavineZone        = "Кривояр"
+	RavineSourceHint  = "Над промоиной"
+	RavineSourceDesc  = "Пологий склон, поросший цепким вереском, спускается от сосняка на севере к сухому руслу на юге. Дождевая вода прорезала в нём глубокие промоины, и самая широкая из них пересекает тропу. Перебраться через неё на восток не выйдет - стенки осыпаются от одного взгляда, так что тропа уходит только на запад."
+	RavineSourceExits = "N W"
+	RavineTargetHint  = "Сосновый уступ"
+	RavineTargetDesc  = "Каменный уступ, усыпанный рыжей хвоей, нависает над промоиной. Спуститься обратно отсюда нельзя - край слишком крут, зато к северу и к югу тянутся узкие тропки, а на западе темнеет сосняк."
+	RavineTargetExits = "N S W"
 )
 
 type Room struct {
@@ -47,9 +47,9 @@ func RoomByID(id int) (Room, bool) {
 }
 
 type WorldOptions struct {
-	// OneWayHillo replays the real Hillo exception from the local map: «Вдоль
-	// оврага» leads west into «Лесистое предгорье», which has no reverse east exit.
-	OneWayHillo  bool
+	// OneWayRavine is a one-way pair: «Над промоиной» leads west into «Сосновый
+	// уступ», which has no reverse east exit (the shape of a field exception).
+	OneWayRavine bool
 	DynamicCrate bool
 	HiddenHatch  bool
 	HatchDelay   time.Duration
@@ -85,8 +85,8 @@ func (w *World) Current() Room {
 	if w.options.HiddenHatch {
 		return hatchRooms[w.current]
 	}
-	if w.options.OneWayHillo {
-		return hilloRooms[w.current]
+	if w.options.OneWayRavine {
+		return ravineRooms[w.current]
 	}
 	if w.options.DoorCorridor {
 		return doorRooms[w.current]
@@ -156,14 +156,14 @@ func (w *World) ScanLines() []string {
 	for _, dir := range dirs {
 		if target, ok := transitions[w.current][dir]; ok {
 			if w.options.DynamicCrate && w.current == 1 && dir == "D" {
-				lines = append(lines, "Внизу: Черная дыра в полу ведет в темноту.")
+				lines = append(lines, "Внизу: "+CrateHoleDesc)
 				continue
 			}
 			var room Room
 			if w.options.DynamicCrate {
 				room = crateRooms[target]
-			} else if w.options.OneWayHillo {
-				room = hilloRooms[target]
+			} else if w.options.OneWayRavine {
+				room = ravineRooms[target]
 			} else {
 				room = rooms[target]
 			}
@@ -183,8 +183,8 @@ func (w *World) transitions() map[int]map[string]int {
 	if w.options.HiddenHatch {
 		return hatchTransitions
 	}
-	if w.options.OneWayHillo {
-		return hilloTransitions
+	if w.options.OneWayRavine {
+		return ravineTransitions
 	}
 	if w.options.DoorCorridor {
 		return doorTransitions
@@ -193,34 +193,35 @@ func (w *World) transitions() map[int]map[string]int {
 }
 
 const (
-	CrateZone        = "Хилло"
-	CrateBoxHint     = "В окружении ящиков"
-	CrateBoxDesc     = "Небольшой закуток со всех сторон окружен валом из ящиков, мешков, коробок... И все это покрыто пылью и паутиной. Стоило сюда забираться. Как бы теперь отсюда выбраться, вот вопрос. Ведь все это великолепие свалится на голову - мало не покажется! Да... задачка. Ломая себе надо всем этим голову, вы заметили, что один из ящиков сильно выступает из-под остальных и присели на него отдохнуть."
-	CratePassageHint = "Проход между ящиками"
-	CratePassageDesc = "Паутина попала вам в лицо, и вы с омерзением сдернули ее. Посветив лампой поближе, вы убедились, что и пауки тут как тут. Да такие жирные! Чем, интересно знать, они могут здесь питаться, не крысами же. Проход, похоже, завел в очередной тупик... Вот разве что слева можно протиснуться немного подальше, только смысла никакого - паутина да пыль, что еще там можно найти!"
+	CrateZone        = "Кривояр"
+	CrateBoxHint     = "За штабелем ящиков"
+	CrateBoxDesc     = "Тесный пятачок зажат штабелями ящиков, тюков и бочонков, и всё вокруг густо присыпано опилками. Пахнет смолой и сырой мешковиной. Протиснуться сюда оказалось проще, чем теперь выбраться: тронешь не тот ящик - и гора съедет вниз. Один ящик заметно выдвинут из штабеля, будто его уже кто-то пробовал сдвинуть, и на нём удобно сидеть, пока думаешь, как быть дальше."
+	CratePassageHint = "Щель за штабелем"
+	CratePassageDesc = "Опилки сыплются за шиворот при каждом движении. Фонарь выхватывает из темноты узкую щель между двумя штабелями, уходящую вглубь склада ещё на пару шагов. Товар сложен так плотно, что плечи задевают доски с обеих сторон. Дальше щель упирается в глухую стену бочонков, и пройти можно разве что обратно на юг, к выдвинутому ящику."
+	CrateHoleDesc    = "Низкий лаз уходит под доски."
 )
 
 var crateRooms = map[int]Room{
 	1: {ID: 1, Hint: CrateBoxHint, Desc: CrateBoxDesc, Exits: "N"},
 	2: {ID: 2, Hint: CratePassageHint, Desc: CratePassageDesc, Exits: "S"},
-	3: {ID: 3, Hint: "Под ящиками", Desc: "Черная дыра в полу ведет в темноту.", Exits: "U"},
+	3: {ID: 3, Hint: "Под штабелем", Desc: CrateHoleDesc, Exits: "U"},
 }
 
 var crateTransitionsHidden = map[int]map[string]int{1: {"N": 2}, 2: {"S": 1}, 3: {"U": 1}}
 var crateTransitionsRevealed = map[int]map[string]int{1: {"N": 2, "D": 3}, 2: {"S": 1}, 3: {"U": 1}}
 
-var hilloRooms = map[int]Room{
-	1: {ID: 1, Hint: HilloSourceHint, Desc: HilloSourceDesc, Exits: HilloSourceExits},
-	2: {ID: 2, Hint: HilloTargetHint, Desc: HilloTargetDesc, Exits: HilloTargetExits},
+var ravineRooms = map[int]Room{
+	1: {ID: 1, Hint: RavineSourceHint, Desc: RavineSourceDesc, Exits: RavineSourceExits},
+	2: {ID: 2, Hint: RavineTargetHint, Desc: RavineTargetDesc, Exits: RavineTargetExits},
 }
 
-var hilloTransitions = map[int]map[string]int{
+var ravineTransitions = map[int]map[string]int{
 	1: {"W": 2},
 	2: {},
 }
 
 const (
-	HatchZone        = "Хилло"
+	HatchZone        = "Кривояр"
 	HatchTurnHint    = "Поворот"
 	HatchGazeboHint  = "Беседка"
 	HatchDeadEndHint = "Тупик"
@@ -230,7 +231,7 @@ var hatchRooms = map[int]Room{
 	1: {ID: 1, Hint: HatchTurnHint, Desc: "Тропа огибает склон; скрытая дорожка уходит к беседке.", Exits: "N E S"},
 	2: {ID: 2, Hint: HatchGazeboHint, Desc: "Старая беседка скрывает люк с рычагом.", Exits: ""},
 	3: {ID: 3, Hint: HatchDeadEndHint, Desc: "Подземный тупик; рядом с люком спрятана кнопка.", Exits: ""},
-	4: {ID: 4, Hint: "Узкий тоннель", Desc: "Прямой тесный тоннель тянется с севера на юг.", Exits: "N S"},
+	4: {ID: 4, Hint: "Узкий тоннель", Desc: "Прямой тесный тоннель ведёт строго к северу.", Exits: "N S"},
 	5: {ID: 5, Hint: "Конец тоннеля", Desc: "Тоннель заканчивается небольшой площадкой.", Exits: "S"},
 }
 

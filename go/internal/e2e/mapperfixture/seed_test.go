@@ -68,11 +68,11 @@ func TestSeedRejectsDatabaseOutsideRunDirectory(t *testing.T) {
 	}
 }
 
-func TestSeedReplaysHilloOneWayRoomTextButKeepsDerivedReverseUntilMarked(t *testing.T) {
+func TestSeedReplaysRavineOneWayRoomTextButKeepsDerivedReverseUntilMarked(t *testing.T) {
 	runDir := t.TempDir()
 	result, err := Seed(Options{
 		RunDir: runDir, DBPath: filepath.Join(runDir, "mudhost.db"),
-		MUDHost: "127.0.0.1", MUDPort: 40123, OneWayHillo: true,
+		MUDHost: "127.0.0.1", MUDPort: 40123, OneWayRavine: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -87,10 +87,10 @@ func TestSeedReplaysHilloOneWayRoomTextButKeepsDerivedReverseUntilMarked(t *test
 	if err != nil || len(rooms) != 2 {
 		t.Fatalf("rooms=%d err=%v, want 2", len(rooms), err)
 	}
-	if rooms[0].Hint != "Лесистое предгорье" && rooms[1].Hint != "Лесистое предгорье" {
-		t.Fatalf("Hillo target missing: %+v", rooms)
+	if rooms[0].Hint != "Сосновый уступ" && rooms[1].Hint != "Сосновый уступ" {
+		t.Fatalf("ravine target missing: %+v", rooms)
 	}
-	if target := roomByHint(t, rooms, "Лесистое предгорье"); target.Exits != "N S W" || strings.Contains(target.EDirs, `"E"`) {
+	if target := roomByHint(t, rooms, "Сосновый уступ"); target.Exits != "N S W" || strings.Contains(target.EDirs, `"E"`) {
 		t.Fatalf("target exits = %q/%s, want N S W without E", target.Exits, target.EDirs)
 	}
 

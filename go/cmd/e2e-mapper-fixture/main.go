@@ -18,8 +18,8 @@ func main() {
 	mudHost := flag.String("mud-host", "127.0.0.1", "test MUD loopback host")
 	mudPort := flag.Int("mud-port", 0, "test MUD port")
 	autorecord := flag.Bool("autorecord", false, "seed only the anchor room for the continuous autorecord E2E")
-	oneWayHillo := flag.Bool("one-way-hillo", false, "seed the one-way Hillo room pair")
-	dynamicCrate := flag.Bool("dynamic-crate", false, "seed the Hillo mutable-exit crate rooms")
+	oneWayRavine := flag.Bool("one-way-ravine", false, "seed the one-way ravine room pair")
+	dynamicCrate := flag.Bool("dynamic-crate", false, "seed the mutable-exit crate rooms")
 	hiddenHatch := flag.Bool("hidden-hatch", false, "seed concealed W/E plus delayed lever/button hatch")
 	doorCorridor := flag.Bool("door-corridor", false, "seed only the door world's anchor room")
 	noMapSet := flag.Bool("no-map-set", false, "seed no map set; write a synthetic import ZIP into run-dir")
@@ -32,7 +32,7 @@ func main() {
 	}
 	result, err := mapperfixture.Seed(mapperfixture.Options{
 		RunDir: *runDir, DBPath: *dbPath, MUDHost: *mudHost, MUDPort: *mudPort,
-		Autorecord: *autorecord, OneWayHillo: *oneWayHillo, DynamicCrate: *dynamicCrate, HiddenHatch: *hiddenHatch,
+		Autorecord: *autorecord, OneWayRavine: *oneWayRavine, DynamicCrate: *dynamicCrate, HiddenHatch: *hiddenHatch,
 		DoorCorridor: *doorCorridor, NoMapSet: *noMapSet, MapDebts: *mapDebts, WalkFixture: *walk, WalkEmpty: *walkEmpty,
 	})
 	if err != nil {

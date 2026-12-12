@@ -127,11 +127,11 @@ func TestServerAcceptsUTF8CrateCommand(t *testing.T) {
 	reader := bufio.NewReader(conn)
 	_ = readBlock(t, reader)
 	writeCommand(t, conn, "двигать ящик")
-	if got := readLines(t, reader, 3); !strings.Contains(got, "Стараясь не свалить") || !strings.Contains(got, "Вы обнаружили в полу дыру") {
+	if got := readLines(t, reader, 3); !strings.Contains(got, "Упёршись плечом") || !strings.Contains(got, "Вы заметили в половицах тёмный провал") {
 		t.Fatalf("crate acknowledgement=%q", got)
 	}
 	writeCommand(t, conn, "scan")
-	if got := readLines(t, reader, 3); !strings.Contains(got, "Внизу: Черная дыра в полу ведет в темноту.") {
+	if got := readLines(t, reader, 3); !strings.Contains(got, "Внизу: Низкий лаз уходит под доски.") {
 		t.Fatalf("crate scan=%q", got)
 	}
 }

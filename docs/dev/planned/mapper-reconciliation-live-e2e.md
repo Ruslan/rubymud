@@ -8,7 +8,7 @@ Playwright reconciliation, room-NPC create/reuse, MCP/UI synchronization,
 второй круг и restart persistence запускаются командой
 `make e2e-mapper-reconciliation`. Та же команда сейчас выполняет пять независимых
 browser tests: основной reconciliation/NPC/restart, darkness+provisional
-autorecord, mutable crate exit, реальный Hillo one-way и concealed/delayed hatch
+autorecord, mutable crate exit, one-way проход и concealed/delayed hatch
 рядом с legacy pipe. Negative scenarios расширенного набора остаются в backlog
 ниже; session/web unit tests закрывают stale/double-apply. Последний полный run:
 5/5 без retry вместе с production UI и Go build.
@@ -74,8 +74,8 @@ presentation passage `4–5`. Logical coordinates не меняются; дли�
 OBS должен создать room `2` как provisional и записать двустороннюю пару
 autorecord corridor; one-way остаётся явным свойством прохода.
 
-One-way isolated stack повторяет реальный фрагмент `Хилло` из runtime SQLite:
-`Вдоль оврага --W--> Лесистое предгорье`, причем целевая комната не печатает и
+One-way isolated stack повторяет форму полевого исключения (текст выдуман):
+`Над промоиной --W--> Сосновый уступ`, причем целевая комната не печатает и
 физически не принимает обратный `E`. Playwright проверяет solid объявленную
 половину и dashed presumed reverse, ручное отрицание только обратной грани в
 edge editor, недоступность обратного маршрута и штатную обработку MUD refusal.
@@ -276,7 +276,7 @@ room, `source='autorecord'` corridors `1 --E--> 2` и `2 --W--> 1`, затем �
    identity, а видимый повторный проход восстанавливает green.
 2. Mutable crate exit проверяет действие, изменение exits и создание этажа `-1`
    без ложной другой комнаты.
-3. Hillo one-way проверяет parsed W, dashed presumed reverse E, реальный refusal
+3. One-way проход проверяет parsed W, dashed presumed reverse E, реальный refusal
    и ручную blocked-грань.
 4. Concealed hatch проверяет dashed W/E, поиск пути в обе стороны, `waiting_open`,
    реальные интервалы около 2000 ms перед D/U и отсутствие flatten в безопасном

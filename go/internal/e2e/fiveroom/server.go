@@ -54,7 +54,7 @@ type Server struct {
 type Options struct {
 	DarkRoom     int
 	RoomBoundary bool
-	OneWayHillo  bool
+	OneWayRavine bool
 	DynamicCrate bool
 	HiddenHatch  bool
 	DoorCorridor bool
@@ -127,7 +127,7 @@ func (s *Server) handleConnection(conn net.Conn, connectionID uint64) {
 		_ = conn.Close()
 	}()
 
-	world := NewWorldWithOptions(WorldOptions{OneWayHillo: s.options.OneWayHillo, DynamicCrate: s.options.DynamicCrate, HiddenHatch: s.options.HiddenHatch, DoorCorridor: s.options.DoorCorridor})
+	world := NewWorldWithOptions(WorldOptions{OneWayRavine: s.options.OneWayRavine, DynamicCrate: s.options.DynamicCrate, HiddenHatch: s.options.HiddenHatch, DoorCorridor: s.options.DoorCorridor})
 	lit := s.options.DarkRoom == 0
 	if err := s.writeObservedRoom(conn, world.Current(), lit); err != nil {
 		return
@@ -169,8 +169,8 @@ func (s *Server) handleConnection(conn net.Conn, connectionID uint64) {
 				return
 			}
 			message := []string{
-				"Стараясь не свалить на себя пирамиду всевозможных коробок, вы аккуратно передвинули ящик.",
-				"Взглянув на то место, где только что стоял, Вы обнаружили в полу дыру!",
+				"Упёршись плечом, вы осторожно сдвинули выпирающий ящик, и штабель лишь качнулся.",
+				"Там, где он стоял, Вы заметили в половицах тёмный провал!",
 			}
 			if s.options.HiddenHatch {
 				message = []string{"Механизм с гулом приходит в движение."}

@@ -243,7 +243,7 @@ test("confirms a crate-revealed mutable down exit and keeps OBS recording", asyn
   stack = await startStack({ dynamicCrate: true, roomBoundary: true });
   await installMapLayout(page);
   await page.goto(`${stack.baseURL}/?session_id=${stack.seed.session_id}`);
-  await connectAnchorAndArm(page, "В окружении ящиков");
+  await connectAnchorAndArm(page, "За штабелем ящиков");
 
   await page.locator("#input").fill("двигать ящик");
   await page.locator("#input").press("Enter");
@@ -253,8 +253,8 @@ test("confirms a crate-revealed mutable down exit and keeps OBS recording", asyn
   await expect.poll(() => traceCommandCount("scan", 1)).toBeGreaterThanOrEqual(1);
   await expect.poll(() => downFrontierGreenPixels(page)).toBeGreaterThan(5);
 
-  await sendAndExpectRoom(page, "N", "Проход между ящиками");
-  await sendAndExpectRoom(page, "S", "В окружении ящиков");
+  await sendAndExpectRoom(page, "N", "Щель за штабелем");
+  await sendAndExpectRoom(page, "S", "За штабелем ящиков");
   const dialog = page.getByRole("dialog", { name: "Resolve mapper conflict" });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText("Only exits differ");
@@ -264,25 +264,25 @@ test("confirms a crate-revealed mutable down exit and keeps OBS recording", asyn
   await expect(obsButton(page)).toHaveText("STOP OBS");
   await expect(page.locator(".map-pane__confidence")).toHaveAttribute("title", /Confidence: green/);
   expect(stack.query<{ mutable_exits: string }>(
-    `SELECT mutable_exits FROM rooms WHERE map_set_id=${stack.seed.map_set_id} AND zone='Хилло' AND x=0 AND y=0 AND l=0`,
+    `SELECT mutable_exits FROM rooms WHERE map_set_id=${stack.seed.map_set_id} AND zone='Кривояр' AND x=0 AND y=0 AND l=0`,
   )).toEqual([{ mutable_exits: `["D"]` }]);
 
   // The same live N+D variant is now trusted only at this exact room. Returning
   // through the known passage must stay green and must not reopen reconciliation.
-  await sendAndExpectRoom(page, "N", "Проход между ящиками");
-  await sendAndExpectRoom(page, "S", "В окружении ящиков");
+  await sendAndExpectRoom(page, "N", "Щель за штабелем");
+  await sendAndExpectRoom(page, "S", "За штабелем ящиков");
   await expect(page.getByRole("dialog", { name: "Resolve mapper conflict" })).toHaveCount(0);
   await expect(page.locator(".map-pane__confidence")).toHaveAttribute("title", /Confidence: green/);
 
   // D is still an unexplored graph edge, so OBS records the lower room and its
   // default reverse U passage after the explicit mutable-room decision.
-  await sendAndExpectRoom(page, "D", "Под ящиками");
+  await sendAndExpectRoom(page, "D", "Под штабелем");
   await expect.poll(() => stack.query<{ n: number }>(
-    `SELECT count(*) AS n FROM rooms WHERE map_set_id=${stack.seed.map_set_id} AND zone='Хилло' AND l=-1`,
+    `SELECT count(*) AS n FROM rooms WHERE map_set_id=${stack.seed.map_set_id} AND zone='Кривояр' AND l=-1`,
   )).toEqual([{ n: 1 }]);
   await expect(page.locator(".map-pane__floors button.on")).toHaveText("-1");
   expect(stack.query<{ dir: string; to_l: number }>(
-    `SELECT dir,to_l FROM map_edges WHERE map_set_id=${stack.seed.map_set_id} AND source='autorecord' AND from_zone='Хилло' ORDER BY from_l DESC,dir`,
+    `SELECT dir,to_l FROM map_edges WHERE map_set_id=${stack.seed.map_set_id} AND source='autorecord' AND from_zone='Кривояр' ORDER BY from_l DESC,dir`,
   )).toEqual([{ dir: "D", to_l: -1 }, { dir: "U", to_l: 0 }]);
   await expect(page.locator(".map-pane__confidence")).toHaveAttribute("title", /Confidence: green/);
   await page.locator(".map-pane").screenshot({ path: join(stack.artifactsDir, "mutable-crate-down.png") });
@@ -291,7 +291,7 @@ test("confirms a crate-revealed mutable down exit and keeps OBS recording", asyn
   // menu, then arm OBS and explore D again. This is the player's repeatable
   // manual-test loop; the server must stop OBS for the topology edit and leave
   // the delete undoable rather than silently retaining the old cell.
-  await sendAndExpectRoom(page, "U", "В окружении ящиков");
+  await sendAndExpectRoom(page, "U", "За штабелем ящиков");
   await page.locator(".map-pane__floors button", { hasText: "-1" }).click();
   const canvas = page.locator(".map-pane__canvas");
   const box = await canvas.boundingBox();
@@ -305,33 +305,33 @@ test("confirms a crate-revealed mutable down exit and keeps OBS recording", asyn
   await menu.getByRole("button", { name: "Delete leaf room" }).click();
   await expect(page.locator(".map-pane__status")).toContainText("Room deleted; Undo is available");
   await expect.poll(() => stack.query<{ n: number }>(
-    `SELECT count(*) AS n FROM rooms WHERE map_set_id=${stack.seed.map_set_id} AND zone='Хилло' AND l=-1`,
+    `SELECT count(*) AS n FROM rooms WHERE map_set_id=${stack.seed.map_set_id} AND zone='Кривояр' AND l=-1`,
   )).toEqual([{ n: 0 }]);
   await expect(obsButton(page)).toHaveText("OBS");
   await obsButton(page).click();
   await expect(obsButton(page)).toHaveText("STOP OBS");
-  await sendAndExpectRoom(page, "D", "Под ящиками");
+  await sendAndExpectRoom(page, "D", "Под штабелем");
   await expect.poll(() => stack.query<{ n: number }>(
-    `SELECT count(*) AS n FROM rooms WHERE map_set_id=${stack.seed.map_set_id} AND zone='Хилло' AND l=-1`,
+    `SELECT count(*) AS n FROM rooms WHERE map_set_id=${stack.seed.map_set_id} AND zone='Кривояр' AND l=-1`,
   )).toEqual([{ n: 1 }]);
 });
 
-test("shows the Hillo one-way passage and lets the player block only its reverse face", async ({ page }) => {
-  stack = await startStack({ oneWayHillo: true });
+test("shows the one-way ravine passage and lets the player block only its reverse face", async ({ page }) => {
+  stack = await startStack({ oneWayRavine: true });
   await installMapLayout(page);
   await page.goto(`${stack.baseURL}/?session_id=${stack.seed.session_id}`);
-  await connectAnchorAndArm(page, "Вдоль оврага");
+  await connectAnchorAndArm(page, "Над промоиной");
 
-  // Captured from data/mudhost.db on 2026-08-21: the source advertises W while
-  // the adjacent target advertises N/S/W and deliberately has no reverse E.
+  // The shape of a field exception: the source advertises W while the
+  // adjacent target advertises N/S/W and deliberately has no reverse E.
   expect(stack.query<{ hint: string; exits: string }>(
     `SELECT hint,exits FROM rooms WHERE map_set_id=${stack.seed.map_set_id} ORDER BY y DESC`,
   )).toEqual([
-    { hint: "Вдоль оврага", exits: "N W" },
-    { hint: "Лесистое предгорье", exits: "N S W" },
+    { hint: "Над промоиной", exits: "N W" },
+    { hint: "Сосновый уступ", exits: "N S W" },
   ]);
   expect(stack.query<Record<string, unknown>>(
-    `SELECT source,passable,to_x,to_y FROM map_edges WHERE map_set_id=${stack.seed.map_set_id} AND from_zone='Хилло' AND from_x=0 AND from_y=-1 AND dir='E'`,
+    `SELECT source,passable,to_x,to_y FROM map_edges WHERE map_set_id=${stack.seed.map_set_id} AND from_zone='Кривояр' AND from_x=0 AND from_y=-1 AND dir='E'`,
   )).toEqual([{ source: "parsed", passable: 1, to_x: 0, to_y: 0 }]);
 
   // The source-advertised half is solid. The graph's presumed reverse remains
@@ -340,9 +340,9 @@ test("shows the Hillo one-way passage and lets the player block only its reverse
     const pixels = await westOneWayPixels(page);
     return pixels.source > 10 && pixels.missing > 0;
   }).toBe(true);
-  await page.locator(".map-pane").screenshot({ path: join(stack.artifactsDir, "hillo-one-way-before-mark.png") });
+  await page.locator(".map-pane").screenshot({ path: join(stack.artifactsDir, "ravine-one-way-before-mark.png") });
 
-  await sendAndExpectRoom(page, "W", "Лесистое предгорье");
+  await sendAndExpectRoom(page, "W", "Сосновый уступ");
   await expect(page.locator(".map-pane__confidence")).toHaveAttribute("title", /Confidence: green/);
   expectTraceMove("W", 1, 2, true);
 
@@ -364,7 +364,7 @@ test("shows the Hillo one-way passage and lets the player block only its reverse
   const menu = page.locator(".map-edge-menu");
   await expect(menu).toBeVisible();
   const reverse = menu.locator(".map-edge-menu__side", {
-    hasText: "from 'Лесистое предгорье' to 'Вдоль оврага' (east)",
+    hasText: "from 'Сосновый уступ' to 'Над промоиной' (east)",
   });
   await expect(reverse).toBeVisible();
   const reversePassage = reverse.getByRole("checkbox", { name: "passage exists" });
@@ -375,10 +375,10 @@ test("shows the Hillo one-way passage and lets the player block only its reverse
   await expect(menu).toBeHidden();
 
   await expect.poll(() => stack.query<Record<string, unknown>>(
-    `SELECT source,passable,to_x,to_y FROM map_edges WHERE map_set_id=${stack.seed.map_set_id} AND from_zone='Хилло' AND from_x=0 AND from_y=-1 AND dir='E'`,
+    `SELECT source,passable,to_x,to_y FROM map_edges WHERE map_set_id=${stack.seed.map_set_id} AND from_zone='Кривояр' AND from_x=0 AND from_y=-1 AND dir='E'`,
   )).toEqual([{ source: "manual", passable: 0, to_x: 0, to_y: 0 }]);
   expect(stack.query<Record<string, unknown>>(
-    `SELECT source,passable,to_x,to_y FROM map_edges WHERE map_set_id=${stack.seed.map_set_id} AND from_zone='Хилло' AND from_x=0 AND from_y=0 AND dir='W'`,
+    `SELECT source,passable,to_x,to_y FROM map_edges WHERE map_set_id=${stack.seed.map_set_id} AND from_zone='Кривояр' AND from_x=0 AND from_y=0 AND dir='W'`,
   )).toEqual([{ source: "parsed", passable: 1, to_x: 0, to_y: -1 }]);
 
   await expect.poll(async () => {
@@ -397,7 +397,7 @@ test("shows the Hillo one-way passage and lets the player block only its reverse
   await expect.poll(() => traceHasMove("E", 2, 2, false)).toBe(true);
   await expect(page.locator(".map-pane__confidence")).toHaveAttribute("title", /Confidence: green/);
   await expect(page.getByRole("dialog", { name: "Resolve mapper conflict" })).toHaveCount(0);
-  await page.locator(".map-pane").screenshot({ path: join(stack.artifactsDir, "hillo-one-way-blocked.png") });
+  await page.locator(".map-pane").screenshot({ path: join(stack.artifactsDir, "ravine-one-way-blocked.png") });
 
   // Switching the session's active map set in Settings resets the tracker: the
   // open map pane must drop the old set's green position without a reload.

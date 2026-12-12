@@ -92,8 +92,8 @@ topology write не выполняются. Видимый обратный ша
 Проверка C2 и полевых исключений на полном live stack вынесена в
 [`mapper-reconciliation-live-e2e.md`](mapper-reconciliation-live-e2e.md):
 детерминированный TCP MUD, отдельные mudhost/SQLite и headless Chromium. Помимо
-five-room loop там есть darkness/scan, mutable crate exit, реальный one-way
-Хилло, скрытый W/E, delayed U/D hatch и legacy CH-backed pipe. Последний обязан
+five-room loop там есть darkness/scan, mutable crate exit, one-way
+проход (форма полевого исключения), скрытый W/E, delayed U/D hatch и legacy CH-backed pipe. Последний обязан
 оставаться сплошным при пустом `edirs`; это не concealed passage.
 
 План выделен из пунктов 2 и 3 общего mapper backlog
@@ -563,7 +563,7 @@ logical target и того же preview/apply контракта, что исп�
   описание только для показанных кандидатов.
 - Topology writes сериализованы для сессии и не блокируют network read loop
   дольше сборки одного bounded immutable operation; DB apply идёт off `mapMu`.
-- Canvas получает только layout overrides текущей зоны/этажа; длинный коридор
+- Canvas получает только layout overrides текущей зоны/этажа; длинный pipe-коридор
   остаётся одной render primitive.
 - Несколько браузеров видят общий conflict, но применить его может только один
   revision winner.

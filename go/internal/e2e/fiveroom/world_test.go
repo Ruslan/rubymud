@@ -42,13 +42,13 @@ func TestRoomsExposeDistinctRMUDBlocks(t *testing.T) {
 	}
 }
 
-func TestWorldCanReplayHilloOneWayPassage(t *testing.T) {
-	w := NewWorldWithOptions(WorldOptions{OneWayHillo: true})
+func TestWorldCanReplayRavineOneWayPassage(t *testing.T) {
+	w := NewWorldWithOptions(WorldOptions{OneWayRavine: true})
 
-	if room := w.Current(); room.Hint != "Вдоль оврага" || room.Exits != "N W" {
+	if room := w.Current(); room.Hint != "Над промоиной" || room.Exits != "N W" {
 		t.Fatalf("start room = %+v", room)
 	}
-	if got := w.ScanLines(); len(got) != 1 || got[0] != "На западе: Лесистое предгорье." {
+	if got := w.ScanLines(); len(got) != 1 || got[0] != "На западе: Сосновый уступ." {
 		t.Fatalf("start scan = %#v", got)
 	}
 
@@ -56,7 +56,7 @@ func TestWorldCanReplayHilloOneWayPassage(t *testing.T) {
 	if !moved || room.ID != 2 {
 		t.Fatalf("W = room %d moved=%v, want room 2/true", room.ID, moved)
 	}
-	if room.Hint != "Лесистое предгорье" || room.Exits != "N S W" {
+	if room.Hint != "Сосновый уступ" || room.Exits != "N S W" {
 		t.Fatalf("target room = %+v", room)
 	}
 
@@ -74,7 +74,7 @@ func TestWorldRevealsCrateDownExitOnlyAfterRussianAction(t *testing.T) {
 	if w.ApplyAction("двигать ящик") == false || w.Current().Exits != "N D" {
 		t.Fatalf("crate action did not reveal D: %+v", w.Current())
 	}
-	if got := w.ScanLines(); len(got) != 2 || got[1] != "Внизу: Черная дыра в полу ведет в темноту." {
+	if got := w.ScanLines(); len(got) != 2 || got[1] != "Внизу: Низкий лаз уходит под доски." {
 		t.Fatalf("revealed scan=%#v", got)
 	}
 	if room, moved := w.Apply("D"); !moved || room.ID != 3 {

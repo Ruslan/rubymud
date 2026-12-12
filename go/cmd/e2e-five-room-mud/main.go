@@ -20,8 +20,8 @@ func main() {
 	trace := flag.String("trace", "", "JSONL command trace path")
 	darkRoom := flag.Int("dark-room", 0, "room id hidden until the client sends torch")
 	roomBoundary := flag.Bool("room-boundary", false, "append the RMUD blank boundary after each room")
-	oneWayHillo := flag.Bool("one-way-hillo", false, "replay the one-way Hillo room pair")
-	dynamicCrate := flag.Bool("dynamic-crate", false, "replay the Hillo crate that reveals a down exit")
+	oneWayRavine := flag.Bool("one-way-ravine", false, "replay the one-way ravine room pair")
+	dynamicCrate := flag.Bool("dynamic-crate", false, "replay the crate that reveals a down exit")
 	hiddenHatch := flag.Bool("hidden-hatch", false, "replay concealed W/E plus delayed lever/button hatch")
 	doorCorridor := flag.Bool("door-corridor", false, "two rooms joined by one closed door marked in both exits")
 	flag.Parse()
@@ -33,7 +33,7 @@ func main() {
 		fatal(fmt.Errorf("--listen must be loopback host:port"))
 	}
 	server, err := fiveroom.ListenWithOptions(*listen, *trace, fiveroom.Options{
-		DarkRoom: *darkRoom, RoomBoundary: *roomBoundary, OneWayHillo: *oneWayHillo, DynamicCrate: *dynamicCrate, HiddenHatch: *hiddenHatch,
+		DarkRoom: *darkRoom, RoomBoundary: *roomBoundary, OneWayRavine: *oneWayRavine, DynamicCrate: *dynamicCrate, HiddenHatch: *hiddenHatch,
 		DoorCorridor: *doorCorridor,
 	})
 	if err != nil {
