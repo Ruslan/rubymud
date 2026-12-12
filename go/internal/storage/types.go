@@ -12,14 +12,10 @@ type Store struct {
 	dbPath string
 	// dsn opens another connection to the same database (log archive builds).
 	dsn string
-	// logIDFloor, when above zero, is the largest archived log id while every
-	// line above it is gone (a deleted session took the newest lines): the
-	// next line must get an id above it, not max(id)+1 (appendLogEntry).
-	logIDFloor atomic.Int64
-	// logIDsReused: some main-database line has an id at or below the
-	// archive boundary although it is newer than the archived window (written
-	// by an older build). Readers then use the slower filter that keeps such
-	// lines visible (logSource.mainFilter).
+	// logIDsReused: some main-database line sits inside an archive's id
+	// range without being archived (newer than its window end), and
+	// healReusedLogIDs has not renumbered it yet. Readers then use the slower
+	// per-archive filter that keeps such lines visible (logSource.mainFilter).
 	logIDsReused atomic.Bool
 
 	// The background WAL checkpointer of a disk-backed store (startWALCheckpointer);

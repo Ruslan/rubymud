@@ -69,10 +69,18 @@ func dateRangeQuery(src logSource, sessionID int64, from, to SQLiteTime) *gorm.D
 // (inclusive, zero: unbounded) in time order, and how many there are in all,
 // archives included.
 func (s *Store) LogRangeByDate(sessionID int64, from, to SQLiteTime, limit, offset int) ([]LogEntry, int64, error) {
+	entries, total, _, err := s.LogRangeByDateReport(sessionID, from, to, limit, offset)
+	return entries, total, err
+}
+
+// LogRangeByDateReport is LogRangeByDate that also reports whether an
+// archive in the range could not be read (its lines are then missing from
+// the page and the total).
+func (s *Store) LogRangeByDateReport(sessionID int64, from, to SQLiteTime, limit, offset int) ([]LogEntry, int64, ArchiveReadReport, error) {
 	var total int64
 	entries := []LogEntry{}
 	skip := int64(offset)
-	_, err := s.forEachLogSourceInRange(from, to, func(src logSource) (bool, error) {
+	report, err := s.forEachLogSourceInRange(from, to, func(src logSource) (bool, error) {
 		var count int64
 		if err := dateRangeQuery(src, sessionID, from, to).Count(&count).Error; err != nil {
 			return true, err
@@ -99,9 +107,9 @@ func (s *Store) LogRangeByDate(sessionID int64, from, to SQLiteTime, limit, offs
 		return false, nil
 	})
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, report, err
 	}
-	return entries, total, nil
+	return entries, total, report, nil
 }
 
 // StreamPlainLog calls fn for every visible line between from and to

@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,33 +65,74 @@ type logSource struct {
 	db      *gorm.DB
 	archive *openArchive
 	meta    logArchiveMeta // archives only
-	// floor and through (main database only): a row with id <= floor and
-	// created_at < through is archived and skipped. A newer row is never
-	// skipped, whatever its id. through is set only while such rows exist
-	// (Store.logIDsReused); otherwise the filter is id > floor, which keeps
-	// the id index bounded while archived rows wait for deletion.
-	floor   int64
-	through string
+	// Main database only: the rows to skip because an archive holds them.
+	// hidden lists the active archives: a row inside one's id range and older
+	// than its window end is skipped, any other row is shown. When the ranges
+	// run gap-free from id 1 and no newer row sits inside a range
+	// (Store.logIDsReused), that is just id > floor, which keeps the id index
+	// bounded while archived rows wait for deletion; floor is then set and
+	// hidden is nil.
+	floor  int64
+	hidden []committedArchive
 }
 
 // mainFilter is the condition that skips archived rows of the main database
 // (empty for an archive or before the first rotation). alias qualifies the
 // columns when the query names its table.
 func (src logSource) mainFilter(alias string) (string, []any) {
-	if src.archive != nil || src.floor <= 0 {
+	if src.archive != nil {
 		return "", nil
 	}
 	id, created := "id", "created_at"
 	if alias != "" {
 		id, created = alias+".id", alias+".created_at"
 	}
-	if src.through == "" {
+	if src.floor > 0 {
 		return id + " > ?", []any{src.floor}
 	}
-	return "(" + id + " > ? OR " + created + " >= ?)", []any{src.floor, src.through}
+	if len(src.hidden) == 0 {
+		return "", nil
+	}
+	var b strings.Builder
+	var args []any
+	b.WriteString("NOT (")
+	for i, c := range src.hidden {
+		if i > 0 {
+			b.WriteString(" OR ")
+		}
+		fmt.Fprintf(&b, "(%s > ? AND %s <= ? AND %s < ?)", id, id, created)
+		args = append(args, c.AfterID, c.ThroughID, sqliteTimeBound(c.To))
+	}
+	b.WriteString(")")
+	return b.String(), args
 }
 
+// mainLogSource is the main database seen through the committed state.
+func (s *Store) mainLogSource(st logArchiveState) logSource {
+	src := logSource{db: s.db}
+	active := st.active()
+	if len(active) == 0 {
+		return src
+	}
+	gapFree := len(active) == len(st.committed) && active[0].AfterID == 0
+	for i := 1; i < len(active) && gapFree; i++ {
+		gapFree = active[i].AfterID == active[i-1].ThroughID
+	}
+	if gapFree && !s.logIDsReused.Load() {
+		src.floor = active[len(active)-1].ThroughID
+		return src
+	}
+	src.hidden = active
+	return src
+}
 
+// upperID is the largest id src can hold (archives: their newest line).
+func (src logSource) upperID() int64 {
+	if src.archive != nil {
+		return src.meta.MaxID
+	}
+	return math.MaxInt64
+}
 
 // logSourceSet is one reader's view: the committed state, the committed
 // archive files in window order and the main database. Archives open on
@@ -128,7 +171,10 @@ func (s *Store) logSources(from, to time.Time) (*logSourceSet, error) {
 		return set, nil
 	}
 	s.archives.forget(files)
-	committed := st.committedByName()
+	committed := map[string]committedArchive{}
+	for _, c := range st.active() {
+		committed[c.Name] = c
+	}
 	for _, f := range files {
 		if _, ok := committed[f.Name]; !ok {
 			continue // not part of the committed history
@@ -148,13 +194,20 @@ func (s *Store) logSources(from, to time.Time) (*logSourceSet, error) {
 	return set, nil
 }
 
+// archiveUpper is the largest id the candidate archives can hold, from the
+// committed list (no file is opened); 0 without candidates.
+func (set *logSourceSet) archiveUpper() int64 {
+	committed := set.state.committedByName()
+	var upper int64
+	for _, f := range set.candidates {
+		upper = max(upper, committed[f.Name].ThroughID)
+	}
+	return upper
+}
+
 // main is the main database as a source.
 func (set *logSourceSet) main() logSource {
-	src := logSource{db: set.s.db, floor: set.state.boundary}
-	if set.s.logIDsReused.Load() {
-		src.through = set.state.throughBound()
-	}
-	return src
+	return set.s.mainLogSource(set.state)
 }
 
 // archives opens the candidate archives, oldest window first. One that

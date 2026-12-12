@@ -79,8 +79,11 @@ func Open(path string) (*Store, error) {
 	if err := store.convertToIncrementalVacuum(); err != nil {
 		log.Printf("log archives: one-time VACUUM failed, the file keeps its size: %v", err)
 	}
-	if err := store.refreshLogIDFloor(store.db); err != nil {
-		return nil, fmt.Errorf("log id floor: %w", err)
+	if err := store.healReusedLogIDs(); err != nil {
+		log.Printf("log archives: %v", err)
+	}
+	if err := store.seedSessionIDHighWater(); err != nil {
+		return nil, fmt.Errorf("session id mark: %w", err)
 	}
 
 	if dbPath != "" {

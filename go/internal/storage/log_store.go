@@ -1,9 +1,11 @@
 package storage
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -61,23 +63,18 @@ func (s *Store) appendLogEntry(sessionID int64, buffer, rawText, plainText, sour
 		CreatedAt:  nowSQLiteTime(),
 		ReceivedAt: nowSQLiteTime(),
 	}
-	var floor int64
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		// Read inside the write transaction: a DeleteSession that sets the
-		// floor holds the write lock until it has.
-		floor = s.logIDFloor.Load()
-		if floor > 0 {
-			// Every line above the archives is gone: max(id)+1 would reuse
-			// an archived id (see Store.logIDFloor).
-			var maxID *int64
-			if err := tx.Raw(`SELECT id FROM log_entries ORDER BY id DESC LIMIT 1`).Scan(&maxID).Error; err != nil {
+		if s.LogArchiveDir() != "" {
+			// One statement inside the write transaction, so no rotation or
+			// delete moves the numbers meanwhile: never an id inside an
+			// archive's range or the window being archived (max(id)+1 would
+			// be one after the newest lines were deleted with their session).
+			if err := tx.Raw(insertLogEntryAboveArchivesSQL, logArchiveBoundaryKey, logArchivePendingThroughKey,
+				entry.SessionID, entry.Stream, entry.WindowName, entry.RawText, entry.PlainText, entry.Encoding,
+				entry.SourceType, entry.SourceID, entry.ReceivedAt, entry.CreatedAt).Row().Scan(&entry.ID); err != nil {
 				return err
 			}
-			if maxID == nil || *maxID < floor {
-				entry.ID = floor + 1
-			}
-		}
-		if err := tx.Create(&entry).Error; err != nil {
+		} else if err := tx.Create(&entry).Error; err != nil {
 			return err
 		}
 		for _, overlay := range overlays {
@@ -92,11 +89,38 @@ func (s *Store) appendLogEntry(sessionID int64, buffer, rawText, plainText, sour
 		}
 		return nil
 	})
-	if err == nil && floor > 0 {
-		s.logIDFloor.CompareAndSwap(floor, 0)
-	}
 	return entry.ID, err
 }
+
+// logIDFloorSQL reads, in one statement, the largest id an archive range or
+// the window being archived covers and the largest id in log_entries: two
+// point lookups.
+const logIDFloorSQL = `SELECT max(coalesce((SELECT CAST(value AS INTEGER) FROM app_settings WHERE key = ?), 0),
+	coalesce((SELECT CAST(value AS INTEGER) FROM app_settings WHERE key = ?), 0)) AS floor,
+	(SELECT id FROM log_entries ORDER BY id DESC LIMIT 1) AS max_id`
+
+// logIDFloor is the largest id archived or being archived and the largest
+// id in use (0 when the table is empty).
+func logIDFloor(db *gorm.DB) (floor, maxID int64, err error) {
+	var top sql.NullInt64
+	if err := db.Raw(logIDFloorSQL, logArchiveBoundaryKey, logArchivePendingThroughKey).Row().Scan(&floor, &top); err != nil {
+		return 0, 0, err
+	}
+	return floor, top.Int64, nil
+}
+
+// insertLogEntryAboveArchivesSQL inserts a line whose id is SQLite's usual
+// max(id)+1 (a NULL id) unless that would fall at or below the largest id an
+// archive range or the window being archived covers; then it is that id + 1.
+// Folding the check into the INSERT keeps it to one statement per line.
+const insertLogEntryAboveArchivesSQL = `INSERT INTO log_entries
+	(id, session_id, stream, window_name, raw_text, plain_text, encoding, source_type, source_id, received_at, created_at)
+VALUES (
+	(SELECT CASE WHEN coalesce((SELECT id FROM log_entries ORDER BY id DESC LIMIT 1), 0) < f THEN f + 1 END
+	 FROM (SELECT max(coalesce((SELECT CAST(value AS INTEGER) FROM app_settings WHERE key = ?), 0),
+	                  coalesce((SELECT CAST(value AS INTEGER) FROM app_settings WHERE key = ?), 0)) AS f)),
+	?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id`
 
 const visibleLogEntrySQL = "NOT EXISTS (SELECT 1 FROM log_overlays gag WHERE gag.log_entry_id = log_entries.id AND gag.overlay_type = 'gag')"
 
@@ -526,9 +550,25 @@ type CommandHintAnchor struct {
 // LatestCommandHintAnchor captures the pre-command presentation boundary
 // without writing an overlay. MCP uses this so a failed transport write cannot
 // leave a durable false "sent" hint behind.
+//
+// The anchor is never a line inside an archived range or the window being
+// archived: such a line is (or soon is) deleted from the main database, and
+// a hint added to it after its archive was written would go with it. A
+// session whose newest line is that old has no anchor (no hint), the same
+// as a session with no output yet.
 func (s *Store) LatestCommandHintAnchor(sessionID int64) (CommandHintAnchor, error) {
+	q := s.db.Where("session_id = ?", sessionID).Where(visibleLogEntrySQL)
+	if s.LogArchiveDir() != "" {
+		floor, _, err := logIDFloor(s.db)
+		if err != nil {
+			return CommandHintAnchor{}, err
+		}
+		if floor > 0 {
+			q = q.Where("id > ?", floor)
+		}
+	}
 	var lastEntry LogRecord
-	err := s.db.Where("session_id = ?", sessionID).Where(visibleLogEntrySQL).Order("created_at DESC, id DESC").First(&lastEntry).Error
+	err := q.Order("created_at DESC, id DESC").First(&lastEntry).Error
 	if err == gorm.ErrRecordNotFound {
 		return CommandHintAnchor{}, nil
 	}
@@ -554,13 +594,27 @@ func (s *Store) AppendCommandHintAtAnchor(anchor CommandHintAnchor, command stri
 	if err != nil {
 		return err
 	}
-	return s.db.Create(&LogOverlay{
-		LogEntryID:  anchor.EntryID,
-		OverlayType: "command_hint",
-		PayloadJSON: string(payload),
-		SourceType:  "client",
-		CreatedAt:   nowSQLiteTime(),
-	}).Error
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if s.LogArchiveDir() != "" {
+			// A rotation may have started archiving the anchor since it was
+			// captured; checked under the write lock, which the rotation
+			// takes to record its window before copying anything.
+			floor, _, err := logIDFloor(tx)
+			if err != nil {
+				return err
+			}
+			if anchor.EntryID <= floor {
+				return nil
+			}
+		}
+		return tx.Create(&LogOverlay{
+			LogEntryID:  anchor.EntryID,
+			OverlayType: "command_hint",
+			PayloadJSON: string(payload),
+			SourceType:  "client",
+			CreatedAt:   nowSQLiteTime(),
+		}).Error
+	})
 }
 
 // AppendCommandHintToLatestLogEntryWithAnchor persists the legacy command-hint
@@ -625,10 +679,9 @@ type ExportStreamOptions struct {
 	From            SQLiteTime
 	To              SQLiteTime
 	IncludeCommands bool
-	// floor and through skip the main-database rows that are archived
-	// already (id at or below floor and older than through; see logSource).
-	floor   int64
-	through string
+	// source is the database being read; for the main database its filter
+	// skips the rows that are archived already (see logSource).
+	source logSource
 	// chunkFrom/chunkTo ("" for open) cut an archive export into days:
 	// created_at >= chunkFrom AND created_at < chunkTo.
 	chunkFrom, chunkTo string
@@ -661,7 +714,7 @@ func buildExportUnion(opts ExportStreamOptions) (string, []any) {
 		outputSQL += " AND created_at <= ?"
 		args = append(args, opts.To)
 	}
-	if cond, condArgs := (logSource{floor: opts.floor, through: opts.through}).mainFilter(""); cond != "" {
+	if cond, condArgs := opts.source.mainFilter(""); cond != "" {
 		outputSQL += " AND " + cond
 		args = append(args, condArgs...)
 	}
@@ -694,7 +747,7 @@ func buildExportUnion(opts ExportStreamOptions) (string, []any) {
 		cmdSQL += " AND o.created_at <= ?"
 		args = append(args, opts.To)
 	}
-	if cond, condArgs := (logSource{floor: opts.floor, through: opts.through}).mainFilter("le"); cond != "" {
+	if cond, condArgs := opts.source.mainFilter("le"); cond != "" {
 		cmdSQL += " AND " + cond
 		args = append(args, condArgs...)
 	}
@@ -752,7 +805,7 @@ func (s *Store) StreamExportLog(opts ExportStreamOptions, fn func(ExportStreamIt
 func (s *Store) StreamExportLogReport(opts ExportStreamOptions, fn func(ExportStreamItem) error) (ArchiveReadReport, error) {
 	return s.forEachLogSourceInRange(opts.From, opts.To, func(src logSource) (bool, error) {
 		sourceOpts := opts
-		sourceOpts.floor, sourceOpts.through = src.floor, src.through
+		sourceOpts.source = src
 		if src.archive == nil {
 			return streamExportFrom(src.db, sourceOpts, fn)
 		}
@@ -922,11 +975,14 @@ type LogSearchPage struct {
 }
 
 // SearchLogsPage returns the newest page of matches older than beforeID (0:
-// no bound) in one buffer ("" for all). It searches the main database first
-// and then the archives, newest first, and returns the first source's page
-// that has matches: the sources hold disjoint, ordered id ranges, so the
-// returned cursor (the oldest match id) carries the next page on into older
-// sources.
+// no bound) in one buffer ("" for all), across the main database and the
+// archives. Sources are read newest first (the main database, then the
+// archives by their newest id) and their pages merged by id: a source page
+// that was cut short (searchSourcePage.floor) keeps every match at or above
+// its floor, so the merged page holds every match from its cursor (the
+// oldest match id) up, and the next page carries on below it. Reading stops
+// once no unread source can hold an id at or above the cursor, which is
+// after the first source with matches when the sources hold disjoint ranges.
 func (s *Store) SearchLogsPage(sessionID int64, buffer, query string, contextLines int, beforeID int64) (LogSearchPage, error) {
 	pattern := searchGlobPattern(query)
 	set, err := s.logSources(time.Time{}, time.Time{})
@@ -935,29 +991,86 @@ func (s *Store) SearchLogsPage(sessionID int64, buffer, query string, contextLin
 	}
 	defer set.release()
 
-	main := set.main()
-	if beforeID <= 0 || beforeID > main.floor+1 || main.through != "" {
-		groups, cursor, err := searchLogsIn(main, sessionID, buffer, pattern, contextLines, beforeID)
-		if err != nil || len(groups) > 0 {
-			return LogSearchPage{Groups: groups, Cursor: cursor}, err
+	var pages []searchSourcePage
+	var floor int64
+	kept := func() []int64 {
+		var ids []int64
+		for _, p := range pages {
+			for _, id := range p.matches {
+				if id >= floor {
+					ids = append(ids, id)
+				}
+			}
+		}
+		return ids
+	}
+	// done: nothing at or above the cursor can come from a source whose ids
+	// stay at or below upper.
+	done := func(upper int64) bool {
+		ids := kept()
+		return len(ids) > 0 && upper < slices.Min(ids)
+	}
+	page, err := searchLogsIn(set.main(), sessionID, buffer, pattern, contextLines, beforeID)
+	if err != nil {
+		return LogSearchPage{}, err
+	}
+	pages, floor = append(pages, page), page.floor
+	// The archives open only when the main database's page leaves room for
+	// them (their committed ranges say how high their ids go).
+	if !done(set.archiveUpper()) {
+		var sources []logSource
+		for _, src := range set.archives() {
+			if beforeID <= 0 || src.meta.MinID < beforeID {
+				sources = append(sources, src)
+			}
+		}
+		sort.SliceStable(sources, func(i, j int) bool { return sources[i].upperID() > sources[j].upperID() })
+		for i, src := range sources {
+			page, err := searchLogsIn(src, sessionID, buffer, pattern, contextLines, beforeID)
+			if err != nil {
+				set.fail(src, err)
+				continue
+			}
+			pages = append(pages, page)
+			floor = max(floor, page.floor)
+			if i+1 < len(sources) && done(sources[i+1].upperID()) {
+				break
+			}
 		}
 	}
-	archives := set.archives()
-	for i := len(archives) - 1; i >= 0; i-- {
-		src := archives[i]
-		if beforeID > 0 && src.meta.MinID >= beforeID {
-			continue
-		}
-		groups, cursor, err := searchLogsIn(src, sessionID, buffer, pattern, contextLines, beforeID)
-		if err != nil {
-			set.fail(src, err)
-			continue
-		}
-		if len(groups) > 0 {
-			return LogSearchPage{Groups: groups, Cursor: cursor, ArchiveReadReport: set.report()}, nil
+
+	out := LogSearchPage{ArchiveReadReport: set.report()}
+	type ranked struct {
+		group  []LogEntry
+		newest int64
+	}
+	var groups []ranked
+	for _, p := range pages {
+		for i, g := range p.groups {
+			if p.groupNewest[i] >= floor {
+				groups = append(groups, ranked{g, p.groupNewest[i]})
+			}
 		}
 	}
-	return LogSearchPage{ArchiveReadReport: set.report()}, nil
+	sort.SliceStable(groups, func(i, j int) bool { return groups[i].newest > groups[j].newest })
+	for _, g := range groups {
+		out.Groups = append(out.Groups, g.group)
+	}
+	if ids := kept(); len(ids) > 0 {
+		out.Cursor = slices.Min(ids)
+	}
+	return out, nil
+}
+
+// searchSourcePage is one source's page of matches.
+type searchSourcePage struct {
+	groups [][]LogEntry
+	// groupNewest is each group's newest match id.
+	groupNewest []int64
+	matches     []int64
+	// floor > 0: the page was cut at the match limit, and matches below
+	// floor were left for the next page.
+	floor int64
 }
 
 // searchGlobPattern builds a case-insensitive Unicode GLOB pattern: GLOB is
@@ -983,7 +1096,7 @@ func searchGlobPattern(query string) string {
 }
 
 // searchLogsIn is one source's page of searchLogsDetailed.
-func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contextLines int, beforeID int64) ([][]LogEntry, int64, error) {
+func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contextLines int, beforeID int64) (searchSourcePage, error) {
 	// Match log entries by MUD output text.
 	var textMatchIDs []int64
 	db := src.db.Model(&LogRecord{}).Where("session_id = ? AND plain_text GLOB ?", sessionID, pattern).Where(visibleLogEntrySQL)
@@ -998,8 +1111,8 @@ func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contex
 		db = db.Where(cond, args...)
 	}
 	// Limit results per page to 50 matches to avoid overwhelming the UI
-	if err := db.Order("id DESC").Limit(50).Pluck("id", &textMatchIDs).Error; err != nil {
-		return nil, 0, err
+	if err := db.Order("id DESC").Limit(searchMatchLimit).Pluck("id", &textMatchIDs).Error; err != nil {
+		return searchSourcePage{}, err
 	}
 
 	// Also match log entries where a sent command (command_hint overlay) contains the query.
@@ -1023,22 +1136,32 @@ func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contex
 	if beforeID > 0 {
 		cmdDB = cmdDB.Where("log_entry_id < ?", beforeID)
 	}
-	if err := cmdDB.Order("log_entry_id DESC").Limit(50).Pluck("log_entry_id", &cmdMatchIDs).Error; err != nil {
-		return nil, 0, err
+	if err := cmdDB.Order("log_entry_id DESC").Limit(searchMatchLimit).Pluck("log_entry_id", &cmdMatchIDs).Error; err != nil {
+		return searchSourcePage{}, err
 	}
 
+	// A list that reached its limit may have older matches left: keep only
+	// the matches at or above its oldest, so the page is whole from its
+	// cursor up (the other list's older matches come on the next page).
+	var page searchSourcePage
+	for _, list := range [][]int64{textMatchIDs, cmdMatchIDs} {
+		if len(list) >= searchMatchLimit {
+			page.floor = max(page.floor, slices.Min(list))
+		}
+	}
 	// Merge and deduplicate match IDs.
 	seenMatch := make(map[int64]bool)
 	var matchingIDs []int64
 	for _, id := range append(textMatchIDs, cmdMatchIDs...) {
-		if !seenMatch[id] {
+		if !seenMatch[id] && id >= page.floor {
 			seenMatch[id] = true
 			matchingIDs = append(matchingIDs, id)
 		}
 	}
 	if len(matchingIDs) == 0 {
-		return nil, 0, nil
+		return page, nil
 	}
+	page.matches = matchingIDs
 
 	type contextualLogRecord struct {
 		LogRecord
@@ -1098,7 +1221,7 @@ func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contex
 	queryArgs = append(queryArgs, priorArgs...)
 	var records []contextualLogRecord
 	if err := src.db.Raw(contextSQL, queryArgs...).Scan(&records).Error; err != nil {
-		return nil, 0, err
+		return searchSourcePage{}, err
 	}
 
 	var allEntries []LogEntry
@@ -1112,7 +1235,7 @@ func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contex
 		})
 	}
 	if err := loadOverlaysIn(src.db, allEntries); err != nil {
-		return nil, 0, err
+		return searchSourcePage{}, err
 	}
 
 	entryMap := make(map[int64]LogEntry)
@@ -1122,7 +1245,7 @@ func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contex
 
 	var groups [][]LogEntry
 	if len(records) == 0 {
-		return nil, 0, nil
+		return page, nil
 	}
 
 	currentGroup := []LogEntry{entryMap[records[0].ID]}
@@ -1136,23 +1259,25 @@ func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contex
 	}
 	groups = append(groups, currentGroup)
 
-	// Reverse groups to show newest first
+	// Newest first, each with its newest match.
 	for i, j := 0, len(groups)-1; i < j; i, j = i+1, j-1 {
 		groups[i], groups[j] = groups[j], groups[i]
 	}
-
-	var cursor int64
-	if len(matchingIDs) > 0 {
-		cursor = matchingIDs[0]
-		for _, mid := range matchingIDs {
-			if mid < cursor {
-				cursor = mid
+	page.groups = groups
+	for _, g := range groups {
+		newest := int64(0)
+		for _, e := range g {
+			if seenMatch[e.ID] && e.ID > newest {
+				newest = e.ID
 			}
 		}
+		page.groupNewest = append(page.groupNewest, newest)
 	}
-
-	return groups, cursor, nil
+	return page, nil
 }
+
+// searchMatchLimit bounds the text and the command matches of one page.
+const searchMatchLimit = 50
 
 type substitutionOverlayPayload struct {
 	ReplacementRaw   string `json:"replacement_raw"`

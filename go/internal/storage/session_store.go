@@ -121,15 +121,8 @@ func (s *Store) UpdateSession(record SessionRecord) error {
 	return s.db.Save(&record).Error
 }
 
-// DeleteSession removes a session with its log lines. When those included
-// the newest lines, the id floor keeps the next line above the log archives.
 func (s *Store) DeleteSession(id int64) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Delete(&SessionRecord{}, id).Error; err != nil {
-			return err
-		}
-		return s.refreshLogIDFloor(tx)
-	})
+	return s.db.Delete(&SessionRecord{}, id).Error
 }
 
 func (s *Store) ListSessions() ([]SessionRecord, error) {
