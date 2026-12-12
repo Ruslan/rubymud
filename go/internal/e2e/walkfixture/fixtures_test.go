@@ -2,6 +2,8 @@ package walkfixture
 
 import (
 	"encoding/json"
+	"flag"
+	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -28,25 +30,45 @@ func committedFixtures(t *testing.T) []string {
 	return paths
 }
 
-// The stored expectation is what the oracle computes from the fixture today:
-// a change to either shows up here, not as a puzzling live E2E failure.
+// update rewrites each committed fixture's stored expectation from the
+// fixture alone (its rooms and steps), after an intended change to the mapper
+// that Expect has been changed to follow:
+//
+//	go test ./internal/e2e/walkfixture -run TestCommittedFixturesMatchTheirExpectation -update
+//
+// Review the diff of e2e/fixtures before committing it.
+var update = flag.Bool("update", false, "rewrite the committed fixtures' stored expectations from Expect")
+
+// The stored expectation is what Expect computes from the fixture today: a
+// change to either shows up here, not as a puzzling live E2E failure.
 func TestCommittedFixturesMatchTheirExpectation(t *testing.T) {
 	for _, path := range committedFixtures(t) {
 		f, err := LoadFixture(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if f.Expect == nil {
-			t.Fatalf("%s: no expectation", path)
-		}
 		got, err := Expect(f)
 		if err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}
+		if *update {
+			f.Expect = got
+			data, err := MarshalFixture(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if f.Expect == nil {
+			t.Fatalf("%s: no expectation (run with -update)", path)
+		}
 		if !reflect.DeepEqual(got, f.Expect) {
 			want, _ := json.Marshal(f.Expect)
 			have, _ := json.Marshal(got)
-			t.Fatalf("%s: stored expectation differs from Expect\nstored:   %.400s\ncomputed: %.400s", path, want, have)
+			t.Fatalf("%s: stored expectation differs from Expect (after an intended change, rewrite it with -update)\nstored:   %.400s\ncomputed: %.400s", path, want, have)
 		}
 	}
 }

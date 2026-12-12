@@ -51,11 +51,11 @@ type Observation struct {
 
 // Event kinds of a raw walk.
 const (
-	EventMove       = "move"       // a room block answering a queued movement command
-	EventRefused    = "refused"    // a refusal line answering a queued movement command
-	EventRelocated  = "relocated"  // a room block nobody's movement command explains
-	EventCommand    = "command"    // a non-movement command (door opener, flee, recall...)
-	EventLostMove   = "lost_move"  // a movement command that was never answered
+	EventMove       = "move"        // a room block answering a queued movement command
+	EventRefused    = "refused"     // a refusal line answering a queued movement command
+	EventRelocated  = "relocated"   // a room block nobody's movement command explains
+	EventCommand    = "command"     // a non-movement command (door opener, flee, recall...)
+	EventLostMove   = "lost_move"   // a movement command that was never answered
 	EventServerNote = "server_note" // a server line that hints at a relocation cause
 )
 

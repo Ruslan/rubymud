@@ -93,7 +93,9 @@ func obs(id int64, hint, desc, exits string) *Observation {
 // A synthetic recorded walk (invented text): a 2x2 loop of two twin rooms
 // and two distinct ones, a refusal, a door, a look and a flee back.
 func syntheticEvents() []Event {
-	twin := func(id int64, exits string) *Observation { return obs(id, "Тестовый зал", "Ровный пол тестового зала.", exits) }
+	twin := func(id int64, exits string) *Observation {
+		return obs(id, "Тестовый зал", "Ровный пол тестового зала.", exits)
+	}
 	return []Event{
 		{Kind: EventRelocated, LogID: 1, Room: twin(1, "E S")},
 		{Kind: EventMove, LogID: 2, Command: "восток", Dir: "E", Room: twin(2, "S W")},

@@ -9,14 +9,21 @@ import (
 	"rubymud/go/internal/mapper"
 )
 
-// Expectation is what the mapper is DESIGNED to do with a fixture: the walk is
+// Expectation is what the mapper should do with a fixture: the walk is
 // replayed from the seeded start room (green anchor, OBS armed) and the player
 // presses OBS again whenever recording stopped and the position is green on a
-// recorded room. It is computed here, independently of the mapper code, from
-// the rules in docs/dev/planned/mapper-autorecord-reconciliation.md and the
-// tracker's documented reconcile order (mapper.Tracker.reconcile), so a live
-// E2E comparing the real recorded map with it checks the mapper rather than
-// restating it.
+// recorded room.
+//
+// It is NOT an independent specification. Expect re-implements, in a much
+// smaller form, the tracker's reconcile order (mapper.Tracker.reconcile: look
+// in place, predicted cell, graph neighbour, unique fingerprint, ... red) and
+// the autorecord rules of docs/dev/planned/mapper-autorecord-reconciliation.md,
+// written by reading that code and doc; it calls no mapper code. So it catches
+// the live system disagreeing with that reading on real geometry (wrong cell,
+// a missed or extra room or passage, OBS not stopping), but a rule the tracker
+// and this mirror both get wrong passes. When the mapper's rules change on
+// purpose, change Expect to match and rewrite the stored expectations with
+// `go test ./internal/e2e/walkfixture -run TestCommittedFixturesMatchTheirExpectation -update`.
 type Expectation struct {
 	// Rooms are the recorded rooms (the seeded start room included) at the
 	// mapper coordinates they must get, in the fixture's zone.
@@ -96,8 +103,8 @@ func (c Coord) step(dir string) Coord {
 	return Coord{c.X + d.X, c.Y + d.Y, c.L + d.L}
 }
 
-// Expect computes the designed outcome of walking f with OBS on. It returns an
-// error when the walk leaves the part of the design this oracle models (a
+// Expect computes the expected outcome of walking f with OBS on. It returns an
+// error when the walk leaves the part of the mapper this mirror models (a
 // fixture must end at its first conflict: resolving one needs a human choice).
 func Expect(f *Fixture) (*Expectation, error) {
 	start, ok := f.RoomByID(f.Start)

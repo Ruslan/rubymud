@@ -298,9 +298,16 @@ room, `source='autorecord'` corridors `1 --E--> 2` и `2 --W--> 1`, затем �
   `mapper.MoveDir` и пишет сырую прогулку в `tmp/` — с реальным текстом,
   поэтому вне `tmp/` писать отказывается;
 - `e2e-walk-anonymize` (тот же тег) превращает выбранные окна в fixture и
-  записывает в него `expect` — что mapper ДОЛЖЕН записать по дизайну
-  (`walkfixture.Expect`: независимая модель порядка reconcile трекера и правил
-  autorecord, без вызова кода mapper);
+  записывает в него `expect` — ожидаемый результат, посчитанный
+  `walkfixture.Expect`. Это НЕ независимая спецификация: `Expect` — уменьшенное
+  зеркало порядка reconcile трекера (`mapper.Tracker.reconcile`) и правил
+  autorecord, написанное по их коду и документу, без вызова кода mapper. Он
+  ловит расхождение живой системы с этим прочтением на реальной геометрии, но
+  правило, которое неверно и в трекере, и в зеркале, пройдёт. После
+  намеренного изменения правил mapper поменяйте `Expect` и перепишите
+  сохранённые `expect` из самих fixtures:
+  `cd go && go test ./internal/e2e/walkfixture -run TestCommittedFixturesMatchTheirExpectation -update`
+  (затем просмотрите diff `e2e/fixtures`);
 - `e2e-walk-mud` — детерминированный loopback MUD с тем же ready-line/trace
   протоколом, что five-room: отвечает по сценарию, отказывает там, где отказал
   лог, а relocation без команды (смерть, призыв, бегство по воле сервера)

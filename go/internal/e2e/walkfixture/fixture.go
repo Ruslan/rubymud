@@ -28,8 +28,9 @@ type Fixture struct {
 	Start int    `json:"start"`
 	Rooms []Room `json:"rooms"`
 	Steps []Step `json:"steps"`
-	// Expect is what the mapper is designed to record when the steps are walked
-	// with OBS on from the seeded start room. See Expect.
+	// Expect is what the mapper should record when the steps are walked with
+	// OBS on from the seeded start room, as computed by Expect (a mirror of the
+	// tracker's reconcile order, not an independent specification).
 	Expect *Expectation `json:"expect,omitempty"`
 }
 

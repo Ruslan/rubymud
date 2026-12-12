@@ -1,8 +1,9 @@
 // Field walks: anonymized excerpts of a real RMUD session (invented room text
 // on the real walk's geometry, see go/internal/e2e/walkfixture) replayed through
-// the browser input box with OBS autorecord on. Each fixture carries the outcome
-// the mapper is designed to produce (walkfixture.Expect); this spec checks the
-// live mapper step by step against it and then compares the recorded map.
+// the browser input box with OBS autorecord on. Each fixture carries the
+// expected outcome computed by walkfixture.Expect, a small mirror of the
+// tracker's reconcile order and the autorecord rules (not an independent
+// specification); this spec checks the live mapper step by step against it.
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
