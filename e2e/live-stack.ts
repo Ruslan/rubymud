@@ -43,6 +43,9 @@ export type LiveStackOptions = {
   // Extra environment for the mudhost process (e.g. the test-only release
   // feed MUDHOST_TEST_UPDATE_CHECK_URL).
   mudhostEnv?: Record<string, string>;
+  // Runs after the fixture is seeded and before mudhost first starts (e.g. to
+  // insert old log lines with sqlite3).
+  beforeMudhost?: (ctx: { dbPath: string; runDir: string; seed: SeedResult }) => void;
 };
 
 export class LiveStack {
@@ -120,6 +123,7 @@ export class LiveStack {
       if (options.walkFixture && options.emptyMapSet) seedArgs.push("--walk-empty");
       const output = execFileSync(join(repoRoot, "bin", "e2e-mapper-fixture"), seedArgs, { cwd: repoRoot, encoding: "utf8", timeout: 15_000 });
       seed = JSON.parse(output) as SeedResult;
+      options.beforeMudhost?.({ dbPath, runDir, seed });
     } catch (error) {
       await stopChild(emulator);
       throw error;
