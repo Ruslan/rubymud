@@ -1,0 +1,80 @@
+package walkfixture
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// committedFixtures are the fixtures the live E2E and the demo replay.
+func committedFixtures(t *testing.T) []string {
+	t.Helper()
+	_, file, _, _ := runtime.Caller(0)
+	root := filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "e2e", "fixtures")
+	var paths []string
+	for _, dir := range []string{"walks", "demo"} {
+		found, err := filepath.Glob(filepath.Join(root, dir, "*.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, found...)
+	}
+	if len(paths) == 0 {
+		t.Fatal("no committed walk fixtures found")
+	}
+	return paths
+}
+
+// The stored expectation is what the oracle computes from the fixture today:
+// a change to either shows up here, not as a puzzling live E2E failure.
+func TestCommittedFixturesMatchTheirExpectation(t *testing.T) {
+	for _, path := range committedFixtures(t) {
+		f, err := LoadFixture(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Expect == nil {
+			t.Fatalf("%s: no expectation", path)
+		}
+		got, err := Expect(f)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if !reflect.DeepEqual(got, f.Expect) {
+			want, _ := json.Marshal(f.Expect)
+			have, _ := json.Marshal(got)
+			t.Fatalf("%s: stored expectation differs from Expect\nstored:   %.400s\ncomputed: %.400s", path, want, have)
+		}
+	}
+}
+
+// Every room of every fixture must reach the mapper exactly as stored, through
+// the real rmud profile, with every exits variant the walk shows.
+func TestCommittedFixtureRoomsParseWithTheRMUDProfile(t *testing.T) {
+	for _, path := range committedFixtures(t) {
+		f, err := LoadFixture(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		variants := map[int]map[string]bool{}
+		for _, r := range f.Rooms {
+			variants[r.ID] = map[string]bool{r.Exits: true}
+		}
+		for _, s := range f.Steps {
+			if s.To != 0 && s.Exits != "" {
+				variants[s.To][s.Exits] = true
+			}
+		}
+		for _, r := range f.Rooms {
+			for exits := range variants[r.ID] {
+				ev, ok := feedBlock(t, RenderRoom(r, exits, false))
+				if !ok || ev.Hint != r.Hint || ev.Desc != strings.Join(r.Desc, " ") {
+					t.Fatalf("%s room %d (%s): parsed %+v", filepath.Base(path), r.ID, exits, ev)
+				}
+			}
+		}
+	}
+}
