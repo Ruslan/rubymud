@@ -21,22 +21,17 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := gorm.Open(sqlite.Open(withImmediateTxLock(dsn)), &gorm.Config{
+	db, err := gorm.Open(sqlite.Open(withConnectionPragmas(withImmediateTxLock(dsn))), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	// Optimize SQLite performance
+	// WAL is a property of the database file. synchronous and foreign_keys are
+	// per connection and come from the DSN (withConnectionPragmas).
 	if err := db.Exec("PRAGMA journal_mode=WAL;").Error; err != nil {
 		return nil, fmt.Errorf("failed to enable WAL: %w", err)
-	}
-	if err := db.Exec("PRAGMA synchronous=NORMAL;").Error; err != nil {
-		return nil, fmt.Errorf("failed to set synchronous=NORMAL: %w", err)
-	}
-	if err := db.Exec("PRAGMA foreign_keys=ON;").Error; err != nil {
-		return nil, fmt.Errorf("failed to enable foreign keys: %w", err)
 	}
 
 	// Run embedded migrations with version tracking
@@ -122,6 +117,52 @@ func (s *Store) readSnapshot(fn func(tx *gorm.DB) error) error {
 		// across fn's queries. The session keeps the pinned connection.
 		return fn(conn.Session(&gorm.Session{NewDB: true}))
 	})
+}
+
+// connectionPragmas are applied by the driver to EVERY connection it opens.
+// PRAGMA synchronous and foreign_keys are per-connection settings, and
+// database/sql opens another connection whenever two callers overlap (a log
+// line during a map load, a web request during a write). Set once with db.Exec
+// they reached only the connection that ran Open; the others stayed on the
+// defaults: synchronous=FULL, an fsync on every committed log line (about four
+// times the cost of NORMAL in WAL mode), and foreign_keys off, which skips the
+// schema's ON DELETE CASCADE rules. journal_mode=WAL is stored in the database
+// file, so Open sets it once.
+var connectionPragmas = []struct{ name, value string }{
+	{"synchronous", "synchronous(NORMAL)"},
+	{"foreign_keys", "foreign_keys(1)"},
+}
+
+// withConnectionPragmas adds connectionPragmas as driver _pragma parameters.
+// A pragma the DSN already names is left to the operator's value.
+func withConnectionPragmas(dsn string) string {
+	query := ""
+	if i := strings.IndexByte(dsn, '?'); i >= 0 {
+		query = dsn[i+1:]
+	}
+	named := map[string]bool{}
+	if values, err := url.ParseQuery(query); err == nil {
+		for _, p := range values["_pragma"] {
+			name := strings.ToLower(strings.TrimSpace(p))
+			if i := strings.IndexAny(name, "(= "); i >= 0 {
+				name = name[:i]
+			}
+			named[name] = true
+		}
+	}
+	for _, p := range connectionPragmas {
+		if named[p.name] {
+			continue
+		}
+		sep := "&"
+		if !strings.Contains(dsn, "?") {
+			sep = "?"
+		} else if strings.HasSuffix(dsn, "?") || strings.HasSuffix(dsn, "&") {
+			sep = ""
+		}
+		dsn += sep + "_pragma=" + url.QueryEscape(p.value)
+	}
+	return dsn
 }
 
 func ResolveSQLitePath(raw string) (dsn, dbPath string, err error) {
