@@ -1144,7 +1144,8 @@ func (s *Session) Close() error {
 
 	statusMsg := ServerMsg{Type: "status", Status: "disconnected"}
 	for _, client := range clients {
-		if err := client.send(statusMsg); err != nil {
+		if err := client.send(statusMsg); err != nil && !errors.Is(err, ErrOutboxClosed) && !errors.Is(err, ErrOutboxFull) {
+			// The outbox logs its own cut-off once; anything else is new.
 			log.Printf("client send error to %s: %v", client.name, err)
 		}
 	}

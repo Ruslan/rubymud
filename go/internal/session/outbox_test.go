@@ -314,3 +314,154 @@ func TestOutboxSendRacesCloseAndDetach(t *testing.T) {
 		}
 	}
 }
+
+// waitWriting waits until the fake socket's writer has taken n messages, so
+// what is sent next queues behind them.
+func waitWriting(t *testing.T, f *fakeSocket, n int32) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for f.writes.Load() < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("writer took %d messages, want %d", f.writes.Load(), n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func textMsg(n int) ServerMsg {
+	return ServerMsg{Type: "output", Entries: []ClientLogEntry{{Text: strings.Repeat("x", n)}}}
+}
+
+// A client slow enough to stay under the message count can still pin a lot
+// of memory with big output batches; the byte bound cuts it off too.
+func TestOutboxByteBoundCutsClientOff(t *testing.T) {
+	sock := newFakeSocket(true)
+	o := NewOutbox(OutboxConfig{Name: "bytes", MaxBytes: 1000, Write: sock.Write, CloseConn: sock.Close})
+	t.Cleanup(o.Close)
+
+	// A single message over the bound is fine when nothing else waits.
+	if err := o.Send(textMsg(1500)); err != nil {
+		t.Fatalf("oversize first message: %v", err)
+	}
+	waitWriting(t, sock, 1) // now being written, not counted
+	if err := o.Send(textMsg(1500)); err != nil {
+		t.Fatalf("oversize message onto an empty queue: %v", err)
+	}
+	if msgs, bytes := o.Backlog(); msgs != 1 || bytes < 1500 {
+		t.Fatalf("backlog = %d messages, %d bytes", msgs, bytes)
+	}
+	if err := o.Send(textMsg(10)); !errors.Is(err, ErrOutboxFull) {
+		t.Fatalf("Send past the byte bound = %v, want ErrOutboxFull", err)
+	}
+	select {
+	case <-o.Done():
+	case <-time.After(time.Second):
+		t.Fatal("writer did not exit after the byte overflow")
+	}
+	if got := sock.closes.Load(); got != 1 {
+		t.Fatalf("socket closed %d times, want 1", got)
+	}
+}
+
+// A client that drains, but ever further behind, is cut off once the oldest
+// waiting message is too old: it would only be shown stale output.
+func TestOutboxAgeBoundCutsClientOff(t *testing.T) {
+	sock := newFakeSocket(true)
+	o := NewOutbox(OutboxConfig{Name: "age", MaxAge: 30 * time.Second, Write: sock.Write, CloseConn: sock.Close})
+	t.Cleanup(o.Close)
+	base := time.Now()
+	var offset atomic.Int64
+	o.now = func() time.Time { return base.Add(time.Duration(offset.Load())) }
+
+	if err := o.Send(textMsg(10)); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	waitWriting(t, sock, 1)
+	if err := o.Send(textMsg(10)); err != nil { // queued at base
+		t.Fatalf("Send: %v", err)
+	}
+	offset.Store(int64(29 * time.Second))
+	if err := o.Send(textMsg(10)); err != nil {
+		t.Fatalf("Send with the oldest 29s old: %v", err)
+	}
+	offset.Store(int64(31 * time.Second))
+	if err := o.Send(textMsg(10)); !errors.Is(err, ErrOutboxFull) {
+		t.Fatalf("Send with the oldest 31s old = %v, want ErrOutboxFull", err)
+	}
+	if got := sock.closes.Load(); got != 1 {
+		t.Fatalf("socket closed %d times, want 1", got)
+	}
+}
+
+func TestOutboxWaitBelow(t *testing.T) {
+	t.Run("returns once the writer drains", func(t *testing.T) {
+		release := make(chan struct{})
+		o := NewOutbox(OutboxConfig{Name: "gated", Write: func([]byte) error {
+			<-release
+			return nil
+		}})
+		t.Cleanup(func() { close(release); o.Close() })
+		for i := 0; i < 6; i++ {
+			if err := o.Send(textMsg(10)); err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+		}
+		done := make(chan error, 1)
+		go func() { done <- o.WaitBelow(2, 1<<20, 5*time.Second) }()
+		select {
+		case err := <-done:
+			t.Fatalf("WaitBelow returned %v with the backlog above the threshold", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		for i := 0; i < 3; i++ {
+			release <- struct{}{}
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("WaitBelow = %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("WaitBelow still waiting after the backlog drained")
+		}
+		if msgs, _ := o.Backlog(); msgs > 2 {
+			t.Fatalf("backlog %d after WaitBelow(2)", msgs)
+		}
+	})
+
+	t.Run("ends at once when the connection ends", func(t *testing.T) {
+		sock := newFakeSocket(true)
+		o := sock.outbox(t, 0)
+		for i := 0; i < 3; i++ {
+			_ = o.Send(textMsg(10))
+		}
+		done := make(chan error, 1)
+		go func() { done <- o.WaitBelow(0, 0, time.Minute) }()
+		time.Sleep(20 * time.Millisecond)
+		o.Close()
+		select {
+		case err := <-done:
+			if !errors.Is(err, ErrOutboxClosed) {
+				t.Fatalf("WaitBelow after Close = %v, want ErrOutboxClosed", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("WaitBelow wedged after Close")
+		}
+	})
+
+	t.Run("cuts the client off when it never drains", func(t *testing.T) {
+		sock := newFakeSocket(true)
+		o := sock.outbox(t, 0)
+		for i := 0; i < 3; i++ {
+			_ = o.Send(textMsg(10))
+		}
+		if err := o.WaitBelow(0, 0, 100*time.Millisecond); !errors.Is(err, ErrOutboxFull) {
+			t.Fatalf("WaitBelow = %v, want ErrOutboxFull", err)
+		}
+		select {
+		case <-sock.closed:
+		default:
+			t.Fatal("socket left open after the wait gave up")
+		}
+	})
+}
