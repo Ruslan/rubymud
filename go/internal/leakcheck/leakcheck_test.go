@@ -102,6 +102,24 @@ func TestRealNameStandingAloneIsReported(t *testing.T) {
 	}
 }
 
+func TestOneWordZoneNameStandingAloneIsReported(t *testing.T) {
+	names := map[string]string{"Жмыхорье": "zone", "Кочки": "room"}
+	files := map[string]string{
+		"zone.ts":  `zone: "Жмыхорье",`,
+		"room.go":  `hint: "Кочки"`,
+		"prose.md": "Жмыхорье лежит севернее",
+	}
+	got := scan(t, files, nil, names, "")
+	if len(got) != 1 || got[0].Path != "zone.ts" || got[0].Match != "жмыхорье" {
+		t.Fatalf("findings:\n%s", kinds(got))
+	}
+	// A word the committed text also writes in lower case is a dictionary word.
+	files["other.md"] = "вокруг сплошное жмыхорье"
+	if got := scan(t, files, nil, names, ""); len(got) != 0 {
+		t.Fatalf("findings:\n%s", kinds(got))
+	}
+}
+
 func TestProperNounFromCapitalizationInTheLogs(t *testing.T) {
 	var real []string
 	for i := 0; i < 3; i++ {

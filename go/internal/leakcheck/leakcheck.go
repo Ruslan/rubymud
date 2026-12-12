@@ -12,7 +12,9 @@
 //     commands). Isolated three-word matches ("на севере вы", "вы не можете")
 //     are generic Russian and protocol, not a leak;
 //   - a real room or zone name of two or more words standing alone as a phrase
-//     (quoted, a whole line, between punctuation): "Вдоль оврага" in a fixture;
+//     (quoted, a whole line, between punctuation), e.g. a fixture room hint;
+//     a one-word zone name likewise, unless the committed text
+//     also writes it in lower case (then it is a dictionary word);
 //   - a proper noun: a word the logs write capitalized in the middle
 //     of a sentence (characters, creatures, places; at most one lower-case use
 //     per ProperRatio), seen there at least MinProperSeen times, and that the committed text never writes in lower
@@ -42,8 +44,9 @@ const (
 	// mid-sentence (and never lower case) for it to count as a proper noun.
 	MinProperSeen = 3
 	// ProperRatio: a proper noun is written capitalized mid-sentence at least
-	// this many times per lower-case use (players chat in lower case: "в
-	// хилло"; a dictionary word like "тупик" is lower case most of the time).
+	// this many times per lower-case use (players also chat a place name in
+	// lower case now and then; a dictionary word like "тупик" is lower case
+	// most of the time).
 	ProperRatio = 20
 	// MinWordLen is the shortest word the proper-noun check looks at.
 	MinWordLen = 3
@@ -315,7 +318,7 @@ func (r *Real) Findings(allow *Allow) []Finding {
 	for path, toks := range r.w.Files {
 		mask := allow.allowedMask(toks)
 		out = append(out, r.phrases(path, toks, mask)...)
-		out = append(out, r.names(path, toks, mask, maxNameWords)...)
+		out = append(out, r.names(path, toks, mask, maxNameWords, lowerInRepo)...)
 		for i, t := range toks {
 			if !t.Cyr || mask[i] || allow.Words[t.Word] || lowerInRepo[t.Word] || utf8.RuneCountInString(t.Word) < MinWordLen {
 				continue
@@ -381,13 +384,21 @@ func (r *Real) phrases(path string, toks []Token, mask []bool) []Finding {
 	return out
 }
 
-// names finds real names of two or more words standing alone as a phrase:
-// preceded and followed by a phrase boundary (quote, punctuation, line edge).
-func (r *Real) names(path string, toks []Token, mask []bool, maxWords int) []Finding {
+// names finds real names standing alone as a phrase: preceded and followed
+// by a phrase boundary (quote, punctuation, line edge). A name of two or more
+// words counts as it is; a one-word name only when it is a zone, written
+// capitalized there and never in lower case anywhere in the
+// committed text (one-word room names are dictionary words: "Тупик").
+func (r *Real) names(path string, toks []Token, mask []bool, maxWords int, lowerInRepo map[string]bool) []Finding {
 	var out []Finding
 	for i := range toks {
 		if !toks[i].Sep {
 			continue
+		}
+		if t := toks[i]; t.Cyr && t.Cap && !mask[i] && !lowerInRepo[t.Word] && (i+1 == len(toks) || toks[i+1].Sep) {
+			if kind := r.Names[t.Word]; kind == "zone" {
+				out = append(out, Finding{Path: path, Line: t.Line, Kind: "name", Match: t.Word, Source: "real " + kind + " name"})
+			}
 		}
 		var b strings.Builder
 		for k := 0; k < maxWords && i+k < len(toks); k++ {
