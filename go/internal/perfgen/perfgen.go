@@ -1,6 +1,6 @@
 // Package perfgen fills a database with a synthetic, realistically shaped
-// workload for benchmarks: a long game log (with its FTS index, overlays and
-// several buffers) and map sets of many zones on a room grid.
+// workload for benchmarks: a long game log (with its overlays and several
+// buffers) and map sets of many zones on a room grid.
 //
 // Everything it writes is invented. Room names, descriptions, zone names, log
 // text and commands come from a fixed made-up vocabulary and a seeded random
@@ -70,7 +70,7 @@ func sentence(r *rand.Rand, minWords, maxWords int) string {
 }
 
 // GenerateLog appends opts.Lines log rows to an existing session through the
-// real schema, so the FTS triggers index every row as production does. Rows
+// real schema, so every index is maintained as in production. Rows
 // are written in large transactions with multi-row INSERTs; it is a fixture
 // builder, not the per-line path under test.
 func GenerateLog(st *storage.Store, opts LogOptions) error {

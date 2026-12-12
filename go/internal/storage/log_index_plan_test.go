@@ -34,6 +34,11 @@ func TestLogQueriesUseTheRetainedIndexes(t *testing.T) {
 	if dropped != 0 {
 		t.Fatalf("redundant log indexes still exist: %d", dropped)
 	}
+	var fts int64
+	s.db.Raw(`SELECT count(*) FROM sqlite_master WHERE name LIKE 'log_entries_fts%' OR name IN ('log_entries_ai', 'log_entries_ad', 'log_entries_au')`).Scan(&fts)
+	if fts != 0 {
+		t.Fatalf("the unused log FTS index or its triggers still exist: %d objects", fts)
+	}
 
 	plan := func(query string, args ...any) string {
 		t.Helper()

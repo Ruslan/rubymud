@@ -13,12 +13,11 @@ func TestBuildDatabaseHasTheExpectedShape(t *testing.T) {
 	defer db.Store.Close()
 	gdb := db.Store.DB()
 
-	var lines, indexed, overlays int64
+	var lines, overlays int64
 	gdb.Raw("SELECT count(*) FROM log_entries WHERE session_id = ?", db.SessionID).Scan(&lines)
-	gdb.Raw("SELECT count(*) FROM log_entries_fts").Scan(&indexed)
 	gdb.Raw("SELECT count(*) FROM log_overlays").Scan(&overlays)
-	if lines != 5000 || indexed != 5000 {
-		t.Fatalf("lines=%d fts=%d, want 5000 each", lines, indexed)
+	if lines != 5000 {
+		t.Fatalf("lines=%d, want 5000", lines)
 	}
 	if overlays < 150 || overlays > 500 {
 		t.Fatalf("overlays=%d, want roughly 6.5%% of the lines", overlays)

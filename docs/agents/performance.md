@@ -12,7 +12,7 @@ To avoid overwhelming the WebSocket and the browser's DOM during high-frequency 
 - **Latency Tracking**: The system tracks "batch latency" to ensure that the batching itself doesn't introduce perceptible delay.
 
 ## SQLite Write Path
-- `processLine` appends every game line in its own `BEGIN IMMEDIATE` transaction (the FTS5 trigger indexes it in the same commit), and the commit finishes before the line is shown, so a crash of mudhost never loses a line already on screen. Keep it that way: no batching across lines.
+- `processLine` appends every game line in its own `BEGIN IMMEDIATE` transaction, and the commit finishes before the line is shown, so a crash of mudhost never loses a line already on screen. Keep it that way: no batching across lines.
 - With `synchronous=NORMAL` in WAL mode a commit is not fsynced: it survives a process crash, but a power loss or OS crash can roll back the last commits that no checkpoint has synced yet (normally under about a second with the background checkpointer below). The database stays consistent; only that tail can be lost.
 - Per-connection PRAGMAs (`synchronous=NORMAL`, `foreign_keys=ON`, the `wal_autocheckpoint` fallback) are driver `_pragma` DSN parameters (`storage.withConnectionPragmas`), because `database/sql` opens extra connections whenever callers overlap. A `db.Exec("PRAGMA ...")` reaches one connection only.
 - A disk-backed `Store` checkpoints the WAL from its own goroutine once a second (`PRAGMA wal_checkpoint(PASSIVE)`); commits only checkpoint past 10000 WAL pages. The checkpoint's fsync used to stall the game line that crossed 1000 pages. Moving it changes no durability guarantee; a checkpoint with frames to copy syncs the WAL, which keeps the power-loss window above short.
