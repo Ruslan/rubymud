@@ -60,3 +60,62 @@ func TestMapRecordingAutoScanEndsAtAPushedRoomBlockAndHandsItToTheDetector(t *te
 		t.Fatalf("the late scan reply became a room: %+v", after)
 	}
 }
+
+// A window that ends without its own boundary — max-lines or the timeout —
+// did not see a whole reply, and what it held may be the start of a room block
+// whose exits line has not arrived yet. Those lines reach the detector, so the
+// block is not cut; a window closed by its boundary still drops them
+// (TestMapRecordingAutoScanKeepsItsWholeReplyFromTheDetectorAndCancelsOnOutboundCommand).
+func TestMapRecordingAutoScanWindowThatGivesUpReleasesWhatItHeld(t *testing.T) {
+	name := "Комната за сырой хмарью"
+	body := ".........[*]........ Здесь капает с потолка."
+	wantRoom := func(t *testing.T, s *Session) {
+		t.Helper()
+		for _, line := range []string{"[ Exits: N ]", ""} {
+			s.observeIncomingLine(line, line)
+		}
+		room, seen := s.LastRoomEvent()
+		if !seen || room.Hint != name || room.Desc != "Здесь капает с потолка." {
+			t.Fatalf("the room block straddling the window's end was cut: %+v", room)
+		}
+	}
+	t.Run("max-lines", func(t *testing.T) {
+		s, conn, _ := scanHarness(t)
+		if _, err := s.StartMapRecording(); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, func() bool { return conn.String() == "scan\n" })
+		s.mapMu.Lock()
+		maxLines := s.mapScanCapture.config.MaxLines
+		s.mapMu.Unlock()
+		// Chatter fills the window up to its last two lines, which are the
+		// start of a room block; the window ends on the block's body line.
+		for i := 0; i < maxLines-2; i++ {
+			line := "Шуршун ворочается во сне."
+			s.observeIncomingLine(line, line)
+		}
+		s.observeIncomingLine(name, name)
+		s.observeIncomingLine(body, body)
+		s.mapMu.Lock()
+		open := s.mapScanCapture != nil
+		s.mapMu.Unlock()
+		if open {
+			t.Fatal("the scan window did not end at max-lines")
+		}
+		wantRoom(t, s)
+	})
+	t.Run("timeout", func(t *testing.T) {
+		s, conn, _ := scanHarness(t)
+		if _, err := s.StartMapRecording(); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, func() bool { return conn.String() == "scan\n" })
+		s.observeIncomingLine(name, name)
+		s.observeIncomingLine(body, body)
+		s.mapMu.Lock()
+		token := s.mapScanCapture.token
+		s.mapMu.Unlock()
+		s.expireMapScan(token)
+		wantRoom(t, s)
+	})
+}

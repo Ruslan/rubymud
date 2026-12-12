@@ -519,8 +519,13 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 		toBroadcast = append(toBroadcast, *scanMsg)
 	}
 	if scanLine {
+		// A window that gave up at max-lines hands back what it held.
+		panicked := s.feedHeldScanLinesLocked(heldByScan)
 		s.mapMu.Unlock()
 		s.broadcastAll(toBroadcast)
+		if panicked != nil {
+			s.recoverFromDetectorPanic(panicked)
+		}
 		return
 	}
 
@@ -588,12 +593,7 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 	// capture held before this exits line are the block's preamble and body,
 	// so the detector gets them first, in order. None of them is an exits line
 	// (that would have ended the window), so they only fill the block ring.
-	var panicked any
-	for _, held := range heldByScan {
-		if _, _, panicked = feedDetector(s.mapDetector, held); panicked != nil {
-			break
-		}
-	}
+	panicked := s.feedHeldScanLinesLocked(heldByScan)
 	var ev mapper.RoomEvent
 	var ok bool
 	if panicked == nil {

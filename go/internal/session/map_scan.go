@@ -31,9 +31,10 @@ type mapScanCapture struct {
 	canceled bool
 	// held are the lines of the reply window that are not scan lines (what the
 	// MUD interleaves: creatures, chat, a pushed room's preamble and body), kept
-	// from the detector. They are dropped with the reply at its boundary, or
-	// handed to the detector, in order, if a room exits line ends the window
-	// (see consumeMapScanLineLocked). Bounded by the capture's MaxLines.
+	// from the detector. They are dropped with the reply at its boundary
+	// (blank line or prompt), and handed to the detector, in order, when the
+	// window ends any other way: at a room exits line, at max-lines, at the
+	// timeout (see consumeMapScanLineLocked). Bounded by the capture's MaxLines.
 	held []mapper.Line
 }
 
@@ -349,6 +350,13 @@ func (s *Session) writeMapScan(job mapScanJob) {
 //     of the scan reply, arriving later, is ordinary output: it has no exits
 //     line and cannot produce a room.
 //
+// A window that ends without its boundary — max-lines reached, or the timeout
+// (expireMapScan) — did not see a whole reply: what it held may be the start of
+// a room block whose exits line is still to come. Those held lines (and, at
+// max-lines, the last line if it is not a scan line) are released to the
+// detector too, so the block is not cut. Only a window closed by its own
+// boundary drops them: that is the reply's interleaved noise.
+//
 // Which lines are scan lines, which is the exits line and what ends the reply
 // are all the room format's (mapper.ScanConfig); nothing here is MUD-specific.
 // Caller holds mapMu.
@@ -371,14 +379,18 @@ func (s *Session) consumeMapScanLineLocked(line mapper.Line) (msg *ServerMsg, co
 		capture.hints[dir] = boundedMapText(hint, 256)
 	}
 	trimmed := strings.TrimSpace(line.Stripped)
-	complete := (capture.config.StopBlank && trimmed == "") || capture.config.Boundary(line.Stripped) || capture.lines >= capture.config.MaxLines
-	if !complete {
-		if !scanLine {
-			capture.held = append(capture.held, line)
-		}
-		return nil, true, nil
+	boundary := (capture.config.StopBlank && trimmed == "") || capture.config.Boundary(line.Stripped)
+	if !boundary && !scanLine {
+		capture.held = append(capture.held, line)
 	}
-	return s.finishMapScanLocked(capture.token), true, nil
+	if boundary {
+		return s.finishMapScanLocked(capture.token), true, nil
+	}
+	if capture.lines >= capture.config.MaxLines {
+		release = capture.held
+		return s.finishMapScanLocked(capture.token), true, release
+	}
+	return nil, true, nil
 }
 
 func (s *Session) finishMapScanLocked(token uint64) *ServerMsg {
@@ -423,11 +435,36 @@ func (s *Session) RoomScanSnapshot() (ServerMsg, bool) {
 
 func (s *Session) expireMapScan(token uint64) {
 	s.mapMu.Lock()
+	var held []mapper.Line
+	if capture := s.mapScanCapture; capture != nil && capture.token == token {
+		held = capture.held
+	}
 	msg := s.finishMapScanLocked(token)
+	panicked := s.feedHeldScanLinesLocked(held)
 	s.mapMu.Unlock()
 	if msg != nil {
 		s.broadcastMsg(*msg)
 	}
+	if panicked != nil {
+		s.recoverFromDetectorPanic(panicked)
+	}
+}
+
+// feedHeldScanLinesLocked gives the room detector, in order, the lines a scan
+// window held when the window ended without its own boundary. None of them is
+// an exits line (that ends the window before being held), so they only fill
+// the detector's block ring and produce no room event. Returns a detector
+// panic for the caller to handle once mapMu is released. Caller holds mapMu.
+func (s *Session) feedHeldScanLinesLocked(lines []mapper.Line) any {
+	if len(lines) == 0 || s.mapDetectorDisabled || s.mapDetector == nil {
+		return nil
+	}
+	for _, line := range lines {
+		if _, _, panicked := feedDetector(s.mapDetector, line); panicked != nil {
+			return panicked
+		}
+	}
+	return nil
 }
 
 func (s *Session) clearMapScanCaptureLocked() {
