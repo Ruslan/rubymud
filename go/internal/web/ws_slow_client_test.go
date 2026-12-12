@@ -141,67 +141,61 @@ func TestWebSocketStuckClientDoesNotStallSessionOrOtherClients(t *testing.T) {
 
 	const lines = 400
 	payload := strings.Repeat("abcdefghijklmnopqrstuvwxyz0123456789", 28) // ~1KB per line
-	sentAt := make([]time.Time, lines+1)
-	arrivedAt := make([]time.Time, lines+1)
 
-	// The healthy client reads continuously and records when each line lands.
-	var healthySeqs []int
-	healthyDone := make(chan error, 1)
+	// The healthy client reads continuously and reports each line as it lands.
+	type arrival struct {
+		seq int
+		at  time.Time
+	}
+	arrivals := make(chan arrival, lines+1)
+	healthyErr := make(chan error, 1)
 	go func() {
 		for {
 			healthy.SetReadDeadline(time.Now().Add(15 * time.Second))
 			var msg session.ServerMsg
 			if err := healthy.ReadJSON(&msg); err != nil {
-				healthyDone <- err
+				healthyErr <- err
 				return
 			}
 			now := time.Now()
 			for _, seq := range outputSeqs(msg) {
-				healthySeqs = append(healthySeqs, seq)
-				if seq >= 0 && seq <= lines {
-					arrivedAt[seq] = now
-				}
+				arrivals <- arrival{seq: seq, at: now}
 				if seq == lines-1 {
-					healthyDone <- nil
 					return
 				}
 			}
 		}
 	}()
 
-	// Separate writes with a short pause so the read loop flushes them as
-	// separate output messages, as a scrolling fight does.
-	for seq := 0; seq < lines; seq++ {
-		sentAt[seq] = time.Now()
-		if _, err := fmt.Fprintf(mud, "seq %d %s\r\n", seq, payload); err != nil {
-			t.Fatalf("mud write: %v", err)
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	pushEnded := time.Now()
-
-	select {
-	case err := <-healthyDone:
-		if err != nil {
-			t.Fatalf("healthy client read: %v (got %d lines)", err, len(healthySeqs))
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("healthy client never got the last line")
-	}
-
-	// Every line, in order, each well under a second after the MUD sent it.
-	for i, seq := range healthySeqs {
-		if seq != i {
-			t.Fatalf("healthy client line %d has seq %d; got %v", i, seq, healthySeqs)
-		}
-	}
+	// The MUD sends one line at a time and the next only once the healthy
+	// client has it, so every line is its own output message (as in a fight
+	// that scrolls line by line) and the latency measured is delivery alone,
+	// not a backlog of the read loop's own work on a slow (-race) build. The
+	// stuck client's buffers fill after a few dozen lines; from then on a
+	// broadcast that waited on its socket would hold each line for the whole
+	// write deadline.
 	var worst time.Duration
 	worstSeq := -1
 	for seq := 0; seq < lines; seq++ {
-		if d := arrivedAt[seq].Sub(sentAt[seq]); d > worst {
-			worst, worstSeq = d, seq
+		sent := time.Now()
+		if _, err := fmt.Fprintf(mud, "seq %d %s\r\n", seq, payload); err != nil {
+			t.Fatalf("mud write: %v", err)
+		}
+		select {
+		case a := <-arrivals:
+			if a.seq != seq {
+				t.Fatalf("healthy client got line %d, want %d", a.seq, seq)
+			}
+			if d := a.at.Sub(sent); d > worst {
+				worst, worstSeq = d, seq
+			}
+		case err := <-healthyErr:
+			t.Fatalf("healthy client read before line %d: %v", seq, err)
+		case <-time.After(3 * time.Second):
+			t.Fatalf("healthy client got no line %d within 3s: stalled behind the stuck client", seq)
 		}
 	}
+	pushEnded := time.Now()
 	if worst > 500*time.Millisecond {
 		t.Fatalf("healthy client waited %v for line %d behind the stuck client", worst, worstSeq)
 	}
