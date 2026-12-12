@@ -708,7 +708,6 @@ func (s *Store) convertToIncrementalVacuum() error {
 type logArchiver struct {
 	cancel context.CancelFunc
 	done   chan struct{}
-	kick   chan struct{}
 }
 
 // StartLogArchiver checks for a due rotation after startDelay and then every
@@ -719,7 +718,7 @@ func (s *Store) StartLogArchiver(cfg LogArchiveConfig, startDelay, interval time
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	a := &logArchiver{cancel: cancel, done: make(chan struct{}), kick: make(chan struct{}, 1)}
+	a := &logArchiver{cancel: cancel, done: make(chan struct{})}
 	s.archiver = a
 	go func() {
 		defer close(a.done)
@@ -730,7 +729,6 @@ func (s *Store) StartLogArchiver(cfg LogArchiveConfig, startDelay, interval time
 			case <-ctx.Done():
 				return
 			case <-timer.C:
-			case <-a.kick:
 			}
 			res, err := s.RotateLogs(ctx, cfg)
 			if err != nil && !errors.Is(err, context.Canceled) {
@@ -738,26 +736,9 @@ func (s *Store) StartLogArchiver(cfg LogArchiveConfig, startDelay, interval time
 			} else if res.Deleted > 0 {
 				log.Printf("log archives: removed %d archived lines from the main database (longest batch %v)", res.Deleted, res.MaxDeleteLock.Round(time.Microsecond))
 			}
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
 			timer.Reset(interval)
 		}
 	}()
-}
-
-// KickLogArchiver asks a started archiver to check now.
-func (s *Store) KickLogArchiver() {
-	if s.archiver == nil {
-		return
-	}
-	select {
-	case s.archiver.kick <- struct{}{}:
-	default:
-	}
 }
 
 func (s *Store) stopLogArchiver() {
