@@ -128,14 +128,18 @@ func TestIfDepth(t *testing.T) {
 	input := "#if {1==1} {#if {1==1} {#if {1==1} {#if {1==1} {#if {1==1} {#if {1==1} {#if {1==1} {#if {1==1} {#if {1==1} {#if {1==1} {#if {1==1} {too deep}}}}}}}}}}}"
 	got := v.ProcessInputDetailed(input)
 
-	found := false
+	// The innermost #if is past the limit: it is reported, not run, and its
+	// text never goes to the MUD.
+	reported := false
 	for _, r := range got {
-		if r.Kind == ResultCommand && strings.Contains(r.Text, "too deep") {
-			found = true
-			break
+		if r.Kind == ResultCommand {
+			t.Errorf("a # statement past the depth limit was sent: %q", r.Text)
+		}
+		if r.Kind == ResultEcho && strings.Contains(r.Text, "too deep") && strings.Contains(r.Text, "nest deeper than 10") {
+			reported = true
 		}
 	}
-	if !found {
-		t.Errorf("Depth protection failed or too deep command not found: %v", got)
+	if !reported {
+		t.Errorf("Depth protection not reported: %v", got)
 	}
 }

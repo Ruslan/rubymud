@@ -30,13 +30,35 @@ func (v *VM) ProcessInputWithCaptures(input string, captures []string) []Result 
 
 func (v *VM) evalLine(input string, depth int, captures []string) []Result {
 	if depth >= maxExpandDepth {
-		return []Result{{Text: input, Kind: ResultCommand}}
+		return v.tooDeepResults(input, depth)
 	}
 
 	statements := splitStatements(input)
 	var results []Result
 	for _, stmt := range statements {
 		results = append(results, v.evalStatement(stmt, depth, captures)...)
+	}
+	return results
+}
+
+// tooDeepResults is what a line nested past maxExpandDepth (an alias that calls
+// itself, deep #if) becomes. Its plain statements go to the MUD as they are,
+// unexpanded, as they always did; a # statement is neither run nor sent (a #
+// line never reaches the MUD except through #send) but reported.
+func (v *VM) tooDeepResults(input string, depth int) []Result {
+	var results []Result
+	for _, stmt := range splitStatements(input) {
+		stmt = strings.TrimSpace(stmt)
+		if stmt == "" {
+			continue
+		}
+		if strings.HasPrefix(stmt, "#") {
+			results = append(results, errorResults([]string{fmt.Sprintf(
+				"%s: not run, scripts nest deeper than %d levels (an alias calling itself?); not sent to the MUD",
+				stmt, maxExpandDepth)}, depth)...)
+			continue
+		}
+		results = append(results, Result{Text: stmt, Kind: ResultCommand})
 	}
 	return results
 }
