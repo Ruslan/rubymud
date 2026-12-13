@@ -289,6 +289,15 @@ func TestDTPermissionIsConsumedByTheNextStepWhateverItIs(t *testing.T) {
 	}
 }
 
+func TestDTPermissionDoesNotOutliveTheConnection(t *testing.T) {
+	h := newDTGuardHarness(t)
+	h.s.SetDeathTrapStepAllowed(true)
+	_ = h.s.Close()
+	if h.s.DeathTrapStepAllowed() {
+		t.Fatal("an armed permission must be dropped when the MUD connection closes")
+	}
+}
+
 func TestDTAllowConsoleCommandArmsOnlyForThePlayer(t *testing.T) {
 	h := newDTGuardHarness(t)
 	h.markDT(t, 2, 0, true)
