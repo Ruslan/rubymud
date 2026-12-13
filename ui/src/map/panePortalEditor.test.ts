@@ -132,6 +132,123 @@ describe("map pane portal editor", () => {
     return [...select.options].filter((o) => !o.disabled).map((o) => o.value);
   }
 
+  describe("target picker", () => {
+    it("starts on the room the coordinates name", async () => {
+      const e = await openNewPortal();
+      expect(e.target.value).toBe("0,0,0");
+    });
+
+    it("does not show a search-filtered room as chosen and refuses to save it", async () => {
+      const e = await openNewPortal();
+      search(e, "quiet");
+      expect(roomOptions(e.target)).toEqual(["4,4,0"]);
+      // The coordinates still name the source room, which the filter hides.
+      expect(e.target.value).toBe("");
+      e.command.value = "enter";
+      e.save.click();
+      await settle();
+      expect(writes()).toHaveLength(0);
+      expect(status()).toBe("Choose the target room in the list");
+
+      choose(e.target, "4,4,0");
+      expect([e.x.value, e.y.value, e.l.value]).toEqual(["4", "4", "0"]);
+      e.save.click();
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      expect(lastWriteBody().target).toEqual({ zone: "Alpha", x: 4, y: 4, l: 0 });
+    });
+
+    it("keeps the chosen room selected when the search still shows it", async () => {
+      const e = await openNewPortal();
+      choose(e.target, "7,1,0");
+      search(e, "copper");
+      expect(e.target.value).toBe("7,1,0");
+      search(e, "quiet");
+      expect(e.target.value).toBe("");
+      search(e, "");
+      expect(e.target.value).toBe("7,1,0");
+    });
+
+    it("shows no target after a zone switch until one is chosen, then saves that room", async () => {
+      const e = await openNewPortal();
+      choose(e.zone, "Beta");
+      await vi.waitFor(() => expect(e.target.textContent).toContain("Reed Bank"));
+      expect(e.target.value).toBe("");
+      e.command.value = "enter";
+      e.save.click();
+      await settle();
+      expect(writes()).toHaveLength(0);
+      expect(status()).toBe("Choose the target room in the list");
+
+      choose(e.target, "6,6,0");
+      e.save.click();
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      expect(lastWriteBody().target).toEqual({ zone: "Beta", x: 6, y: 6, l: 0 });
+    });
+
+    it("follows coordinates typed by hand", async () => {
+      const e = await openNewPortal();
+      setCoord(e.x, "7");
+      setCoord(e.y, "1");
+      expect(e.target.value).toBe("7,1,0");
+      setCoord(e.x, "99");
+      expect(e.target.value).toBe("");
+      e.command.value = "enter";
+      e.save.click();
+      await settle();
+      expect(writes()).toHaveLength(0);
+      setCoord(e.x, "4");
+      setCoord(e.y, "4");
+      expect(e.target.value).toBe("4,4,0");
+      e.save.click();
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      expect(lastWriteBody().target).toEqual({ zone: "Alpha", x: 4, y: 4, l: 0 });
+    });
+
+    it("refuses a hidden target in the properties editor of an exact portal too", async () => {
+      clickRoom({ ...source, se: [{ o: 3, k: "seam", r: "manual", p: true, tz: "Alpha", c: "enter", z: "Alpha", x: 4, y: 4, l: 0 }] });
+      pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!.click();
+      const e = editor();
+      await vi.waitFor(() => expect(e.target.value).toBe("4,4,0"));
+      search(e, "copper");
+      expect(e.target.value).toBe("");
+      e.save.click();
+      await settle();
+      expect(writes()).toHaveLength(0);
+      expect(status()).toBe("Choose the target room in the list");
+    });
+  });
+
+
+  describe("client-side checks", () => {
+    it("asks for a transition command before sending anything", async () => {
+      const e = await openNewPortal();
+      e.command.value = "   ";
+      e.save.click();
+      await settle();
+      expect(writes()).toHaveLength(0);
+      expect(status()).toBe("Enter the transition command");
+    });
+
+    it("refuses fractional target coordinates before sending anything", async () => {
+      const e = await openNewPortal();
+      e.command.value = "enter";
+      setCoord(e.x, "1.5");
+      e.save.click();
+      await settle();
+      expect(writes()).toHaveLength(0);
+      expect(status()).toBe("Target coordinates must be whole numbers");
+    });
+
+    it("says it in Russian in the Russian interface", async () => {
+      pane.setLocale("ru");
+      const e = await openNewPortal();
+      e.save.click();
+      await settle();
+      expect(status()).toBe("Введите команду перехода");
+    });
+  });
+
+
   describe("navigation and anchoring", () => {
     it("names an exact portal's target cell in the navigation tooltip", () => {
       clickRoom({ ...source, se: [{ o: 3, k: "seam", r: "manual", p: true, tz: "Beta", c: "enter", z: "Beta", x: 4, y: 5, l: 0 }] });

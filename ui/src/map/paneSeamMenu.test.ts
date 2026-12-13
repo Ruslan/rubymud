@@ -447,7 +447,7 @@ describe("map pane seam chooser", () => {
     const search = pane.root.querySelector<HTMLInputElement>('.map-edge-menu__portal-details input[type="search"]')!;
     search.value = "3,0,0";
     search.dispatchEvent(new Event("input"));
-    expect(target.options).toHaveLength(1);
+    expect(target.querySelectorAll("option:not([disabled])")).toHaveLength(1);
     expect(target.textContent).toContain("C newest");
   });
 

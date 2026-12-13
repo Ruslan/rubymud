@@ -1,7 +1,7 @@
 import { fetchWithToken } from "../dom";
 import { openAppWindow } from "../desktopOpen";
 import { supportedLocale } from '../i18n';
-import { createMapperI18n, type MapperI18n } from './i18n';
+import { createMapperI18n, type MapperI18n, type MapperMessageKey } from './i18n';
 import {
   canRoute,
   cellPatchPayload,
@@ -2417,6 +2417,36 @@ export class MapPaneController {
     let targetRequest = 0;
     let targetAbort: AbortController | null = null;
     let targetCandidates: SlimRoom[] = [];
+    // The saved target is always the room the picker shows. The x/y/l inputs
+    // name it; the list shows it selected only while it is one of the listed
+    // rooms. A search that hides it, a zone switch, or coordinates that name no
+    // room leave the list on a disabled placeholder instead of letting the
+    // browser fall back to the first option, and Save refuses until a room is
+    // chosen. Searching and switching zones therefore never change the target
+    // by themselves; choosing a room or typing its coordinates does.
+    const noTarget = document.createElement("option");
+    noTarget.value = "";
+    noTarget.disabled = true;
+    noTarget.textContent = this.i18n.t('targetRoomPlaceholder');
+    const coordOf = (input: HTMLInputElement): number => {
+      const text = input.value.trim();
+      return text === "" ? Number.NaN : Number(text);
+    };
+    const coordKey = (): string | null => {
+      const values = [coordOf(x), coordOf(y), coordOf(l)];
+      return values.every(Number.isSafeInteger) ? values.join(",") : null;
+    };
+    const syncTargetSelection = (): void => {
+      const key = coordKey();
+      const match = key == null ? undefined : [...targetRoom.options].find((option) => option !== noTarget && option.value === key);
+      if (match) {
+        noTarget.remove();
+        match.selected = true;
+        return;
+      }
+      if (noTarget.parentNode !== targetRoom) targetRoom.prepend(noTarget);
+      noTarget.selected = true;
+    };
     const renderTargets = (): void => {
       const needle = targetSearch.value.trim().toLocaleLowerCase();
       targetRoom.replaceChildren();
@@ -2426,9 +2456,9 @@ export class MapPaneController {
         const option = document.createElement("option");
         option.value = `${candidate.x},${candidate.y},${candidate.l}`;
         option.textContent = `${candidate.h || this.i18n.t('cell')} (${candidate.x},${candidate.y},${candidate.l})`;
-        if (candidate.x === Number(x.value) && candidate.y === Number(y.value) && candidate.l === Number(l.value)) option.selected = true;
         targetRoom.appendChild(option);
       }
+      syncTargetSelection();
     };
     const populateTargets = async (): Promise<void> => {
       const request = ++targetRequest;
@@ -2436,7 +2466,8 @@ export class MapPaneController {
       targetAbort?.abort();
       const controller = new AbortController();
       targetAbort = controller;
-      targetRoom.innerHTML = "";
+      targetCandidates = [];
+      renderTargets();
       try {
         const rooms = await this.fetchZone(requestedZone, this.loadGeneration, this.mapSetID, controller.signal);
         if (rooms == null || request !== targetRequest || zone.value !== requestedZone || this.cellMenu !== menu) return;
@@ -2448,14 +2479,40 @@ export class MapPaneController {
       }
     };
     targetSearch.addEventListener("input", renderTargets);
-    targetRoom.addEventListener("change", () => { const [tx, ty, tl] = targetRoom.value.split(",").map(Number); x.value = String(tx); y.value = String(ty); l.value = String(tl); });
+    targetRoom.addEventListener("change", () => {
+      if (targetRoom.value === "") return;
+      const [tx, ty, tl] = targetRoom.value.split(",");
+      x.value = tx!; y.value = ty!; l.value = tl!;
+      syncTargetSelection();
+    });
+    for (const input of [x, y, l]) input.addEventListener("input", syncTargetSelection);
     zone.addEventListener("change", () => void populateTargets());
     details.append(targetRoom, x, y, l);
     void populateTargets();
 
-    const save = this.menuButton(seam ? this.i18n.t('savePortal') : this.i18n.t('createPortal'), () => void this.writePortal(room, seam, {
-      command: command.value, target: { zone: zone.value, x: Number(x.value), y: Number(y.value), l: Number(l.value) },
-    }));
+    // Validated here rather than by the server so the refusal is localized and
+    // the editor stays open with what the user typed.
+    const readPortal = (): { command: string; target: { zone: string; x: number; y: number; l: number } } | null => {
+      const refuse = (key: MapperMessageKey): null => {
+        this.setStatus(this.i18n.t(key), { sticky: true });
+        return null;
+      };
+      if (command.value.trim() === "") return refuse('portalCommandRequired');
+      const key = coordKey();
+      if (key == null) return refuse('portalCoordsInteger');
+      if (targetRoom.value !== key) return refuse('portalTargetRequired');
+      return { command: command.value, target: { zone: zone.value, x: coordOf(x), y: coordOf(y), l: coordOf(l) } };
+    };
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "map-cell-menu__item";
+    save.textContent = seam ? this.i18n.t('savePortal') : this.i18n.t('createPortal');
+    save.addEventListener("click", () => {
+      const value = readPortal();
+      if (value == null) return;
+      this.closeCellMenu();
+      void this.writePortal(room, seam, value);
+    });
     details.appendChild(save);
     if (seam) {
       const remove = this.menuButton(this.i18n.t('deletePortal'), () => {
