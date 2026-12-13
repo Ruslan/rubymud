@@ -1,6 +1,10 @@
 package storage
 
 import (
+	"errors"
+	"fmt"
+	"strings"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -12,18 +16,60 @@ import (
 // edges, so no fork/undo machinery is needed). Edit-in-place by updated_at, NOT
 // an append-only log.
 type RoomAnnotation struct {
-	ID        int64       `gorm:"primaryKey" json:"id"`
-	MapSetID  int64       `gorm:"column:map_set_id" json:"map_set_id"`
-	Zone      string      `json:"zone"`
-	X         int         `json:"x"`
-	Y         int         `json:"y"`
-	L         int         `json:"l"`
-	DT        bool        `gorm:"column:dt" json:"dt"`
-	Hazard    string      `json:"hazard"`
-	Note      string      `json:"note"`
-	BattleLog string      `gorm:"column:battle_log" json:"battle_log"`
-	Author    string      `json:"author"`
-	UpdatedAt *SQLiteTime `gorm:"column:updated_at" json:"updated_at"`
+	ID        int64  `gorm:"primaryKey" json:"id"`
+	MapSetID  int64  `gorm:"column:map_set_id" json:"map_set_id"`
+	Zone      string `json:"zone"`
+	X         int    `json:"x"`
+	Y         int    `json:"y"`
+	L         int    `json:"l"`
+	DT        bool   `gorm:"column:dt" json:"dt"`
+	Hazard    string `json:"hazard"`
+	Note      string `json:"note"`
+	BattleLog string `gorm:"column:battle_log" json:"battle_log"`
+	Author    string `json:"author"`
+	// DTSafeVar / DTSafeValue are the death trap's safety condition (migration
+	// 040): the cell is not deadly while the session variable DTSafeVar equals
+	// DTSafeValue. Both nil means no condition. The condition may sit on a cell
+	// whose room is a native is_dt while DT itself is false.
+	DTSafeVar   *string     `gorm:"column:dt_safe_var" json:"dt_safe_var"`
+	DTSafeValue *string     `gorm:"column:dt_safe_value" json:"dt_safe_value"`
+	UpdatedAt   *SQLiteTime `gorm:"column:updated_at" json:"updated_at"`
+}
+
+// DTCondition returns the annotation's safety condition, if it has one.
+func (a RoomAnnotation) DTCondition() (name, value string, ok bool) {
+	if a.DTSafeVar == nil || *a.DTSafeVar == "" {
+		return "", "", false
+	}
+	if a.DTSafeValue != nil {
+		value = *a.DTSafeValue
+	}
+	return *a.DTSafeVar, value, true
+}
+
+// ErrInvalidDTCondition is a safety condition the store refuses: an empty or
+// invalid variable name, or a condition on a cell the same write unmarks.
+var ErrInvalidDTCondition = errors.New("invalid death-trap safety condition")
+
+// DTConditionPatch sets (Clear=false) or removes (Clear=true) a death trap's
+// safety condition: "safe while the session variable Var equals Value".
+type DTConditionPatch struct {
+	Clear bool
+	Var   string
+	Value string
+}
+
+// ValidateDTConditionVar checks a condition's variable name: it must be a valid
+// session variable name (not empty, no leading $). The name is trimmed.
+func ValidateDTConditionVar(name string) (string, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return "", fmt.Errorf("%w: the variable name is empty", ErrInvalidDTCondition)
+	}
+	if err := ValidateVariableName(trimmed); err != nil {
+		return "", fmt.Errorf("%w: %v", ErrInvalidDTCondition, err)
+	}
+	return trimmed, nil
 }
 
 func (RoomAnnotation) TableName() string { return "room_annotations" }
@@ -39,6 +85,24 @@ type AnnotationFields struct {
 	Note      *string
 	BattleLog *string
 	Author    *string
+	// DTCond sets or clears the safety condition. Writing DT=false clears it as
+	// well: removing the mark removes its condition.
+	DTCond *DTConditionPatch
+}
+
+// applyDTCondition applies the condition rules to a row being written.
+func applyDTCondition(row *RoomAnnotation, f AnnotationFields) {
+	if f.DTCond != nil {
+		if f.DTCond.Clear {
+			row.DTSafeVar, row.DTSafeValue = nil, nil
+		} else {
+			name, value := f.DTCond.Var, f.DTCond.Value
+			row.DTSafeVar, row.DTSafeValue = &name, &value
+		}
+	}
+	if f.DT != nil && !*f.DT {
+		row.DTSafeVar, row.DTSafeValue = nil, nil
+	}
 }
 
 // UpsertRoomAnnotation inserts-or-updates the annotation for one logical cell of
@@ -52,6 +116,18 @@ func (s *Store) UpsertRoomAnnotation(mapSetID int64, zone string, x, y, l int, f
 	zone, err = NormalizeZoneName(zone)
 	if err != nil {
 		return RoomAnnotation{}, err
+	}
+	if f.DTCond != nil && !f.DTCond.Clear {
+		if f.DT != nil && !*f.DT {
+			return RoomAnnotation{}, fmt.Errorf("%w: a safety condition needs a death-trap mark", ErrInvalidDTCondition)
+		}
+		name, err := ValidateDTConditionVar(f.DTCond.Var)
+		if err != nil {
+			return RoomAnnotation{}, err
+		}
+		patch := *f.DTCond
+		patch.Var = name
+		f.DTCond = &patch
 	}
 	var out RoomAnnotation
 	err = s.db.Transaction(func(tx *gorm.DB) error {
@@ -80,6 +156,7 @@ func (s *Store) UpsertRoomAnnotation(mapSetID int64, zone string, x, y, l int, f
 			if f.Author != nil {
 				existing.Author = *f.Author
 			}
+			applyDTCondition(&existing, f)
 			existing.UpdatedAt = nowSQLiteTimePtr()
 			if err := tx.Save(&existing).Error; err != nil {
 				return err
@@ -110,6 +187,7 @@ func (s *Store) UpsertRoomAnnotation(mapSetID int64, zone string, x, y, l int, f
 			if f.Author != nil {
 				row.Author = *f.Author
 			}
+			applyDTCondition(&row, f)
 			if err := tx.Create(&row).Error; err != nil {
 				return err
 			}
