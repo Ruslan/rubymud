@@ -345,7 +345,12 @@ e
 - `reverse`
 - краткая форма `b`
 
-Цвета обычно задаются как ANSI 256, например `256:196`.
+Цвета обычно задаются как ANSI 256, например `256:196`. Цвет и стили пишутся
+через пробел или через запятую.
+
+`pattern` хранится как шаблон: `$переменная` в нём подставляется при
+сопоставлении, поэтому `#highlight {red} {$target}` подсвечивает текущее
+значение `$target`, а не то, что было при вводе команды.
 
 ## `#unhighlight`, `#unhigh`
 
@@ -361,6 +366,61 @@ e
 
 ```text
 #unhighlight {^ALARM}
+```
+
+## `#sub`, `#substitute`
+
+Заменить текст во входящих строках MUD или вывести список замен.
+
+Синтаксис:
+
+```text
+#sub
+#sub {pattern} {replacement}
+#sub {pattern} {replacement} {group}
+```
+
+Примеры:
+
+```text
+#sub {secret door} {hidden hatch}
+#sub {^(\w+) arrives from the (\w+)\.$} {%1 comes in from the %2.}
+```
+
+Замечания:
+
+- `pattern` — Go regexp; `$переменные` в нём подставляются буквально при компиляции шаблона;
+- в `replacement` работают `%0`, `%1`, ... из групп захвата;
+- триггеры видят исходную строку, замена меняет только то, что показано;
+- замена сохраняется в primary profile.
+
+## `#gag`
+
+Скрыть входящие строки MUD, совпавшие с шаблоном.
+
+Синтаксис:
+
+```text
+#gag {pattern}
+#gag {pattern} {group}
+```
+
+Пример:
+
+```text
+#gag {^A rat squeaks}
+```
+
+Строка сохраняется в логе, но не показывается ни сразу, ни после перезагрузки страницы.
+
+## `#unsub`
+
+Удалить замену или gag по pattern.
+
+Синтаксис:
+
+```text
+#unsub {pattern}
 ```
 
 ## `#hotkey`, `#hot`
@@ -1027,8 +1087,6 @@ TinTin++ delete-style ticker       -> #tickoff (pause cycle) or #untickat (remov
 
 - `#group`
 - `#wait`
-- `#sub`
-- `#gag`
 - `#read`
 - `#write`
 - shell-mode command string вроде TinTin++ `#system {curl ...}`; используйте безопасные `#webfetch` или `#exec` после явного включения в Settings
