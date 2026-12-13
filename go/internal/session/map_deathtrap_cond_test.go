@@ -207,8 +207,8 @@ func TestDTConditionWalkStopsBeforeTheTrapWhenTheConditionFailsMidWalk(t *testin
 			h := noFlyWalkHarness(t)
 			h.send(t, "#var {fly} {1}", "input")
 			st := h.s.StartMapWalk(mapper.Coord{Zone: "Z", X: 3, Y: 0, L: 0})
-			if !st.Active || st.Total != 3 {
-				t.Fatalf("walk with fly=1 = %+v, want the 3-hop short way", st)
+			if !st.Active || st.Total != 3 || len(st.Conditions) != 1 || st.Conditions[0] != "fly = 1" {
+				t.Fatalf("walk with fly=1 = %+v, want the 3-hop short way through fly = 1", st)
 			}
 			if got := h.conn.String(); got != "s\n" {
 				t.Fatalf("first hop: %q", got)

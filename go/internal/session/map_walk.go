@@ -53,6 +53,9 @@ type mapWalkJob struct {
 	revision       uint64
 	desired        *mapper.Coord
 	desiredRequest uint64
+	// conditions are the safety conditions of the conditional death traps the
+	// route goes through ("fly = 1"), for the player's status line.
+	conditions []string
 }
 
 // MapWalkState is the REST-facing progress snapshot for the single active walk.
@@ -69,6 +72,9 @@ type MapWalkState struct {
 	State        string         `json:"state"`
 	CanResume    bool           `json:"can_resume"`
 	Revision     uint64         `json:"revision"`
+	// Conditions: the safety conditions of the conditional death traps the
+	// route goes through; the walk checks each before stepping in.
+	Conditions []string `json:"conditions,omitempty"`
 }
 
 func (s *Session) mapWalkStateLocked(reason string) MapWalkState {
@@ -89,7 +95,7 @@ func (s *Session) mapWalkStateLocked(reason string) MapWalkState {
 	} else {
 		reason = ""
 	}
-	return MapWalkState{Active: true, Epoch: s.walkEpoch(), JobID: s.mapWalk.id, Current: s.mapWalk.current, Total: len(s.mapWalk.steps), Reason: reason, State: state, CanResume: s.mapWalk.paused && !s.manualMoveReserved && s.mapWalkCanResumeLocked(), Revision: s.mapWalk.revision}
+	return MapWalkState{Active: true, Epoch: s.walkEpoch(), JobID: s.mapWalk.id, Current: s.mapWalk.current, Total: len(s.mapWalk.steps), Reason: reason, State: state, CanResume: s.mapWalk.paused && !s.manualMoveReserved && s.mapWalkCanResumeLocked(), Revision: s.mapWalk.revision, Conditions: s.mapWalk.conditions}
 }
 
 // stoppedMapWalkStateLocked keeps REST and WebSocket terminal responses on the
@@ -234,6 +240,12 @@ func (s *Session) planMapWalk(id uint64, to mapper.Coord) MapWalkState {
 		return s.finishMapWalkPlan(id, "target is a death trap")
 	}
 	res = s.mapTracker.Index().FindPathWith(pos.Coord, func(room *mapper.IndexRoom) bool { return room.Coord == to }, vars)
+	var conditions []string
+	for _, c := range res.ConditionalTraps() {
+		if cond, ok := s.mapTracker.Index().DTConditionAt(c); ok {
+			conditions = append(conditions, dtConditionText(cond))
+		}
+	}
 	s.mapMu.Unlock()
 	if !res.Reachable {
 		return s.finishMapWalkPlan(id, res.Reason)
@@ -282,6 +294,7 @@ func (s *Session) planMapWalk(id uint64, to mapper.Coord) MapWalkState {
 	}
 	s.mapWalk.planning = false
 	s.mapWalk.steps = append([]mapper.PathStep(nil), res.Steps...)
+	s.mapWalk.conditions = conditions
 	st := s.mapWalkStateLocked("")
 	s.mapWalkMu.Unlock()
 	// A walk never enters a trap; the one-step permission is for a manual step

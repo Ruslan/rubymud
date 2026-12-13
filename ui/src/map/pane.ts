@@ -46,7 +46,7 @@ import {
   seamDirection,
   seamsOf,
 } from "./geometry";
-import { MapRenderer } from "./renderer";
+import { MapRenderer, dtConditionHolds, type DTCondition } from "./renderer";
 import { LatestRequest } from "./latestRequest";
 import { RoomKnowledgeDialog, type KnowledgeRoom } from "./inhabitants";
 import {
@@ -201,6 +201,9 @@ interface MapPathResponse {
   // The target is unreachable ONLY through a death trap; the reason says so in
   // full ("no route: ..."), so it is shown as it is.
   trap_only?: boolean;
+  // Conditional death traps the route goes through, safe while their
+  // condition holds (the walk checks each before stepping in).
+  conditional_traps?: Array<{ zone: string; x: number; y: number; l: number; var: string; value: string }>;
   here?: boolean;
 }
 
@@ -215,6 +218,19 @@ export interface MapWalkState {
   state: string;
   can_resume?: boolean;
   revision?: number;
+  // The conditions of the conditional death traps a starting walk goes
+  // through ("fly = 1").
+  conditions?: string[];
+}
+
+// One death-trap entry of /api/map-sets/{id}/death-traps: dt is the mark; a
+// condition makes the trap safe while a session variable equals a value (an
+// entry with dt=false only gives a native is_dt room its condition).
+export type DeathTrapEntry = ZoneCoord & { dt: boolean; condition?: DTCondition };
+
+// "fly = 1".
+export function dtConditionText(cond: DTCondition): string {
+  return `${cond.var} = ${cond.value}`;
 }
 
 // Message for a failed (non-2xx) response. Recording refusals for a bad body,
@@ -352,7 +368,10 @@ export class MapPaneController {
   private readonly deathTrapRequest = new LatestRequest();
   // Death-trap annotations per zone of the current set (logical coordinates,
   // with or without a room), from /api/map-sets/{id}/death-traps.
-  private deathTrapCache = new Map<string, ZoneCoord[]>();
+  private deathTrapCache = new Map<string, DeathTrapEntry[]>();
+  // The session's variables (session values only, as the server judges a
+  // trap's safety condition), from the main page's variables refresh.
+  private trapVariables: ReadonlyMap<string, string> = new Map();
   private recordingState: MapRecordingState = { mode: "off", pending: 0, revision: 0 };
   private reconciliationDialog: HTMLDialogElement | null = null;
   private reconciliationOpener: HTMLElement | null = null;
@@ -989,7 +1008,7 @@ export class MapPaneController {
       if (this.zoneSelect.value !== zone) this.zoneSelect.value = zone;
       if (preserveTransform) this.renderer.replaceRooms(rooms);
       else this.renderer.setZone(zone, rooms);
-      this.renderer.setDeathTraps(this.deathTrapCache.get(zone) ?? []);
+      this.showDeathTraps(this.deathTrapCache.get(zone) ?? []);
       void this.loadDeathTraps(zone, mapSetID);
       this.buildFloorStack();
       // Re-place the marker if the player is in this zone.
@@ -2190,6 +2209,7 @@ export class MapPaneController {
 
     // Death-trap mark: on a room, on the candidate cell and on an empty cell.
     this.appendDeathTrapItem(menu, cell, room, dtMarked);
+    this.appendDeathTrapConditionEditor(menu, cell, room, dtMarked);
 
     // 3) "Идти сюда" — insert into chat OR send to server. A candidate cell has
     // no room in the map, so there is nothing to route to yet. A marked empty
@@ -2313,6 +2333,89 @@ export class MapPaneController {
   }
 
   private async writeDeathTrapMark(cell: { z: string; x: number; y: number; l: number }, dt: boolean): Promise<void> {
+    await this.postDeathTrapCell(cell, { dt }, 'deathTrapMarkFailed');
+  }
+
+  // The safety-condition editor: "safe while <variable> = <value>" for a marked
+  // cell, a native is_dt room, or a cell that can still be marked (saving marks
+  // it with the condition). Plain DOM, textContent only.
+  private appendDeathTrapConditionEditor(
+    menu: HTMLElement,
+    cell: { z: string; x: number; y: number; l: number },
+    room: SlimRoom | null,
+    marked: boolean,
+  ): void {
+    const native = room?.s === true;
+    if (!marked && !native && room === null && !isNeighbourOfPlayer(this.lastPosition, cell)) return;
+    const cond = this.renderer.deathTrapCondition(cell, native);
+    const details = document.createElement("details");
+    details.className = "map-cell-menu__dt-cond";
+    const summary = document.createElement("summary");
+    summary.textContent = cond ? this.i18n.t('dtCondSummarySet', { condition: dtConditionText(cond) }) : this.i18n.t('dtCondSummary');
+    details.appendChild(summary);
+    const help = document.createElement("p");
+    help.textContent = this.i18n.t('dtCondHelp');
+    details.appendChild(help);
+    const field = (labelKey: 'dtCondVar' | 'dtCondValue', value: string, cls: string): HTMLInputElement => {
+      const label = document.createElement("label");
+      label.className = "map-cell-menu__dt-cond-field";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = cls;
+      input.value = value;
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      label.append(this.i18n.t(labelKey), input);
+      details.appendChild(label);
+      return input;
+    };
+    const varInput = field('dtCondVar', cond?.var ?? "", "map-cell-menu__dt-cond-var");
+    const valueInput = field('dtCondValue', cond?.value ?? "", "map-cell-menu__dt-cond-value");
+    const error = document.createElement("p");
+    error.className = "map-cell-menu__dt-cond-error";
+    error.setAttribute("role", "alert");
+    details.appendChild(error);
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "map-cell-menu__item map-cell-menu__dt-cond-save";
+    save.textContent = this.i18n.t(marked || native ? 'dtCondSave' : 'dtCondMark');
+    save.disabled = this.config.sessionID == null;
+    save.addEventListener("click", () => {
+      const name = varInput.value.trim();
+      if (name === "") {
+        error.textContent = this.i18n.t('dtCondVarRequired');
+        varInput.focus();
+        return;
+      }
+      this.closeCellMenu();
+      const body: { dt?: boolean; condition: DTCondition } = { condition: { var: name, value: valueInput.value } };
+      if (!marked && !native) body.dt = true;
+      void this.postDeathTrapCell(cell, body, 'dtCondFailed');
+    });
+    details.appendChild(save);
+    if (cond) {
+      const clear = document.createElement("button");
+      clear.type = "button";
+      clear.className = "map-cell-menu__item map-cell-menu__dt-cond-clear";
+      clear.textContent = this.i18n.t('dtCondClear');
+      clear.disabled = this.config.sessionID == null;
+      clear.addEventListener("click", () => {
+        this.closeCellMenu();
+        void this.postDeathTrapCell(cell, { condition: null }, 'dtCondFailed');
+      });
+      details.appendChild(clear);
+    }
+    menu.appendChild(details);
+  }
+
+  // POST map-cell-dt (the mark, its condition, or both) and apply the stored
+  // answer to this pane at once; annotations_changed refreshes every other
+  // pane and tab.
+  private async postDeathTrapCell(
+    cell: { z: string; x: number; y: number; l: number },
+    body: { dt?: boolean; condition?: DTCondition | null },
+    failKey: 'deathTrapMarkFailed' | 'dtCondFailed',
+  ): Promise<void> {
     if (this.config.sessionID == null) {
       this.setStatus(this.i18n.t('noSessionUpdate'));
       return;
@@ -2321,23 +2424,45 @@ export class MapPaneController {
       const res = await fetchWithToken(`/api/sessions/${this.config.sessionID}/map-cell-dt`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ zone: cell.z, x: cell.x, y: cell.y, l: cell.l, dt }),
+        body: JSON.stringify({ zone: cell.z, x: cell.x, y: cell.y, l: cell.l, ...body }),
       });
       if (!res.ok) throw new Error(await failedResponseMessage(res));
-      const data: { ok?: boolean; dt?: boolean; map_set_id?: number; reason?: string } = await res.json();
+      const data: { ok?: boolean; dt?: boolean; map_set_id?: number; reason?: string; condition?: DTCondition | null } = await res.json();
       if (!data.ok) throw new Error(data.reason ?? "?");
-      // The write's own answer updates this pane at once; annotations_changed
-      // refreshes every other pane and tab.
       if (data.map_set_id === this.mapSetID) {
         const list = (this.deathTrapCache.get(cell.z) ?? []).filter((c) => !(c.x === cell.x && c.y === cell.y && c.l === cell.l));
-        if (data.dt) list.push({ x: cell.x, y: cell.y, l: cell.l });
+        const entry: DeathTrapEntry = { x: cell.x, y: cell.y, l: cell.l, dt: data.dt === true };
+        if (data.condition && typeof data.condition.var === "string") entry.condition = { var: data.condition.var, value: String(data.condition.value ?? "") };
+        if (entry.dt || entry.condition) list.push(entry);
         this.deathTrapCache.set(cell.z, list);
-        if (cell.z === this.currentZone) this.renderer.setDeathTraps(list);
+        if (cell.z === this.currentZone) this.showDeathTraps(list);
       }
       if (data.reason) this.setStatus(data.reason, { autoHide: true });
     } catch (err) {
-      this.setStatus(this.i18n.t('deathTrapMarkFailed', { error: err instanceof Error ? err.message : String(err) }), { sticky: true });
+      this.setStatus(this.i18n.t(failKey, { error: err instanceof Error ? err.message : String(err) }), { sticky: true });
     }
+  }
+
+  // Hand one zone's death-trap entries to the renderer: the marks, and the
+  // conditions (orange; "safe now" with the current variables).
+  private showDeathTraps(entries: DeathTrapEntry[]): void {
+    this.renderer.setDeathTraps(
+      entries.filter((e) => e.dt),
+      entries.flatMap((e) => (e.condition ? [{ x: e.x, y: e.y, l: e.l, ...e.condition }] : [])),
+    );
+  }
+
+  // The session's variables changed (the main page refetched them): a
+  // conditional death trap may turn safe or deadly. Only session values count
+  // — a profile default the session never set is not a value the server sees.
+  setTrapVariables(vars: ReadonlyMap<string, string>): void {
+    this.trapVariables = vars;
+    this.renderer.setTrapVariables(vars);
+  }
+
+  // Is the condition true with the variables the pane last heard?
+  private dtConditionHoldsNow(cond: DTCondition): boolean {
+    return dtConditionHolds(cond, this.trapVariables);
   }
 
   // Fetch one zone's death-trap marks. Best-effort: without them the map still
@@ -2351,15 +2476,22 @@ export class MapPaneController {
       const data: unknown = await res.json();
       if (!this.deathTrapRequest.isCurrent(request)) return;
       if (!Array.isArray(data) || this.disposed || mapSetID !== this.mapSetID) return;
-      const cells: ZoneCoord[] = [];
+      const cells: DeathTrapEntry[] = [];
       for (const item of data) {
         if (!item || typeof item !== "object") continue;
-        const { x, y, l } = item as { x?: unknown; y?: unknown; l?: unknown };
-        if (typeof x === "number" && typeof y === "number" && typeof l === "number") cells.push({ x, y, l });
+        const { x, y, l, dt, condition } = item as { x?: unknown; y?: unknown; l?: unknown; dt?: unknown; condition?: unknown };
+        if (typeof x !== "number" || typeof y !== "number" || typeof l !== "number") continue;
+        // An entry without dt is a mark (the shape before conditions existed).
+        const entry: DeathTrapEntry = { x, y, l, dt: dt !== false };
+        if (condition && typeof condition === "object") {
+          const c = condition as { var?: unknown; value?: unknown };
+          if (typeof c.var === "string" && c.var !== "") entry.condition = { var: c.var, value: typeof c.value === "string" ? c.value : "" };
+        }
+        cells.push(entry);
       }
       this.deathTrapCache.set(zone, cells);
       if (zone === this.currentZone) {
-        this.renderer.setDeathTraps(cells);
+        this.showDeathTraps(cells);
         this.reconcileCellMenu();
       }
     } catch {
@@ -3673,7 +3805,10 @@ export class MapPaneController {
           if (!state.reason) this.setStatus(this.i18n.t('routeStartFailed'));
           return;
         }
-        this.setStatus(this.i18n.t('routeToProgress', { room: room.h, current: state.current + 1, total: state.total }));
+        let status = this.i18n.t('routeToProgress', { room: room.h, current: state.current + 1, total: state.total });
+        if (state.conditions && state.conditions.length > 0)
+          status += ` · ${this.i18n.t('routeThroughConditional', { conditions: state.conditions.join(", ") })}`;
+        this.setStatus(status);
         return;
       }
       const res = await fetchWithToken(
@@ -3713,6 +3848,10 @@ export class MapPaneController {
         this.setStatus(this.i18n.t('alreadyAt', { room: room.h }));
         return;
       }
+      const through = data.conditional_traps ?? [];
+      const throughNote = through.length > 0
+        ? ` · ${this.i18n.t('routeThroughConditional', { conditions: [...new Set(through.map((c) => dtConditionText(c)))].join(", ") })}`
+        : "";
       if (action === "insert") {
         if ((data.delayed_openings ?? 0) > 0) {
           this.setStatus(this.i18n.t('routeDelayNeedsWalker', { milliseconds: data.open_delay_ms ?? 0 }), { sticky: true });
@@ -3726,13 +3865,15 @@ export class MapPaneController {
           if (data.locked)
             status += ` · ${this.i18n.plural('lockedWarning', data.locked)}`;
           if (data.dt) status += ` ${this.i18n.t('deathTrapPath')}`;
-          this.setStatus(status, { autoHide: !data.locked && !data.dt });
+          status += throughNote;
+          this.setStatus(status, { autoHide: !data.locked && !data.dt && throughNote === "" });
         } else {
           let status = this.i18n.t('routePath', { room: room.h, path: walk });
           if (data.locked)
             status += ` · ${this.i18n.plural('lockedWarning', data.locked)}`;
           if (data.dt) status += ` ${this.i18n.t('deathTrapPath')}`;
-          this.setStatus(status, { autoHide: !data.locked && !data.dt });
+          status += throughNote;
+          this.setStatus(status, { autoHide: !data.locked && !data.dt && throughNote === "" });
         }
         return;
       }
@@ -4092,8 +4233,17 @@ export class MapPaneController {
     parts.push(
       `<div class="map-tip__row">${esc(this.i18n.t('tipDetails', { tag: room.t ?? '—', level: room.l, exits: dirs }))}</div>`,
     );
-    if (room.s)
+    const trap = this.renderer.trapState(room, room.s);
+    if (trap === "deadly")
       parts.push(`<div class="map-tip__row map-tip__dt">${esc(this.i18n.t('tipDeathTrap'))}</div>`);
+    else if (trap !== "none") {
+      const cond = this.renderer.deathTrapCondition(room, room.s);
+      const text = this.i18n.t('tipDeathTrapCond', {
+        condition: cond ? dtConditionText(cond) : "?",
+        state: this.i18n.t(trap === "safe" ? 'tipDeathTrapSafeNow' : 'tipDeathTrapDeadlyNow'),
+      });
+      parts.push(`<div class="map-tip__row map-tip__dt map-tip__dt-cond${trap === "safe" ? " map-tip__dt-safe" : ""}">${esc(text)}</div>`);
+    }
     if (room.se.length > 0)
       parts.push(
         `<div class="map-tip__row map-tip__seam">${esc(this.i18n.t('tipSeams', {

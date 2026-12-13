@@ -87,12 +87,32 @@ export interface PaintRecord {
   overlaps: string[];
   // Death-trap marks the last paint drew on the active floor, sorted: a marked
   // room as "zone:x,y,l:room", a marked empty coordinate as "zone:x,y,l:empty".
+  // A conditional trap adds ":cond" while its condition fails and ":safe"
+  // while it holds ("zone:x,y,l:room:safe").
   deathTraps: string[];
 }
 
 // The death-trap red. A marked room is filled with it (like a native is_dt
 // room); a marked EMPTY coordinate gets a dashed square of it with a cross.
 const DT_RED = "rgba(255,93,93,.9)";
+// A conditional death trap ("safe while fly = 1") is orange instead: full while
+// the condition fails, faint with a dashed outline while it holds ("safe now").
+const DT_ORANGE = "rgba(255,153,51,.9)";
+const DT_ORANGE_SAFE = "rgba(255,153,51,.3)";
+
+// A death trap's safety condition: not deadly while the session variable
+// `var` equals `value` (strings, compared exactly; unset never matches).
+export type DTCondition = { var: string; value: string };
+
+// How a cell reads as a death trap right now: not one; an unconditional trap;
+// a conditional one whose condition fails (deadly now); or one whose condition
+// holds (safe now).
+export type TrapState = "none" | "deadly" | "conditional" | "safe";
+
+// Does the condition hold with these session variables?
+export function dtConditionHolds(cond: DTCondition, vars: ReadonlyMap<string, string>): boolean {
+  return vars.has(cond.var) && vars.get(cond.var) === cond.value;
+}
 
 interface DisplayOverlap {
   room: SlimRoom; // the first room drawn there: where the marker goes
@@ -252,6 +272,10 @@ export class MapRenderer {
   // Logical "x,y,l" keys of this zone's coordinates that carry a death-trap
   // annotation, with or without a room (map pane: /death-traps).
   private deathTraps = new Map<string, ZoneCoord>();
+  // Safety conditions of this zone's death traps by logical "x,y,l" (a mark or
+  // a native is_dt room), and the session variables that decide them.
+  private trapConds = new Map<string, DTCondition>();
+  private trapVars: ReadonlyMap<string, string> = new Map();
   // Display cells shown by more than one room, recomputed only when the room
   // list changes (a pan or zoom paint just filters them by floor).
   private overlaps: DisplayOverlap[] = [];
@@ -541,13 +565,46 @@ export class MapRenderer {
   // The zone's death-trap annotations (logical coordinates). A marked room is
   // drawn like a native is_dt room; a marked coordinate with no room gets its
   // own mark, so an unknown neighbour the player marked stays visible.
-  setDeathTraps(cells: ZoneCoord[]): void {
+  // `conds` are the zone's safety conditions (a marked cell or a native is_dt
+  // room), drawn orange instead of red.
+  setDeathTraps(cells: ZoneCoord[], conds: Array<ZoneCoord & DTCondition> = []): void {
     this.deathTraps = new Map(cells.map((c) => [this.key(c), { x: c.x, y: c.y, l: c.l }]));
+    this.trapConds = new Map(conds.map((c) => [this.key(c), { var: c.var, value: c.value }]));
     this.render();
+  }
+
+  // The session variables changed: a conditional trap may turn safe or deadly.
+  // Repaints only when the zone has a condition that reads one of them.
+  setTrapVariables(vars: ReadonlyMap<string, string>): void {
+    const before = this.trapVars;
+    this.trapVars = vars;
+    for (const cond of this.trapConds.values()) {
+      if (dtConditionHolds(cond, before) !== dtConditionHolds(cond, vars)) {
+        this.render();
+        return;
+      }
+    }
   }
 
   isDeathTrapMarked(cell: ZoneCoord): boolean {
     return this.deathTraps.has(this.key(cell));
+  }
+
+  // The safety condition of the death trap at a cell, if it is one and has one
+  // (`native` is the room's own is_dt).
+  deathTrapCondition(cell: ZoneCoord, native = false): DTCondition | null {
+    const key = this.key(cell);
+    if (!native && !this.deathTraps.has(key)) return null;
+    return this.trapConds.get(key) ?? null;
+  }
+
+  // How the cell reads as a death trap right now (see TrapState).
+  trapState(cell: ZoneCoord, native = false): TrapState {
+    const key = this.key(cell);
+    if (!native && !this.deathTraps.has(key)) return "none";
+    const cond = this.trapConds.get(key);
+    if (!cond) return "deadly";
+    return dtConditionHolds(cond, this.trapVars) ? "safe" : "conditional";
   }
 
   // Whether a room of the loaded zone stands at this LOGICAL coordinate.
@@ -734,7 +791,7 @@ export class MapRenderer {
         const vU = co.has(`${r.x - 1},${r.y},${r.l}`);
         const vD = co.has(`${r.x + 1},${r.y},${r.l}`);
         const dt = this.roomIsDeathTrap(r);
-        ctx.fillStyle = dt ? "rgba(255,93,93,.7)" : "rgba(47,138,82,.6)";
+        ctx.fillStyle = dt === "none" ? "rgba(47,138,82,.6)" : dt === "deadly" ? "rgba(255,93,93,.7)" : dt === "conditional" ? DT_ORANGE : DT_ORANGE_SAFE;
         const thin = Math.max(2, 4 * S);
         const span = CELL * S;
         const axis = pipeAxis(r.ch, { hL, hR, vU, vD });
@@ -753,13 +810,28 @@ export class MapRenderer {
         // Named room square. A future room-thumbnail layer would draw here in
         // place of the flat fill; the seam is intentionally left open.
         const emo = r.i != null ? EMOJI[r.i] : undefined;
-        ctx.fillStyle = this.roomIsDeathTrap(r)
+        const dt = this.roomIsDeathTrap(r);
+        ctx.fillStyle = dt === "deadly"
           ? DT_RED
-          : emo
-            ? "rgba(47,138,82,.6)"
-            : "rgba(47,138,82,.85)";
+          : dt === "conditional"
+            ? DT_ORANGE
+            : dt === "safe"
+              ? DT_ORANGE_SAFE
+              : emo
+                ? "rgba(47,138,82,.6)"
+                : "rgba(47,138,82,.85)";
         this.roundRect(cx - half, cy - half, half * 2, half * 2, 3 * S);
         ctx.fill();
+        if (dt === "safe") {
+          // Safe now: a dashed orange outline round the faint fill.
+          ctx.save();
+          ctx.setLineDash([Math.max(2, 3 * S), Math.max(2, 3 * S)]);
+          ctx.lineWidth = Math.max(1, 1.5 * S);
+          ctx.strokeStyle = DT_ORANGE;
+          this.roundRect(cx - half, cy - half, half * 2, half * 2, 3 * S);
+          ctx.stroke();
+          ctx.restore();
+        }
         if (emo && half > 5) {
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
@@ -1062,11 +1134,12 @@ export class MapRenderer {
   }
 
   // A room is drawn as a death trap when the map data says so (`s`, is_dt) or
-  // the player marked its coordinate. Recorded for the paint record.
-  private roomIsDeathTrap(r: SlimRoom): boolean {
-    const dt = r.s || this.deathTraps.has(this.key(r));
-    if (dt) this.record.deathTraps.push(`${r.z}:${this.key(r)}:room`);
-    return dt;
+  // the player marked its coordinate; orange when it has a safety condition.
+  // Recorded for the paint record.
+  private roomIsDeathTrap(r: SlimRoom): TrapState {
+    const state = this.trapState(r, r.s);
+    if (state !== "none") this.record.deathTraps.push(`${r.z}:${this.key(r)}:room${trapRecordSuffix(state)}`);
+    return state;
   }
 
   // Marked coordinates of the active floor with no room: a dashed red square
@@ -1080,13 +1153,15 @@ export class MapRenderer {
       if (l !== AL) continue;
       const cx = y * CELL * S + this.view.ox;
       const cy = x * CELL * S + this.view.oy;
+      const state = this.trapState({ x, y, l });
       ctx.save();
-      ctx.fillStyle = "rgba(255,93,93,.18)";
+      ctx.fillStyle = state === "deadly" ? "rgba(255,93,93,.18)" : "rgba(255,153,51,.18)";
+      if (state === "safe") ctx.globalAlpha = 0.45;
       this.roundRect(cx - half, cy - half, half * 2, half * 2, 3 * S);
       ctx.fill();
       ctx.setLineDash([Math.max(2, 3 * S), Math.max(2, 3 * S)]);
       ctx.lineWidth = Math.max(1, 1.5 * S);
-      ctx.strokeStyle = DT_RED;
+      ctx.strokeStyle = state === "deadly" ? DT_RED : DT_ORANGE;
       this.roundRect(cx - half, cy - half, half * 2, half * 2, 3 * S);
       ctx.stroke();
       ctx.setLineDash([]);
@@ -1101,7 +1176,7 @@ export class MapRenderer {
       ctx.lineTo(cx - arm, cy + arm);
       ctx.stroke();
       ctx.restore();
-      this.record.deathTraps.push(`${this.zoneName}:${key}:empty`);
+      this.record.deathTraps.push(`${this.zoneName}:${key}:empty${trapRecordSuffix(state)}`);
     }
   }
 
@@ -1684,4 +1759,9 @@ export function countVerticalMarks(r: SlimRoom): {
     if (walls.includes(d)) blocked++;
   }
   return { total: open + blocked, open, blocked };
+}
+
+// The paint record's suffix for a trap state (see PaintRecord.deathTraps).
+function trapRecordSuffix(state: TrapState): string {
+  return state === "conditional" ? ":cond" : state === "safe" ? ":safe" : "";
 }

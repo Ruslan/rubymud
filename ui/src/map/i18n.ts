@@ -60,6 +60,13 @@ const en = {
   markDeathTrap: 'Mark as death trap', unmarkDeathTrap: 'Remove death-trap mark',
   markDeathTrapTitle: 'A step into a marked cell is not sent, and routes never end there.',
   deathTrapMarkFailed: 'Could not change the death-trap mark: {error}', deathTrapCell: 'death trap',
+  dtCondSummary: 'Safety condition…', dtCondSummarySet: 'Safe while {condition}…',
+  dtCondHelp: 'The trap is not deadly while a session variable equals the value, e.g. fly = 1 for a trap you survive only flying. Text is compared exactly; a trigger keeps the variable current, e.g. #var {fly} {1}.',
+  dtCondVar: 'Variable', dtCondValue: 'Value', dtCondSave: 'Save condition', dtCondMark: 'Mark as death trap with this condition',
+  dtCondClear: 'Remove condition', dtCondVarRequired: 'Enter the variable name.',
+  dtCondFailed: 'Could not change the safety condition: {error}',
+  tipDeathTrapCond: '⚠ death trap unless {condition} · {state}', tipDeathTrapSafeNow: 'safe now', tipDeathTrapDeadlyNow: 'deadly now',
+  routeThroughConditional: '⚠ goes through a conditional death trap ({conditions}): safe only while that holds',
 } as const;
 
 export type MapperMessageKey = keyof typeof en;
@@ -91,6 +98,13 @@ const ru = {
   markDeathTrap: 'Пометить смертельной ловушкой', unmarkDeathTrap: 'Снять пометку ловушки',
   markDeathTrapTitle: 'Шаг в помеченную клетку не отправляется, и маршрут туда не прокладывается.',
   deathTrapMarkFailed: 'Не удалось изменить пометку ловушки: {error}', deathTrapCell: 'смертельная ловушка',
+  dtCondSummary: 'Условие безопасности…', dtCondSummarySet: 'Безопасна, пока {condition}…',
+  dtCondHelp: 'Ловушка не смертельна, пока переменная сессии равна значению, например fly = 1 для ловушки, через которую проходят только в полёте. Текст сравнивается точно; переменную держит в актуальном виде триггер, например #var {fly} {1}.',
+  dtCondVar: 'Переменная', dtCondValue: 'Значение', dtCondSave: 'Сохранить условие', dtCondMark: 'Пометить ловушкой с этим условием',
+  dtCondClear: 'Снять условие', dtCondVarRequired: 'Введите имя переменной.',
+  dtCondFailed: 'Не удалось изменить условие безопасности: {error}',
+  tipDeathTrapCond: '⚠ смертельная ловушка, если не {condition} · {state}', tipDeathTrapSafeNow: 'сейчас безопасна', tipDeathTrapDeadlyNow: 'сейчас смертельна',
+  routeThroughConditional: '⚠ путь идёт через условную ловушку ({conditions}): безопасно, только пока условие выполняется',
 } as const satisfies Catalog;
 
 const catalogs: Readonly<Record<Locale, Catalog>> = { en, ru };

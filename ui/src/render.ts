@@ -123,6 +123,9 @@ export function createRenderer({
   let lastLiveRoom: LiveRoom | null = null;
   let lastMapRecording: MapRecordingState | null = null;
   let lastDTAllow: { armed: boolean; seq?: number; epoch?: number; leftMS?: number; at: number } = { armed: false, at: 0 };
+  // The session's variable values (session scope only), for the map panes'
+  // conditional death traps; a pane mounted later starts from the last ones.
+  let lastTrapVariables: ReadonlyMap<string, string> = new Map();
   let lastRoomScan: RoomScan | null = null;
   // The session's room-format door-opening template (mapper.ProfileSpec.DoorOpen),
   // "" until the `mapper_profile` message says otherwise — which is also the right
@@ -554,6 +557,7 @@ export function createRenderer({
           });
         }
         controller.setDoorOpenTemplate(lastDoorOpen);
+        controller.setTrapVariables(lastTrapVariables);
         controller.onDeathTrapAllow(lastDTAllow.armed, {
           seq: lastDTAllow.seq,
           epoch: lastDTAllow.epoch,
@@ -2169,6 +2173,10 @@ export function createRenderer({
   }
 
   function renderVariables(items: (Variable | ResolvedVariable)[]) {
+    // Every refresh of the variables (a trigger's #var, Settings, a reconnect)
+    // also tells the map panes, whose conditional death traps read them.
+    lastTrapVariables = sessionVariableValues(items ?? []);
+    mapControllers.forEach((c) => c.setTrapVariables(lastTrapVariables));
     const focused = document.activeElement as HTMLInputElement | null;
     const focusedKey = focused?.dataset["varKey"] ?? null;
     const focusedValue =
@@ -2546,4 +2554,18 @@ function linkifyHttpsUrls(root: HTMLElement) {
     }
     textNode.replaceWith(fragment);
   });
+}
+
+// The values the session itself holds: a resolved variable that only has its
+// profile default is not set for the server's death-trap conditions.
+export function sessionVariableValues(items: (Variable | ResolvedVariable)[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const item of items) {
+    if ("name" in item) {
+      if (item.has_value) out.set(item.name, item.value ?? "");
+    } else {
+      out.set(item.key, item.value ?? "");
+    }
+  }
+  return out;
 }

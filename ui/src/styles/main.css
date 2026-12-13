@@ -1570,6 +1570,12 @@ body {
 .map-tip__dt {
   color: #ff5d5d;
 }
+.map-tip__dt-cond {
+  color: #ff9933;
+}
+.map-tip__dt-safe {
+  opacity: 0.7;
+}
 .map-tip__seam {
   color: #f0b64e;
 }
@@ -2020,6 +2026,19 @@ body {
 }
 .map-cell-menu__mutable-choices label { white-space: nowrap; }
 .map-cell-menu__mutable-save { width: 100%; }
+.map-cell-menu__dt-cond {
+  border: 1px solid #3a2a14;
+  border-radius: 5px;
+  padding: 5px 7px;
+  color: #e6c79f;
+}
+.map-cell-menu__dt-cond summary { color: #ffb366; cursor: pointer; }
+.map-cell-menu__dt-cond p { margin: 6px 0; font-size: 11px; }
+.map-cell-menu__dt-cond-field { display: grid; grid-template-columns: 6em minmax(0, 1fr); gap: 4px; align-items: center; margin-bottom: 4px; }
+.map-cell-menu__dt-cond-field input { min-width: 0; }
+.map-cell-menu__dt-cond-error:empty { display: none; }
+.map-cell-menu__dt-cond-error { color: #ff8a8a; }
+.map-cell-menu__dt-cond-save, .map-cell-menu__dt-cond-clear { width: 100%; }
 
 .map-cell-menu {
   position: absolute;
