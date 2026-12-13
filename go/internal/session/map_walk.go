@@ -1020,6 +1020,11 @@ func (s *Session) ObserveMapWalkPosition(pos mapper.Position) {
 	st := s.mapWalkStateLocked("")
 	s.mapWalkMu.Unlock()
 	s.broadcastMapWalk(st)
+	// From a MUD line, the next hop goes once that line's triggers ran (they
+	// may change a death trap's safety condition): line_gate.go.
+	if s.deferWalkDispatch(job.id) {
+		return
+	}
 	s.dispatchMapWalk(job.id)
 }
 

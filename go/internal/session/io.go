@@ -126,6 +126,11 @@ func (s *Session) processLine(line string) {
 	var highlightDuration time.Duration
 	var wsQueueDuration time.Duration
 
+	// The line's movement decisions (a held step, the walk's next hop) wait
+	// until its trigger effects ran: see line_gate.go.
+	s.beginLine()
+	defer s.endLine()
+
 	s.mu.Lock()
 	if !s.lastCommandAt.IsZero() {
 		mudRTT = time.Since(s.lastCommandAt)
@@ -145,11 +150,6 @@ func (s *Session) processLine(line string) {
 	// runs before any regex, and reconciliation/broadcast only fire on a completed
 	// room block.
 	s.observeIncomingLine(plainText, processed)
-	// A step held by the death-trap guard waits for the queue of unconfirmed
-	// steps to drain; this line may have answered the last of them.
-	if s.holdWaiting.Load() {
-		s.checkHold()
-	}
 
 	var effects []vm.Effect
 	var routing vm.RoutingInfo

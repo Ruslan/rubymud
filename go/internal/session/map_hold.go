@@ -349,6 +349,13 @@ func (s *Session) pokeHold() {
 // look proves the steps before the held one were refused, which is not the
 // confirmation the held step waited for — the player repeats it.
 func (s *Session) checkHold() {
+	// Never in the middle of a MUD line: the line that drained the queue may
+	// still fire a trigger that changes the held step's verdict. The line
+	// checks again when it is done (endLine).
+	if !s.lineGate.TryRLock() {
+		return
+	}
+	defer s.lineGate.RUnlock()
 	s.holdMu.Lock()
 	h := s.hold
 	waiting := h != nil && h.waiting

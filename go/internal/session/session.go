@@ -219,6 +219,15 @@ type Session struct {
 	holdGen       uint64
 	holdWaiting   atomic.Bool
 	dtHoldTimeout time.Duration // tests; 0 = holdTimeout's default
+	// lineGate keeps a MUD line's movement decisions after its trigger
+	// effects (line_gate.go): the read loop holds it for writing from the room
+	// parser to the end of the line; checkHold holds it for reading and skips
+	// while a line is in progress (that line checks once it is done).
+	// lineActive and lineWalkDispatch: the walk's next hop, confirmed by this
+	// line's room event, is dispatched when the line is done. Read loop only.
+	lineGate         sync.RWMutex
+	lineActive       atomic.Bool
+	lineWalkDispatch uint64
 	// mapDTAllowEpoch identifies this session object in map_dt_allow messages:
 	// sequence numbers restart with a new session, so a client orders by
 	// (epoch, seq). Set once at first use; guarded by mapMu.
