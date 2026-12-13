@@ -2413,7 +2413,12 @@ export class MapPaneController {
       option.textContent = name;
       zone.appendChild(option);
     }
-    zone.value = seam?.to?.zone ?? room.z;
+    // A transition without a known target cell starts in its recorded target
+    // zone when that zone exists, and on no room: starting on the source cell
+    // would make one click on Save a self-portal.
+    zone.value = seam == null
+      ? room.z
+      : seam.to?.zone ?? (seam.zone !== "" && this.zoneNames.includes(seam.zone) ? seam.zone : room.z);
     details.appendChild(zone);
 
     const targetSearch = document.createElement("input");
@@ -2425,7 +2430,11 @@ export class MapPaneController {
     targetRoom.className = "map-edge-menu__input";
     const x = document.createElement("input"), y = document.createElement("input"), l = document.createElement("input");
     for (const input of [x, y, l]) { input.type = "number"; input.className = "map-edge-menu__input"; }
-    x.value = String(seam?.to?.x ?? room.x); y.value = String(seam?.to?.y ?? room.y); l.value = String(seam?.to?.l ?? room.l);
+    if (seam == null) {
+      x.value = String(room.x); y.value = String(room.y); l.value = String(room.l);
+    } else if (seam.to) {
+      x.value = String(seam.to.x); y.value = String(seam.to.y); l.value = String(seam.to.l);
+    }
     let targetRequest = 0;
     let targetAbort: AbortController | null = null;
     let targetCandidates: SlimRoom[] = [];
@@ -2537,6 +2546,7 @@ export class MapPaneController {
       };
       if (command.value.trim() === "") return refuse('portalCommandRequired');
       const key = coordKey();
+      if ([x, y, l].every((input) => input.value.trim() === "")) return refuse('portalTargetRequired');
       if (key == null) return refuse('portalCoordsInteger');
       if (targetRoom.value !== key) return refuse('portalTargetRequired');
       return { command: command.value, target: { zone: zone.value, x: coordOf(x), y: coordOf(y), l: coordOf(l) }, attrs: savedAttrs };

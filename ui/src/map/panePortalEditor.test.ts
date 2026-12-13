@@ -269,6 +269,39 @@ describe("map pane portal editor", () => {
     });
   });
 
+  describe("a transition without a known target cell", () => {
+    it.each([
+      ["repair of a dead seam into another zone", { o: 1, k: "seam", r: "parsed", p: true, tz: "Beta", c: "wade" }, ".map-cell-menu__portal-repair", "Beta"],
+      ["repair of a dead seam into an unknown zone", { o: 1, k: "seam", r: "parsed", p: true, tz: "Nowhere", c: "wade" }, ".map-cell-menu__portal-repair", "Alpha"],
+      ["properties of an unresolved tagged seam", { o: 1, k: "seam", r: "parsed", p: true, tz: "Beta", tt: 5, c: "wade" }, ".map-cell-menu__seam-props", "Beta"],
+    ] as const)("starts the %s on no room, never the source cell", async (_name, seam, opener, startZone) => {
+      clickRoom({ ...source, se: [seam] });
+      pane.root.querySelector<HTMLButtonElement>(opener)!.click();
+      const e = editor();
+      await vi.waitFor(() => expect(roomOptions(e.target).length).toBeGreaterThan(0));
+      expect(e.zone.value).toBe(startZone);
+      expect(e.target.value).toBe("");
+      e.save.click();
+      await settle();
+      expect(writes()).toHaveLength(0);
+      expect(status()).toBe("Choose the target room in the list");
+    });
+
+    it("still writes attributes of an unresolved tagged seam through its tag", async () => {
+      clickRoom({ ...source, se: [{ o: 1, k: "seam", r: "parsed", p: true, tz: "Beta", tt: 5, c: "wade" }] });
+      pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!.click();
+      const weight = pane.root.querySelector<HTMLInputElement>('[data-map-edge-attr="weight"]')!;
+      weight.value = "2";
+      weight.dispatchEvent(new FocusEvent("blur"));
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      expect(writes()[0]![0]).toBe("/api/sessions/7/map-edge-attrs");
+      expect(lastWriteBody()).toEqual({
+        zone: "Alpha", x: 0, y: 0, l: 0,
+        seam: { target_zone: "Beta", target_tag: 5, command: "wade", order: 1 }, weight: 2,
+      });
+    });
+  });
+
   describe("client-side checks", () => {
     it("asks for a transition command before sending anything", async () => {
       const e = await openNewPortal();
@@ -325,13 +358,15 @@ describe("map pane portal editor", () => {
     });
 
     it.each([
-      ["an untagged dead seam", { o: 2, k: "seam", r: "parsed", p: true, tz: "Beta", c: "climb" }],
-      ["a tagged seam without a zone", { o: 2, k: "seam", r: "parsed", p: true, tz: "", tt: 9, c: "climb" }],
-    ] as const)("sends repair attributes of %s with the new target", async (_name, seam) => {
+      ["an untagged dead seam", { o: 2, k: "seam", r: "parsed", p: true, tz: "Beta", c: "climb" }, "Beta", "6,6,0"],
+      ["a tagged seam without a zone", { o: 2, k: "seam", r: "parsed", p: true, tz: "", tt: 9, c: "climb" }, "Alpha", "7,1,0"],
+    ] as const)("sends repair attributes of %s with the new target", async (_name, seam, targetZone, choice) => {
       clickRoom({ ...source, se: [seam] });
       pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__portal-repair")!.click();
       const e = editor();
-      await vi.waitFor(() => expect(e.target.value).toBe("0,0,0"));
+      await vi.waitFor(() => expect(roomOptions(e.target).length).toBeGreaterThan(0));
+      expect(e.zone.value).toBe(targetZone);
+      expect(e.target.value).toBe("");
       expect(pane.root.querySelector(".map-edge-menu__attrs-hint")?.textContent)
         .toBe("Saved together with the portal target");
       const weight = pane.root.querySelector<HTMLInputElement>('[data-map-edge-attr="weight"]')!;
@@ -341,13 +376,14 @@ describe("map pane portal editor", () => {
       expect(writes()).toHaveLength(0);
       expect(pane.root.querySelector<HTMLInputElement>('[data-map-edge-attr="weight"]')!.value).toBe("3");
 
-      choose(e.target, "7,1,0");
+      choose(e.target, choice);
       e.save.click();
       await vi.waitFor(() => expect(writes()).toHaveLength(1));
       expect(writes()[0]![1].method).toBe("PATCH");
+      const [x, y, l] = choice.split(",").map(Number);
       expect(lastWriteBody()).toEqual({
         zone: "Alpha", x: 0, y: 0, l: 0, order: 2, command: "climb", expect_command: "climb",
-        target: { zone: "Alpha", x: 7, y: 1, l: 0 }, weight: 3,
+        target: { zone: targetZone, x, y, l }, weight: 3,
       });
     });
   });
