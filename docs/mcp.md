@@ -492,8 +492,9 @@ The host refuses a movement step into a death trap before anything is written
 to the MUD, whatever its source: typed input, hotkeys, aliases, triggers,
 timers, `#N`, speedwalk and `mud_send_command`. It applies only while the map
 position is green or yellow; with a red or lost position the step is sent. The
-step is judged from every cell the unconfirmed steps could have left the
-character in (each may have landed or not happened), along the grid, a
+step is judged from the confirmed position and from the cell after each prefix
+of the unconfirmed steps (replies come in order, so a refused step leaves the
+character where the steps before it led), along the grid, a
 recorded passage or portal, and through pipe rooms; a command that is not a
 direction word but is a portal's command or a passage's traversal phrase is
 guarded the same way. A death trap is a native `is_dt` room or a `dt`
