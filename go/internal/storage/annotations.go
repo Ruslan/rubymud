@@ -98,6 +98,23 @@ func (s *Store) DTConditionUsesVar(mapSetID int64, name string) (bool, error) {
 	return n > 0, err
 }
 
+// DTConditionVarsInSet returns the variable names the death-trap safety
+// conditions of the map set read (nil when there are none).
+func (s *Store) DTConditionVarsInSet(mapSetID int64) (map[string]struct{}, error) {
+	var names []string
+	if err := s.db.Model(&RoomAnnotation{}).Where("map_set_id = ? AND dt_safe_var IS NOT NULL", mapSetID).Distinct().Pluck("dt_safe_var", &names).Error; err != nil {
+		return nil, err
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		out[name] = struct{}{}
+	}
+	return out, nil
+}
+
 // applyDTCondition applies the condition rules to a row being written;
 // wasTrap says whether the cell was a death trap before this write (the row's
 // mark, or a native is_dt room under it). Clearing the mark clears the

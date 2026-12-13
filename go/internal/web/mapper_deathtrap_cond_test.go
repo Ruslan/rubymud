@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	appi18n "rubymud/go/internal/i18n"
+	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/session"
 	"rubymud/go/internal/storage"
 )
@@ -350,3 +351,34 @@ func TestMCPCannotRemoveADeathTrapThroughTopology(t *testing.T) {
 		t.Fatalf("delete of a plain room = %q", text)
 	}
 }
+
+// Without a live map index (the session has not loaded its map set yet) an
+// agent's #var is still checked, against the stored conditions.
+func TestMCPCommandProtectsAConditionVariableWithoutALiveIndex(t *testing.T) {
+	s, sess := setupMcpTestServer(t)
+	sid := sess.SessionID()
+	setID := seedNoFlySet(t, s, sid, false)
+	if _, err := s.store.UpsertRoomAnnotation(setID, "Z", 2, 0, 0, storage.AnnotationFields{DT: boolPtrForTest(true), DTCond: &storage.DTConditionPatch{Var: "fly", Value: "1"}}); err != nil {
+		t.Fatalf("player's mark: %v", err)
+	}
+	var indexed bool
+	sess.WithMapTracker(func(tr *mapper.Tracker) { indexed = tr.Index() != nil })
+	if indexed {
+		t.Fatal("precondition: the session must have no live index")
+	}
+	report, err := sess.SendMCPCommandReport("#var {fly} {1};#var {mood} {бодрое}")
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if len(report.Protected) != 1 || report.Protected[0] != "fly" {
+		t.Fatalf("report %+v, want fly refused", report)
+	}
+	if v, ok := sess.TrapVars()("fly"); ok {
+		t.Fatalf("fly = %q, want unset", v)
+	}
+	if v, _ := sess.TrapVars()("mood"); v != "бодрое" {
+		t.Fatalf("mood = %q, want the agent's value", v)
+	}
+}
+
+func boolPtrForTest(b bool) *bool { return &b }

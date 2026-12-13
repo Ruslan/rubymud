@@ -88,10 +88,24 @@ func (s *Session) TrapVars() mapper.VarLookup { return s.trapVars() }
 func (s *Session) dtConditionVarGuard() func(string) bool {
 	s.mapMu.Lock()
 	var vars map[string]struct{}
-	if s.mapTracker != nil {
+	indexed := s.mapTracker != nil && s.mapTracker.Index() != nil
+	if indexed {
 		vars = s.mapTracker.Index().DTConditionVars()
 	}
 	s.mapMu.Unlock()
+	if !indexed && s.store != nil {
+		// No live index (no tracker yet, or it is being rebuilt): the stored
+		// conditions of the active map set decide, as for mud_set_variable.
+		// A failed read protects every variable rather than none.
+		setID, ok, err := s.store.GetActiveMapSetID(s.sessionID)
+		if err == nil && ok {
+			vars, err = s.store.DTConditionVarsInSet(setID)
+		}
+		if err != nil {
+			log.Printf("death-trap condition variables unreadable, every variable protected: %v", err)
+			return func(string) bool { return true }
+		}
+	}
 	if len(vars) == 0 {
 		return nil
 	}
