@@ -90,14 +90,18 @@ type compiledSubstitute struct {
 }
 
 type VM struct {
-	mu                  sync.Mutex
-	store               *storage.Store
-	sessionID           int64
-	aliases             []storage.AliasRule
-	triggers            []storage.TriggerRule
-	highlights          []storage.HighlightRule
-	substitutes         []storage.SubstituteRule
-	variables           map[string]string
+	mu          sync.Mutex
+	store       *storage.Store
+	sessionID   int64
+	aliases     []storage.AliasRule
+	triggers    []storage.TriggerRule
+	highlights  []storage.HighlightRule
+	substitutes []storage.SubstituteRule
+	variables   map[string]string
+	// varSnap is a copy of variables published after every change, so code that
+	// must not take mu (the death-trap guard and routing, under the session's
+	// map lock) reads the current values (Variable).
+	varSnap             atomic.Pointer[map[string]string]
 	varPattern          *regexp.Regexp
 	loc                 atomic.Pointer[time.Location]
 	ttsFn               func(string)

@@ -131,6 +131,7 @@ func (v *VM) cmdVariable(rest string, depth int) []Result {
 		v.ensureFresh()
 	} else {
 		v.variables[normalizedName] = value
+		v.publishVariablesLocked()
 		v.rulesVersion++
 	}
 
@@ -152,11 +153,13 @@ func (v *VM) cmdUnvariable(rest string, depth int) []Result {
 		v.rulesVersion++
 		v.ensureFresh()
 		delete(v.variables, name)
+		v.publishVariablesLocked()
 	} else {
 		if _, ok := v.variables[name]; !ok {
 			return unResults("unvariable", name, 0, depth)
 		}
 		delete(v.variables, name)
+		v.publishVariablesLocked()
 		v.rulesVersion++
 	}
 	return variableChangedResults([]string{fmt.Sprintf("#unvariable: %s removed", name)}, depth)

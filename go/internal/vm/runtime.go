@@ -115,6 +115,7 @@ func (v *VM) reloadLocked() error {
 		return err
 	}
 	v.variables = variables
+	v.publishVariablesLocked()
 
 	allTriggers, err := v.store.LoadTriggersForProfiles(profileIDs)
 	if err != nil {
@@ -237,6 +238,29 @@ func (v *VM) Aliases() []storage.AliasRule {
 	out := make([]storage.AliasRule, len(v.aliases))
 	copy(out, v.aliases)
 	return out
+}
+
+// publishVariablesLocked publishes a copy of the variables for Variable. Caller
+// holds mu and calls it after every change of v.variables.
+func (v *VM) publishVariablesLocked() {
+	snap := make(map[string]string, len(v.variables))
+	for k, val := range v.variables {
+		snap[k] = val
+	}
+	v.varSnap.Store(&snap)
+}
+
+// Variable returns the current value of one session variable without taking
+// the VM lock: it reads the copy published after the latest change, so a #var
+// a trigger just ran is visible to the next command it sends. Safe to call
+// under any session lock.
+func (v *VM) Variable(name string) (string, bool) {
+	snap := v.varSnap.Load()
+	if snap == nil {
+		return "", false
+	}
+	val, ok := (*snap)[name]
+	return val, ok
 }
 
 func (v *VM) Variables() map[string]string {

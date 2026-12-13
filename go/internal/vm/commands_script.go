@@ -45,6 +45,7 @@ func (v *VM) storeVariable(name, value string) error {
 		return nil
 	}
 	v.variables[name] = value
+	v.publishVariablesLocked()
 	v.rulesVersion++
 	return nil
 }
