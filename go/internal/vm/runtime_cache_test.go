@@ -190,7 +190,7 @@ func TestReloadFromStoreRebuildsCompiledCaches(t *testing.T) {
 	}
 
 	// Simulate external/UI edit: swap trigger directly in DB
-	if err := store.DeleteTrigger(1, `^old`); err != nil {
+	if _, err := store.DeleteTrigger(1, storage.RuleRef{Pattern: `^old`}); err != nil {
 		t.Fatalf("DeleteTrigger: %v", err)
 	}
 	if err := store.SaveTrigger(1, `^new`, "newcmd", false, "default"); err != nil {

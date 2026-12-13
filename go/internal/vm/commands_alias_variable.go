@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -55,21 +56,35 @@ func (v *VM) cmdAlias(rest string, depth int) []Result {
 }
 
 func (v *VM) cmdUnalias(rest string, depth int) []Result {
-	name := strings.TrimSpace(strings.Trim(rest, "{}'\""))
+	name := strings.TrimSpace(unArgument(rest))
 	if name == "" {
 		return echoResults([]string{"#unalias: usage: #unalias {name}"}, depth)
 	}
+	var removed int64
 	if v.store != nil {
 		pid := v.primaryProfileID()
 		if pid != 0 {
-			if err := v.store.DeleteAlias(pid, name); err != nil {
-				return echoResults([]string{fmt.Sprintf("#unalias: error: %v", err)}, depth)
+			n, err := v.store.DeleteAlias(pid, name)
+			if err != nil {
+				return errorResults([]string{fmt.Sprintf("#unalias: error: %v", err)}, depth)
 			}
+			removed = n
 			v.rulesVersion++
 			v.ensureFresh()
 		}
+	} else {
+		kept := v.aliases[:0]
+		for _, a := range v.aliases {
+			if a.Name == name {
+				removed++
+				continue
+			}
+			kept = append(kept, a)
+		}
+		v.aliases = kept
+		v.rulesVersion++
 	}
-	return echoResults([]string{fmt.Sprintf("#unalias: %s removed", name)}, depth)
+	return unResults("unalias", name, removed, depth)
 }
 
 func (v *VM) cmdVariable(rest string, depth int) []Result {
@@ -123,18 +138,24 @@ func (v *VM) cmdVariable(rest string, depth int) []Result {
 }
 
 func (v *VM) cmdUnvariable(rest string, depth int) []Result {
-	name := strings.TrimSpace(strings.Trim(rest, "{}'\""))
+	name := strings.TrimSpace(unArgument(rest))
 	if name == "" {
 		return echoResults([]string{"#unvariable: usage: #unvariable {name}"}, depth)
 	}
 	if v.store != nil {
 		if err := v.store.DeleteVariable(v.sessionID, name); err != nil {
-			return echoResults([]string{fmt.Sprintf("#unvariable: error: %v", err)}, depth)
+			if errors.Is(err, storage.ErrVariableNotFound) {
+				return unResults("unvariable", name, 0, depth)
+			}
+			return errorResults([]string{fmt.Sprintf("#unvariable: error: %v", err)}, depth)
 		}
 		v.rulesVersion++
 		v.ensureFresh()
 		delete(v.variables, name)
 	} else {
+		if _, ok := v.variables[name]; !ok {
+			return unResults("unvariable", name, 0, depth)
+		}
 		delete(v.variables, name)
 		v.rulesVersion++
 	}

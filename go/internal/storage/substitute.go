@@ -134,9 +134,10 @@ func (s *Store) SaveSubstitute(profileID int64, pattern, replacement string, isG
 	return s.SaveSubstituteRule(profileID, rule)
 }
 
-// SaveSubstituteRule creates or replaces (by pattern text) a substitution or
-// gag made by the console #sub and #gag commands. An empty PatternSyntax means
-// regex.
+// SaveSubstituteRule creates or replaces a substitution or gag made by the
+// console #sub and #gag commands. Like SaveHighlight it keys on the pattern
+// text and its syntax, so an existing rule never changes syntax. An empty
+// PatternSyntax means regex.
 func (s *Store) SaveSubstituteRule(profileID int64, rule SubstituteRule) error {
 	if rule.GroupName == "" {
 		rule.GroupName = "default"
@@ -145,9 +146,8 @@ func (s *Store) SaveSubstituteRule(profileID int64, rule SubstituteRule) error {
 		return err
 	}
 	var existing SubstituteRule
-	err := s.db.Where("profile_id = ? AND pattern = ?", profileID, rule.Pattern).First(&existing).Error
+	err := s.db.Where("profile_id = ? AND pattern = ? AND pattern_syntax = ?", profileID, rule.Pattern, rule.PatternSyntax).First(&existing).Error
 	if err == nil {
-		existing.PatternSyntax = rule.PatternSyntax
 		existing.Replacement = rule.Replacement
 		existing.IsGag = rule.IsGag
 		existing.Enabled = true
@@ -166,8 +166,8 @@ func (s *Store) SaveSubstituteRule(profileID int64, rule SubstituteRule) error {
 	return s.db.Create(&rule).Error
 }
 
-// DeleteSubstitute removes the profile's substitutions and gags whose stored
-// pattern is any of patterns (the console #unsub command).
-func (s *Store) DeleteSubstitute(profileID int64, patterns ...string) error {
-	return s.db.Where("profile_id = ? AND pattern IN ?", profileID, patterns).Delete(&SubstituteRule{}).Error
+// DeleteSubstitute removes the profile's substitutions and gags that any of
+// refs names (the console #unsub command) and reports how many it removed.
+func (s *Store) DeleteSubstitute(profileID int64, refs ...RuleRef) (int64, error) {
+	return deleteRules(s.db, &SubstituteRule{}, profileID, refs)
 }

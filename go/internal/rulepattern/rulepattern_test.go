@@ -21,7 +21,7 @@ func TestCompileTranslatesSimplePatterns(t *testing.T) {
 		{"regex metacharacters are literal", "Вы получили (%1) [x]+? {a|b}.*$", `Вы получили \((.*?)\) \[x\]\+\? \{a\|b\}\.\*$`, nil},
 		{"variables are kept as tokens", "$lider сказал %1", `$lider сказал (.*)`, nil},
 		{"cyrillic variable names", "^$вожак шепчет", `^$вожак шепчет`, nil},
-		{"literal dollar not followed by a name", "цена 5$ и %1", `цена 5\$ и (.*)`, nil},
+		{"literal dollar not followed by a name", "цена 5$ и %1", `цена 5\x24 и (.*)`, nil},
 		{"double percent is a literal percent", "%% загрузки: %1", `% загрузки: (.*)`, nil},
 		{"lone percent is literal", "50% done", `50% done`, nil},
 		{"escaped capture is literal text", "%%1 и %1", `%1 и (.*)`, nil},
@@ -129,18 +129,72 @@ func TestConsoleFormRoundTrips(t *testing.T) {
 		{"(?i)a/b", Regex},
 		{"%1 waves", Pattern},
 		{"^$foe blocks", Pattern},
+		// Simple patterns that would read back as /re/ are written %/re/.
+		{"/help/", Pattern},
+		{"/w/i", Pattern},
+		{"/a/b/", Pattern},
+		{"/x", Pattern},
 	} {
-		text, ambiguous := FormatConsole(tc.pattern, tc.syntax)
-		if ambiguous {
-			t.Fatalf("FormatConsole(%q, %q) unexpectedly ambiguous", tc.pattern, tc.syntax)
-		}
+		text := FormatConsole(tc.pattern, tc.syntax)
 		p, s := ParseConsole(text)
 		if p != tc.pattern || s != tc.syntax {
 			t.Fatalf("round trip %q/%s -> %q -> %q/%s", tc.pattern, tc.syntax, text, p, s)
 		}
 	}
-	if _, ambiguous := FormatConsole("/help/", Pattern); !ambiguous {
-		t.Fatal("a simple pattern that reads as /re/ must be reported ambiguous")
+	if got := FormatConsole("/help/", Pattern); got != "%/help/" {
+		t.Fatalf("FormatConsole(/help/, pattern) = %q, want %%/help/", got)
+	}
+}
+
+// %/re/ and /re/ as simple patterns are the same rule and match the same text.
+func TestPercentSlashIsTheSimplePatternSlash(t *testing.T) {
+	a, err := Compile("/help/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Compile("%/help/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Regex != b.Regex || a.Regex != "/help/" {
+		t.Fatalf("Compile(/help/) = %q, Compile(%%/help/) = %q, want both /help/", a.Regex, b.Regex)
+	}
+}
+
+func TestSimplePatternEscapesAndDollarDigits(t *testing.T) {
+	cases := []struct {
+		src, re    string
+		match, not []string
+	}{
+		// $ before a digit is text, not a variable.
+		{src: "стоит $5", re: `стоит \x245`, match: []string{"стоит $5"}, not: []string{"стоит дорого", "стоит "}},
+		{src: "%$name here", re: `\x24name here`, match: []string{"a $name here"}, not: []string{"a bob here"}},
+		{src: "%^top", re: `\^top`, match: []string{"x ^top"}, not: []string{"top"}},
+		{src: "^%^top", re: `^\^top`, match: []string{"^top"}, not: []string{"x ^top"}},
+		{src: "cost 5%$", re: `cost 5\x24`, match: []string{"cost 5$ now"}, not: []string{"cost 5"}},
+		{src: "50%%$", re: `50%$`, match: []string{"at 50%"}, not: []string{"50% left"}},
+		{src: "$_x and $Имя", re: `$_x and $Имя`},
+	}
+	for _, tc := range cases {
+		c, err := Compile(tc.src)
+		if err != nil {
+			t.Fatalf("Compile(%q): %v", tc.src, err)
+		}
+		if c.Regex != tc.re {
+			t.Errorf("Compile(%q) = %q, want %q", tc.src, c.Regex, tc.re)
+			continue
+		}
+		re := regexp.MustCompile(c.Regex)
+		for _, s := range tc.match {
+			if !re.MatchString(s) {
+				t.Errorf("%q should match %q", tc.src, s)
+			}
+		}
+		for _, s := range tc.not {
+			if re.MatchString(s) {
+				t.Errorf("%q should not match %q", tc.src, s)
+			}
+		}
 	}
 }
 

@@ -48,7 +48,7 @@ func TestProfileScriptRoundTripsPatternSyntaxAndPriority(t *testing.T) {
 		`#nop rubymud:profile {"exported":`,
 		`#action {/^(\w+) waves$/} {cmd ^(\w+) waves$}`,
 		`#action {%1 ударил %2} {cmd %1 ударил %2} {2}`,
-		`#action {/help/} {cmd /help/} {0}`,
+		`#action {%/help/} {cmd /help/} {0}`,
 		`#action {/(?i)a/b/} {cmd (?i)a/b} {9}`,
 		`#sub {%1 arrives} {%1 comes}`,
 		`#gag {/^A rat .*/}`,

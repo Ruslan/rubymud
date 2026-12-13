@@ -101,6 +101,9 @@ func (s *Store) LoadAliasesForProfiles(profileIDs []int64) ([]AliasRule, error) 
 	return aliases, err
 }
 
-func (s *Store) DeleteAlias(profileID int64, name string) error {
-	return s.db.Where("profile_id = ? AND name = ?", profileID, name).Delete(&AliasRule{}).Error
+// DeleteAlias removes the profile's aliases with this name (the console
+// #unalias command) and reports how many it removed.
+func (s *Store) DeleteAlias(profileID int64, name string) (int64, error) {
+	result := s.db.Where("profile_id = ? AND name = ?", profileID, name).Delete(&AliasRule{})
+	return result.RowsAffected, result.Error
 }

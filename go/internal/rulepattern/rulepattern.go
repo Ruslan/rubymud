@@ -60,8 +60,9 @@ const (
 //	%0 .. %9                                any text, bound to that %N
 //	%d                                      digits, bound to the next free %N
 //	%w                                      a word (letters, digits, _), next free %N
-//	%%                                      a literal %
+//	%%  %^  %$  %/                          a literal %, ^, $ or /
 //	$name                                   a variable, matched literally
+//	                                        (name starts with a letter or _)
 //	anything else                           literal text
 //
 // A %N wildcard is lazy unless it ends the pattern, where it is greedy: in
@@ -79,7 +80,16 @@ func Compile(src string) (Compiled, error) {
 	if anchorStart {
 		start = 1
 	}
-	anchorEnd := end > start && runes[end-1] == '$'
+	// A final $ anchors unless a % escapes it: count the %s right before it
+	// (%%$ is a literal % and then the anchor, %$ a literal $).
+	anchorEnd := false
+	if end > start && runes[end-1] == '$' {
+		percents := 0
+		for k := end - 2; k >= start && runes[k] == '%'; k-- {
+			percents++
+		}
+		anchorEnd = percents%2 == 0
+	}
 	if anchorEnd {
 		end--
 	}
@@ -87,7 +97,9 @@ func Compile(src string) (Compiled, error) {
 	var out, lit strings.Builder
 	flush := func() {
 		if lit.Len() > 0 {
-			out.WriteString(regexp.QuoteMeta(lit.String()))
+			// A literal $ is written \x24, never \$: the VM expands every
+			// $name it finds in the template, escaped or not.
+			out.WriteString(strings.ReplaceAll(regexp.QuoteMeta(lit.String()), `\$`, `\x24`))
 			lit.Reset()
 		}
 	}
@@ -128,8 +140,12 @@ func Compile(src string) (Compiled, error) {
 		if r == '%' && i+1 < end {
 			next := runes[i+1]
 			switch {
-			case next == '%':
-				lit.WriteRune('%')
+			case next == '%' || next == '^' || next == '$' || next == '/':
+				// %% %^ %$ %/ are the literal character: a % that is
+				// not a capture, a ^ at the start or $ at the end that is
+				// not an anchor, $name that is not a variable, a leading /
+				// that does not make the pattern read as /re/.
+				lit.WriteRune(next)
 				i += 2
 				continue
 			case next >= '0' && next <= '9':
@@ -165,7 +181,7 @@ func Compile(src string) (Compiled, error) {
 				continue
 			}
 		}
-		if r == '$' && i+1 < end && isNameRune(runes[i+1]) {
+		if r == '$' && i+1 < end && isNameStart(runes[i+1]) {
 			flush()
 			j := i + 1
 			for j < end && isNameRune(runes[j]) {
@@ -210,6 +226,12 @@ func isNameRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
 }
 
+// isNameStart is the first rune of a $variable in a simple pattern: a letter
+// or _, so a price like $5 stays literal text.
+func isNameStart(r rune) bool {
+	return unicode.IsLetter(r) || r == '_'
+}
+
 // regexFlags are the /re/flags letters that map onto Go regexp inline flags.
 const regexFlags = "imsU"
 
@@ -242,16 +264,25 @@ func ParseConsole(arg string) (pattern, syntax string) {
 	if re, ok := ParseSlashRegex(arg); ok {
 		return re, Regex
 	}
+	// %/re/ is the simple pattern /re/: the % only keeps it from reading as a
+	// regexp (FormatConsole writes it), so the rule is stored as /re/.
+	if strings.HasPrefix(arg, "%/") {
+		if _, ok := ParseSlashRegex(arg[1:]); ok {
+			return arg[1:], Pattern
+		}
+	}
 	return arg, Pattern
 }
 
 // FormatConsole is the inverse of ParseConsole: the text a console command
-// or a script writes for a stored pattern. A simple pattern that would read
-// back as a regexp is reported with ambiguous set, so the writer can mark it.
-func FormatConsole(pattern, syntax string) (text string, ambiguous bool) {
+// or a script writes for a stored pattern, which ParseConsole reads back as
+// the same rule. A simple pattern that would read as /re/ is written %/re/.
+func FormatConsole(pattern, syntax string) string {
 	if syntax == Pattern {
-		_, looksRegex := ParseSlashRegex(pattern)
-		return pattern, looksRegex
+		if _, looksRegex := ParseSlashRegex(pattern); looksRegex {
+			return "%" + pattern
+		}
+		return pattern
 	}
-	return "/" + pattern + "/", false
+	return "/" + pattern + "/"
 }

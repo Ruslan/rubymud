@@ -2,7 +2,6 @@ package vm
 
 import (
 	"fmt"
-	"strings"
 
 	"rubymud/go/internal/storage"
 )
@@ -37,6 +36,7 @@ func (v *VM) cmdSubstitute(rest string, depth int) []Result {
 		return errorResults([]string{fmt.Sprintf("#sub: bad pattern {%s}: %v", patternArg, err)}, depth)
 	}
 
+	var notice []Result
 	rule := storage.NewSubstituteRule()
 	rule.Pattern, rule.PatternSyntax, rule.Replacement, rule.GroupName = pattern, syntax, replacement, group
 	if v.store != nil {
@@ -49,6 +49,7 @@ func (v *VM) cmdSubstitute(rest string, depth int) []Result {
 		}
 		v.rulesVersion++
 		v.ensureFresh()
+		notice = v.otherSyntaxNotice("sub", storage.SubstituteRules, pid, pattern, syntax, depth)
 	} else {
 		v.substitutes = append(v.substitutes, rule)
 		v.rulesVersion++
@@ -58,7 +59,7 @@ func (v *VM) cmdSubstitute(rest string, depth int) []Result {
 	if group != "default" {
 		msg = fmt.Sprintf("#sub {%s} {%s} {%s}", patternArg, replacement, group)
 	}
-	return echoResults([]string{msg}, depth)
+	return append(echoResults([]string{msg}, depth), notice...)
 }
 
 func (v *VM) cmdGag(rest string, depth int) []Result {
@@ -76,6 +77,7 @@ func (v *VM) cmdGag(rest string, depth int) []Result {
 		return errorResults([]string{fmt.Sprintf("#gag: bad pattern {%s}: %v", patternArg, err)}, depth)
 	}
 
+	var notice []Result
 	rule := storage.NewSubstituteRule()
 	rule.Pattern, rule.PatternSyntax, rule.IsGag, rule.GroupName = pattern, syntax, true, group
 	if v.store != nil {
@@ -88,6 +90,7 @@ func (v *VM) cmdGag(rest string, depth int) []Result {
 		}
 		v.rulesVersion++
 		v.ensureFresh()
+		notice = v.otherSyntaxNotice("gag", storage.SubstituteRules, pid, pattern, syntax, depth)
 	} else {
 		v.substitutes = append(v.substitutes, rule)
 		v.rulesVersion++
@@ -97,43 +100,37 @@ func (v *VM) cmdGag(rest string, depth int) []Result {
 	if group != "default" {
 		msg = fmt.Sprintf("#gag {%s} {%s}", patternArg, group)
 	}
-	return echoResults([]string{msg}, depth)
+	return append(echoResults([]string{msg}, depth), notice...)
 }
 
 func (v *VM) cmdUnsub(rest string, depth int) []Result {
-	pattern, _ := splitBraceArg(rest)
-	if pattern == "" {
-		pattern = strings.TrimSpace(strings.Trim(rest, "{}'\""))
-	}
-	if pattern == "" {
+	arg := unArgument(rest)
+	if arg == "" {
 		return echoResults([]string{"#unsub: usage: #unsub {pattern}"}, depth)
 	}
-	patterns := unPatterns(pattern)
-
+	refs := unRefs(arg)
+	var removed int64
 	if v.store != nil {
-		pid := v.primaryProfileID()
-		if pid != 0 {
-			if err := v.store.DeleteSubstitute(pid, patterns...); err != nil {
-				return echoResults([]string{fmt.Sprintf("#unsub: error: %v", err)}, depth)
+		if pid := v.primaryProfileID(); pid != 0 {
+			n, err := v.store.DeleteSubstitute(pid, refs...)
+			if err != nil {
+				return errorResults([]string{fmt.Sprintf("#unsub: error: %v", err)}, depth)
 			}
+			removed = n
 			v.rulesVersion++
 			v.ensureFresh()
 		}
 	} else {
 		kept := v.substitutes[:0]
 		for _, rule := range v.substitutes {
-			named := false
-			for _, p := range patterns {
-				if rule.Pattern == p {
-					named = true
-				}
+			if refsName(refs, rule.Pattern, rule.PatternSyntax) {
+				removed++
+				continue
 			}
-			if !named {
-				kept = append(kept, rule)
-			}
+			kept = append(kept, rule)
 		}
 		v.substitutes = kept
 		v.rulesVersion++
 	}
-	return echoResults([]string{fmt.Sprintf("#unsub: %s removed", pattern)}, depth)
+	return unResults("unsub", arg, removed, depth)
 }

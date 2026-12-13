@@ -259,8 +259,8 @@ func (s *Store) SaveTriggerRule(profileID int64, t TriggerRule) error {
 	return s.db.Create(&t).Error
 }
 
-// DeleteTrigger removes the profile's triggers whose stored pattern is any of
-// patterns (the console #unaction command).
-func (s *Store) DeleteTrigger(profileID int64, patterns ...string) error {
-	return s.db.Where("profile_id = ? AND pattern IN ?", profileID, patterns).Delete(&TriggerRule{}).Error
+// DeleteTrigger removes the profile's triggers that any of refs names (the
+// console #unaction command) and reports how many it removed.
+func (s *Store) DeleteTrigger(profileID int64, refs ...RuleRef) (int64, error) {
+	return deleteRules(s.db, &TriggerRule{}, profileID, refs)
 }

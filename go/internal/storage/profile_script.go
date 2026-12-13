@@ -86,11 +86,7 @@ const profileScriptVersion = "2"
 // scriptPattern is the text a script writes for a stored pattern. A simple
 // pattern that would read back as /re/ gets an explicit syntax in its meta.
 func scriptPattern(pattern, syntax string, meta map[string]any) string {
-	text, ambiguous := rulepattern.FormatConsole(pattern, syntax)
-	if ambiguous {
-		meta["pattern_syntax"] = rulepattern.Pattern
-	}
-	return text
+	return rulepattern.FormatConsole(pattern, syntax)
 }
 
 // readScriptPattern is the inverse of scriptPattern for one rule line.

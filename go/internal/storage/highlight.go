@@ -134,8 +134,11 @@ func (s *Store) LoadHighlightsForProfiles(profileIDs []int64) ([]HighlightRule, 
 	return highlights, err
 }
 
-// SaveHighlight creates or replaces (by pattern text) a highlight made by the
-// console #highlight command. An empty PatternSyntax means regex.
+// SaveHighlight creates or replaces a highlight made by the console #highlight
+// command. A rule is the pattern text and its syntax together: the same text
+// as a regexp and as a simple pattern are two rules, so re-running an old
+// command never changes what an existing rule matches. An empty PatternSyntax
+// means regex.
 func (s *Store) SaveHighlight(profileID int64, h HighlightRule) error {
 	h.ProfileID = profileID
 	if h.GroupName == "" {
@@ -145,9 +148,8 @@ func (s *Store) SaveHighlight(profileID int64, h HighlightRule) error {
 		return err
 	}
 	h.UpdatedAt = nowSQLiteTime()
-	// UPSERT by pattern
 	var existing HighlightRule
-	err := s.db.Where("profile_id = ? AND pattern = ?", profileID, h.Pattern).First(&existing).Error
+	err := s.db.Where("profile_id = ? AND pattern = ? AND pattern_syntax = ?", profileID, h.Pattern, h.PatternSyntax).First(&existing).Error
 	if err == nil {
 		h.ID = existing.ID
 		h.Position = existing.Position
@@ -161,8 +163,8 @@ func (s *Store) SaveHighlight(profileID int64, h HighlightRule) error {
 	return s.db.Create(&h).Error
 }
 
-// DeleteHighlight removes the profile's highlights whose stored pattern is any
-// of patterns (the console #unhighlight command).
-func (s *Store) DeleteHighlight(profileID int64, patterns ...string) error {
-	return s.db.Where("profile_id = ? AND pattern IN ?", profileID, patterns).Delete(&HighlightRule{}).Error
+// DeleteHighlight removes the profile's highlights that any of refs names (the
+// console #unhighlight command) and reports how many it removed.
+func (s *Store) DeleteHighlight(profileID int64, refs ...RuleRef) (int64, error) {
+	return deleteRules(s.db, &HighlightRule{}, profileID, refs)
 }

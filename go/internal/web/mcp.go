@@ -1323,7 +1323,7 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 				group = fmt.Sprintf(" [%s]", tr.GroupName)
 			}
 			// The console form: /re/ for a regexp, bare for a simple %1 pattern.
-			pattern, _ := rulepattern.FormatConsole(tr.Pattern, tr.PatternSyntax)
+			pattern := rulepattern.FormatConsole(tr.Pattern, tr.PatternSyntax)
 			sb.WriteString(fmt.Sprintf("%s%s%s → %s\n", pattern, group, flags, tr.Command))
 		}
 		content = sb.String()
