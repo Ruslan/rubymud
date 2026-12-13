@@ -144,5 +144,18 @@ describe("map pane portal editor", () => {
       expect(pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-item")!.title)
         .toBe("Target tag: 12");
     });
+
+    it("shows the server's reason when I'm here is refused", async () => {
+      anchorReply = { ok: false, reason: "session is not connected" };
+      clickRoom(source);
+      pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__anchor")!.click();
+      await vi.waitFor(() => expect(status()).toBe("Anchor failed: session is not connected"));
+    });
+
+    it("still reports a successful anchor", async () => {
+      clickRoom(source);
+      pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__anchor")!.click();
+      await vi.waitFor(() => expect(status()).toBe('Anchored at "Mossy Landing" — awaiting confirmation'));
+    });
   });
 });

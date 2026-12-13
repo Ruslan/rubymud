@@ -3729,6 +3729,10 @@ export class MapPaneController {
         },
       );
       if (!res.ok) throw new Error(await res.text());
+      // map-anchor answers 200 {ok:false, reason} when the session is not
+      // connected or has no active map set: that is a refusal, not an anchor.
+      const data: { ok?: boolean; reason?: string } = await res.json();
+      if (!data.ok) throw new Error(data.reason ?? "?");
       this.setStatus(this.i18n.t('anchored', { room: room.h }));
     } catch (err) {
       this.setStatus(
