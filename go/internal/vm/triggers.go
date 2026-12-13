@@ -74,7 +74,9 @@ func (v *VM) ApplyEffects(effects []Effect, entryID int64, buffer string, sendFn
 					variablesChanged = true
 				}
 				switch res.Kind {
-				case ResultEcho, ResultExec, ResultWebFetch:
+				case ResultEcho, ResultExec, ResultWebFetch, ResultMapAllowDT:
+					// Local results never reach the MUD; the session's echo
+					// callback runs them (#exec, #webfetch, #dtallow).
 					if echoFn != nil {
 						echoFn(res)
 					}

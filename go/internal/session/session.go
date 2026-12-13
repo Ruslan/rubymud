@@ -187,6 +187,9 @@ type Session struct {
 	// manualMoveReserved occupies the same physical-hop slot while a user
 	// command is between barrier admission and tracker FIFO publication.
 	manualMoveReserved bool
+	// mapDTAllow is the armed one-step permission to walk into a death trap
+	// (map_deathtrap.go). Guarded by mapMu.
+	mapDTAllow bool
 	nextWalk           uint64
 	nextWalkRequest    uint64
 	mapWalkEpoch       int64
@@ -1084,6 +1087,11 @@ func (s *Session) RenderLogEntry(entry storage.LogEntry) string {
 }
 
 func (s *Session) BroadcastResult(res vm.Result) {
+	if res.Kind == vm.ResultMapAllowDT {
+		// #dtallow from a trigger: the player's own rule, like typing it.
+		s.runDTAllowResult(res.Text, false)
+		return
+	}
 	if isLocalResultKind(res.Kind) {
 		for _, line := range s.runLocalResult(res) {
 			s.BroadcastResult(vm.Result{Text: line, Kind: vm.ResultEcho, TargetBuffer: res.TargetBuffer})
@@ -1121,6 +1129,10 @@ func (s *Session) Close() error {
 	// A closed transport can never confirm its outstanding hop. Stop the timer
 	// before notifying clients so reconnect/restore cannot replay a stale route.
 	s.invalidateMapWalk("session disconnected")
+	// The one-step death-trap permission belongs to this connection only.
+	s.mapMu.Lock()
+	s.mapDTAllow = false
+	s.mapMu.Unlock()
 	// Close is a hard lifecycle fence: once it returns no autorecord worker may
 	// still commit a reserved room/edge. The wait happens outside mapMu, so parser
 	// and transport state are never held behind SQLite.

@@ -221,6 +221,8 @@ func (v *VM) dispatchCommand(input string, depth int, captures []string) []Resul
 		return v.cmdStrop(rest, depth)
 	case "send":
 		return v.cmdSend(rest, depth)
+	case "dtallow":
+		return cmdDTAllow(rest, depth)
 	case "woutput":
 		buffer, afterBuffer := splitBraceArg(rest)
 		text, _ := splitBraceArg(afterBuffer)

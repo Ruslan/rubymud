@@ -150,6 +150,18 @@ const (
 	MapperTrailingData                 Key = "mapper.trailing_data"
 	MapperReconciliationDisconnected   Key = "mapper.reconciliation.session_not_connected"
 	MapperLayoutDisplayCollision       Key = "mapper.layout.display_collision"
+	MapperDTGuardBlocked               Key = "mapper.dt_guard.blocked"
+	MapperDTGuardWhereN                Key = "mapper.dt_guard.where.n"
+	MapperDTGuardWhereS                Key = "mapper.dt_guard.where.s"
+	MapperDTGuardWhereE                Key = "mapper.dt_guard.where.e"
+	MapperDTGuardWhereW                Key = "mapper.dt_guard.where.w"
+	MapperDTGuardWhereU                Key = "mapper.dt_guard.where.u"
+	MapperDTGuardWhereD                Key = "mapper.dt_guard.where.d"
+	MapperDTAllowArmed                 Key = "mapper.dt_allow.armed"
+	MapperDTAllowDisarmed              Key = "mapper.dt_allow.disarmed"
+	MapperDTAllowAgentRefused          Key = "mapper.dt_allow.agent_refused"
+	MapperDTCellMarked                 Key = "mapper.dt_cell.marked"
+	MapperDTCellUnmarked               Key = "mapper.dt_cell.unmarked"
 
 	WebAuthDesktopLocalOnly Key = "web_auth.desktop_local_only"
 	DesktopWindowSettings   Key = "desktop.window.settings"
@@ -289,6 +301,18 @@ var catalogs = map[Locale]map[Key]string{
 		MapperTrailingData:                 "trailing data",
 		MapperReconciliationDisconnected:   "session not connected",
 		MapperLayoutDisplayCollision:       "screen cell ({x}, {y}, {l}) is already occupied by {room} — choose a free cell",
+		MapperDTGuardBlocked:               "Death trap {where} — step not sent. To go there anyway, press \"Allow step into trap\" on the map pane or type #dtallow.",
+		MapperDTGuardWhereN:                "to the north",
+		MapperDTGuardWhereS:                "to the south",
+		MapperDTGuardWhereE:                "to the east",
+		MapperDTGuardWhereW:                "to the west",
+		MapperDTGuardWhereU:                "above",
+		MapperDTGuardWhereD:                "below",
+		MapperDTAllowArmed:                 "Step into a death trap allowed: the next movement command is sent even into a trap.",
+		MapperDTAllowDisarmed:              "Permission to step into a death trap withdrawn.",
+		MapperDTAllowAgentRefused:          "#dtallow is refused from an agent (MCP): only the player can allow a step into a death trap.",
+		MapperDTCellMarked:                 "cell marked as a death trap",
+		MapperDTCellUnmarked:               "death-trap mark removed",
 		WebAuthDesktopLocalOnly:            "Web Access is not available here: the desktop app is local-only. Use the mudhost server build for network access.",
 		DesktopWindowSettings:              "Settings",
 	},
@@ -299,7 +323,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperNoActiveMapSet:               "для этой сессии не выбран набор карт",
 		MapperPositionLost:                 "позиция потеряна — сначала «Я здесь»",
 		MapperAlreadyHere:                  "вы уже здесь",
-		MapperTargetDeathTrap:              "целевая комната помечена как death trap",
+		MapperTargetDeathTrap:              "цель — смертельная ловушка: маршрут туда не прокладывается",
 		MapperRouteNotFound:                "нет маршрута к цели в активном наборе карт",
 		MapperRouteVetoedOnly:              "маршрут есть, но только через грани с пометкой «не водить сюда» — снимите пометку в редакторе ребра, если туда всё-таки можно",
 		MapperRouteSummary:                 "{count} {step_word}",
@@ -425,6 +449,18 @@ var catalogs = map[Locale]map[Key]string{
 		MapperTrailingData:                 "лишние данные после JSON",
 		MapperReconciliationDisconnected:   "сессия не подключена",
 		MapperLayoutDisplayCollision:       "экранная клетка ({x}, {y}, {l}) уже занята комнатой {room} — выберите свободную клетку",
+		MapperDTGuardBlocked:               "{where} смертельная ловушка — шаг не отправлен. Чтобы пройти, нажмите «Разрешить шаг в ловушку» на панели карты или введите #dtallow.",
+		MapperDTGuardWhereN:                "На севере",
+		MapperDTGuardWhereS:                "На юге",
+		MapperDTGuardWhereE:                "На востоке",
+		MapperDTGuardWhereW:                "На западе",
+		MapperDTGuardWhereU:                "Наверху",
+		MapperDTGuardWhereD:                "Внизу",
+		MapperDTAllowArmed:                 "Шаг в смертельную ловушку разрешён: следующая команда движения уйдёт даже в ловушку.",
+		MapperDTAllowDisarmed:              "Разрешение на шаг в смертельную ловушку снято.",
+		MapperDTAllowAgentRefused:          "#dtallow от агента (MCP) не принимается: разрешить шаг в смертельную ловушку может только игрок.",
+		MapperDTCellMarked:                 "клетка помечена как смертельная ловушка",
+		MapperDTCellUnmarked:               "пометка смертельной ловушки снята",
 		WebAuthDesktopLocalOnly:            "Веб-доступ здесь недоступен: настольное приложение работает только локально. Для доступа по сети используйте серверную сборку mudhost.",
 		DesktopWindowSettings:              "Настройки",
 	},

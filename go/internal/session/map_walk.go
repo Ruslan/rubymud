@@ -222,6 +222,13 @@ func (s *Session) planMapWalk(id uint64, to mapper.Coord) MapWalkState {
 		s.mapMu.Unlock()
 		return s.finishMapWalkPlan(id, "already here")
 	}
+	// A death-trap target is refused before planning, including an empty
+	// coordinate the player marked: FindPath's own DT check sees only rooms, and
+	// with no room there it would say "no route" instead of why.
+	if s.mapTracker.Index().DeathTrapAt(to) {
+		s.mapMu.Unlock()
+		return s.finishMapWalkPlan(id, "target is a death trap")
+	}
 	res = s.mapTracker.Index().FindPath(pos.Coord, func(room *mapper.IndexRoom) bool { return room.Coord == to })
 	s.mapMu.Unlock()
 	if !res.Reachable {

@@ -105,6 +105,11 @@ type ServerMsg struct {
 	WalkCanResume    bool           `json:"walk_can_resume"`
 	WalkRevision     uint64         `json:"walk_revision,omitempty"`
 
+	// MapDTAllow is the one-step permission to walk into a death trap
+	// (Type:"map_dt_allow"): true while armed. Server state, so every tab of the
+	// session shows the same thing.
+	MapDTAllow *bool `json:"map_dt_allow,omitempty"`
+
 	// Instance-wide UI locale notification. This changes presentation only; it
 	// never reloads the VM, parser, tracker, or transport.
 	AppLanguage string `json:"app_language,omitempty"`

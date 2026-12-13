@@ -24,6 +24,11 @@ func (s *Session) sendTriggerCommand(cmd string, entryID int64, buffer string) e
 	log.Printf("trigger sending command: %q (entry=%d, buffer=%s)", cmd, entryID, buffer)
 	dir, manualMove := s.moveDir(cmd)
 	if manualMove {
+		// A step into a known death trap is not written (map_deathtrap.go). The
+		// trigger's other commands still run; each is its own command.
+		if s.guardMoveIntoDeathTrap(dir) {
+			return nil
+		}
 		if err := s.reserveManualMapMove(); err != nil {
 			return err
 		}
@@ -100,7 +105,14 @@ func (s *Session) sendCommandWithTrace(command string, source string, publishMCP
 		TargetBuffer string
 	}
 	echoMessages := make([]echoMsg, 0)
-	commands := make([]string, 0)
+	// outgoing keeps the order of MUD commands and #dtallow requests: the
+	// permission applies to the next STEP after it, so "#dtallow;n" arms before
+	// the n and "n;#dtallow;n" arms only for the second one.
+	type outgoing struct {
+		text    string
+		dtAllow bool
+	}
+	commands := make([]outgoing, 0)
 	canonicalCommands := make([]string, 0)
 	for _, r := range results {
 		if r.IsInternal && (source != "input" || (r.Depth > 0 && !r.ShowOnInput)) {
@@ -113,8 +125,10 @@ func (s *Session) sendCommandWithTrace(command string, source string, publishMCP
 			for _, line := range s.runLocalResult(r) {
 				echoMessages = append(echoMessages, echoMsg{Text: line, TargetBuffer: r.TargetBuffer})
 			}
+		case vm.ResultMapAllowDT:
+			commands = append(commands, outgoing{text: r.Text, dtAllow: true})
 		default:
-			commands = append(commands, r.Text)
+			commands = append(commands, outgoing{text: r.Text})
 		}
 	}
 
@@ -133,14 +147,25 @@ func (s *Session) sendCommandWithTrace(command string, source string, publishMCP
 		}
 	}
 
-	for _, cmd := range commands {
-		cmd = strings.TrimSpace(cmd)
+	for _, item := range commands {
+		if item.dtAllow {
+			s.runDTAllowResult(item.text, publishMCP)
+			continue
+		}
+		cmd := strings.TrimSpace(item.text)
 		if cmd == "" {
 			continue
 		}
 
 		dir, manualMove := s.moveDir(cmd)
 		if manualMove {
+			// A step into a known death trap is dropped with a local notice and
+			// nothing reaches the MUD (map_deathtrap.go). The rest of the line
+			// still runs: each command of a ";" list, #N repeat or speedwalk is
+			// checked on its own, as the tracker would predict it.
+			if s.guardMoveIntoDeathTrap(dir) {
+				continue
+			}
 			if err := s.reserveManualMapMove(); err != nil {
 				return canonicalCommands, err
 			}

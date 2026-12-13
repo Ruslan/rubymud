@@ -38,6 +38,10 @@ const (
 	ResultEcho     ResultKind = "echo"
 	ResultExec     ResultKind = "exec"
 	ResultWebFetch ResultKind = "webfetch"
+	// ResultMapAllowDT arms (Text "on") or disarms (Text "off") the session's
+	// one-step permission to walk into a death trap (#dtallow). It is a local
+	// control, never sent to the MUD; the session owns the flag.
+	ResultMapAllowDT ResultKind = "map_dt_allow"
 )
 
 type Result struct {

@@ -201,6 +201,41 @@ func (m *Manager) RefreshSharedZoneMove(mapSetID, skipSessionID int64, move stor
 	}
 }
 
+// ApplyAnnotationDTShared brings a dt annotation write to every live session
+// whose active set is mapSetID: each updates its index in place (the cell's
+// effective is_dt, or the empty-coordinate death-trap set) without losing its
+// position, and each session's tabs get annotations_changed for the cell.
+// dt=nil means the write did not touch dt: only the notification goes out.
+func (m *Manager) ApplyAnnotationDTShared(mapSetID int64, zone string, x, y, l int, dt *bool) {
+	m.mu.Lock()
+	items := make([]struct {
+		id int64
+		s  *Session
+	}, 0, len(m.sessions))
+	for id, s := range m.sessions {
+		if !s.IsClosed() {
+			items = append(items, struct {
+				id int64
+				s  *Session
+			}{id, s})
+		}
+	}
+	m.mu.Unlock()
+	for _, item := range items {
+		active, ok, err := m.store.GetActiveMapSetID(item.id)
+		if err != nil || !ok || active != mapSetID {
+			continue
+		}
+		if dt != nil {
+			item.s.ApplyAnnotationDT(zone, x, y, l, *dt)
+		}
+		item.s.BroadcastServerMsg(ServerMsg{
+			Type: "annotations_changed", MapSetID: mapSetID,
+			Zone: zone, RoomX: x, RoomY: y, RoomL: l,
+		})
+	}
+}
+
 func (m *Manager) RefreshSharedTopology(mapSetID, skipSessionID int64) {
 	m.mu.Lock()
 	items := make([]struct {
