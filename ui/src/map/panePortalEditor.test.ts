@@ -1,0 +1,148 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const fetchMock = vi.fn();
+vi.mock("../dom", () => ({
+  fetchWithToken: (url: string, init?: RequestInit) => fetchMock(url, init),
+}));
+
+import { MapPaneController } from "./pane";
+import type { SlimRoom } from "./types";
+
+// The portal editor of the map cell menu: target picker, attribute controls in
+// create and repair mode, stale selectors, and the client-side checks before a
+// portal write. Room and zone names are invented.
+
+function jsonRes(body: unknown): Response {
+  return { ok: true, json: async () => body, text: async () => JSON.stringify(body) } as unknown as Response;
+}
+
+function stubCanvas(): void {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+    () => new Proxy({}, { get: (t, p) => (p in t ? (t as never)[p] : () => {}) }) as unknown as CanvasRenderingContext2D,
+  );
+}
+
+const source: SlimRoom = {
+  z: "Alpha", t: 1, h: "Mossy Landing", x: 0, y: 0, l: 0, e: [], d: [], ch: 0, se: [],
+  p: false, i: null, s: false, dx: 0, dy: 0, dl: 0, img: 0, m: [], mb: [], g: [], gf: [],
+};
+const alphaRooms: SlimRoom[] = [
+  source,
+  { ...source, h: "Quiet Hall", x: 4, y: 4 },
+  { ...source, h: "Copper Gate", x: 7, y: 1 },
+];
+const betaRooms: SlimRoom[] = [
+  { ...source, z: "Beta", h: "Reed Bank", x: 5, y: 5 },
+  { ...source, z: "Beta", h: "Salt Steps", x: 6, y: 6 },
+];
+
+type Internal = {
+  mapSetID: number;
+  zoneNames: string[];
+  zoneCache: Map<string, SlimRoom[]>;
+  reconcileCellMenu(): void;
+  renderer: { onRoomClick?: (r: SlimRoom, x: number, y: number) => void };
+};
+
+describe("map pane portal editor", () => {
+  let pane: MapPaneController;
+  let anchorReply: unknown;
+
+  beforeEach(() => {
+    stubCanvas();
+    fetchMock.mockReset();
+    anchorReply = { ok: true, exact: true };
+    fetchMock.mockImplementation((url: string) => {
+      if (url.includes("zone=Alpha")) return Promise.resolve(jsonRes(alphaRooms));
+      if (url.includes("zone=Beta")) return Promise.resolve(jsonRes(betaRooms));
+      if (url.includes("map-anchor")) return Promise.resolve(jsonRes(anchorReply));
+      if (url.includes("map-portals") || url.includes("map-edge-attrs")) return Promise.resolve(jsonRes({ ok: true }));
+      return Promise.resolve(jsonRes({ seen: false }));
+    });
+    pane = new MapPaneController({ sessionID: 7, getActiveMapSetID: () => null });
+    document.body.appendChild(pane.root);
+    const internal = pane as unknown as Internal;
+    internal.mapSetID = 1;
+    internal.zoneNames = ["Alpha", "Beta"];
+  });
+
+  afterEach(() => {
+    pane.dispose();
+    pane.root.remove();
+    vi.restoreAllMocks();
+  });
+
+  const internal = (): Internal => pane as unknown as Internal;
+  const clickRoom = (r: SlimRoom): void => internal().renderer.onRoomClick?.(r, 100, 120);
+  const status = (): string => pane.root.querySelector(".map-pane__status-text")?.textContent ?? "";
+  const writes = (): Array<[string, RequestInit]> => fetchMock.mock.calls.filter(([url]) =>
+    String(url).includes("map-portals") || String(url).includes("map-edge-attrs")) as Array<[string, RequestInit]>;
+  const lastWriteBody = (): Record<string, unknown> => JSON.parse(String(writes().at(-1)![1].body));
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  interface Editor {
+    zone: HTMLSelectElement;
+    target: HTMLSelectElement;
+    search: HTMLInputElement;
+    x: HTMLInputElement;
+    y: HTMLInputElement;
+    l: HTMLInputElement;
+    command: HTMLInputElement;
+    save: HTMLButtonElement;
+  }
+
+  function editor(): Editor {
+    const details = pane.root.querySelector<HTMLElement>(".map-edge-menu__portal-details")!;
+    const selects = details.querySelectorAll<HTMLSelectElement>("select");
+    const [x, y, l] = [...details.querySelectorAll<HTMLInputElement>('input[type="number"]')];
+    return {
+      zone: selects[0]!, target: selects[1]!, x: x!, y: y!, l: l!,
+      search: details.querySelector<HTMLInputElement>('input[type="search"]')!,
+      command: details.querySelector<HTMLInputElement>('input[type="text"]')!,
+      save: [...details.querySelectorAll<HTMLButtonElement>("button")].find((b) => !b.classList.contains("map-edge-menu__delete"))!,
+    };
+  }
+
+  async function openNewPortal(): Promise<Editor> {
+    clickRoom(source);
+    pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__portal-add")!.click();
+    const e = editor();
+    await vi.waitFor(() => expect(e.target.querySelectorAll("option:not([disabled])").length).toBe(3));
+    return e;
+  }
+
+  function choose(select: HTMLSelectElement, value: string): void {
+    select.value = value;
+    select.dispatchEvent(new Event("change"));
+  }
+
+  function search(e: Editor, text: string): void {
+    e.search.value = text;
+    e.search.dispatchEvent(new Event("input"));
+  }
+
+  function setCoord(input: HTMLInputElement, value: string): void {
+    input.value = value;
+    input.dispatchEvent(new Event("input"));
+  }
+
+  function roomOptions(select: HTMLSelectElement): string[] {
+    return [...select.options].filter((o) => !o.disabled).map((o) => o.value);
+  }
+
+  describe("navigation and anchoring", () => {
+    it("names an exact portal's target cell in the navigation tooltip", () => {
+      clickRoom({ ...source, se: [{ o: 3, k: "seam", r: "manual", p: true, tz: "Beta", c: "enter", z: "Beta", x: 4, y: 5, l: 0 }] });
+      expect(pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-item")!.title)
+        .toBe("Target: Beta (4,5,0)");
+    });
+
+    it("keeps the tag in the navigation tooltip of a tagged seam", () => {
+      clickRoom({ ...source, se: [{ o: 0, k: "seam", r: "parsed", p: true, tz: "Beta", tt: 12, c: "enter", z: "Beta", x: 4, y: 5, l: 0 }] });
+      expect(pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-item")!.title)
+        .toBe("Target tag: 12");
+    });
+  });
+});

@@ -2284,9 +2284,14 @@ export class MapPaneController {
       );
       button.classList.add("map-cell-menu__seam-item");
       button.disabled = !seam.passable || seam.to == null;
-      button.title = button.disabled
-        ? (!seam.passable ? this.i18n.t('transitionBlocked') : this.i18n.t('targetUnresolved'))
-        : this.i18n.t('targetTag', { tag: seam.tag ?? '' });
+      // An exact portal has no tag: name its target cell, as grid contacts do.
+      button.title = !seam.passable
+        ? this.i18n.t('transitionBlocked')
+        : seam.to == null
+          ? this.i18n.t('targetUnresolved')
+          : seam.tag == null
+            ? this.i18n.t('target', { target: `${seam.to.zone} (${seam.to.x},${seam.to.y},${seam.to.l})` })
+            : this.i18n.t('targetTag', { tag: seam.tag });
       row.appendChild(button);
       const props = document.createElement("button");
       props.type = "button";
