@@ -60,8 +60,8 @@ test("hash commands typed into the input line script the game and persist", asyn
 
   // #action / #act: a pushed MUD line fires the trigger, its command carries
   // the captured value; a trigger can store a capture in a variable and use it.
-  await typeLine(page, "#action {^(\\w+) waves at you\\.$} {wave %1}");
-  await typeLine(page, "#act {^The chest holds (\\d+) coins\\.$} {#var {loot} {%1};say found $loot coins}");
+  await typeLine(page, "#action {/^(\\w+) waves at you\\.$/} {wave %1}");
+  await typeLine(page, "#act {/^The chest holds (\\d+) coins\\.$/} {#var {loot} {%1};say found $loot coins}");
   await live.pushLines("Ilsa waves at you.");
   await expectSent("wave Ilsa");
   await live.pushLines("The chest holds 42 coins.");
@@ -125,7 +125,7 @@ test("hash commands typed into the input line script the game and persist", asyn
   await typeLine(page, "gt coin chest");
   await expectSent("gt coin chest");
   // #unaction removes the trigger: the line no longer fires it.
-  await typeLine(page, "#unaction {^(\\w+) waves at you\\.$}");
+  await typeLine(page, "#unaction {/^(\\w+) waves at you\\.$/}");
   await pushAndShow(page, "Ilsa waves at you.");
   await typeLine(page, "sentinel two");
   await expectSent("sentinel two");
@@ -142,7 +142,7 @@ test("console patterns follow variables, captures, buttons and un-commands", asy
   // the variable when it changes (docs/agents/vm.md, Pattern Template Matchers).
   await typeLine(page, "#var {foe} {ogre}");
   await typeLine(page, "#highlight {underline} {$foe}");
-  await typeLine(page, "#action {^$foe blocks the way\\.$} {kick $foe}");
+  await typeLine(page, "#action {/^$foe blocks the way\\.$/} {kick $foe}");
   await pushAndShow(page, "ogre blocks the way.");
   await expectSent("kick ogre");
   await expectStyled(page, "ogre blocks the way.", "ogre", "text-decoration-line", "underline");
@@ -154,13 +154,13 @@ test("console patterns follow variables, captures, buttons and un-commands", asy
   expect(live.query(`SELECT pattern FROM highlight_rules`)).toEqual([{ pattern: "$foe" }]);
 
   // #sub with captures in the replacement.
-  await typeLine(page, "#sub {^(\\w+) arrives from the (\\w+)\\.$} {%1 comes in from the %2.}");
+  await typeLine(page, "#sub {/^(\\w+) arrives from the (\\w+)\\.$/} {%1 comes in from the %2.}");
   await pushAndShow(page, "Bram arrives from the north.");
   await expect(lineWithText(page, "Bram comes in from the north.")).toHaveCount(1);
   await expect(lineWithText(page, "Bram arrives from the north.")).toHaveCount(0);
 
   // A button trigger sends nothing by itself; clicking its button sends the command.
-  await typeLine(page, "#action {^A coin glints\\.$} {get coin} {loot} {button}");
+  await typeLine(page, "#action {/^A coin glints\\.$/} {get coin} {loot} {button}");
   await pushAndShow(page, "A coin glints.");
   await typeLine(page, "sentinel button");
   await expectSent("sentinel button");
@@ -175,9 +175,9 @@ test("console patterns follow variables, captures, buttons and un-commands", asy
   await expectSent("get монету from сундук");
 
   // The un-commands remove what they name, $var templates included.
-  await typeLine(page, "#unaction {^$foe blocks the way\\.$}");
+  await typeLine(page, "#unaction {/^$foe blocks the way\\.$/}");
   await typeLine(page, "#unhighlight {$foe}");
-  await typeLine(page, "#unsub {^(\\w+) arrives from the (\\w+)\\.$}");
+  await typeLine(page, "#unsub {/^(\\w+) arrives from the (\\w+)\\.$/}");
   // $foe is still troll: this exact line fired the trigger and was
   // highlighted above, so only the removals keep it quiet and plain now.
   await expect(outputLine(page, "troll blocks the way.")).toHaveCount(1);
@@ -218,23 +218,26 @@ test("rules created by clicking in Settings script the game and persist", async 
   await expectRow(settings, "fetch", "get %1 from $stash");
 
   await openSection(settings, "Triggers");
-  await settings.getByPlaceholder("Pattern (Regex)").fill("^(\\w+) bows to you\\.$");
+  // A new rule starts as a simple pattern; this one is a regexp, chosen explicitly.
+  await expect(settings.locator(".editor-box select.pattern-syntax")).toHaveValue("pattern");
+  await settings.locator(".editor-box select.pattern-syntax").selectOption("regex");
+  await settings.getByPlaceholder("Pattern ($vars literal)").fill("^(\\w+) bows to you\\.$");
   await settings.getByPlaceholder("Command", { exact: true }).fill("bow %1");
   await settings.getByRole("button", { name: "Add", exact: true }).click();
   await expectRow(settings, "^(\\w+) bows to you\\.$", "bow %1");
 
   await openSection(settings, "Substitutions");
-  await settings.getByPlaceholder("Pattern (Regex, $vars literal)").fill("old mill");
+  await settings.getByPlaceholder("Pattern ($vars literal)").fill("old mill");
   await settings.getByPlaceholder("Replacement (%0, %1, $vars)").fill("crooked mill");
   await settings.getByRole("button", { name: "Add", exact: true }).click();
   await expectRow(settings, "old mill", "crooked mill");
-  await settings.getByPlaceholder("Pattern (Regex, $vars literal)").fill("^Dust swirls");
+  await settings.getByPlaceholder("Pattern ($vars literal)").fill("^Dust swirls");
   await settings.locator(".editor-box label.checkbox-label").filter({ hasText: "Gag" }).locator("input").check();
   await settings.getByRole("button", { name: "Add", exact: true }).click();
   await expectRow(settings, "^Dust swirls", "(hidden)");
 
   await openSection(settings, "Highlights");
-  await settings.getByPlaceholder("Pattern (Regex)").fill("Beacon");
+  await settings.getByPlaceholder("Pattern ($vars literal)").fill("Beacon");
   await settings.locator(".editor-box .color-field").filter({ hasText: "FG" }).locator("select").selectOption("red");
   await settings.locator(".editor-box label.checkbox-label").filter({ hasText: "Bold" }).locator("input").check();
   await settings.getByRole("button", { name: "Add", exact: true }).click();
@@ -288,6 +291,108 @@ test("rules created by clicking in Settings script the game and persist", async 
   await pushAndShow(page, "Mira bows to you.");
   await typeLine(page, "sentinel off");
   await expectSent("sentinel off");
+});
+
+test("simple %N patterns, #group, #math and unknown commands work live", async ({ page }) => {
+  test.setTimeout(150_000);
+  const live = await startStack(page);
+  await openGame(page);
+  await connect(page, 1);
+
+  // A %1 trigger typed in the console: no regexp, the capture goes into the
+  // command. ^ and $ anchor only because they are written; the dot is a dot.
+  await typeLine(page, "#action {^%1 salutes you.$} {salute %1}");
+  await live.pushLines("Torvin salutes you.");
+  await expectSent("salute Torvin");
+  await pushAndShow(page, "Torvin salutes you!", "Torvin salutes you. Twice.");
+  await typeLine(page, "sentinel pattern");
+  await expectSent("sentinel pattern");
+  // Unanchored by default: the text may sit anywhere in the line; %w is one word.
+  await typeLine(page, "#act {%w hands you %d coins} {thank %1 for %2}");
+  await live.pushLines("Suddenly Bram hands you 12 coins, grinning.");
+  await expectSent("thank Bram for 12");
+  expect(live.query(`SELECT pattern, pattern_syntax FROM trigger_rules ORDER BY id`)).toEqual([
+    { pattern: "^%1 salutes you.$", pattern_syntax: "pattern" },
+    { pattern: "%w hands you %d coins", pattern_syntax: "pattern" },
+  ]);
+
+  // The same kind of rule made in Settings in pattern mode, with the regexp
+  // it compiles to shown before saving.
+  const settings = await openSettings(page);
+  await openSection(settings, "Triggers");
+  await expectRow(settings, "^%1 salutes you.$", "salute %1");
+  await expect(settingsRow(settings, "^%1 salutes you.$").locator(".syntax-badge")).toHaveAttribute("data-syntax", "pattern");
+  await expect(settings.locator(".editor-box select.pattern-syntax")).toHaveValue("pattern");
+  await settings.getByPlaceholder("Pattern ($vars literal)").fill("^%1 curtsies to you.$");
+  await expect(settings.locator(".editor-box [data-testid=pattern-preview] code")).toHaveText("^(.*?) curtsies to you\\.$");
+  await settings.getByPlaceholder("Command", { exact: true }).fill("curtsy %1");
+  await settings.getByRole("button", { name: "Add", exact: true }).click();
+  await expectRow(settings, "^%1 curtsies to you.$", "curtsy %1");
+  await expect(settingsRow(settings, "^%1 curtsies to you.$").locator(".syntax-badge")).toHaveAttribute("data-syntax", "pattern");
+  // Reopened for editing, it is still a simple pattern.
+  await settingsRow(settings, "^%1 curtsies to you.$").getByRole("button", { name: "Edit" }).click();
+  await expect(settings.locator(".inline-edit-panel select.pattern-syntax")).toHaveValue("pattern");
+  await settings.locator(".inline-edit-actions").getByRole("button", { name: "Cancel" }).click();
+  await page.bringToFront();
+  await live.pushLines("Mira curtsies to you.");
+  await expectSent("curtsy Mira");
+  await pushAndShow(page, "Mira curtsies to you twice.");
+  await typeLine(page, "sentinel settings pattern");
+  await expectSent("sentinel settings pattern");
+
+  // #group off silences every rule of the group in the running game, and
+  // Settings shows the group switched off; #group on brings it back.
+  await typeLine(page, "#action {^The gong sounds.$} {listen} {alarms}");
+  await typeLine(page, "#highlight {bold,256:196} {gong} {alarms}");
+  await live.pushLines("The gong sounds.");
+  await expectSent("listen");
+  await typeLine(page, "#group off alarms");
+  await expect(lineWithText(page, "#group {alarms} off: 2 rules")).toHaveCount(1);
+  await pushAndShow(page, "The gong sounds.");
+  await typeLine(page, "sentinel group off");
+  await expectSent("sentinel group off");
+  await expect(outputLine(page, "The gong sounds.").last().locator(".output-text span")).toHaveCount(0);
+  expect(live.query(`SELECT enabled FROM trigger_rules WHERE group_name = 'alarms'`)).toEqual([{ enabled: 0 }]);
+  await settings.bringToFront();
+  await openSection(settings, "Groups");
+  const alarms = settings.locator("table.data-table tbody tr").filter({ has: settings.locator("td.value-cell", { hasText: /^alarms$/ }) });
+  await expect(alarms).toContainText("0 on");
+  await expect(alarms).toContainText("2 off");
+  await page.bringToFront();
+  await typeLine(page, "#group on alarms");
+  await live.pushLines("The gong sounds.");
+  await expectSent("listen");
+  await settings.bringToFront();
+  await openSection(settings, "Triggers");
+  await openSection(settings, "Groups");
+  await expect(alarms).toContainText("2 on");
+  await settings.close();
+  await page.bringToFront();
+
+  // #math: a counter kept by a trigger, used in the command it sends.
+  await typeLine(page, "#var {kills} {0}");
+  await typeLine(page, "#action {^%1 dies.$} {#math {kills} {$kills + 1};say %1 down, kills $kills}");
+  await live.pushLines("A rat dies.");
+  await expectSent("say A rat down, kills 1");
+  await live.pushLines("A bat dies.");
+  await expectSent("say A bat down, kills 2");
+  await typeLine(page, "#math {share} {int($kills * 10 / 3)}");
+  await typeLine(page, "say share $share");
+  await expectSent("say share 6");
+  await expect.poll(() => sessionVariable("kills")).toBe("2");
+
+  // An unknown #command is a local error and never reaches the MUD; #send
+  // is how a line starting with # is sent.
+  await typeLine(page, "#wiat 2");
+  await expect(lineWithText(page, "#wiat: unknown command")).toHaveCount(1);
+  await typeLine(page, "#alias {slow} {#delya 1;look}");
+  await typeLine(page, "slow");
+  await expectSent("look");
+  await expect(lineWithText(page, "#delya: unknown command")).toHaveCount(1);
+  await typeLine(page, "#send {#wiat 2}");
+  await expectSent("#wiat 2");
+  await typeLine(page, "sentinel unknown");
+  await expectSent("sentinel unknown");
 });
 
 async function startStack(page: Page): Promise<LiveStack> {
