@@ -49,6 +49,18 @@ func (h dtGuardHarness) holdNotices(t *testing.T, needle string) int {
 	return n
 }
 
+// waitHoldReleased waits until the hold has let out what it may of its queue
+// and is gone: a timer or a reply ends the wait on another goroutine, writes
+// its notice, and only then sends the line's remaining commands.
+func (h dtGuardHarness) waitHoldReleased(t *testing.T) {
+	t.Helper()
+	waitForWithin(t, 3*time.Second, func() bool {
+		h.s.holdMu.Lock()
+		defer h.s.holdMu.Unlock()
+		return h.s.hold == nil
+	})
+}
+
 func newHoldHarness(t *testing.T) dtGuardHarness {
 	h := newDTGuardHarness(t)
 	h.markDT(t, 0, 1, true)
@@ -127,6 +139,9 @@ func TestDTHoldDropsTheLineWhenAnUnknownReplyLeavesTheStepUnanswered(t *testing.
 	h.send(t, "s;e;смотреть;w", "input")
 	h.s.processLine("Решётка не поддаётся.")
 	waitForWithin(t, 3*time.Second, func() bool { return h.holdNotices(t, "not confirmed in time") == 1 })
+	// The timer writes the notice first and then releases the rest of the line
+	// (the look); wait until that release is over before reading the wire.
+	h.waitHoldReleased(t)
 	if got := h.conn.String(); got != "s\nсмотреть\n" {
 		t.Fatalf("sent %q, want s, then only the look of the held line", got)
 	}
