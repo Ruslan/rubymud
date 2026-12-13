@@ -175,3 +175,39 @@ func TestMCPGetTriggersShowsPatternSyntax(t *testing.T) {
 		t.Fatalf("priority 2 is not listed first: %s", text)
 	}
 }
+
+// The substitution preview runs the live matcher: simple patterns with their
+// capture numbers, Go inline flags the browser's RegExp rejects, and the
+// session's $vars.
+func TestPatternPreviewRunsASubstitutionOnASample(t *testing.T) {
+	s, sess := setupTestServer(t)
+	ts := httptest.NewServer(s.httpServer.Handler)
+	defer ts.Close()
+	if err := s.store.SetVariable(sess.SessionID(), "target", "Хрумзис"); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		body map[string]any
+		want patternPreviewResponse
+	}{
+		{map[string]any{"syntax": "pattern", "pattern": "%2 arrives from the %1.", "replacement": "%1: %2", "sample": "Bram arrives from the north."},
+			patternPreviewResponse{Syntax: "pattern", Regex: `(.*?) arrives from the (.*?)\.`, Valid: true, Matched: true, Result: "north: Bram"}},
+		{map[string]any{"syntax": "regex", "pattern": "(?i)$target", "replacement": "<цель>", "sample": "ХРУМЗИС стоит здесь.", "session_id": sess.SessionID()},
+			patternPreviewResponse{Syntax: "regex", Regex: "(?i)$target", Valid: true, Matched: true, Result: "<цель> стоит здесь."}},
+		{map[string]any{"syntax": "pattern", "pattern": "^A rat", "is_gag": true, "sample": "A rat squeaks."},
+			patternPreviewResponse{Syntax: "pattern", Regex: "^A rat", Valid: true, Matched: true, Gagged: true}},
+		{map[string]any{"syntax": "pattern", "pattern": "^A rat", "is_gag": true, "sample": "The rat squeaks."},
+			patternPreviewResponse{Syntax: "pattern", Regex: "^A rat", Valid: true, Result: "The rat squeaks."}},
+	}
+	for _, tc := range cases {
+		resp := ruleJSON(t, s, ts, http.MethodPost, "/api/patterns/preview", tc.body)
+		var got patternPreviewResponse
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != tc.want {
+			t.Errorf("preview %v = %+v, want %+v", tc.body, got, tc.want)
+		}
+	}
+}
