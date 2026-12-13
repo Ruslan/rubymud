@@ -32,6 +32,7 @@ import (
 	"rubymud/go/internal/colorreg"
 	"rubymud/go/internal/firstrun"
 	appi18n "rubymud/go/internal/i18n"
+	"rubymud/go/internal/rulepattern"
 	"rubymud/go/internal/session"
 	"rubymud/go/internal/storage"
 	"rubymud/go/internal/updatecheck"
@@ -569,6 +570,7 @@ func newServer(listener WebListenerConfig, manager *session.Manager, store *stor
 		})
 
 		r.Get("/colors", s.listColors)
+		r.Post("/patterns/preview", s.previewPattern)
 
 		r.Route("/map-sets", func(r chi.Router) {
 			r.Get("/", s.listMapSets)
@@ -2411,12 +2413,18 @@ func (s *Server) createProfileTrigger(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	var t storage.TriggerRule
+	// A client that does not send pattern_syntax or priority made a regexp at
+	// the default priority, as before they existed.
+	t := storage.TriggerRule{PatternSyntax: rulepattern.Regex, Priority: storage.DefaultTriggerPriority}
 	if err := json.NewDecoder(r.Body).Decode(&t); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	t.ProfileID = pid
+	if err := validateRulePattern(t.Pattern, t.PatternSyntax); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if err := s.store.CreateTrigger(t); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -2438,13 +2446,22 @@ func (s *Server) updateProfileTrigger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Fields the request leaves out keep their stored values (a client that
+	// does not know pattern_syntax or priority must not reset them).
 	var t storage.TriggerRule
+	if existing, err := s.store.GetTrigger(id); err == nil && existing.ProfileID == pid {
+		t = *existing
+	}
 	if err := json.NewDecoder(r.Body).Decode(&t); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	t.ID = id
 	t.ProfileID = pid
+	if err := validateRulePattern(t.Pattern, t.PatternSyntax); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if err := s.store.UpdateTrigger(t); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -2497,12 +2514,16 @@ func (s *Server) createProfileHighlight(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	var h storage.HighlightRule
+	h := storage.HighlightRule{PatternSyntax: rulepattern.Regex}
 	if err := json.NewDecoder(r.Body).Decode(&h); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	h.ProfileID = pid
+	if err := validateRulePattern(h.Pattern, h.PatternSyntax); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if err := s.store.CreateHighlight(h); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -2525,12 +2546,19 @@ func (s *Server) updateProfileHighlight(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var h storage.HighlightRule
+	if existing, err := s.store.GetHighlight(id); err == nil && existing.ProfileID == pid {
+		h = *existing
+	}
 	if err := json.NewDecoder(r.Body).Decode(&h); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	h.ID = id
 	h.ProfileID = pid
+	if err := validateRulePattern(h.Pattern, h.PatternSyntax); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if err := s.store.UpdateHighlight(h); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -2583,12 +2611,16 @@ func (s *Server) createProfileSub(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	var sub storage.SubstituteRule
+	sub := storage.SubstituteRule{PatternSyntax: rulepattern.Regex}
 	if err := json.NewDecoder(r.Body).Decode(&sub); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	sub.ProfileID = pid
+	if err := validateRulePattern(sub.Pattern, sub.PatternSyntax); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if err := s.store.CreateSubstitute(sub); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -2611,12 +2643,19 @@ func (s *Server) updateProfileSub(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var sub storage.SubstituteRule
+	if existing, err := s.store.GetSubstitute(id); err == nil && existing.ProfileID == pid {
+		sub = *existing
+	}
 	if err := json.NewDecoder(r.Body).Decode(&sub); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	sub.ID = id
 	sub.ProfileID = pid
+	if err := validateRulePattern(sub.Pattern, sub.PatternSyntax); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if err := s.store.UpdateSubstitute(sub); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

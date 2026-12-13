@@ -1,0 +1,177 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"rubymud/go/internal/rulepattern"
+	"rubymud/go/internal/storage"
+)
+
+func ruleJSON(t *testing.T, s *Server, ts *httptest.Server, method, path string, body any) *http.Response {
+	t.Helper()
+	var reader *bytes.Buffer
+	if body != nil {
+		payload, _ := json.Marshal(body)
+		reader = bytes.NewBuffer(payload)
+	} else {
+		reader = bytes.NewBuffer(nil)
+	}
+	req, err := newAuthenticatedRequest(method, ts.URL+path, reader, s.apiToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	return resp
+}
+
+func TestTriggersAPIKeepsPatternSyntaxAndPriority(t *testing.T) {
+	s, _ := setupTestServer(t)
+	ts := httptest.NewServer(s.httpServer.Handler)
+	defer ts.Close()
+
+	// A client that knows nothing of syntaxes makes a regexp at priority 5.
+	if resp := ruleJSON(t, s, ts, http.MethodPost, "/api/profiles/1/triggers", map[string]any{
+		"pattern": `^(\w+) bows\.$`, "command": "bow %1", "enabled": true,
+	}); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST legacy trigger = %d", resp.StatusCode)
+	}
+	if resp := ruleJSON(t, s, ts, http.MethodPost, "/api/profiles/1/triggers", map[string]any{
+		"pattern": "%1 bows.", "pattern_syntax": "pattern", "priority": 0, "command": "bow %1", "enabled": true,
+	}); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST pattern trigger = %d", resp.StatusCode)
+	}
+	if resp := ruleJSON(t, s, ts, http.MethodPost, "/api/profiles/1/triggers", map[string]any{
+		"pattern": "%1 и %1", "pattern_syntax": "pattern", "command": "x", "enabled": true,
+	}); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("POST bad simple pattern = %d, want 400", resp.StatusCode)
+	}
+	if resp := ruleJSON(t, s, ts, http.MethodPost, "/api/profiles/1/triggers", map[string]any{
+		"pattern": "x", "pattern_syntax": "glob", "command": "x", "enabled": true,
+	}); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("POST unknown syntax = %d, want 400", resp.StatusCode)
+	}
+
+	triggers, _ := s.store.ListTriggers(1)
+	if len(triggers) != 2 {
+		t.Fatalf("triggers = %+v", triggers)
+	}
+	// Listed in the order they are checked: priority 0 first.
+	if triggers[0].Pattern != "%1 bows." || triggers[0].PatternSyntax != rulepattern.Pattern || triggers[0].Priority != 0 {
+		t.Fatalf("pattern trigger = %+v", triggers[0])
+	}
+	if triggers[1].PatternSyntax != rulepattern.Regex || triggers[1].Priority != storage.DefaultTriggerPriority {
+		t.Fatalf("legacy trigger = %+v", triggers[1])
+	}
+
+	// An update that leaves the new fields out keeps them.
+	if resp := ruleJSON(t, s, ts, http.MethodPut, fmt.Sprintf("/api/profiles/1/triggers/%d", triggers[0].ID), map[string]any{
+		"pattern": "%1 bows low.", "command": "bow %1", "enabled": true, "position": triggers[0].Position,
+	}); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("PUT = %d", resp.StatusCode)
+	}
+	updated, _ := s.store.GetTrigger(triggers[0].ID)
+	if updated.Pattern != "%1 bows low." || updated.PatternSyntax != rulepattern.Pattern || updated.Priority != 0 {
+		t.Fatalf("updated = %+v", updated)
+	}
+	// Switching the syntax is explicit.
+	if resp := ruleJSON(t, s, ts, http.MethodPut, fmt.Sprintf("/api/profiles/1/triggers/%d", triggers[0].ID), map[string]any{
+		"pattern": `^(\w+) bows low\.$`, "pattern_syntax": "regex", "command": "bow %1", "enabled": true, "position": triggers[0].Position,
+	}); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("PUT syntax switch = %d", resp.StatusCode)
+	}
+	updated, _ = s.store.GetTrigger(triggers[0].ID)
+	if updated.PatternSyntax != rulepattern.Regex {
+		t.Fatalf("after explicit switch = %+v", updated)
+	}
+}
+
+func TestHighlightAndSubstituteAPIStorePatternSyntax(t *testing.T) {
+	s, _ := setupTestServer(t)
+	ts := httptest.NewServer(s.httpServer.Handler)
+	defer ts.Close()
+
+	if resp := ruleJSON(t, s, ts, http.MethodPost, "/api/profiles/1/highlights", map[string]any{
+		"pattern": "(%d)", "pattern_syntax": "pattern", "fg": "red", "enabled": true,
+	}); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST highlight = %d", resp.StatusCode)
+	}
+	if resp := ruleJSON(t, s, ts, http.MethodPost, "/api/profiles/1/subs", map[string]any{
+		"pattern": "old mill", "replacement": "new mill", "enabled": true,
+	}); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST sub = %d", resp.StatusCode)
+	}
+	hls, _ := s.store.ListHighlights(1)
+	subs, _ := s.store.ListSubstitutes(1)
+	if hls[0].PatternSyntax != rulepattern.Pattern || subs[0].PatternSyntax != rulepattern.Regex {
+		t.Fatalf("highlight %+v sub %+v", hls[0], subs[0])
+	}
+	if resp := ruleJSON(t, s, ts, http.MethodPut, fmt.Sprintf("/api/profiles/1/highlights/%d", hls[0].ID), map[string]any{
+		"pattern": "[%d]", "fg": "red", "enabled": true, "position": hls[0].Position,
+	}); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("PUT highlight = %d", resp.StatusCode)
+	}
+	if h, _ := s.store.GetHighlight(hls[0].ID); h.PatternSyntax != rulepattern.Pattern || h.Pattern != "[%d]" {
+		t.Fatalf("updated highlight = %+v", h)
+	}
+}
+
+func TestPatternPreviewUsesTheVMTranslation(t *testing.T) {
+	s, _ := setupTestServer(t)
+	ts := httptest.NewServer(s.httpServer.Handler)
+	defer ts.Close()
+
+	cases := []struct {
+		syntax, pattern string
+		want            patternPreviewResponse
+	}{
+		{"pattern", "^%1 ударил %2.", patternPreviewResponse{Syntax: "pattern", Regex: `^(.*?) ударил (.*?)\.`, Valid: true}},
+		{"pattern", "$foe бьёт %1", patternPreviewResponse{Syntax: "pattern", Regex: `$foe бьёт (.*)`, Valid: true}},
+		{"regex", `(?i)$target1`, patternPreviewResponse{Syntax: "regex", Regex: `(?i)$target1`, Valid: true}},
+		{"regex", `a(b`, patternPreviewResponse{Syntax: "regex", Regex: `a(b`, Error: "error parsing regexp: missing closing ): `a(b`"}},
+		{"pattern", "%1 и %1", patternPreviewResponse{Syntax: "pattern", Error: "%1 is used twice"}},
+	}
+	for _, tc := range cases {
+		resp := ruleJSON(t, s, ts, http.MethodPost, "/api/patterns/preview", map[string]string{"syntax": tc.syntax, "pattern": tc.pattern})
+		var got patternPreviewResponse
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != tc.want {
+			t.Errorf("preview %s %q = %+v, want %+v", tc.syntax, tc.pattern, got, tc.want)
+		}
+	}
+}
+
+func TestMCPGetTriggersShowsPatternSyntax(t *testing.T) {
+	s, sess := setupTestServer(t)
+	for _, line := range []string{
+		`#action {/^(\w+) waves$/} {wave %1}`,
+		`#action {%1 ударил %2} {помочь %1} {2} {бой}`,
+	} {
+		sess.SendCommand(line, "input")
+	}
+	res, err := s.mcpCallTool(context.Background(), json.RawMessage(fmt.Sprintf(`{"name":"mud_get_triggers","arguments":{"session_id":%d}}`, sess.SessionID())), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := fmt.Sprint(res)
+	for _, want := range []string{`/^(\w+) waves$/ [default] → wave %1`, `%1 ударил %2 [бой] [priority 2] → помочь %1`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("mud_get_triggers = %s\nwant a line %q", text, want)
+		}
+	}
+	if strings.Index(text, "ударил") > strings.Index(text, "waves") {
+		t.Fatalf("priority 2 is not listed first: %s", text)
+	}
+}

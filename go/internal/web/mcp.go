@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"rubymud/go/internal/buildinfo"
+	"rubymud/go/internal/rulepattern"
 	"rubymud/go/internal/storage"
 )
 
@@ -1298,6 +1299,7 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			return nil, err
 		}
 		triggers, err := s.store.LoadTriggersForProfiles(profileIDs)
+		storage.SortTriggersByPriority(triggers)
 		if err != nil {
 			return nil, err
 		}
@@ -1313,11 +1315,16 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			if tr.IsButton {
 				flags += " [button]"
 			}
+			if tr.Priority != storage.DefaultTriggerPriority {
+				flags += fmt.Sprintf(" [priority %d]", tr.Priority)
+			}
 			group := ""
 			if tr.GroupName != "" {
 				group = fmt.Sprintf(" [%s]", tr.GroupName)
 			}
-			sb.WriteString(fmt.Sprintf("/%s/%s%s → %s\n", tr.Pattern, group, flags, tr.Command))
+			// The console form: /re/ for a regexp, bare for a simple %1 pattern.
+			pattern, _ := rulepattern.FormatConsole(tr.Pattern, tr.PatternSyntax)
+			sb.WriteString(fmt.Sprintf("%s%s%s → %s\n", pattern, group, flags, tr.Command))
 		}
 		content = sb.String()
 		if content == "" {
