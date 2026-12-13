@@ -3,6 +3,8 @@
   import { readBootLocale, type Locale } from '../i18n';
   import { createSettingsI18n } from './settingsI18n';
   import { inlineEditKeys } from './inline-edit-keys';
+  import PatternInput from './PatternInput.svelte';
+  import { syntaxOf } from './patternSyntax';
   import type { Highlight, NamedColor, Profile } from './types';
 
   export let currentProfile: Profile | undefined;
@@ -35,8 +37,8 @@
 <div class="editor-box">
   {#if formError}<div class="form-error">{formError}</div>{/if}
   <div class="form-grid">
-    <div class="form-row">
-      <input type="text" bind:value={highlightEditor.pattern} placeholder={i18n.t('patternRegex')} required />
+    <div class="form-row pattern-row">
+      <PatternInput bind:pattern={highlightEditor.pattern} bind:syntax={highlightEditor.pattern_syntax} placeholder={i18n.t('patternPlaceholder')} {locale} />
       <input type="text" bind:value={highlightEditor.group_name} placeholder={i18n.t('groupName')} />
     </div>
     <div class="form-row color-controls">
@@ -113,7 +115,7 @@
             <span class="status-dot {h.enabled ? 'on' : 'off'}" title={h.enabled ? i18n.t('enabled') : i18n.t('disabled')}></span>
           </label>
         </td>
-        <td class="key-cell">{h.pattern}</td>
+        <td><div class="key-cell">{h.pattern}</div><span class="syntax-badge" data-syntax={syntaxOf(h)}>{syntaxOf(h) === 'pattern' ? i18n.t('syntaxPattern') : i18n.t('syntaxRegex')}</span></td>
         <td class="dim-cell">
           <div class="color-preview">
             <span class="color-chip" style="background: {colorValueToCss(h.fg, '#cccccc')}"></span> {h.fg || i18n.t('colorDefaultShort')}
@@ -149,7 +151,7 @@
             <div class="inline-edit-panel" use:inlineEditKeys={{ save: saveInlineHighlightEdit, cancel: cancelInlineHighlightEdit }}>
               <div class="inline-edit-grid">
                 <label>{i18n.t('position')} <input class="inline-position-input" type="number" bind:value={editingHighlightDraft.position} aria-label={i18n.t('highlightPositionAria')} /></label>
-                <label class="inline-field-wide">{i18n.t('pattern')} <input type="text" bind:value={editingHighlightDraft.pattern} aria-label={i18n.t('highlightPatternAria')} /></label>
+                <div class="inline-field-wide inline-pattern-field">{i18n.t('pattern')} <PatternInput bind:pattern={editingHighlightDraft.pattern} bind:syntax={editingHighlightDraft.pattern_syntax} ariaLabel={i18n.t('highlightPatternAria')} {locale} /></div>
                 <label>{i18n.t('foreground')} <input type="text" bind:value={editingHighlightDraft.fg} aria-label={i18n.t('highlightForegroundAria')} placeholder={i18n.t('fgShort')} /></label>
                 <label>{i18n.t('background')} <input type="text" bind:value={editingHighlightDraft.bg} aria-label={i18n.t('highlightBackgroundAria')} placeholder={i18n.t('bgShort')} /></label>
                 <label>{i18n.t('group')} <input type="text" bind:value={editingHighlightDraft.group_name} aria-label={i18n.t('highlightGroupAria')} /></label>

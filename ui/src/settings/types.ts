@@ -26,11 +26,28 @@ export interface Alias {
   group_name: string;
 }
 
+export type PatternSyntax = 'pattern' | 'regex';
+
+// The server's answer to POST /api/patterns/preview.
+export interface PatternPreview {
+  syntax: PatternSyntax;
+  regex: string;
+  valid: boolean;
+  error?: string;
+  matched?: boolean;
+  gagged?: boolean;
+  result?: string;
+}
+
 export interface Trigger {
   id?: number;
   position?: number;
   name: string;
   pattern: string;
+  // Absent from a server older than pattern syntaxes: then a regexp.
+  pattern_syntax?: PatternSyntax;
+  // JMC priority: lower is checked first; 5 is the default.
+  priority?: number;
   command: string;
   enabled: boolean;
   is_button: boolean;
@@ -44,6 +61,7 @@ export interface Highlight {
   id?: number;
   position?: number;
   pattern: string;
+  pattern_syntax?: PatternSyntax;
   fg: string;
   bg: string;
   bold: boolean;
@@ -61,6 +79,7 @@ export interface Substitute {
   id?: number;
   position?: number;
   pattern: string;
+  pattern_syntax?: PatternSyntax;
   replacement: string;
   is_gag: boolean;
   enabled: boolean;

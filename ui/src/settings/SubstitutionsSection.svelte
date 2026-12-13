@@ -3,6 +3,8 @@
   import { readBootLocale, type Locale } from '../i18n';
   import { createSettingsI18n } from './settingsI18n';
   import { inlineEditKeys } from './inline-edit-keys';
+  import PatternInput from './PatternInput.svelte';
+  import { syntaxOf } from './patternSyntax';
   import type { Profile, Substitute } from './types';
 
   export let currentProfile: Profile | undefined;
@@ -32,8 +34,8 @@
 <div class="editor-box">
   {#if formError}<div class="form-error">{formError}</div>{/if}
   <div class="form-grid">
-    <div class="form-row">
-      <input type="text" bind:value={subEditor.pattern} placeholder={i18n.t('substitutionPatternPlaceholder')} required />
+    <div class="form-row pattern-row">
+      <PatternInput bind:pattern={subEditor.pattern} bind:syntax={subEditor.pattern_syntax} placeholder={i18n.t('patternPlaceholder')} {locale} />
       <input type="text" bind:value={subEditor.replacement} placeholder={i18n.t('replacementPlaceholder')} disabled={subEditor.is_gag} />
     </div>
     <div class="form-row">
@@ -68,7 +70,7 @@
             {#if sub.is_gag}<span class="flag-icon" title={i18n.t('gag')}>{i18n.t('gagBadge')}</span>{/if}
           </div>
         </td>
-        <td class="key-cell">{sub.pattern}</td>
+        <td><div class="key-cell">{sub.pattern}</div><span class="syntax-badge" data-syntax={syntaxOf(sub)}>{syntaxOf(sub) === 'pattern' ? i18n.t('syntaxPattern') : i18n.t('syntaxRegex')}</span></td>
         <td class="value-cell">{sub.is_gag ? i18n.t('hidden') : sub.replacement}</td>
         <td class="dim-cell">{sub.group_name || '-'}</td>
         <td class="value-cell">{previewSubstitution(sub)}</td>
@@ -89,7 +91,7 @@
             <div class="inline-edit-panel" use:inlineEditKeys={{ save: saveInlineSubEdit, cancel: cancelInlineSubEdit }}>
               <div class="inline-edit-grid">
                 <label>{i18n.t('position')} <input class="inline-position-input" type="number" bind:value={editingSubDraft.position} aria-label={i18n.t('substitutionPositionAria')} /></label>
-                <label class="inline-field-wide">{i18n.t('pattern')} <input type="text" bind:value={editingSubDraft.pattern} aria-label={i18n.t('substitutionPatternAria')} /></label>
+                <div class="inline-field-wide inline-pattern-field">{i18n.t('pattern')} <PatternInput bind:pattern={editingSubDraft.pattern} bind:syntax={editingSubDraft.pattern_syntax} ariaLabel={i18n.t('substitutionPatternAria')} {locale} /></div>
                 <label class="inline-field-wide">{i18n.t('replacement')} <input type="text" bind:value={editingSubDraft.replacement} aria-label={i18n.t('substitutionReplacementAria')} disabled={editingSubDraft.is_gag} /></label>
                 <label>{i18n.t('group')} <input type="text" bind:value={editingSubDraft.group_name} aria-label={i18n.t('substitutionGroupAria')} /></label>
                 <label class="checkbox-label inline-checkbox"><input type="checkbox" bind:checked={editingSubDraft.enabled} /> {i18n.t('enabled')}</label>

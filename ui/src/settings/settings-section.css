@@ -40,3 +40,7 @@
 .settings-section .inline-position-input { max-width: 120px; }
 .settings-section .editing-indicator { color: #9ba3af; font-size: 0.85rem; font-style: italic; }
 .settings-section .toggle-label { display: inline-flex; align-items: center; gap: 8px; }
+.settings-section .syntax-badge { display: inline-block; font-size: 0.68rem; font-style: normal; text-transform: uppercase; letter-spacing: 0.03em; padding: 1px 5px; border-radius: 4px; border: 1px solid #30363d; color: #8e96a3; margin-top: 2px; }
+.settings-section .syntax-badge[data-syntax="pattern"] { color: #7ee787; border-color: #2f5d3a; }
+.settings-section .pattern-row { align-items: flex-start; }
+.settings-section .inline-pattern-field { display: flex; flex-direction: column; gap: 6px; color: #9ba3af; font-size: 0.8rem; }

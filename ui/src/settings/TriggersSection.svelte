@@ -3,6 +3,8 @@
   import { readBootLocale, type Locale } from '../i18n';
   import { createSettingsI18n } from './settingsI18n';
   import { inlineEditKeys } from './inline-edit-keys';
+  import PatternInput from './PatternInput.svelte';
+  import { DEFAULT_TRIGGER_PRIORITY, priorityOf, syntaxOf } from './patternSyntax';
   import type { Profile, Trigger } from './types';
 
   export let currentProfile: Profile | undefined;
@@ -31,6 +33,12 @@
     if (action === 'echo') return i18n.t('routedEcho', { buffer });
     return i18n.t('routedOther', { action, buffer });
   }
+
+  // The arrows swap positions, which order rules only within one priority.
+  function canMove(index: number, direction: -1 | 1): boolean {
+    const other = triggers[index + direction];
+    return other !== undefined && priorityOf(other) === priorityOf(triggers[index]);
+  }
 </script>
 
 <section class="settings-section">
@@ -38,8 +46,8 @@
 <div class="editor-box">
   {#if formError}<div class="form-error">{formError}</div>{/if}
   <div class="form-grid">
-    <div class="form-row"><input type="text" bind:value={triggerEditor.name} placeholder={i18n.t('triggerNamePlaceholder')} /><input type="text" bind:value={triggerEditor.pattern} placeholder={i18n.t('patternRegex')} required /></div>
-    <div class="form-row"><input type="text" bind:value={triggerEditor.command} placeholder={i18n.t('command')} required /><input type="text" bind:value={triggerEditor.group_name} placeholder={i18n.t('groupName')} /></div>
+    <div class="form-row pattern-row"><input type="text" bind:value={triggerEditor.name} placeholder={i18n.t('triggerNamePlaceholder')} /><PatternInput bind:pattern={triggerEditor.pattern} bind:syntax={triggerEditor.pattern_syntax} placeholder={i18n.t('patternPlaceholder')} {locale} /></div>
+    <div class="form-row"><input type="text" bind:value={triggerEditor.command} placeholder={i18n.t('command')} required /><input type="text" bind:value={triggerEditor.group_name} placeholder={i18n.t('groupName')} /><label class="priority-label" title={i18n.t('priorityTitle', { priority: priorityOf(triggerEditor) })}>{i18n.t('priority')} <input class="priority-input" type="number" min="0" bind:value={triggerEditor.priority} aria-label={i18n.t('triggerPriorityAria')} /></label></div>
     <div class="form-row" style="grid-template-columns: 120px 1fr;">
       <select bind:value={triggerEditor.buffer_action}>
         <option value="">{i18n.t('noRouting')}</option>
@@ -65,8 +73,9 @@
     {#each triggers as t, i}
       <tr>
         <td class="order-cell">
-           <button class="btn-icon" disabled={editingTriggerID === t.id || i === 0} on:click={() => moveTrigger(t, -1)} title={i18n.t('moveUp')} aria-label={i18n.t('moveUp')}>▲</button>
-           <button class="btn-icon" disabled={editingTriggerID === t.id || i === triggers.length - 1} on:click={() => moveTrigger(t, 1)} title={i18n.t('moveDown')} aria-label={i18n.t('moveDown')}>▼</button>
+           <button class="btn-icon" disabled={editingTriggerID === t.id || !canMove(i, -1)} on:click={() => moveTrigger(t, -1)} title={i > 0 && !canMove(i, -1) ? i18n.t('moveAcrossPriority') : i18n.t('moveUp')} aria-label={i18n.t('moveUp')}>▲</button>
+           <button class="btn-icon" disabled={editingTriggerID === t.id || !canMove(i, 1)} on:click={() => moveTrigger(t, 1)} title={i < triggers.length - 1 && !canMove(i, 1) ? i18n.t('moveAcrossPriority') : i18n.t('moveDown')} aria-label={i18n.t('moveDown')}>▼</button>
+           {#if priorityOf(t) !== DEFAULT_TRIGGER_PRIORITY}<div class="priority-badge" title={i18n.t('priorityTitle', { priority: priorityOf(t) })}>P{priorityOf(t)}</div>{/if}
         </td>
         <td class="flags-cell">
           <div class="flags-wrapper">
@@ -80,7 +89,7 @@
         </td>
         <td>
           <div class="key-cell">{t.pattern}</div>
-          <div class="comment-text">{t.name || i18n.t('noName')}</div>
+          <div class="comment-text"><span class="syntax-badge" data-syntax={syntaxOf(t)}>{syntaxOf(t) === 'pattern' ? i18n.t('syntaxPattern') : i18n.t('syntaxRegex')}</span> {t.name || i18n.t('noName')}</div>
         </td>
         <td class="value-cell">
           {t.command}
@@ -105,7 +114,8 @@
               <div class="inline-edit-grid">
                 <label>{i18n.t('position')} <input class="inline-position-input" type="number" bind:value={editingTriggerDraft.position} aria-label={i18n.t('triggerPositionAria')} /></label>
                 <label>{i18n.t('name')} <input type="text" bind:value={editingTriggerDraft.name} aria-label={i18n.t('triggerNameAria')} placeholder={i18n.t('name')} /></label>
-                <label class="inline-field-wide">{i18n.t('pattern')} <input type="text" bind:value={editingTriggerDraft.pattern} aria-label={i18n.t('triggerPatternAria')} /></label>
+                <div class="inline-field-wide inline-pattern-field">{i18n.t('pattern')} <PatternInput bind:pattern={editingTriggerDraft.pattern} bind:syntax={editingTriggerDraft.pattern_syntax} ariaLabel={i18n.t('triggerPatternAria')} {locale} /></div>
+                <label>{i18n.t('priority')} <input class="inline-position-input" type="number" min="0" bind:value={editingTriggerDraft.priority} aria-label={i18n.t('triggerPriorityAria')} /></label>
                 <label class="inline-field-wide">{i18n.t('command')} <input type="text" bind:value={editingTriggerDraft.command} aria-label={i18n.t('triggerCommandAria')} /></label>
                 <label>{i18n.t('group')} <input type="text" bind:value={editingTriggerDraft.group_name} aria-label={i18n.t('triggerGroupAria')} /></label>
                 <label>{i18n.t('routing')}
@@ -138,4 +148,8 @@
 <style>
   .comment-text { font-size: 0.75rem; color: #8e96a3; margin-top: 2px; font-style: italic; opacity: 0.8; }
   .inline-edit-grid select { width: 100%; box-sizing: border-box; }
+  .pattern-row { align-items: flex-start; }
+  .priority-label { display: flex; align-items: center; gap: 6px; color: #9ba3af; font-size: 0.85rem; flex: none; }
+  .priority-input { max-width: 70px; }
+  .priority-badge { font-size: 0.7rem; color: #9ecbff; margin-top: 2px; }
 </style>

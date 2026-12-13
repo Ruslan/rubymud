@@ -1,4 +1,4 @@
-import type { HistoryListResponse, LogEntry, MapperProfile, MapperSpec } from './types';
+import type { HistoryListResponse, LogEntry, MapperProfile, MapperSpec, PatternPreview, PatternSyntax } from './types';
 
 export type ProfileRuleDomain = 'aliases' | 'triggers' | 'subs' | 'highlights' | 'hotkeys' | 'declared_variables';
 
@@ -110,6 +110,23 @@ export async function fetchColors() {
   return await res.json();
 }
 export const fetchAppSettings = () => getJSON<AppSettings>('/api/app/settings');
+
+export interface PatternPreviewBody {
+  syntax: PatternSyntax;
+  pattern: string;
+  sample?: string;
+  replacement?: string;
+  is_gag?: boolean;
+  session_id?: number;
+}
+
+// What a pattern compiles to (and, with a sample, what a substitution makes
+// of it), through the server's own matcher.
+export async function previewPatternRequest(body: PatternPreviewBody): Promise<PatternPreview> {
+  const res = await postJSON('/api/patterns/preview', body);
+  if (!res.ok) throw new Error(await res.text());
+  return await res.json();
+}
 export function saveAppSettingRequest<K extends MutableAppSettingKey>(key: K, value: AppSettings[K]) {
   return putJSON('/api/app/settings', { [key]: value });
 }

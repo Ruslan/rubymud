@@ -33,6 +33,7 @@
   import { createSettingsMapperI18n } from './settings/mapperI18n';
   import { createSettingsI18n, type SettingsMessageKey } from './settings/settingsI18n';
   import { duplicateHotkeyShortcutError } from './settings/hotkeyValidation';
+  import { DEFAULT_TRIGGER_PRIORITY, priorityOf, syntaxOf, withExplicitSyntax } from './settings/patternSyntax';
   import type {
     Alias,
     Highlight,
@@ -216,7 +217,7 @@
 
   // Triggers State
   let triggers: Trigger[] = [];
-  const defaultTrigger = (): Trigger => ({ name: '', pattern: '', command: '', enabled: true, is_button: false, stop_after_match: false, group_name: '', target_buffer: '', buffer_action: '' });
+  const defaultTrigger = (): Trigger => ({ name: '', pattern: '', pattern_syntax: 'pattern', priority: DEFAULT_TRIGGER_PRIORITY, command: '', enabled: true, is_button: false, stop_after_match: false, group_name: '', target_buffer: '', buffer_action: '' });
   let triggerEditor: Trigger = defaultTrigger();
   let editingTriggerID: number | null = null;
   let editingTriggerDraft: Trigger = defaultTrigger();
@@ -224,7 +225,7 @@
 
   // Highlights State
   let highlights: Highlight[] = [];
-  const defaultHighlight = (): Highlight => ({ pattern: '', fg: '', bg: '', bold: false, faint: false, italic: false, underline: false, strikethrough: false, blink: false, reverse: false, enabled: true, group_name: '' });
+  const defaultHighlight = (): Highlight => ({ pattern: '', pattern_syntax: 'pattern', fg: '', bg: '', bold: false, faint: false, italic: false, underline: false, strikethrough: false, blink: false, reverse: false, enabled: true, group_name: '' });
   let highlightEditor: Highlight = defaultHighlight();
   let editingHighlightID: number | null = null;
   let editingHighlightDraft: Highlight = defaultHighlight();
@@ -232,7 +233,7 @@
 
   // Substitutions State
   let subs: Substitute[] = [];
-  const defaultSub = (): Substitute => ({ pattern: '', replacement: '', is_gag: false, enabled: true, group_name: '' });
+  const defaultSub = (): Substitute => ({ pattern: '', pattern_syntax: 'pattern', replacement: '', is_gag: false, enabled: true, group_name: '' });
   let subEditor: Substitute = defaultSub();
   let editingSubID: number | null = null;
   let editingSubDraft: Substitute = defaultSub();
@@ -777,7 +778,7 @@
     if (editingTriggerID !== null && editingTriggerID !== trigger.id && !confirm(i18n.t('discardTrigger'))) return;
     inlineTriggerError = '';
     editingTriggerID = trigger.id;
-    editingTriggerDraft = { ...trigger };
+    editingTriggerDraft = { ...withExplicitSyntax(trigger), priority: priorityOf(trigger) };
   }
 
   function cancelInlineTriggerEdit() {
@@ -809,7 +810,7 @@
     if (editingSubID !== null && editingSubID !== sub.id && !confirm(i18n.t('discardSubstitution'))) return;
     inlineSubError = '';
     editingSubID = sub.id;
-    editingSubDraft = { ...sub };
+    editingSubDraft = withExplicitSyntax(sub);
   }
 
   function cancelInlineSubEdit() {
@@ -841,7 +842,7 @@
     if (editingHighlightID !== null && editingHighlightID !== highlight.id && !confirm(i18n.t('discardHighlight'))) return;
     inlineHighlightError = '';
     editingHighlightID = highlight.id;
-    editingHighlightDraft = { ...highlight };
+    editingHighlightDraft = withExplicitSyntax(highlight);
   }
 
   function cancelInlineHighlightEdit() {
@@ -939,7 +940,14 @@
   function validateItem(domain: string, item: any): string {
     if (domain === 'variables') return validateVariableKey(newVarKey);
     if (domain === 'aliases') return !item.name?.trim() ? i18n.t('aliasNameRequired') : (!item.template?.trim() ? i18n.t('aliasTemplateRequired') : '');
-    if (domain === 'triggers') return !item.pattern?.trim() ? i18n.t('triggerPatternRequired') : (!item.command?.trim() ? i18n.t('triggerCommandRequired') : '');
+    if (domain === 'triggers') {
+      if (!item.pattern?.trim()) return i18n.t('triggerPatternRequired');
+      if (!item.command?.trim()) return i18n.t('triggerCommandRequired');
+      const priority = Number(item.priority ?? DEFAULT_TRIGGER_PRIORITY);
+      if (!Number.isInteger(priority) || priority < 0) return i18n.t('triggerPriorityInvalid');
+      item.priority = priority;
+      return '';
+    }
     if (domain === 'subs') return !item.pattern?.trim() ? i18n.t('substitutionPatternRequired') : '';
     if (domain === 'highlights') return !item.pattern?.trim() ? i18n.t('highlightPatternRequired') : '';
     if (domain === 'hotkeys') return !item.shortcut?.trim() ? i18n.t('shortcutRequired') : (!item.command?.trim() ? i18n.t('commandRequired') : '');
@@ -1593,22 +1601,36 @@
     };
   }
 
-  function previewSubstitution(rule: Substitute): string {
-    if (!rule.pattern.trim()) return subPreviewText;
-    try {
-      const re = new RegExp(rule.pattern, 'g');
-      if (!re.test(subPreviewText)) return subPreviewText;
-      re.lastIndex = 0;
-      if (rule.is_gag) return i18n.t('gagged');
-      return subPreviewText.replace(re, (...args: any[]) => {
-        const maybeGroups = args[args.length - 1];
-        const captures = typeof maybeGroups === 'object' ? args.slice(0, -3) : args.slice(0, -2);
-        return rule.replacement.replace(/%(\d+)/g, (_match, index) => captures[Number(index)] ?? '');
-      });
-    } catch (_e) {
-      return i18n.t('invalidRegex');
-    }
+  // Substitution previews come from the server, which runs the live matcher:
+  // the browser's RegExp is not Go's (no inline (?i)) and knows nothing of
+  // simple patterns, capture numbering or $vars.
+  let subPreviewCache: Record<string, string> = {};
+  const subPreviewPending = new Set<string>();
+
+  function requestSubPreview(rule: Substitute, sample: string, key: string) {
+    if (subPreviewPending.has(key)) return;
+    subPreviewPending.add(key);
+    api.previewPatternRequest({
+      syntax: syntaxOf(rule), pattern: rule.pattern, replacement: rule.replacement, is_gag: rule.is_gag,
+      sample, session_id: selectedSessionID ?? undefined,
+    })
+      .then((preview) => {
+        const text = !preview.valid ? i18n.t('invalidPattern') : (preview.gagged ? i18n.t('gagged') : (preview.result ?? ''));
+        subPreviewCache = { ...subPreviewCache, [key]: text };
+      })
+      .catch(() => { subPreviewCache = { ...subPreviewCache, [key]: i18n.t('patternPreviewUnavailable') }; })
+      .finally(() => subPreviewPending.delete(key));
   }
+
+  function previewSubstitutionFrom(cache: Record<string, string>, sample: string, rule: Substitute): string {
+    if (!rule.pattern.trim()) return sample;
+    const key = JSON.stringify([syntaxOf(rule), rule.pattern, rule.replacement, !!rule.is_gag, sample, selectedSessionID]);
+    if (key in cache) return cache[key];
+    requestSubPreview(rule, sample, key);
+    return '…';
+  }
+
+  $: previewSubstitution = (rule: Substitute) => previewSubstitutionFrom(subPreviewCache, subPreviewText, rule);
 
   $: {
     const fetchKey = `${currentTab}|${selectedSessionID ?? ''}|${selectedProfileID ?? ''}`;

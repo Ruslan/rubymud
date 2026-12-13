@@ -17,6 +17,7 @@ import {
 // (MapSetsSection, MapperProfilesSection) have their own audit in
 // mapperI18n.test.ts.
 const sectionFiles = [
+  'PatternInput.svelte',
   'AliasesSection.svelte', 'DeclaredVariablesSection.svelte', 'GroupsSection.svelte', 'HighlightsSection.svelte',
   'HotkeysSection.svelte', 'ProfilesSection.svelte', 'SessionsSection.svelte', 'SubstitutionsSection.svelte',
   'TimersSection.svelte', 'TriggersSection.svelte', 'VariablesSection.svelte', '../SettingsApp.svelte',
