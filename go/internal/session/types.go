@@ -109,6 +109,12 @@ type ServerMsg struct {
 	// (Type:"map_dt_allow"): true while armed. Server state, so every tab of the
 	// session shows the same thing.
 	MapDTAllow *bool `json:"map_dt_allow,omitempty"`
+	// MapDTAllowSeq orders permission changes: a client ignores a message whose
+	// sequence is not newer than the last one it applied (broadcasts leave the
+	// lock and may cross on the way out).
+	MapDTAllowSeq uint64 `json:"map_dt_allow_seq,omitempty"`
+	// MapDTAllowLeftMS is how long an armed permission has left.
+	MapDTAllowLeftMS int64 `json:"map_dt_allow_left_ms,omitempty"`
 
 	// Instance-wide UI locale notification. This changes presentation only; it
 	// never reloads the VM, parser, tracker, or transport.

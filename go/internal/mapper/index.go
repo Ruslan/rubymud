@@ -112,10 +112,13 @@ type Index struct {
 	// built.  Writers use it as a shared-set fence: a queued prediction made
 	// against an older graph must not be committed after a peer edits the set.
 	TopologyRevision int64
-	byCoord          map[Coord]*IndexRoom
-	byFP             map[string][]*IndexRoom         // fingerprint -> rooms (may collide)
-	byTag            map[string]map[int][]*IndexRoom // zone -> tag -> rooms
-	rooms            []*IndexRoom
+	// DTMarkSeq is the session's death-trap mark counter when the build began
+	// reading storage (set by the session; see catchUpDTMarksLocked).
+	DTMarkSeq uint64
+	byCoord   map[Coord]*IndexRoom
+	byFP      map[string][]*IndexRoom         // fingerprint -> rooms (may collide)
+	byTag     map[string]map[int][]*IndexRoom // zone -> tag -> rooms
+	rooms     []*IndexRoom
 	// doorOpen is the SESSION's room-format profile template for opening a door the
 	// map has no per-edge command for (ProfileSpec.DoorOpen). It sits on the index
 	// because that is what the route reads, and it is set by the session — the same

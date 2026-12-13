@@ -280,6 +280,9 @@ func (s *Session) planMapWalk(id uint64, to mapper.Coord) MapWalkState {
 	s.mapWalk.steps = append([]mapper.PathStep(nil), res.Steps...)
 	st := s.mapWalkStateLocked("")
 	s.mapWalkMu.Unlock()
+	// A walk never enters a trap; the one-step permission is for a manual step
+	// and does not outlive the start of a walk.
+	s.endDeathTrapStep()
 	s.broadcastMapWalk(st)
 	if terminal, failed := s.dispatchMapWalk(st.JobID); failed {
 		return terminal

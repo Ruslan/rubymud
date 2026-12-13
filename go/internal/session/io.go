@@ -201,7 +201,14 @@ func (s *Session) processLine(line string) {
 	}
 
 	phaseStartedAt = time.Now()
-	buttons, variablesChanged := s.vm.ApplyEffects(effects, id, routing.TargetBuffer, s.sendTriggerCommand, s.BroadcastResult)
+	// One line's trigger actions are one batch for the death-trap guard: after a
+	// refused step the rest of their movement commands are dropped too.
+	batch := &dtLineBatch{}
+	sendTrigger := func(cmd string, entryID int64, buffer string) error {
+		return s.sendTriggerCommandInBatch(batch, cmd, entryID, buffer)
+	}
+	buttons, variablesChanged := s.vm.ApplyEffects(effects, id, routing.TargetBuffer, sendTrigger, s.BroadcastResult)
+	batch.finish(s)
 	if variablesChanged {
 		s.BroadcastVariables()
 	}

@@ -188,11 +188,25 @@ type Session struct {
 	// command is between barrier admission and tracker FIFO publication.
 	manualMoveReserved bool
 	// mapDTAllow is the armed one-step permission to walk into a death trap
-	// (map_deathtrap.go). Guarded by mapMu.
+	// (map_deathtrap.go); with its sequence number, deadline and timeout timer.
+	// Guarded by mapMu. dtAllowTimeout overrides DeathTrapStepAllowTimeout in
+	// tests.
 	mapDTAllow      bool
-	nextWalk        uint64
-	nextWalkRequest uint64
-	mapWalkEpoch    int64
+	mapDTAllowSeq   uint64
+	mapDTAllowUntil time.Time
+	mapDTAllowTimer *time.Timer
+	dtAllowTimeout  time.Duration
+	// dtMarks logs the death-trap marks applied to the live index, so an index
+	// built from storage while a mark was being written gets it replayed when
+	// it is installed (catchUpDTMarksLocked). Guarded by mapMu.
+	dtMarks   []dtMarkEntry
+	dtMarkSeq uint64
+	// testAfterIndexBuild runs after buildActiveIndex read storage. Nil in
+	// production.
+	testAfterIndexBuild func()
+	nextWalk            uint64
+	nextWalkRequest     uint64
+	mapWalkEpoch        int64
 	// Test-only interleaving hook. Nil in production.
 	mapWalkBeforeTimeoutInvalidate func()
 	// Test-only hook after a manual FIFO has been published but before its stale
@@ -1088,8 +1102,9 @@ func (s *Session) RenderLogEntry(entry storage.LogEntry) string {
 
 func (s *Session) BroadcastResult(res vm.Result) {
 	if res.Kind == vm.ResultMapAllowDT {
-		// #dtallow from a trigger: the player's own rule, like typing it.
-		s.runDTAllowResult(res.Text, false)
+		// #dtallow from a trigger action: not an interactive source, so it may
+		// only withdraw the permission (map_deathtrap.go).
+		s.runDTAllowResult(res.Text, "trigger", false)
 		return
 	}
 	if isLocalResultKind(res.Kind) {
@@ -1132,6 +1147,10 @@ func (s *Session) Close() error {
 	// The one-step death-trap permission belongs to this connection only.
 	s.mapMu.Lock()
 	s.mapDTAllow = false
+	if s.mapDTAllowTimer != nil {
+		s.mapDTAllowTimer.Stop()
+		s.mapDTAllowTimer = nil
+	}
 	s.mapMu.Unlock()
 	// Close is a hard lifecycle fence: once it returns no autorecord worker may
 	// still commit a reserved room/edge. The wait happens outside mapMu, so parser

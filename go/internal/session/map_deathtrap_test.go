@@ -1,9 +1,11 @@
 package session
 
 import (
+	"io"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/storage"
@@ -181,8 +183,8 @@ func TestDTGuardRefusesAliasAndTriggerSteps(t *testing.T) {
 
 // Speedwalk, #N and ";" lists are separate commands after expansion: each is
 // checked where the tracker predicts it, so the first step (into the safe
-// grate) goes and the second (into the trap beyond) does not, while the rest of
-// the line still runs.
+// grate) goes and the second (into the trap beyond) does not; the movement
+// commands after a refused one are dropped too.
 func TestDTGuardChecksEachExpandedStepAsTheTrackerPredictsIt(t *testing.T) {
 	for _, line := range []string{"2s", "#2 s", "s;s;n"} {
 		t.Run(line, func(t *testing.T) {
@@ -190,15 +192,16 @@ func TestDTGuardChecksEachExpandedStepAsTheTrackerPredictsIt(t *testing.T) {
 			h.markDT(t, 2, 0, true)
 			h.anchor(0, 0)
 			h.send(t, line, "input")
-			want := "s\n"
-			if line == "s;s;n" {
-				want = "s\nn\n"
-			}
-			if got := h.conn.String(); got != want {
-				t.Fatalf("%q sent %q, want %q", line, got, want)
+			// The refused step ends the line's movement: "s;s;n" does not go on to
+			// send the n from wherever the player would then be.
+			if got := h.conn.String(); got != "s\n" {
+				t.Fatalf("%q sent %q, want only the first step", line, got)
 			}
 			if got := len(h.notices(t)); got != 1 {
 				t.Fatalf("want exactly one refused step, got %d notices", got)
+			}
+			if line == "s;s;n" && !h.hasLog(t, "The other steps of the same line were not sent either (1).") {
+				t.Fatal("the dropped rest of the line must be told")
 			}
 		})
 	}
@@ -337,16 +340,79 @@ func TestDTAllowConsoleCommandArmsOnlyForThePlayer(t *testing.T) {
 	}
 }
 
-func TestDTAllowFromATriggerArmsAndNeverReachesTheMUD(t *testing.T) {
+// Only an interactive source arms the permission. A trigger may withdraw it but
+// not arm it, and neither reaches the MUD.
+func TestDTAllowFromATriggerIsRefusedAndNeverReachesTheMUD(t *testing.T) {
 	h := newDTGuardHarness(t)
 	h.send(t, "#action {^Ловушка раскрыта$} {#dtallow}", "input")
+	h.send(t, "#action {^Ловушка закрыта$} {#dtallow off}", "input")
 	h.conn.Reset()
 	h.s.processLine("Ловушка раскрыта")
-	if !h.s.DeathTrapStepAllowed() {
-		t.Fatal("#dtallow from the player's trigger must arm the permission")
+	if h.s.DeathTrapStepAllowed() {
+		t.Fatal("#dtallow from a trigger must not arm the permission")
+	}
+	if !h.hasLog(t, "#dtallow is refused here") {
+		t.Fatal("the refusal must be told")
+	}
+	h.s.SetDeathTrapStepAllowed(true)
+	h.s.processLine("Ловушка закрыта")
+	if h.s.DeathTrapStepAllowed() {
+		t.Fatal("#dtallow off from a trigger withdraws the permission")
 	}
 	if got := h.conn.String(); got != "" {
 		t.Fatalf("#dtallow from a trigger reached the MUD: %q", got)
+	}
+}
+
+// MCP may not arm it in any form: directly, through a #delay, a #ticker, or a
+// trigger it made. A hotkey and a clicked button may.
+func TestDTAllowOnlyFromInteractiveSources(t *testing.T) {
+	h := newDTGuardHarness(t)
+	for _, source := range []string{"scheduler", "connect", "trigger", ""} {
+		h.s.runDTAllowResult("", source, false)
+		if source != "" && h.s.DeathTrapStepAllowed() {
+			t.Fatalf("source %q armed the permission", source)
+		}
+	}
+	h.s.SetDeathTrapStepAllowed(false)
+	for _, source := range []string{"key", "button"} {
+		h.send(t, "#dtallow", source)
+		if !h.s.DeathTrapStepAllowed() {
+			t.Fatalf("an interactive source %q must arm it", source)
+		}
+		h.s.SetDeathTrapStepAllowed(false)
+	}
+
+	// MCP schedules a #delay: when it is due the dispatcher sends it with the
+	// scheduler source, which may not arm.
+	h.s.delays = map[string]*delayTask{}
+	h.s.vm.SetTimerControl(h.s)
+	if err := h.s.SendMCPCommand("#delay {1} {#dtallow}"); err != nil {
+		t.Fatal(err)
+	}
+	var cmd string
+	for _, d := range h.s.delays {
+		cmd = d.command
+	}
+	if cmd == "" {
+		t.Fatal("precondition: the delay was not scheduled")
+	}
+	h.send(t, cmd, "scheduler")
+	if h.s.DeathTrapStepAllowed() {
+		t.Fatal("an MCP-scheduled #delay armed the permission")
+	}
+
+	// MCP makes a trigger that arms it.
+	h2 := newDTGuardHarness(t)
+	if err := h2.s.SendMCPCommand("#action {^Ветер стих$} {#dtallow}"); err != nil {
+		t.Fatal(err)
+	}
+	h2.s.processLine("Ветер стих")
+	if h2.s.DeathTrapStepAllowed() {
+		t.Fatal("an MCP-made trigger armed the permission")
+	}
+	if got := h2.conn.String(); got != "" {
+		t.Fatalf("reached the MUD: %q", got)
 	}
 }
 
@@ -407,5 +473,212 @@ func TestMapWalkSaysWhenTheOnlyWayGoesThroughADeathTrap(t *testing.T) {
 	}
 	if got := h.conn.String(); got != "" {
 		t.Fatalf("the walk sent %q", got)
+	}
+}
+
+func (h dtGuardHarness) hasLog(t *testing.T, fragment string) bool {
+	t.Helper()
+	logs, err := h.store.RecentLogs(h.s.sessionID, 50)
+	if err != nil {
+		t.Fatalf("RecentLogs: %v", err)
+	}
+	for _, entry := range logs {
+		if strings.Contains(entry.PlainText, fragment) {
+			return true
+		}
+	}
+	return false
+}
+
+// A queued step the MUD refused with a reply the format does not list stays in
+// the queue; the next step is judged from every cell the player can be in.
+// At the grate (1,0) with the cell west of it (1,-1) marked: "n" goes and is
+// refused by the MUD unseen, then "w" really leads into the trap.
+func TestDTGuardJudgesAStepAfterAnUnansweredOne(t *testing.T) {
+	h := newDTGuardHarness(t)
+	h.markDT(t, 1, -1, true)
+	h.send(t, "n", "input")
+	h.conn.Reset()
+	h.send(t, "w", "input")
+	if got := h.conn.String(); got != "" {
+		t.Fatalf("after an unanswered n, w into the trap was sent: %q", got)
+	}
+}
+
+// Two steps sent at once (input and a hotkey) are judged one after the other:
+// the trap two cells south of the cellar is never reached by both going.
+func TestDTGuardSerializesConcurrentSteps(t *testing.T) {
+	for i := 0; i < 60; i++ {
+		h := newDTGuardHarness(t)
+		h.markDT(t, 2, 0, true)
+		h.anchor(0, 0)
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for _, src := range []string{"input", "key"} {
+			wg.Add(1)
+			go func(src string) {
+				defer wg.Done()
+				<-start
+				_ = h.s.SendCommand("s", src)
+			}(src)
+		}
+		close(start)
+		wg.Wait()
+		if got := strings.Count(h.conn.String(), "s\n"); got > 1 {
+			t.Fatalf("run %d: both concurrent steps reached the MUD", i)
+		}
+	}
+}
+
+type failingConn struct{ recordingConn }
+
+func (c *failingConn) Write(_ []byte) (int, error) { return 0, io.ErrClosedPipe }
+
+// The permission is spent by a step that is actually written: not by one the
+// hop barrier turned away, nor by one whose write failed.
+func TestDTPermissionIsSpentOnlyByAWrittenStep(t *testing.T) {
+	h := newDTGuardHarness(t)
+	h.markDT(t, 2, 0, true)
+	h.s.SetDeathTrapStepAllowed(true)
+	h.s.mapWalkMu.Lock()
+	h.s.manualMoveReserved = true
+	h.s.mapWalkMu.Unlock()
+	_ = h.s.SendCommand("s", "input")
+	if !h.s.DeathTrapStepAllowed() {
+		t.Fatal("a step the hop barrier refused spent the permission")
+	}
+	h.s.mapWalkMu.Lock()
+	h.s.manualMoveReserved = false
+	h.s.mapWalkMu.Unlock()
+	h.s.conn = &failingConn{}
+	_ = h.s.SendCommand("s", "input")
+	if !h.s.DeathTrapStepAllowed() {
+		t.Fatal("a step whose write failed spent the permission")
+	}
+}
+
+// Every change carries a newer sequence number, so a tab can drop a stale one;
+// the restore snapshot carries the current one and the time left.
+func TestDTPermissionChangesAreOrderedAndExpire(t *testing.T) {
+	h := newDTGuardHarness(t)
+	h.s.dtAllowTimeout = 400 * time.Millisecond
+	h.s.SetDeathTrapStepAllowed(true)
+	snap := h.s.DeathTrapStepMsg()
+	if snap.MapDTAllow == nil || !*snap.MapDTAllow || snap.MapDTAllowLeftMS <= 0 || snap.MapDTAllowLeftMS > 400 || snap.MapDTAllowSeq == 0 {
+		t.Fatalf("armed snapshot = %+v", snap)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for h.s.DeathTrapStepAllowed() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if h.s.DeathTrapStepAllowed() {
+		t.Fatal("the permission did not expire")
+	}
+	for !h.hasLog(t, "The permission to step into a death trap expired.") {
+		if time.Now().After(deadline) {
+			t.Fatal("the expiry must be told")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	h.mu.Lock()
+	var seqs []uint64
+	for _, m := range *h.msgs {
+		if m.Type == "map_dt_allow" {
+			seqs = append(seqs, m.MapDTAllowSeq)
+		}
+	}
+	h.mu.Unlock()
+	if len(seqs) != 2 || seqs[1] <= seqs[0] {
+		t.Fatalf("map_dt_allow sequence = %v, want two increasing", seqs)
+	}
+}
+
+// Starting a map walk ends the permission: it is for a manual step only.
+func TestDTPermissionEndsWhenAMapWalkStarts(t *testing.T) {
+	h := newDTGuardHarness(t)
+	h.s.SetDeathTrapStepAllowed(true)
+	st := h.s.StartMapWalk(mapper.Coord{Zone: "Z", X: 1, Y: 1, L: 0})
+	if st.Reason != "" && !st.Active && st.State != "completed" {
+		t.Fatalf("precondition: the walk must start, got %+v", st)
+	}
+	if h.s.DeathTrapStepAllowed() {
+		t.Fatal("a started walk must end the permission")
+	}
+}
+
+// A command that is not a direction word but takes a recorded passage — here a
+// traversal phrase on the grate's east face into the niche — is guarded too.
+func TestDTGuardRefusesAPassageCommandIntoATrap(t *testing.T) {
+	h := newDTGuardHarness(t)
+	phrase := "протиснуться в нишу"
+	_, found, err := h.store.ApplyTopologyOp(h.setID, storage.TopologyOp{
+		Kind: storage.TopoSetEdgeAttrs, Zone: "Z", X: 1, Y: 0, L: 0, Dir: "E",
+		Attrs: storage.EdgeAttrPatch{Phrase: &phrase},
+	})
+	if err != nil || !found {
+		t.Fatalf("set phrase: found=%v err=%v", found, err)
+	}
+	h.s.reloadPreservingPosition()
+	h.markDT(t, 1, 1, true)
+	h.send(t, phrase+";смотреть", "input")
+	if got := h.conn.String(); got != "смотреть\n" {
+		t.Fatalf("the passage into the trap was sent: %q", got)
+	}
+	if !h.hasLog(t, "Death trap behind \"протиснуться в нишу\" — command not sent.") {
+		t.Fatal("the passage refusal must be told")
+	}
+	h.conn.Reset()
+	h.s.SetDeathTrapStepAllowed(true)
+	h.send(t, phrase, "input")
+	if got := h.conn.String(); got != phrase+"\n" || h.s.DeathTrapStepAllowed() {
+		t.Fatalf("allowed passage = %q armed=%v, want sent and spent", got, h.s.DeathTrapStepAllowed())
+	}
+}
+
+// After a refused step a trigger action's other movement commands are dropped
+// too; its other commands still go.
+func TestDTGuardDropsTheRestOfATriggerAction(t *testing.T) {
+	h := newDTGuardHarness(t)
+	h.markDT(t, 2, 0, true)
+	h.send(t, "#action {^Пол дрожит$} {s;смотреть;e}", "input")
+	h.conn.Reset()
+	h.s.processLine("Пол дрожит")
+	if got := h.conn.String(); got != "смотреть\n" {
+		t.Fatalf("trigger after a refused step sent %q", got)
+	}
+}
+
+// A mark applied while the index was being rebuilt from storage survives the
+// swap, even though the rebuild read storage before the mark was written.
+func TestDTMarkDuringARebuildSurvivesTheSwap(t *testing.T) {
+	h := newDTGuardHarness(t)
+	once := false
+	h.s.testAfterIndexBuild = func() {
+		if once {
+			return
+		}
+		once = true
+		h.markDT(t, 2, 0, true)
+	}
+	h.s.reloadPreservingPosition()
+	var marked bool
+	h.s.WithMapTracker(func(tr *mapper.Tracker) {
+		marked = tr.Index().DeathTrapAt(mapper.Coord{Zone: "Z", X: 2, Y: 0, L: 0})
+	})
+	if !marked {
+		t.Fatal("the mark written during the rebuild was lost with the swap")
+	}
+}
+
+// MCP is told what the guard refused instead of "sent".
+func TestMCPSendReportCountsRefusedSteps(t *testing.T) {
+	h := newDTGuardHarness(t)
+	h.markDT(t, 2, 0, true)
+	report, err := h.s.SendMCPCommandReport("s;n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Refused != 2 || len(report.Sent) != 0 {
+		t.Fatalf("report = %+v, want the refused step and the dropped one", report)
 	}
 }

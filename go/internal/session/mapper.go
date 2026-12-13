@@ -47,8 +47,10 @@ func (s *Session) LoadActiveMapSet() {
 	recordingWasActive := s.mapRecordingMode != "" && s.mapRecordingMode != MapRecordingOff
 	s.stopMapRecordingLocked("active map changed")
 	if s.mapTracker == nil {
+		s.catchUpDTMarksLocked(idx)
 		s.mapTracker = mapper.NewTracker(idx)
 	} else {
+		s.catchUpDTMarksLocked(idx)
 		s.mapTracker.SetIndex(idx)
 	}
 	s.syncFormatRulesLocked()
@@ -91,8 +93,10 @@ func (s *Session) LoadActiveMapSetUnlocked() {
 	recordingWasActive := s.mapRecordingMode != "" && s.mapRecordingMode != MapRecordingOff
 	s.stopMapRecordingLocked("active map changed")
 	if s.mapTracker == nil {
+		s.catchUpDTMarksLocked(idx)
 		s.mapTracker = mapper.NewTracker(idx)
 	} else {
+		s.catchUpDTMarksLocked(idx)
 		s.mapTracker.SetIndex(idx)
 	}
 	s.syncFormatRulesLocked()
@@ -159,6 +163,22 @@ func (s *Session) Moves() *mapper.MoveTable { return s.mapMoves.Load() }
 // no/dangling active set. It performs DB reads, so it MUST run off the hot path
 // and OUTSIDE mapMu (callers take the lock only to swap the built index in).
 func (s *Session) buildActiveIndex() *mapper.Index {
+	// Marks applied from here on may be missing from what storage returns
+	// below; catchUpDTMarksLocked replays them when the index is installed.
+	s.mapMu.Lock()
+	markSeq := s.dtMarkSeq
+	s.mapMu.Unlock()
+	idx := s.buildActiveIndexFromStorage()
+	if idx != nil {
+		idx.DTMarkSeq = markSeq
+	}
+	if s.testAfterIndexBuild != nil {
+		s.testAfterIndexBuild()
+	}
+	return idx
+}
+
+func (s *Session) buildActiveIndexFromStorage() *mapper.Index {
 	setID, ok, err := s.store.GetActiveMapSetID(s.sessionID)
 	if err != nil {
 		log.Printf("mapper: GetActiveMapSetID failed: %v", err)
@@ -1053,6 +1073,7 @@ func (s *Session) ApplyAnnotationDT(zone string, x, y, l int, annoDT bool) bool 
 	s.invalidateMapWalk("map topology changed")
 	s.mapMu.Lock()
 	defer s.mapMu.Unlock()
+	s.logDTMarkLocked(mapper.Coord{Zone: zone, X: x, Y: y, L: l}, annoDT)
 	if s.mapTracker == nil {
 		return false
 	}
@@ -1107,8 +1128,10 @@ func (s *Session) reloadPreservingPositionWithBroadcast(broadcast bool) {
 	s.invalidateMapWalk("map topology changed")
 	s.mapMu.Lock()
 	if s.mapTracker == nil {
+		s.catchUpDTMarksLocked(idx)
 		s.mapTracker = mapper.NewTracker(idx)
 	} else {
+		s.catchUpDTMarksLocked(idx)
 		s.mapTracker.SetIndexPreservingPosition(idx)
 	}
 	s.syncFormatRulesLocked()
@@ -1380,6 +1403,7 @@ func (s *Session) reloadPreservingPositionAfterZoneMove(move storage.ZoneMoveInp
 	s.stopMapWalkForZoneMove("map topology changed")
 	s.mapMu.Lock()
 	if s.mapTracker == nil {
+		s.catchUpDTMarksLocked(idx)
 		s.mapTracker = mapper.NewTracker(idx)
 	} else {
 		pos := s.mapTracker.Position()
@@ -1397,6 +1421,7 @@ func (s *Session) reloadPreservingPositionAfterZoneMove(move storage.ZoneMoveInp
 				s.mapTracker.RelocatePosition(move.SourceZone, move.TargetZone, pos.Coord.X, pos.Coord.Y, pos.Coord.L)
 			}
 		}
+		s.catchUpDTMarksLocked(idx)
 		s.mapTracker.SetIndexPreservingPosition(idx)
 	}
 	s.syncFormatRulesLocked()
@@ -1488,4 +1513,39 @@ func (s *Session) broadcastRoomsChanged(mapSetID int64) {
 
 func (s *Session) broadcastMapSetChanged(mapSetID int64) {
 	s.BroadcastServerMsg(ServerMsg{Type: "map_sets_changed", MapSetID: mapSetID})
+}
+
+// dtMarkEntry is one death-trap mark applied to the live index.
+type dtMarkEntry struct {
+	seq  uint64
+	cell mapper.Coord
+	dt   bool
+}
+
+// maxDTMarkLog bounds the replay log; a rebuild window never spans this many
+// marks.
+const maxDTMarkLog = 256
+
+// logDTMarkLocked records a mark for catchUpDTMarksLocked. Caller holds mapMu.
+func (s *Session) logDTMarkLocked(c mapper.Coord, dt bool) {
+	s.dtMarkSeq++
+	s.dtMarks = append(s.dtMarks, dtMarkEntry{seq: s.dtMarkSeq, cell: c, dt: dt})
+	if len(s.dtMarks) > maxDTMarkLog {
+		s.dtMarks = append([]dtMarkEntry(nil), s.dtMarks[len(s.dtMarks)-maxDTMarkLog:]...)
+	}
+}
+
+// catchUpDTMarksLocked replays onto a freshly built index the marks applied to
+// the live one after the build began reading storage: such a mark may have
+// been written after the read and would otherwise vanish with the swap.
+// Replaying one storage already had is harmless. Caller holds mapMu.
+func (s *Session) catchUpDTMarksLocked(idx *mapper.Index) {
+	if idx == nil {
+		return
+	}
+	for _, m := range s.dtMarks {
+		if m.seq > idx.DTMarkSeq {
+			idx.SetAnnotationDT(m.cell, m.dt)
+		}
+	}
 }

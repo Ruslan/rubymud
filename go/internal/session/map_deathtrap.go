@@ -2,34 +2,44 @@ package session
 
 import (
 	"log"
+	"strconv"
+	"time"
 
 	appi18n "rubymud/go/internal/i18n"
+	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/storage"
 )
 
 // The death-trap move guard.
 //
 // A movement command the player sends by hand — typed, a hotkey, an alias, a
-// trigger, a timer, #N or speedwalk, or MCP mud_send_command — is checked here
-// before anything is written to the MUD: every one of them reaches the session
-// through sendCommandWithTrace or sendTriggerCommand, and both ask
-// guardMoveIntoDeathTrap right after the format's move matcher recognised the
-// command as a step. The server-owned map walk writes its hops itself and
-// plans around death traps, so it never comes here; the one-step permission
-// below therefore never lets a walk into a trap.
+// trigger, a timer, #N or speedwalk, or MCP mud_send_command — is checked
+// before anything is written to the MUD. A direction step is checked inside
+// reserveManualMapMove, under the same lock that admits it to the one physical
+// hop slot, so two steps sent at once cannot both be judged from the cell before
+// either was queued. A command that is not a direction word but takes a recorded
+// passage (a portal's command, a traversal phrase) is checked before its write.
+// The server-owned map walk writes its hops itself and plans around death traps,
+// so it never comes here; the one-step permission never lets a walk into a trap.
 //
-// The guard asks the tracker where the step leads (Tracker.StepTargets: the
-// position after every queued step, then the same seam/portal, grid face,
-// corridor or coordinate-delta prediction Reconcile uses, through a pipe run)
-// and refuses the step when any of those cells is an effective death trap:
-// the room's own is_dt, or a dt annotation on a room or on an empty coordinate
-// (Index.DeathTrapAt). With a 🔴 or unknown position it cannot know, and lets
-// the command through.
+// The guard asks the tracker which cells the step could enter
+// (Tracker.StepTargets / CommandTargets: from every cell the queued steps could
+// have left the player in) and refuses it when any of them is an effective death
+// trap (Index.DeathTrapAt). With a 🔴 or unknown position it cannot know, and lets
+// the command through. A refusal drops the rest of the movement commands of the
+// same input line or trigger action; its other commands still run.
 //
 // mapDTAllow is the one-step permission («Разрешить шаг в ловушку», #dtallow).
-// The very next movement command consumes it, into a trap or not; a command
-// that is not a step leaves it armed. It lives on the Session (per connection),
-// so a disconnect drops it.
+// Only the player arms it, from an interactive source (the input line, a hotkey,
+// a clicked button, the map pane's toolbar), never a trigger, a timer, #delay or
+// MCP. The next movement command that is actually written to the MUD spends it,
+// into a trap or not; a refused or unsent one does not, and a command that is not
+// a step leaves it armed. It also ends when a map walk starts, after
+// DeathTrapStepAllowTimeout, and with the connection.
+
+// DeathTrapStepAllowTimeout is how long an armed one-step permission waits for
+// its step.
+const DeathTrapStepAllowTimeout = 60 * time.Second
 
 var dtGuardWhere = map[string]appi18n.Key{
 	"N": appi18n.MapperDTGuardWhereN,
@@ -40,47 +50,152 @@ var dtGuardWhere = map[string]appi18n.Key{
 	"D": appi18n.MapperDTGuardWhereD,
 }
 
-// guardMoveIntoDeathTrap decides whether the recognised step in dir may be
-// written. It consumes the one-step permission (any step does), and when it
-// refuses the step it writes the local explanation to the game output. It
-// takes mapMu itself; callers hold no mapper lock.
-func (s *Session) guardMoveIntoDeathTrap(dir string) (blocked bool) {
-	s.mapMu.Lock()
-	allowed := s.mapDTAllow
-	s.mapDTAllow = false
-	intoTrap := false
-	if s.mapTracker != nil {
-		if cells, ok := s.mapTracker.StepTargets(dir); ok {
-			idx := s.mapTracker.Index()
-			for _, c := range cells {
-				if idx.DeathTrapAt(c) {
-					intoTrap = true
-					break
-				}
-			}
+// dtAllowSources are the interactive sources that may arm the permission.
+var dtAllowSources = map[string]bool{"input": true, "key": true, "button": true}
+
+// anyDeathTrapLocked reports whether any of cells is an effective death trap.
+// Caller holds mapMu.
+func (s *Session) anyDeathTrapLocked(cells []mapper.Coord) bool {
+	idx := s.mapTracker.Index()
+	for _, c := range cells {
+		if idx.DeathTrapAt(c) {
+			return true
 		}
 	}
-	s.mapMu.Unlock()
-	if allowed {
-		s.broadcastMsg(mapDTAllowMsg(false))
+	return false
+}
+
+// stepIntoTrapLocked: may the step in dir enter a death trap, and is it allowed?
+// Caller holds mapMu.
+func (s *Session) stepIntoTrapLocked(dir string) (intoTrap, allowed bool) {
+	if s.mapTracker != nil {
+		if cells, ok := s.mapTracker.StepTargets(dir); ok {
+			intoTrap = s.anyDeathTrapLocked(cells)
+		}
 	}
-	if !intoTrap || allowed {
-		return false
+	return intoTrap, s.mapDTAllow
+}
+
+// passageCommand classifies a command that is not a direction word: does it take
+// a recorded passage (and so count as a step), and could that enter a trap?
+func (s *Session) passageCommand(cmd string) (passage, intoTrap, allowed bool) {
+	s.mapMu.Lock()
+	defer s.mapMu.Unlock()
+	if s.mapTracker == nil {
+		return false, false, s.mapDTAllow
 	}
+	cells, ok := s.mapTracker.CommandTargets(cmd)
+	if !ok || len(cells) == 0 {
+		return false, false, s.mapDTAllow
+	}
+	return true, s.anyDeathTrapLocked(cells), s.mapDTAllow
+}
+
+// noticeStepRefused writes the local explanation for a refused step in dir.
+func (s *Session) noticeStepRefused(dir string) {
 	locale := s.appLocale()
 	where := appi18n.Message(locale, dtGuardWhere[dir], nil)
 	s.appendLocalNotice(appi18n.Message(locale, appi18n.MapperDTGuardBlocked, map[string]string{"where": where}))
-	return true
+}
+
+func (s *Session) noticePassageRefused(cmd string) {
+	s.appendLocalNotice(appi18n.Message(s.appLocale(), appi18n.MapperDTGuardBlockedPassage, map[string]string{"command": cmd}))
+}
+
+func (s *Session) noticeRestDropped(count int) {
+	s.appendLocalNotice(appi18n.Message(s.appLocale(), appi18n.MapperDTGuardRestDropped, map[string]string{"count": strconv.Itoa(count)}))
+}
+
+// spendDeathTrapStep is called after a movement command was written: it spends
+// an armed permission.
+func (s *Session) spendDeathTrapStep() {
+	s.mapMu.Lock()
+	if !s.mapDTAllow {
+		s.mapMu.Unlock()
+		return
+	}
+	msg := s.setDTAllowLocked(false)
+	s.mapMu.Unlock()
+	s.broadcastMsg(msg)
+}
+
+// setDTAllowLocked changes the permission, gives the change a new sequence
+// number (clients ignore an older one that arrives late) and (re)starts the
+// timeout. Caller holds mapMu and broadcasts the returned message after
+// unlocking.
+func (s *Session) setDTAllowLocked(armed bool) ServerMsg {
+	s.mapDTAllow = armed
+	next := uint64(time.Now().UnixNano())
+	if next <= s.mapDTAllowSeq {
+		next = s.mapDTAllowSeq + 1
+	}
+	s.mapDTAllowSeq = next
+	if s.mapDTAllowTimer != nil {
+		s.mapDTAllowTimer.Stop()
+		s.mapDTAllowTimer = nil
+	}
+	s.mapDTAllowUntil = time.Time{}
+	if armed {
+		timeout := s.dtAllowTimeout
+		if timeout <= 0 {
+			timeout = DeathTrapStepAllowTimeout
+		}
+		s.mapDTAllowUntil = time.Now().Add(timeout)
+		seq := next
+		s.mapDTAllowTimer = time.AfterFunc(timeout, func() { s.expireDeathTrapStep(seq) })
+	}
+	return s.dtAllowMsgLocked()
+}
+
+// expireDeathTrapStep ends the permission armed with sequence seq when its time
+// is up and nothing has changed it since.
+func (s *Session) expireDeathTrapStep(seq uint64) {
+	s.mapMu.Lock()
+	if !s.mapDTAllow || s.mapDTAllowSeq != seq {
+		s.mapMu.Unlock()
+		return
+	}
+	msg := s.setDTAllowLocked(false)
+	s.mapMu.Unlock()
+	s.broadcastMsg(msg)
+	s.appendLocalNotice(appi18n.Message(s.appLocale(), appi18n.MapperDTAllowExpired, nil))
+}
+
+// dtAllowMsgLocked is the current permission as a client message. Caller holds
+// mapMu.
+func (s *Session) dtAllowMsgLocked() ServerMsg {
+	value := s.mapDTAllow
+	msg := ServerMsg{Type: "map_dt_allow", MapDTAllow: &value, MapDTAllowSeq: s.mapDTAllowSeq}
+	if value && !s.mapDTAllowUntil.IsZero() {
+		left := time.Until(s.mapDTAllowUntil).Milliseconds()
+		if left < 1 {
+			left = 1
+		}
+		msg.MapDTAllowLeftMS = left
+	}
+	return msg
 }
 
 // SetDeathTrapStepAllowed arms or disarms the one-step permission and tells
 // every attached tab. Returns the resulting state.
 func (s *Session) SetDeathTrapStepAllowed(armed bool) bool {
 	s.mapMu.Lock()
-	s.mapDTAllow = armed
+	msg := s.setDTAllowLocked(armed)
 	s.mapMu.Unlock()
-	s.broadcastMsg(mapDTAllowMsg(armed))
+	s.broadcastMsg(msg)
 	return armed
+}
+
+// endDeathTrapStep withdraws an armed permission (a map walk started).
+func (s *Session) endDeathTrapStep() {
+	s.mapMu.Lock()
+	if !s.mapDTAllow {
+		s.mapMu.Unlock()
+		return
+	}
+	msg := s.setDTAllowLocked(false)
+	s.mapMu.Unlock()
+	s.broadcastMsg(msg)
 }
 
 // DeathTrapStepAllowed reports whether the one-step permission is armed.
@@ -92,25 +207,24 @@ func (s *Session) DeathTrapStepAllowed() bool {
 
 // DeathTrapStepMsg is the restore-time snapshot of the permission.
 func (s *Session) DeathTrapStepMsg() ServerMsg {
-	return mapDTAllowMsg(s.DeathTrapStepAllowed())
+	s.mapMu.Lock()
+	defer s.mapMu.Unlock()
+	return s.dtAllowMsgLocked()
 }
 
-func mapDTAllowMsg(armed bool) ServerMsg {
-	value := armed
-	return ServerMsg{Type: "map_dt_allow", MapDTAllow: &value}
-}
-
-// runDTAllowResult applies a #dtallow from a user script. An agent (MCP) may
-// not arm it: the permission is the player's deliberate act.
-func (s *Session) runDTAllowResult(arg string, fromAgent bool) {
+// runDTAllowResult applies a #dtallow. Withdrawing ("off") is accepted from
+// anywhere; arming only from an interactive source the player drives — the
+// permission is the player's deliberate act, so a trigger, a timer, #delay or an
+// agent (MCP, in any form) may not arm it.
+func (s *Session) runDTAllowResult(arg, source string, fromAgent bool) {
 	locale := s.appLocale()
-	if fromAgent {
-		s.appendLocalNotice(appi18n.Message(locale, appi18n.MapperDTAllowAgentRefused, nil))
-		return
-	}
 	if arg == "off" {
 		s.SetDeathTrapStepAllowed(false)
 		s.appendLocalNotice(appi18n.Message(locale, appi18n.MapperDTAllowDisarmed, nil))
+		return
+	}
+	if fromAgent || !dtAllowSources[source] {
+		s.appendLocalNotice(appi18n.Message(locale, appi18n.MapperDTAllowAgentRefused, nil))
 		return
 	}
 	s.SetDeathTrapStepAllowed(true)

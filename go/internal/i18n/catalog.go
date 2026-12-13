@@ -161,6 +161,9 @@ const (
 	MapperDTAllowArmed                 Key = "mapper.dt_allow.armed"
 	MapperDTAllowDisarmed              Key = "mapper.dt_allow.disarmed"
 	MapperDTAllowAgentRefused          Key = "mapper.dt_allow.agent_refused"
+	MapperDTAllowExpired               Key = "mapper.dt_allow.expired"
+	MapperDTGuardBlockedPassage        Key = "mapper.dt_guard.blocked_passage"
+	MapperDTGuardRestDropped           Key = "mapper.dt_guard.rest_dropped"
 	MapperDTCellMarked                 Key = "mapper.dt_cell.marked"
 	MapperDTCellUnmarked               Key = "mapper.dt_cell.unmarked"
 
@@ -310,9 +313,12 @@ var catalogs = map[Locale]map[Key]string{
 		MapperDTGuardWhereW:                "to the west",
 		MapperDTGuardWhereU:                "above",
 		MapperDTGuardWhereD:                "below",
-		MapperDTAllowArmed:                 "Step into a death trap allowed: the next movement command is sent even into a trap.",
+		MapperDTAllowArmed:                 "Step into a death trap allowed for one minute: the next movement command is sent even into a trap.",
 		MapperDTAllowDisarmed:              "Permission to step into a death trap withdrawn.",
-		MapperDTAllowAgentRefused:          "#dtallow is refused from an agent (MCP): only the player can allow a step into a death trap.",
+		MapperDTAllowAgentRefused:          "#dtallow is refused here: a step into a death trap can be allowed only from the input line, a hotkey or the map pane button — not from a trigger, a timer, #delay or an agent (MCP).",
+		MapperDTAllowExpired:               "The permission to step into a death trap expired.",
+		MapperDTGuardBlockedPassage:        "Death trap behind \"{command}\" — command not sent. To go there anyway, press \"Allow step into trap\" on the map pane or type #dtallow.",
+		MapperDTGuardRestDropped:           "The other steps of the same line were not sent either ({count}).",
 		MapperDTCellMarked:                 "cell marked as a death trap",
 		MapperDTCellUnmarked:               "death-trap mark removed",
 		WebAuthDesktopLocalOnly:            "Web Access is not available here: the desktop app is local-only. Use the mudhost server build for network access.",
@@ -459,9 +465,12 @@ var catalogs = map[Locale]map[Key]string{
 		MapperDTGuardWhereW:                "На западе",
 		MapperDTGuardWhereU:                "Наверху",
 		MapperDTGuardWhereD:                "Внизу",
-		MapperDTAllowArmed:                 "Шаг в смертельную ловушку разрешён: следующая команда движения уйдёт даже в ловушку.",
+		MapperDTAllowArmed:                 "Шаг в смертельную ловушку разрешён на минуту: следующая команда движения уйдёт даже в ловушку.",
 		MapperDTAllowDisarmed:              "Разрешение на шаг в смертельную ловушку снято.",
-		MapperDTAllowAgentRefused:          "#dtallow от агента (MCP) не принимается: разрешить шаг в смертельную ловушку может только игрок.",
+		MapperDTAllowAgentRefused:          "#dtallow здесь не принимается: разрешить шаг в смертельную ловушку можно только из строки ввода, хоткеем или кнопкой на панели карты — не из триггера, таймера, #delay или от агента (MCP).",
+		MapperDTAllowExpired:               "Разрешение на шаг в смертельную ловушку истекло.",
+		MapperDTGuardBlockedPassage:        "За «{command}» смертельная ловушка — команда не отправлена. Чтобы пройти, нажмите «Разрешить шаг в ловушку» на панели карты или введите #dtallow.",
+		MapperDTGuardRestDropped:           "Остальные шаги той же строки тоже не отправлены ({count}).",
 		MapperDTCellMarked:                 "клетка помечена как смертельная ловушка",
 		MapperDTCellUnmarked:               "пометка смертельной ловушки снята",
 		WebAuthDesktopLocalOnly:            "Веб-доступ здесь недоступен: настольное приложение работает только локально. Для доступа по сети используйте серверную сборку mudhost.",
