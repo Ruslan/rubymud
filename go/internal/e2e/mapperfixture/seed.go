@@ -35,6 +35,10 @@ type Options struct {
 	// the deadly cell, and marks that empty cell a death trap: the only known way
 	// to the target goes through it until OBS records the detour.
 	DeathTrapTarget bool
+	// NoFly (with DeathTrap) seeds the yard open to the west and the whole
+	// no-fly chasm: its edge, the no-fly cell, the far ledge and the way round.
+	// Nothing is marked.
+	NoFly bool
 	// NoMapSet seeds the session without any map set and writes the synthetic
 	// ImportArchiveName ZIP into the run directory for the import E2E.
 	NoMapSet bool
@@ -154,6 +158,23 @@ func Seed(opts Options) (Result, error) {
 	} else if opts.DeathTrap {
 		rooms = []storage.Room{roomInZone(fiveroom.DeathTrapZone, 1, 0, 0, fiveroom.DeathTrapYardHint, fiveroom.DeathTrapYardDesc, fiveroom.DeathTrapYardExits, []string{"N", "E"}, (1<<0)|(1<<2))}
 		archive = "e2e-death-trap-unseeded-ledge"
+		if opts.NoFly {
+			const n, s, e, w = 1 << 0, 1 << 1, 1 << 2, 1 << 3
+			room := func(id, x, y int, edirs []string, ch int) storage.Room {
+				r, _ := fiveroom.RoomByIDInDeathTrapWorld(id)
+				return roomInZone(fiveroom.DeathTrapZone, id, x, y, r.Hint, r.Desc, r.Exits, edirs, ch)
+			}
+			rooms = []storage.Room{
+				roomInZone(fiveroom.DeathTrapZone, 1, 0, 0, fiveroom.DeathTrapYardHint, fiveroom.DeathTrapYardDesc, fiveroom.NoFlyYardExits, []string{"N", "E", "W"}, n|e|w),
+				room(30, 0, -1, []string{"E", "W", "S"}, e|w|s),
+				room(31, 0, -2, []string{"E", "W"}, e|w),
+				room(32, 0, -3, []string{"E", "S"}, e|s),
+				room(33, 1, -1, []string{"N", "W"}, n|w),
+				room(34, 1, -2, []string{"E", "W"}, e|w),
+				room(35, 1, -3, []string{"E", "N"}, e|n),
+			}
+			archive = "e2e-death-trap-no-fly-chasm"
+		}
 		if opts.DeathTrapTarget {
 			rooms = append(rooms,
 				roomInZone(fiveroom.DeathTrapZone, 2, -1, 0, fiveroom.DeathTrapLedgeHint, fiveroom.DeathTrapLedgeDesc, "N S", []string{"N", "S"}, (1<<0)|(1<<1)),
@@ -260,6 +281,11 @@ func Seed(opts Options) (Result, error) {
 			2: {Zone: fiveroom.DeathTrapZone, X: -1, Y: 0, L: 0},
 			3: {Zone: fiveroom.DeathTrapZone, X: -2, Y: 0, L: 0},
 			4: {Zone: fiveroom.DeathTrapZone, X: -3, Y: 0, L: 0},
+		}
+		if opts.NoFly {
+			for id, c := range map[int][2]int{30: {0, -1}, 31: {0, -2}, 32: {0, -3}, 33: {1, -1}, 34: {1, -2}, 35: {1, -3}} {
+				resultRooms[id] = storage.EdgeCell{Zone: fiveroom.DeathTrapZone, X: c[0], Y: c[1], L: 0}
+			}
 		}
 	}
 	if opts.HiddenHatch {

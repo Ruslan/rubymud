@@ -825,6 +825,173 @@ test("refuses a route whose only way is a death trap, then routes round the expl
   await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "connected");
 });
 
+// A conditional death trap, as a player meets it: a chasm whose middle cell
+// kills a character on foot and lets a flying one pass. The player keeps a
+// session variable in step with the MUD by two console triggers, marks the
+// cell "deadly unless fly = 1" from the cell menu, and the guard and the routes
+// follow the variable: blocked, then the short way while flying, then blocked
+// again after landing. UI and notices in Russian; all text invented.
+test("a no-fly death trap follows the fly variable: blocked on foot, passable in flight, blocked again after landing", async ({ page }) => {
+  stack = await startStack({
+    deathTrap: true,
+    noFly: true,
+    roomBoundary: true,
+    beforeMudhost: ({ dbPath }) => {
+      execFileSync("sqlite3", [dbPath, "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('language', 'ru');"], { encoding: "utf8", timeout: 10_000 });
+    },
+  });
+  const consolePath = join(stack.artifactsDir, "browser.log");
+  page.on("console", (message) => appendFileSync(consolePath, `[console:${message.type()}] ${message.text()}\n`));
+  page.on("pageerror", (error) => appendFileSync(consolePath, `[pageerror] ${error.stack ?? error.message}\n`));
+  await installMapLayout(page);
+  await installMapProbe(page);
+  await page.goto(`${stack.baseURL}/?session_id=${stack.seed.session_id}`);
+  const session = stack.seed.session_id;
+  const setID = stack.seed.map_set_id;
+  const trapZone = "Death Trap Test";
+  const edge = "Край провала";
+  const overChasm = "Над провалом";
+  const farLedge = "Дальний уступ за провалом";
+  const notice = "На западе смертельная ловушка — шаг не отправлен. Чтобы пройти, нажмите «Разрешить шаг в ловушку» на панели карты или введите #dtallow.";
+  const notices = lineWithText(page, notice);
+  const fly = () => stack.query<{ value: string }>(`SELECT value FROM variables WHERE session_id=${session} AND key='fly'`).map((row) => row.value);
+  const probeTrap = async () => ((await mapProbe(page)).deathTraps ?? []).filter((entry) => entry.startsWith(`${trapZone}:0,-2,0:`));
+  const moves = () => traceRows().filter((row) => row.command !== "scan" && row.command !== "зарубка");
+  const liveHint = async () => {
+    const token = await page.evaluate(() => (window as Window & { API_TOKEN?: string }).API_TOKEN ?? "");
+    return (await (await page.request.get(`${stack.baseURL}/api/sessions/${session}/map-live-room`, { headers: { "X-Session-Token": token } })).json()).hint;
+  };
+  const planToFarLedge = async () => {
+    const token = await page.evaluate(() => (window as Window & { API_TOKEN?: string }).API_TOKEN ?? "");
+    return await (await page.request.post(`${stack.baseURL}/api/sessions/${session}/map-path`, { data: { to: stack.seed.rooms["32"] }, headers: { "X-Session-Token": token } })).json();
+  };
+  const canvas = page.locator(".map-pane__canvas");
+  const menu = page.locator(".map-cell-menu");
+  const status = page.locator(".map-pane__status");
+  const badge = page.locator(".map-pane__confidence");
+  // The view pans after the player when a step lands: click once it rests.
+  const restingCellPoint = async (display: { x: number; y: number }) => {
+    let last = "";
+    await expect.poll(async () => {
+      const view = JSON.stringify((await mapProbe(page)).view);
+      const rest = view === last;
+      last = view;
+      return rest;
+    }, { intervals: [150] }).toBe(true);
+    return cellPoint(page, display);
+  };
+  const routeToFarLedge = async () => {
+    await canvas.click({ position: await restingCellPoint({ x: 0, y: -3 }) });
+    await expect(menu).toBeVisible();
+    await menu.getByRole("button", { name: "Начать маршрут" }).click();
+    await expect(menu).toBeHidden();
+  };
+
+  // Setup: connected, anchored in the yard; the whole chasm is on the map and
+  // nothing is marked.
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "disconnected");
+  await page.locator("#connection-status").click();
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "connected");
+  await expect.poll(liveHint).toBe("Двор с медным флюгером");
+  const token = await page.evaluate(() => (window as Window & { API_TOKEN?: string }).API_TOKEN ?? "");
+  const anchor = await page.request.post(`${stack.baseURL}/api/sessions/${session}/map-anchor`, { data: stack.seed.rooms["1"], headers: { "X-Session-Token": token } });
+  expect((await anchor.json()).exact).toBe(true);
+  await expect(badge).toHaveText("🟢");
+  expect(stack.query(`SELECT count(*) AS n FROM room_annotations WHERE map_set_id=${setID}`)).toEqual([{ n: 0 }]);
+
+  // 1. Two triggers from the console keep $fly in step with the MUD.
+  await sendCommand(page, "#action {Вы парите над землёй} {#var {fly} {1}}");
+  await sendCommand(page, "#action {Вы больше не парите над землёй} {#var {fly} {0}}");
+  await expect.poll(() => stack.query<{ n: number }>(`SELECT count(*) AS n FROM trigger_rules WHERE command LIKE '#var {fly}%'`)[0]!.n).toBe(2);
+
+  // 2. To the edge of the chasm, and mark the cell over it: deadly unless
+  // fly = 1, from the cell menu's condition editor.
+  await sendAndExpectRoom(page, "запад", edge);
+  await expect(badge).toHaveText("🟢");
+  await canvas.click({ position: await restingCellPoint({ x: 0, y: -2 }) });
+  await expect(menu).toBeVisible();
+  await menu.locator(".map-cell-menu__dt-cond summary").click();
+  await menu.getByLabel("Переменная").fill("fly");
+  await menu.getByLabel("Значение").fill("1");
+  await menu.getByRole("button", { name: "Пометить ловушкой с этим условием" }).click();
+  await expect(menu).toBeHidden();
+  await expect.poll(() => stack.query(`SELECT x, y, dt, dt_safe_var, dt_safe_value FROM room_annotations WHERE map_set_id=${setID}`))
+    .toEqual([{ x: 0, y: -2, dt: 1, dt_safe_var: "fly", dt_safe_value: "1" }]);
+  await expect(status).toContainText("ловушка безопасна, пока fly = 1");
+  // Drawn as a conditional trap that is deadly now.
+  await expect.poll(probeTrap).toEqual([`${trapZone}:0,-2,0:room:cond`]);
+  await saveMapShot(page, "no-fly-marked.png");
+
+  // 3. On foot: a step in is refused and never reaches the MUD; a route to the
+  // far ledge goes the long way round, south of the chasm.
+  const beforeBlock = traceRowCount();
+  await sendCommand(page, "запад");
+  await expect(notices).toHaveCount(1);
+  await expectNoStepSince(page, beforeBlock);
+  let plan = await planToFarLedge();
+  expect(plan.reachable).toBe(true);
+  expect(plan.directions).toEqual(["s", "w", "w", "n"]);
+  expect(plan.conditional_traps).toBeUndefined();
+
+  // 4. Take off and look at the affects: the MUD says the character flies, the
+  // trigger sets fly = 1, and the map shows the trap as safe now.
+  await sendCommand(page, "взлететь");
+  await expect(lineWithText(page, "Вы оттолкнулись от земли и поднялись в воздух.")).toHaveCount(1);
+  await sendCommand(page, "аффекты");
+  await expect(lineWithText(page, "Вы парите над землёй.")).toHaveCount(1);
+  await expect.poll(fly).toEqual(["1"]);
+  await expect.poll(probeTrap).toEqual([`${trapZone}:0,-2,0:room:safe`]);
+  await saveMapShot(page, "no-fly-safe-now.png");
+
+  // 5. The route now takes the short way through the cell, and says so; the
+  // walk crosses it and the character lives.
+  plan = await planToFarLedge();
+  expect(plan.directions).toEqual(["w", "w"]);
+  expect(plan.conditional_traps).toEqual([{ zone: trapZone, x: 0, y: -2, l: 0, var: "fly", value: "1" }]);
+  const beforeShortWalk = moves().length;
+  await routeToFarLedge();
+  await expect(status).toContainText("путь идёт через условную ловушку (fly = 1)");
+  await expect.poll(liveHint, { timeout: 20_000 }).toBe(farLedge);
+  await expect(badge).toHaveText("🟢");
+  expect(moves().slice(beforeShortWalk).map((row) => `${row.command}:${row.from}->${row.to}:${row.moved}`))
+    .toEqual(["w:30->31:true", "w:31->32:true"]);
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "connected");
+
+  // 6. A manual step into the cell is sent with no permission, and the MUD lets
+  // the flying character through; then back out to the edge.
+  await expect(page.locator(".map-pane__bar .map-pane__dt-allow")).toHaveAttribute("aria-pressed", "false");
+  await sendAndExpectRoom(page, "восток", overChasm);
+  expect(traceHasMove("восток", 32, 31, true)).toBe(true);
+  await expect(badge).toHaveText("🟢");
+  await sendAndExpectRoom(page, "восток", edge);
+  await expect(badge).toHaveText("🟢");
+  await expect(notices).toHaveCount(1);
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "connected");
+
+  // 7. Land: the MUD says so, the other trigger sets fly = 0, and the cell is
+  // deadly again — drawn so, a step in refused, the route back round.
+  await sendCommand(page, "приземлиться");
+  await expect(lineWithText(page, "Вы больше не парите над землёй.")).toHaveCount(1);
+  await expect.poll(fly).toEqual(["0"]);
+  await expect.poll(probeTrap).toEqual([`${trapZone}:0,-2,0:room:cond`]);
+  const beforeSecondBlock = traceRowCount();
+  await sendCommand(page, "запад");
+  await expect(notices).toHaveCount(2);
+  await expectNoStepSince(page, beforeSecondBlock);
+  plan = await planToFarLedge();
+  expect(plan.directions).toEqual(["s", "w", "w", "n"]);
+  expect(plan.conditional_traps).toBeUndefined();
+  const beforeDetour = moves().length;
+  await routeToFarLedge();
+  await expect.poll(liveHint, { timeout: 30_000 }).toBe(farLedge);
+  await expect(badge).toHaveText("🟢");
+  expect(moves().slice(beforeDetour).map((row) => `${row.command}:${row.from}->${row.to}:${row.moved}`))
+    .toEqual(["s:30->33:true", "w:33->34:true", "w:34->35:true", "n:35->32:true"]);
+  // On foot the MUD never saw a step into the cell over the chasm.
+  expect(moves().filter((row) => row.to === 31).length).toBe(2);
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "connected");
+});
+
 // Open the edge popup on the boundary `dx` CSS px east of the followed player.
 // The pane refreshes its rooms after a write, so a fresh popup is retried until
 // it describes the expected face state.

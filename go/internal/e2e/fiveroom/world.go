@@ -48,6 +48,13 @@ func RoomByID(id int) (Room, bool) {
 	return room, ok
 }
 
+// RoomByIDInDeathTrapWorld returns a room of the death-trap world (with its
+// no-fly chasm) by id.
+func RoomByIDInDeathTrapWorld(id int) (Room, bool) {
+	room, ok := deathTrapRooms[id]
+	return room, ok
+}
+
 type WorldOptions struct {
 	// OneWayRavine is a one-way pair: «Над промоиной» leads west into «Сосновый
 	// уступ», which has no reverse east exit (the shape of a field exception).
@@ -64,6 +71,10 @@ type WorldOptions struct {
 	// room: entering it kills the character (Dead), and the server closes the
 	// connection after the death message. Its scan warns about the trap.
 	DeathTrap bool
+	// NoFly (with DeathTrap) opens the yard west onto a chasm: its middle cell
+	// kills a character who walks in without flying, and lets a flying one pass.
+	// FlightCommand answers the flight and affects commands.
+	NoFly bool
 }
 
 type World struct {
@@ -72,6 +83,7 @@ type World struct {
 	crateMoved   bool
 	hatchReadyAt time.Time
 	doorOpen     bool
+	flying       bool
 }
 
 func NewWorld() *World { return &World{current: 1} }
@@ -98,14 +110,54 @@ func (w *World) Current() Room {
 		return doorRooms[w.current]
 	}
 	if w.options.DeathTrap {
-		return deathTrapRooms[w.current]
+		room := deathTrapRooms[w.current]
+		if w.options.NoFly && w.current == 1 {
+			room.Exits = NoFlyYardExits
+		}
+		return room
 	}
 	return rooms[w.current]
 }
 
-// Dead reports that the character walked into the death trap.
+// Dead reports that the character walked into the death trap, or into the
+// no-fly cell without flying.
 func (w *World) Dead() bool {
+	if w.options.DeathTrap && w.options.NoFly && w.current == NoFlyDeadlyRoom && !w.flying {
+		return true
+	}
 	return w.options.DeathTrap && w.current == DeathTrapDeadlyRoom
+}
+
+// Flying reports whether the character is flying (NoFly world).
+func (w *World) Flying() bool { return w.flying }
+
+// FlightCommand answers the NoFly world's flight commands: take off, land, and
+// the affects list that says whether the character is flying. ok is false for
+// any other command.
+func (w *World) FlightCommand(command string) (reply string, ok bool) {
+	if !w.options.DeathTrap || !w.options.NoFly {
+		return "", false
+	}
+	switch strings.ToLower(strings.TrimSpace(command)) {
+	case NoFlyTakeOff:
+		if w.flying {
+			return NoFlyAlreadyFlying, true
+		}
+		w.flying = true
+		return NoFlyTookOff, true
+	case NoFlyLand:
+		if !w.flying {
+			return NoFlyOnTheGround, true
+		}
+		w.flying = false
+		return NoFlyLanded, true
+	case NoFlyAffects:
+		if w.flying {
+			return NoFlyAffectFlying, true
+		}
+		return NoFlyAffectNone, true
+	}
+	return "", false
 }
 
 func (w *World) Apply(command string) (Room, bool) {
@@ -129,6 +181,11 @@ func (w *World) Apply(command string) (Room, bool) {
 		w.doorOpen = false
 	}
 	next, ok := w.transitions()[w.current][command]
+	if w.options.DeathTrap && w.options.NoFly {
+		if to, found := noFlyTransitions[w.current][command]; found {
+			next, ok = to, true
+		}
+	}
 	if !ok {
 		return w.Current(), false
 	}
@@ -402,4 +459,48 @@ var deathTrapWords = map[string]string{
 var deathTrapScan = map[int][]string{
 	1: {"На севере: " + DeathTrapLedgeHint + "."},
 	2: {DeathTrapWarning, "На юге: " + DeathTrapYardHint + "."},
+}
+
+// The no-fly chasm west of the death-trap yard (WorldOptions.NoFly). All text
+// is invented. Map coordinates (N = x-1, E = y+1): the yard (0,0), the chasm's
+// edge (0,-1), the no-fly cell over the chasm (0,-2), the far ledge (0,-3);
+// the way round goes south of the chasm: (1,-1), (1,-2), (1,-3).
+const (
+	NoFlyYardExits     = "N E W"
+	NoFlyEdgeRoom      = 30
+	NoFlyEdgeHint      = "Край провала"
+	NoFlyDeadlyRoom    = 31
+	NoFlyCellHint      = "Над провалом"
+	NoFlyFarRoom       = 32
+	NoFlyFarHint       = "Дальний уступ за провалом"
+	NoFlyTakeOff       = "взлететь"
+	NoFlyLand          = "приземлиться"
+	NoFlyAffects       = "аффекты"
+	NoFlyTookOff       = "Вы оттолкнулись от земли и поднялись в воздух."
+	NoFlyAlreadyFlying = "Вы и так в воздухе."
+	NoFlyLanded        = "Вы больше не парите над землёй."
+	NoFlyOnTheGround   = "Вы и так стоите на земле."
+	NoFlyAffectFlying  = "Вы парите над землёй."
+	NoFlyAffectNone    = "Особых эффектов на вас нет."
+	NoFlyFallLine      = "Под ногами не оказалось опоры, и вы рухнули в провал."
+)
+
+func init() {
+	deathTrapRooms[30] = Room{ID: 30, Hint: NoFlyEdgeHint, Desc: "Тропа обрывается у края провала; дальше на запад тянется только пустота, а к югу уходит осыпь.", Exits: "E W S"}
+	deathTrapRooms[31] = Room{ID: 31, Hint: NoFlyCellHint, Desc: "Под вами зияет провал без дна; держаться здесь можно только в воздухе.", Exits: "E W"}
+	deathTrapRooms[32] = Room{ID: 32, Hint: NoFlyFarHint, Desc: "Узкий уступ по ту сторону провала, заросший жёстким мхом.", Exits: "E S"}
+	deathTrapRooms[33] = Room{ID: 33, Hint: "Осыпь под краем провала", Desc: "Мелкие камни шуршат под ногами на крутой осыпи.", Exits: "N W"}
+	deathTrapRooms[34] = Room{ID: 34, Hint: "Дно расщелины", Desc: "Узкое дно расщелины тянется с востока на запад под самым провалом.", Exits: "E W"}
+	deathTrapRooms[35] = Room{ID: 35, Hint: "Подъём к уступу", Desc: "Вырубленные в скале ступени ведут на север, к дальнему уступу.", Exits: "E N"}
+}
+
+// noFlyTransitions are the chasm's ways, added to the death-trap world's.
+var noFlyTransitions = map[int]map[string]int{
+	1:  {"W": 30},
+	30: {"E": 1, "W": 31, "S": 33},
+	31: {"E": 30, "W": 32},
+	32: {"E": 31, "S": 35},
+	33: {"N": 30, "W": 34},
+	34: {"E": 33, "W": 35},
+	35: {"E": 34, "N": 32},
 }

@@ -31,6 +31,10 @@ export type LiveStackOptions = {
   // With deathTrap: the ledge and the target beyond the deadly cell are on the
   // map too, and the deadly cell is marked; the detour is not.
   deathTrapTarget?: boolean;
+  // With deathTrap: the yard opens west onto a chasm whose middle cell kills a
+  // character who is not flying (взлететь / приземлиться / аффекты). The whole
+  // chasm and the way round it are on the map; nothing is marked.
+  noFly?: boolean;
   // Seed no map set at all; the seeder writes a synthetic import ZIP instead.
   noMapSet?: boolean;
   // Five-room loop plus a Room 1 corridor, a placed leaf annex and a legacy
@@ -117,6 +121,7 @@ export class LiveStack {
         ...(options.hiddenHatch ? ["--hidden-hatch"] : []),
         ...(options.doorCorridor ? ["--door-corridor"] : []),
         ...(options.deathTrap ? ["--death-trap"] : []),
+        ...(options.noFly ? ["--no-fly"] : []),
         ...(options.moveReplyDelayMs ? ["--move-reply-delay-ms", String(options.moveReplyDelayMs)] : []),
       ], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] });
     emulator.stderr!.pipe(createWriteStream(join(artifactsDir, "emulator.log")));
@@ -140,6 +145,7 @@ export class LiveStack {
       if (options.doorCorridor) seedArgs.push("--door-corridor");
       if (options.deathTrap) seedArgs.push("--death-trap");
       if (options.deathTrapTarget) seedArgs.push("--death-trap-target");
+      if (options.noFly) seedArgs.push("--no-fly");
       if (options.noMapSet || options.scriptMud) seedArgs.push("--no-map-set");
       if (options.mapDebts) seedArgs.push("--map-debts");
       if (options.walkFixture) seedArgs.push("--walk", resolve(repoRoot, options.walkFixture));

@@ -26,6 +26,7 @@ func main() {
 	hiddenHatch := flag.Bool("hidden-hatch", false, "replay concealed W/E plus delayed lever/button hatch")
 	doorCorridor := flag.Bool("door-corridor", false, "two rooms joined by one closed door marked in both exits")
 	deathTrap := flag.Bool("death-trap", false, "a ledge whose north is a deadly room that ends the game")
+	noFly := flag.Bool("no-fly", false, "with --death-trap: a chasm west of the yard whose middle kills unless flying")
 	moveReplyDelayMS := flag.Int("move-reply-delay-ms", 0, "hold back each step's room block this long, as a lagging MUD")
 	flag.Parse()
 	if *trace == "" {
@@ -37,7 +38,7 @@ func main() {
 	}
 	server, err := fiveroom.ListenWithOptions(*listen, *trace, fiveroom.Options{
 		DarkRoom: *darkRoom, RoomBoundary: *roomBoundary, OneWayRavine: *oneWayRavine, DynamicCrate: *dynamicCrate, HiddenHatch: *hiddenHatch,
-		DoorCorridor: *doorCorridor, DeathTrap: *deathTrap,
+		DoorCorridor: *doorCorridor, DeathTrap: *deathTrap, NoFly: *noFly,
 		MoveReplyDelay: time.Duration(*moveReplyDelayMS) * time.Millisecond,
 	})
 	if err != nil {

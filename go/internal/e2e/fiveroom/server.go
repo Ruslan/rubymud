@@ -59,6 +59,9 @@ type Options struct {
 	HiddenHatch  bool
 	DoorCorridor bool
 	DeathTrap    bool
+	// NoFly (with DeathTrap): the no-fly chasm west of the yard and the flight
+	// commands (WorldOptions.NoFly).
+	NoFly bool
 	// MoveReplyDelay holds back the room block answering a step, as a lagging
 	// MUD does, so a client sees the step unconfirmed for that long.
 	MoveReplyDelay time.Duration
@@ -131,7 +134,7 @@ func (s *Server) handleConnection(conn net.Conn, connectionID uint64) {
 		_ = conn.Close()
 	}()
 
-	world := NewWorldWithOptions(WorldOptions{OneWayRavine: s.options.OneWayRavine, DynamicCrate: s.options.DynamicCrate, HiddenHatch: s.options.HiddenHatch, DoorCorridor: s.options.DoorCorridor, DeathTrap: s.options.DeathTrap})
+	world := NewWorldWithOptions(WorldOptions{OneWayRavine: s.options.OneWayRavine, DynamicCrate: s.options.DynamicCrate, HiddenHatch: s.options.HiddenHatch, DoorCorridor: s.options.DoorCorridor, DeathTrap: s.options.DeathTrap, NoFly: s.options.NoFly})
 	lit := s.options.DarkRoom == 0
 	if err := s.writeObservedRoom(conn, world.Current(), lit); err != nil {
 		return
@@ -163,6 +166,16 @@ func (s *Server) handleConnection(conn net.Conn, connectionID uint64) {
 				return
 			}
 			if err := writeLinesBlock(conn, DeathTrapMarkerReply); err != nil {
+				return
+			}
+			continue
+		}
+		if reply, ok := world.FlightCommand(command); ok {
+			entry := TraceEntry{Sequence: s.nextSequence.Add(1), ConnectionID: connectionID, From: from, Command: command, To: from, Moved: false, AtUnixMilli: time.Now().UnixMilli()}
+			if err := s.appendTrace(entry); err != nil {
+				return
+			}
+			if err := writeLinesBlock(conn, reply); err != nil {
 				return
 			}
 			continue
@@ -213,7 +226,11 @@ func (s *Server) handleConnection(conn net.Conn, connectionID uint64) {
 		}
 		if world.Dead() {
 			// The character is gone: the death message, then the server hangs up.
-			_ = writeLinesBlock(conn, DeathTrapFallLine, DeathTrapDeathLine)
+			fall := DeathTrapFallLine
+			if room.ID == NoFlyDeadlyRoom {
+				fall = NoFlyFallLine
+			}
+			_ = writeLinesBlock(conn, fall, DeathTrapDeathLine)
 			return
 		}
 		if s.options.MoveReplyDelay > 0 {
