@@ -392,6 +392,34 @@ describe("map pane corpus refresh", () => {
     write.resolve(jsonRes({ ok: true }));
   });
 
+  // The outside-click listener is deferred a tick so the opening click cannot
+  // close its own menu, but Escape must work from the moment the menu is shown:
+  // a busy page can delay that tick by tens of milliseconds while the menu is
+  // already on screen.
+  it("closes a just-opened edge, cell or portal menu on Escape before the deferred tick", async () => {
+    bRooms = [
+      room({ z: "B", h: "west", x: 4, y: 2, l: 0, g: ["E"] }),
+      room({ z: "B", h: "east", x: 4, y: 3, l: 0, g: ["W"] }),
+    ];
+    const internal = await viewB() as PaneInternals & {
+      openCellMenu(cell: { z: string; x: number; y: number; l: number }, room: SlimRoom | null, clientX: number, clientY: number): void;
+      openPortalMenu(room: SlimRoom, seam: SeamTarget | null, clientX: number, clientY: number): void;
+    };
+    const opens: Array<[string, () => void]> = [
+      ["edge", () => internal.openEdgeMenu({ z: "B", x: 4, y: 2, l: 0 }, "E", 100, 100)],
+      ["cell", () => internal.openCellMenu({ z: "B", x: 4, y: 2, l: 0 }, bRooms[0]!, 100, 100)],
+      ["portal", () => internal.openPortalMenu(bRooms[0]!, null, 100, 100)],
+    ];
+    for (const [name, open] of opens) {
+      open();
+      expect(pane.root.querySelector(".map-cell-menu"), name).not.toBeNull();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(pane.root.querySelector(".map-cell-menu"), name).toBeNull();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(pane.root.querySelector(".map-cell-menu"), name).toBeNull();
+    }
+  });
+
   it("does not apply Follow after a preserve-view corpus reload", async () => {
     const internal = await viewB();
     const followToggle = pane.root.querySelector<HTMLInputElement>(".map-pane__follow input")!;

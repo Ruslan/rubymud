@@ -2155,14 +2155,7 @@ export class MapPaneController {
     menu.appendChild(undoBtn);
 
     this.placeCellMenu(menu, clientX, clientY);
-
-    // Dismiss on outside-click / Esc. Defer the outside-click listener a tick so
-    // the click that opened the menu does not immediately close it.
-    setTimeout(() => {
-      if (this.disposed || this.cellMenu !== menu) return;
-      document.addEventListener("mousedown", this.onOutsideMenuClick, true);
-      document.addEventListener("keydown", this.onMenuKeydown, true);
-    }, 0);
+    this.armMenuDismissal(menu);
   }
 
   // Cross-zone transitions are direct room-menu actions. The menu already has a
@@ -2600,11 +2593,7 @@ export class MapPaneController {
       if (!targetsLoaded && (!targetsInFlight || targetGeneration !== this.loadGeneration)) void populateTargets();
       return true;
     };
-    setTimeout(() => {
-      if (this.disposed || this.cellMenu !== menu) return;
-      document.addEventListener("mousedown", this.onOutsideMenuClick, true);
-      document.addEventListener("keydown", this.onMenuKeydown, true);
-    }, 0);
+    this.armMenuDismissal(menu);
   }
 
   // The hand-drawn U/D block of the cell menu. Only rendered when the cell
@@ -2746,11 +2735,7 @@ export class MapPaneController {
       current.sides.forEach((side, index) => blocks[index]?.attrs?.sync(side.attrs));
       return true;
     };
-    setTimeout(() => {
-      if (this.disposed || this.cellMenu !== menu) return;
-      document.addEventListener("mousedown", this.onOutsideMenuClick, true);
-      document.addEventListener("keydown", this.onMenuKeydown, true);
-    }, 0);
+    this.armMenuDismissal(menu);
   }
 
   // Build the popup model from the rooms the pane already has for this zone.
@@ -3398,6 +3383,19 @@ export class MapPaneController {
     // A menu taller than the pane scrolls instead of losing items off the edge.
     menu.style.maxHeight = `${maxHeight}px`;
     menu.style.visibility = "";
+  }
+
+  // Dismiss the open menu on Esc or an outside click. Esc works at once: the menu
+  // is already on screen, and a timer can run tens of milliseconds late on a busy
+  // page (the browser runs input before timers), so a deferred key listener let
+  // an early Esc pass and left the menu open. Only the outside-click listener
+  // waits a tick, so the click that opened the menu does not close it again.
+  private armMenuDismissal(menu: HTMLElement): void {
+    document.addEventListener("keydown", this.onMenuKeydown, true);
+    setTimeout(() => {
+      if (this.disposed || this.cellMenu !== menu) return;
+      document.addEventListener("mousedown", this.onOutsideMenuClick, true);
+    }, 0);
   }
 
   private onOutsideMenuClick = (e: MouseEvent): void => {
