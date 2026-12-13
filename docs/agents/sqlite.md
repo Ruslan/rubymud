@@ -316,7 +316,20 @@ The following row counts were observed in the current `data/mudhost.db` at inspe
   ASCII-only, so non-ASCII queries stream the ordered compact projection through
   Go's Unicode case folder and stop at `limit+1` matches. A no-match search is
   linear in catalogue size, but memory remains bounded by the result limit.
-- `trigger_rules`: regex/pattern triggers with `command`, `enabled`, optional buffer routing.
+- `trigger_rules`: triggers with `command`, `enabled`, optional buffer routing.
+  - `pattern` is the text exactly as the user wrote it; `pattern_syntax`
+    (migration `038`, `CHECK IN ('regex','pattern')`, default `regex`) says how
+    to read it: a Go regexp, or a simple `%1` pattern translated to a regexp
+    only when the VM compiles its matchers (`go/internal/rulepattern`). Rows
+    from before `038` are `regex`. Never infer the syntax from the text.
+  - `priority` (migration `039`, INTEGER NOT NULL DEFAULT 5): lower is checked
+    first (JMC); the VM orders by `priority`, then profile layer, then
+    `position`.
+- `highlight_rules`, `substitute_rules` (substitutions and gags, `is_gag`):
+  the same `pattern` + `pattern_syntax` pair as `trigger_rules`, no priority.
+  A console `#highlight`/`#sub`/`#gag` replaces the row with the same
+  `pattern` **and** `pattern_syntax`, so the same text in both syntaxes is two
+  rows.
 - `alias_rules`: command templates by profile (`template`, `group_name`, `enabled`).
 - `hotkey_rules`: key shortcut bindings, including mobile layout fields (`mobile_row`, `mobile_order`).
 - `variables`: runtime session variables keyed by (`session_id`, `scope`, `key`).

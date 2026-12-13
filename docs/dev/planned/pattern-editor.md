@@ -28,7 +28,12 @@ infer or silently convert) hold. Deviations from this proposal:
    mode. `RegexToSimplePattern` was not built.
 6. **Console:** bare `{text}` is a simple pattern, `{/re/flags}` a regexp
    (flags `imsU`), the JMC form. `.tt` export is version 2 and writes regexps as
-   `/re/`; version-1 files import bare patterns as regexps.
+   `/re/`, and a simple pattern that reads as `/re/` as `%/re/`; version-1
+   files import bare patterns as regexps. The same text in both syntaxes is two
+   rules: console upserts key on text and syntax, so an existing rule's syntax
+   never changes from the console.
+8. **Escapes beyond `%%`:** `%^`, `%$` and `%/` are the literal characters, and
+   `$` starts a variable only before a letter or `_` (`$5` is text).
 7. **Preview runs on the server** through the live matcher
    (`vm.PreviewSubstitution`), so the browser's `RegExp` is no longer used for
    the substitution preview and there is no mirrored TypeScript translator.
