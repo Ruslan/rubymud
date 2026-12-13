@@ -673,27 +673,29 @@ func (s *Server) mcpListTools() any {
 			},
 			map[string]any{
 				"name":        "mud_room_annotate",
-				"description": "Annotate a room cell of the session's ACTIVE map set — a crowdsourced/LLM overlay stored separately from the map topology (works on frozen/imported sets; never forks). Keyed by the logical cell {zone,x,y,l}. Edit-in-place, partial update: only the fields you pass change; omitted fields are preserved. Fields: dt (mark the cell a DEATH TRAP — augments the map's is_dt so mud_path refuses routing INTO it and mud_look_map shows it DT), hazard, note, battle_log, author. To CLEAR a text field pass an empty string; to clear dt pass false. Soft-fails (isError) when the session has no active map set. An omitted session_id defaults to the first session.",
+				"description": "Annotate a room cell of the session's ACTIVE map set — a crowdsourced/LLM overlay stored separately from the map topology (works on frozen/imported sets; never forks). Keyed by the logical cell {zone,x,y,l}. Edit-in-place, partial update: only the fields you pass change; omitted fields are preserved. Fields: dt (mark the cell a DEATH TRAP — augments the map's is_dt so mud_path refuses routing INTO it and mud_look_map shows it DT), dt_safe_var + dt_safe_value (the death trap's SAFETY CONDITION: not deadly while the session variable dt_safe_var equals dt_safe_value exactly, e.g. a no-fly trap with fly = 1; judged live by the move guard, mud_path and mud_map_walk; needs dt:true in the same call or a trap already there, native is_dt included), hazard, note, battle_log, author. To CLEAR a text field pass an empty string; to clear dt pass false (that also clears the condition); to clear only the condition pass dt_safe_var ''. Soft-fails (isError) when the session has no active map set. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"session_id": sessionIDProp,
-						"zone":       map[string]any{"type": "string"},
-						"x":          map[string]any{"type": "integer"},
-						"y":          map[string]any{"type": "integer"},
-						"l":          map[string]any{"type": "integer"},
-						"dt":         map[string]any{"type": "boolean", "description": "Mark/unmark the cell as a death trap. Augments the map's is_dt for mud_path/mud_look_map."},
-						"hazard":     map[string]any{"type": "string", "description": "Short hazard note (e.g. 'aggressive mob', 'no-recall'). Pass '' to clear."},
-						"note":       map[string]any{"type": "string", "description": "Free-form note. Pass '' to clear."},
-						"battle_log": map[string]any{"type": "string", "description": "Battle/observation log for the cell. Pass '' to clear."},
-						"author":     map[string]any{"type": "string", "description": "Who wrote this annotation. Pass '' to clear."},
+						"session_id":    sessionIDProp,
+						"zone":          map[string]any{"type": "string"},
+						"x":             map[string]any{"type": "integer"},
+						"y":             map[string]any{"type": "integer"},
+						"l":             map[string]any{"type": "integer"},
+						"dt":            map[string]any{"type": "boolean", "description": "Mark/unmark the cell as a death trap. Augments the map's is_dt for mud_path/mud_look_map."},
+						"dt_safe_var":   map[string]any{"type": "string", "description": "Safety condition: the session variable whose value makes this death trap safe (e.g. 'fly'). Pass '' to remove the condition."},
+						"dt_safe_value": map[string]any{"type": "string", "description": "Safety condition: the trap is safe while dt_safe_var equals this string exactly (e.g. '1'). Default ''."},
+						"hazard":        map[string]any{"type": "string", "description": "Short hazard note (e.g. 'aggressive mob', 'no-recall'). Pass '' to clear."},
+						"note":          map[string]any{"type": "string", "description": "Free-form note. Pass '' to clear."},
+						"battle_log":    map[string]any{"type": "string", "description": "Battle/observation log for the cell. Pass '' to clear."},
+						"author":        map[string]any{"type": "string", "description": "Who wrote this annotation. Pass '' to clear."},
 					},
 					"required": []string{"zone", "x", "y", "l"},
 				},
 			},
 			map[string]any{
 				"name":        "mud_room_annotations",
-				"description": "List the crowdsourced/LLM annotations of the session's active map set (dt/hazard/note/battle_log + author/updated_at per cell), optionally filtered to one zone. Read side of mud_room_annotate. An omitted session_id defaults to the first session.",
+				"description": "List the crowdsourced/LLM annotations of the session's active map set (dt, the death trap's safety condition dt_safe_while, hazard/note/battle_log + author/updated_at per cell), optionally filtered to one zone. Read side of mud_room_annotate. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -1633,11 +1635,13 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 		var args struct {
 			SessionID int64 `json:"session_id"`
 			mcpRequiredCoord
-			DT        *bool   `json:"dt"`
-			Hazard    *string `json:"hazard"`
-			Note      *string `json:"note"`
-			BattleLog *string `json:"battle_log"`
-			Author    *string `json:"author"`
+			DT          *bool   `json:"dt"`
+			DTSafeVar   *string `json:"dt_safe_var"`
+			DTSafeValue *string `json:"dt_safe_value"`
+			Hazard      *string `json:"hazard"`
+			Note        *string `json:"note"`
+			BattleLog   *string `json:"battle_log"`
+			Author      *string `json:"author"`
 		}
 		if err := json.Unmarshal(call.Arguments, &args); err != nil {
 			return nil, err
@@ -1653,10 +1657,28 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			content, isError = "zone,x,y,l are required.", true
 			break
 		}
+		// dt_safe_var "" clears the safety condition; a name sets it with
+		// dt_safe_value (default "").
+		var cond *storage.DTConditionPatch
+		if args.DTSafeVar != nil {
+			if *args.DTSafeVar == "" {
+				cond = &storage.DTConditionPatch{Clear: true}
+			} else {
+				value := ""
+				if args.DTSafeValue != nil {
+					value = *args.DTSafeValue
+				}
+				cond = &storage.DTConditionPatch{Var: *args.DTSafeVar, Value: value}
+			}
+		} else if args.DTSafeValue != nil {
+			content, isError = "dt_safe_value needs dt_safe_var.", true
+			break
+		}
 		content, isError = s.mcpRoomAnnotate(sid,
 			coord,
 			storage.AnnotationFields{
 				DT:        args.DT,
+				DTCond:    cond,
 				Hazard:    args.Hazard,
 				Note:      args.Note,
 				BattleLog: args.BattleLog,

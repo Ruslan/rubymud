@@ -1,6 +1,9 @@
 package web
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -11,8 +14,14 @@ import (
 )
 
 // mapCellDT handles POST /api/sessions/{sessionID}/map-cell-dt with body
-// {zone,x,y,l,dt}: the map cell menu's «Пометить смертельной ловушкой» and
-// «Снять пометку ловушки». It writes only room_annotations.dt for the
+// {zone,x,y,l,dt?,condition?}: the map cell menu's «Пометить смертельной
+// ловушкой», «Снять пометку ловушки» and the safety-condition editor.
+// condition {var,value} makes the trap safe while the session variable equals
+// the value; null removes it; absent leaves it. At least one of dt and
+// condition is required. A condition without dt needs a trap already there (a
+// dt mark or a native is_dt room); with dt:false it is refused, and dt:false
+// alone removes the condition with the mark. An empty variable name is a 400.
+// It writes only room_annotations.dt and the condition for the
 // coordinate of the session's active set, with the same partial-update
 // semantics as mud_room_annotate: no room is required (an unknown neighbour
 // can be marked), an imported/frozen set is edited in place and never forked,
@@ -27,18 +36,36 @@ func (s *Server) mapCellDT(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Zone string `json:"zone"`
-		X    int    `json:"x"`
-		Y    int    `json:"y"`
-		L    int    `json:"l"`
-		DT   *bool  `json:"dt"`
+		Zone      string          `json:"zone"`
+		X         int             `json:"x"`
+		Y         int             `json:"y"`
+		L         int             `json:"l"`
+		DT        *bool           `json:"dt"`
+		Condition json.RawMessage `json:"condition"`
 	}
 	if !decodeStrictJSON(w, r, &body, locale) {
 		return
 	}
-	if body.DT == nil {
-		writeMapperTextError(w, http.StatusBadRequest, locale, appi18n.MapperInvalidBody, map[string]any{"detail": "dt is required"})
+	cond, condErr := parseDTConditionBody(body.Condition)
+	if condErr != nil {
+		writeMapperTextError(w, http.StatusBadRequest, locale, appi18n.MapperInvalidBody, map[string]any{"detail": condErr.Error()})
 		return
+	}
+	if body.DT == nil && cond == nil {
+		writeMapperTextError(w, http.StatusBadRequest, locale, appi18n.MapperInvalidBody, map[string]any{"detail": "dt or condition is required"})
+		return
+	}
+	if cond != nil && !cond.Clear {
+		if body.DT != nil && !*body.DT {
+			writeMapperTextError(w, http.StatusBadRequest, locale, appi18n.MapperInvalidBody, map[string]any{"detail": "a safety condition needs a death-trap mark: dt cannot be false"})
+			return
+		}
+		name, err := storage.ValidateDTConditionVar(cond.Var)
+		if err != nil {
+			writeMapperTextError(w, http.StatusBadRequest, locale, appi18n.MapperInvalidBody, map[string]any{"detail": err.Error()})
+			return
+		}
+		cond.Var = name
 	}
 	zone, err := storage.NormalizeZoneName(body.Zone)
 	if err != nil {
@@ -58,31 +85,84 @@ func (s *Server) mapCellDT(w http.ResponseWriter, r *http.Request) {
 		writeMapperTextError(w, http.StatusConflict, locale, appi18n.MapperNoActiveMapSet, nil)
 		return
 	}
-	anno, err := s.store.UpsertRoomAnnotation(setID, zone, body.X, body.Y, body.L, storage.AnnotationFields{DT: body.DT})
+	roomExists, nativeDT, err := s.store.RoomIsDTInSet(setID, zone, body.X, body.Y, body.L)
 	if err != nil {
-		writeMapperTextError(w, http.StatusInternalServerError, locale, appi18n.MapperTopologyWriteFailed, map[string]any{"detail": err.Error()})
+		roomExists, nativeDT = false, false
+	}
+	if cond != nil && !cond.Clear && body.DT == nil {
+		// A condition alone needs a trap there already.
+		existing, ok, err := s.store.GetRoomAnnotation(setID, zone, body.X, body.Y, body.L)
+		if err != nil {
+			writeMapperTextError(w, http.StatusInternalServerError, locale, appi18n.MapperTopologyWriteFailed, map[string]any{"detail": err.Error()})
+			return
+		}
+		if !nativeDT && !(ok && existing.DT) {
+			writeMapperTextError(w, http.StatusBadRequest, locale, appi18n.MapperDTCondNotTrap, nil)
+			return
+		}
+	}
+	anno, err := s.store.UpsertRoomAnnotation(setID, zone, body.X, body.Y, body.L, storage.AnnotationFields{DT: body.DT, DTCond: cond})
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, storage.ErrInvalidDTCondition) {
+			status = http.StatusBadRequest
+		}
+		writeMapperTextError(w, status, locale, appi18n.MapperTopologyWriteFailed, map[string]any{"detail": err.Error()})
 		return
 	}
-	s.manager.ApplyAnnotationDTShared(setID, anno.Zone, anno.X, anno.Y, anno.L, body.DT)
-	roomExists, err := s.store.RoomExistsInSet(setID, anno.Zone, anno.X, anno.Y, anno.L)
-	if err != nil {
-		roomExists = false
-	}
+	s.manager.ApplyAnnotationDTShared(setID, anno, true)
 	key := appi18n.MapperDTCellUnmarked
-	if anno.DT {
+	var args map[string]any
+	switch {
+	case cond != nil && cond.Clear && (body.DT == nil || *body.DT):
+		key = appi18n.MapperDTCondCleared
+	case cond != nil && !cond.Clear:
+		key = appi18n.MapperDTCondSet
+		args = map[string]any{"condition": cond.Var + " = " + cond.Value}
+	case anno.DT:
 		key = appi18n.MapperDTCellMarked
 	}
-	writeJSON(w, addMapperReason(map[string]any{
+	out := map[string]any{
 		"ok": true, "map_set_id": setID, "zone": anno.Zone, "x": anno.X, "y": anno.Y, "l": anno.L,
-		"dt": anno.DT, "room_exists": roomExists,
-	}, locale, key, nil))
+		"dt": anno.DT, "native_dt": nativeDT, "room_exists": roomExists, "condition": nil,
+	}
+	if name, value, ok := anno.DTCondition(); ok {
+		out["condition"] = map[string]any{"var": name, "value": value}
+	}
+	writeJSON(w, addMapperReason(out, locale, key, args))
+}
+
+// parseDTConditionBody reads the condition field of a map-cell-dt body: absent
+// (nil, nil), null (clear), or {var, value}.
+func parseDTConditionBody(raw json.RawMessage) (*storage.DTConditionPatch, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	if string(raw) == "null" {
+		return &storage.DTConditionPatch{Clear: true}, nil
+	}
+	var c struct {
+		Var   *string `json:"var"`
+		Value *string `json:"value"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return nil, errors.New("condition must be null or {\"var\": string, \"value\": string}")
+	}
+	if c.Var == nil || c.Value == nil {
+		return nil, errors.New("condition needs both var and value")
+	}
+	return &storage.DTConditionPatch{Var: *c.Var, Value: *c.Value}, nil
 }
 
 // listMapDeathTraps handles GET /api/map-sets/{id}/death-traps?zone=<z>: the
-// coordinates of one zone that carry a dt annotation, with or without a room,
-// as [{x,y,l}]. The zone room payload keeps only the native is_dt (`s`); the
-// map pane overlays these so an annotated room is drawn as a death trap and an
-// empty marked coordinate gets its own mark.
+// coordinates of one zone that carry a dt annotation or a safety condition,
+// with or without a room, as [{x,y,l,dt,condition?}]. dt is the mark itself;
+// an entry with dt=false only gives a native is_dt room its condition. The
+// zone room payload keeps only the native is_dt (`s`); the map pane overlays
+// these so an annotated room is drawn as a death trap, an empty marked
+// coordinate gets its own mark, and a conditional trap its own colour.
 func (s *Server) listMapDeathTraps(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -99,16 +179,28 @@ func (s *Server) listMapDeathTraps(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	type condition struct {
+		Var   string `json:"var"`
+		Value string `json:"value"`
+	}
 	type cell struct {
-		X int `json:"x"`
-		Y int `json:"y"`
-		L int `json:"l"`
+		X         int        `json:"x"`
+		Y         int        `json:"y"`
+		L         int        `json:"l"`
+		DT        bool       `json:"dt"`
+		Condition *condition `json:"condition,omitempty"`
 	}
 	out := make([]cell, 0)
 	for _, row := range rows {
-		if row.DT {
-			out = append(out, cell{X: row.X, Y: row.Y, L: row.L})
+		name, value, hasCond := row.DTCondition()
+		if !row.DT && !hasCond {
+			continue
 		}
+		c := cell{X: row.X, Y: row.Y, L: row.L, DT: row.DT}
+		if hasCond {
+			c.Condition = &condition{Var: name, Value: value}
+		}
+		out = append(out, c)
 	}
 	writeJSON(w, out)
 }

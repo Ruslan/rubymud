@@ -175,6 +175,10 @@ const (
 	MapperDTHoldReasonMark             Key = "mapper.dt_hold.reason_mark"
 	MapperDTCellMarked                 Key = "mapper.dt_cell.marked"
 	MapperDTCellUnmarked               Key = "mapper.dt_cell.unmarked"
+	MapperDTCondSet                    Key = "mapper.dt_cell.condition_set"
+	MapperDTCondCleared                Key = "mapper.dt_cell.condition_cleared"
+	MapperDTCondNotTrap                Key = "mapper.dt_cell.condition_not_trap"
+	MapperWalkDTConditionFailed        Key = "mapper.walk.dt_condition_failed"
 
 	WebAuthDesktopLocalOnly Key = "web_auth.desktop_local_only"
 	DesktopWindowSettings   Key = "desktop.window.settings"
@@ -339,6 +343,10 @@ var catalogs = map[Locale]map[Key]string{
 		MapperDTHoldReasonMark:             "a death-trap mark changed",
 		MapperDTCellMarked:                 "cell marked as a death trap",
 		MapperDTCellUnmarked:               "death-trap mark removed",
+		MapperDTCondSet:                    "death trap is safe while {condition}",
+		MapperDTCondCleared:                "safety condition removed: the death trap is always deadly",
+		MapperDTCondNotTrap:                "the cell is not a death trap: mark it before giving it a safety condition",
+		MapperWalkDTConditionFailed:        "The safety condition {condition} no longer holds — route stopped before a death trap.",
 		WebAuthDesktopLocalOnly:            "Web Access is not available here: the desktop app is local-only. Use the mudhost server build for network access.",
 		DesktopWindowSettings:              "Settings",
 	},
@@ -500,6 +508,10 @@ var catalogs = map[Locale]map[Key]string{
 		MapperDTHoldReasonMark:             "изменилась пометка ловушки",
 		MapperDTCellMarked:                 "клетка помечена как смертельная ловушка",
 		MapperDTCellUnmarked:               "пометка смертельной ловушки снята",
+		MapperDTCondSet:                    "ловушка безопасна, пока {condition}",
+		MapperDTCondCleared:                "условие безопасности снято: ловушка смертельна всегда",
+		MapperDTCondNotTrap:                "клетка не помечена как смертельная ловушка: сначала пометьте её, потом задайте условие",
+		MapperWalkDTConditionFailed:        "Условие безопасности {condition} больше не выполняется — маршрут остановлен перед смертельной ловушкой.",
 		WebAuthDesktopLocalOnly:            "Веб-доступ здесь недоступен: настольное приложение работает только локально. Для доступа по сети используйте серверную сборку mudhost.",
 		DesktopWindowSettings:              "Настройки",
 	},

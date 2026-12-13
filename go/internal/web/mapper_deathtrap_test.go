@@ -33,7 +33,7 @@ func postStatus(t *testing.T, ts *httptest.Server, token string, sid int64, path
 	return resp.StatusCode, out
 }
 
-func getDeathTraps(t *testing.T, ts *httptest.Server, token string, setID int64, zone string) []map[string]int {
+func getDeathTraps(t *testing.T, ts *httptest.Server, token string, setID int64, zone string) []map[string]any {
 	t.Helper()
 	req, _ := newAuthenticatedRequest(http.MethodGet,
 		fmt.Sprintf("%s/api/map-sets/%d/death-traps?zone=%s", ts.URL, setID, zone), nil, token)
@@ -45,7 +45,7 @@ func getDeathTraps(t *testing.T, ts *httptest.Server, token string, setID int64,
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET death-traps status = %d", resp.StatusCode)
 	}
-	var out []map[string]int
+	var out []map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		t.Fatalf("decode death-traps: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestMapCellDTMarksAnUnknownNeighbourOnAFrozenSetAndTheGuardHoldsIt(t *testi
 	if !gotChange {
 		t.Fatalf("annotations_changed broadcasts = %+v", changed)
 	}
-	if got := getDeathTraps(t, ts, s.apiToken, setID, "Z"); len(got) != 1 || got[0]["y"] != 3 {
+	if got := getDeathTraps(t, ts, s.apiToken, setID, "Z"); len(got) != 1 || got[0]["y"] != float64(3) || got[0]["dt"] != true {
 		t.Fatalf("death-traps = %v", got)
 	}
 

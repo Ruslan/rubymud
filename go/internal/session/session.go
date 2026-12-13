@@ -188,6 +188,11 @@ type Session struct {
 	// manualMoveReserved occupies the same physical-hop slot while a user
 	// command is between barrier admission and tracker FIFO publication.
 	manualMoveReserved bool
+	// manualMoveKeepsDTAllow: the reserved manual movement enters a conditional
+	// death trap that was safe when it was admitted, so writing it does not
+	// spend the one-step permission. Set with the reservation, read and cleared
+	// by the write (commitManualMapMove, finishPassageMove); under mapWalkMu.
+	manualMoveKeepsDTAllow bool
 	// mapDTAllow is the armed one-step permission to walk into a death trap
 	// (map_deathtrap.go); with its sequence number, deadline and timeout timer.
 	// Guarded by mapMu. dtAllowTimeout overrides DeathTrapStepAllowTimeout in

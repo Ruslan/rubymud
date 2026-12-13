@@ -2613,6 +2613,22 @@ func (s *Store) RoomExistsInSet(mapSetID int64, zone string, x, y, l int) (bool,
 	return count > 0, err
 }
 
+// RoomIsDTInSet reports whether a room exists at the logical coordinate and
+// whether its own is_dt (from the map data) is set.
+func (s *Store) RoomIsDTInSet(mapSetID int64, zone string, x, y, l int) (exists, isDT bool, err error) {
+	zone, err = NormalizeZoneName(zone)
+	if err != nil {
+		return false, false, err
+	}
+	var rows []Room
+	err = s.db.Select("is_dt").Where("map_set_id = ? AND zone = ? AND x = ? AND y = ? AND l = ?", mapSetID, zone, x, y, l).
+		Limit(1).Find(&rows).Error
+	if err != nil || len(rows) == 0 {
+		return false, false, err
+	}
+	return true, rows[0].IsDT, nil
+}
+
 // GetActiveMapSetID returns a session's active_map_set_id, or (0,false) when
 // unset/NULL.
 func (s *Store) GetActiveMapSetID(sessionID int64) (int64, bool, error) {

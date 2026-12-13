@@ -473,8 +473,10 @@ func (s *Session) reserveManualMapMove(dir string) (refused bool, err error) {
 func (s *Session) finishPassageMove(written bool) {
 	s.mapWalkMu.Lock()
 	s.manualMoveReserved = false
+	keep := s.manualMoveKeepsDTAllow
+	s.manualMoveKeepsDTAllow = false
 	s.mapWalkMu.Unlock()
-	if written {
+	if written && !keep {
 		s.spendDeathTrapStep()
 	}
 }
@@ -496,12 +498,12 @@ func (s *Session) reserveMove(dir, cmd string) (moveVerdict, error) {
 	}
 	s.mapMu.Lock()
 	var risk trapRisk
-	var allowed bool
+	var allowed, safeTrap bool
 	if dir != "" {
-		risk, allowed = s.stepRiskLocked(dir)
+		risk, allowed, safeTrap = s.stepRiskLocked(dir)
 	} else {
 		var passage bool
-		passage, risk, allowed = s.passageRiskLocked(cmd)
+		passage, risk, allowed, safeTrap = s.passageRiskLocked(cmd)
 		if !passage {
 			s.mapMu.Unlock()
 			s.mapWalkMu.Unlock()
@@ -530,6 +532,7 @@ func (s *Session) reserveMove(dir, cmd string) (moveVerdict, error) {
 				return moveHeld, nil
 			}
 			s.manualMoveReserved = true
+			s.manualMoveKeepsDTAllow = safeTrap
 			s.mapWalkMu.Unlock()
 			return moveReserved, nil
 		}
@@ -557,6 +560,9 @@ func (s *Session) reserveMove(dir, cmd string) (moveVerdict, error) {
 		return moveHeld, nil
 	}
 	s.manualMoveReserved = true
+	// A movement into a conditional trap that is safe now needs no permission
+	// and leaves an armed one for the step that does.
+	s.manualMoveKeepsDTAllow = safeTrap
 	s.mapWalkMu.Unlock()
 	if stopped != nil {
 		s.broadcastMapWalk(*stopped)
@@ -569,6 +575,11 @@ func (s *Session) reserveMove(dir, cmd string) (moveVerdict, error) {
 // publication guarantee as map-walk dispatch.
 func (s *Session) commitManualMapMove(cmd, dir, source string) error {
 	s.mapWalkIOMu.Lock()
+	// The reservation this hop holds says whether it may spend the permission.
+	s.mapWalkMu.Lock()
+	keepDTAllow := s.manualMoveKeepsDTAllow
+	s.manualMoveKeepsDTAllow = false
+	s.mapWalkMu.Unlock()
 	s.cancelMapScanForOutbound()
 	n, err := s.conn.Write([]byte(cmd + "\n"))
 	if err == nil && n != len(cmd)+1 {
@@ -587,8 +598,9 @@ func (s *Session) commitManualMapMove(cmd, dir, source string) error {
 			state := s.mapRecordingStateLocked()
 			recordingState = &state
 		}
-		// The written step spends the one-step permission, into a trap or not.
-		if s.mapDTAllow {
+		// The written step spends the one-step permission, into a trap or not —
+		// unless it entered a conditional trap that was safe when admitted.
+		if s.mapDTAllow && !keepDTAllow {
 			msg := s.setDTAllowLocked(false)
 			dtAllowMsg = &msg
 		}

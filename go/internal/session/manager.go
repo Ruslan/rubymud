@@ -5,6 +5,7 @@ import (
 	"log"
 	"sync"
 
+	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/storage"
 	"rubymud/go/internal/vm"
 )
@@ -201,12 +202,19 @@ func (m *Manager) RefreshSharedZoneMove(mapSetID, skipSessionID int64, move stor
 	}
 }
 
-// ApplyAnnotationDTShared brings a dt annotation write to every live session
+// ApplyAnnotationDTShared brings an annotation write to every live session
 // whose active set is mapSetID: each updates its index in place (the cell's
-// effective is_dt, or the empty-coordinate death-trap set) without losing its
-// position, and each session's tabs get annotations_changed for the cell.
-// dt=nil means the write did not touch dt: only the notification goes out.
-func (m *Manager) ApplyAnnotationDTShared(mapSetID int64, zone string, x, y, l int, dt *bool) {
+// effective is_dt, or the empty-coordinate death-trap set, and the trap's
+// safety condition) without losing its position, and each session's tabs get
+// annotations_changed for the cell. anno is the row as stored after the write;
+// marks=false means the write touched neither dt nor the condition: only the
+// notification goes out.
+func (m *Manager) ApplyAnnotationDTShared(mapSetID int64, anno storage.RoomAnnotation, marks bool) {
+	zone, x, y, l := anno.Zone, anno.X, anno.Y, anno.L
+	var cond *mapper.DTCondition
+	if name, value, ok := anno.DTCondition(); ok {
+		cond = &mapper.DTCondition{Var: name, Value: value}
+	}
 	m.mu.Lock()
 	items := make([]struct {
 		id int64
@@ -226,8 +234,8 @@ func (m *Manager) ApplyAnnotationDTShared(mapSetID int64, zone string, x, y, l i
 		if err != nil || !ok || active != mapSetID {
 			continue
 		}
-		if dt != nil {
-			item.s.ApplyAnnotationDT(zone, x, y, l, *dt)
+		if marks {
+			item.s.ApplyDTMark(zone, x, y, l, anno.DT, cond)
 		}
 		item.s.BroadcastServerMsg(ServerMsg{
 			Type: "annotations_changed", MapSetID: mapSetID,

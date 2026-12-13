@@ -307,6 +307,9 @@ func mapperWalkReason(reason string) (appi18n.Key, map[string]any, string) {
 		if reason == "" {
 			return "", nil, ""
 		}
+		if cond, ok := session.MapWalkDTConditionFromReason(reason); ok {
+			return appi18n.MapperWalkDTConditionFailed, map[string]any{"condition": cond}, ""
+		}
 		return appi18n.MapperWalkFailed, map[string]any{"detail": reason}, reason
 	}
 }

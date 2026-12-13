@@ -37,6 +37,13 @@ import (
 // known position. With a 🔴 or unknown position the guard cannot know, and
 // lets the command through.
 //
+// A death trap may carry a safety condition (no-fly: safe while $fly is 1). It
+// is judged with the session's variables at the moment of the decision — the
+// guard's admission, a held step's re-judge, route planning and every walk hop
+// (trapVars) — never baked into the index. While it holds, the cell is not
+// deadly: a step into it goes without the permission and leaves an armed one
+// unspent. A held step is judged again with the values at re-judge time.
+//
 // mapDTAllow is the one-step permission («Разрешить шаг в ловушку», #dtallow).
 // Only the player arms it, from an interactive source (the input line, a hotkey,
 // a clicked button, the map pane's toolbar), never a trigger, a timer, #delay or
@@ -61,12 +68,40 @@ var dtGuardWhere = map[string]appi18n.Key{
 // dtAllowSources are the interactive sources that may arm the permission.
 var dtAllowSources = map[string]bool{"input": true, "key": true, "button": true}
 
-// anyDeathTrapLocked reports whether any of cells is an effective death trap.
-// Caller holds mapMu.
+// trapVars reads the session's variables for a death trap's safety condition:
+// the VM's lock-free copy, current as of the latest #var, so it may be called
+// under mapMu. nil without a VM: every condition fails.
+func (s *Session) trapVars() mapper.VarLookup {
+	if s.vm == nil {
+		return nil
+	}
+	return s.vm.Variable
+}
+
+// TrapVars is trapVars for the web layer's route planning (map-path, mud_path),
+// which judges conditional death traps under the session's map lock.
+func (s *Session) TrapVars() mapper.VarLookup { return s.trapVars() }
+
+// anyDeathTrapLocked reports whether any of cells is a death trap that is
+// deadly now (a conditional one whose condition fails). Caller holds mapMu.
 func (s *Session) anyDeathTrapLocked(cells []mapper.Coord) bool {
 	idx := s.mapTracker.Index()
+	vars := s.trapVars()
 	for _, c := range cells {
-		if idx.DeathTrapAt(c) {
+		if idx.DeadlyAt(c, vars) {
+			return true
+		}
+	}
+	return false
+}
+
+// anySafeTrapLocked reports whether any of cells is a conditional death trap
+// whose condition holds now. Caller holds mapMu.
+func (s *Session) anySafeTrapLocked(cells []mapper.Coord) bool {
+	idx := s.mapTracker.Index()
+	vars := s.trapVars()
+	for _, c := range cells {
+		if idx.SafeTrapAt(c, vars) {
 			return true
 		}
 	}
@@ -85,30 +120,33 @@ const (
 // riskLocked classifies the cells a movement enters (Tracker.*ByLikelihood).
 // When the tracker could not list every cell the queue may leave the player
 // in, a map with death traps holds the movement: never sent on a partial
-// answer, never refused on one either. Caller holds mapMu.
-func (s *Session) riskLocked(j mapper.StepJudgement) trapRisk {
+// answer, never refused on one either. safeTrap reports a safe movement that
+// enters a conditional trap whose condition holds: it needs no permission and
+// must not spend one. Caller holds mapMu.
+func (s *Session) riskLocked(j mapper.StepJudgement) (risk trapRisk, safeTrap bool) {
 	if s.anyDeathTrapLocked(j.Likely) {
-		return trapLikely
+		return trapLikely, false
 	}
 	if s.anyDeathTrapLocked(j.Hypothetical) {
-		return trapHypothetical
+		return trapHypothetical, false
 	}
 	if j.Truncated && s.mapTracker.Index().HasDeathTraps() {
-		return trapHypothetical
+		return trapHypothetical, false
 	}
-	return trapNone
+	return trapNone, s.anySafeTrapLocked(j.Likely) || s.anySafeTrapLocked(j.Hypothetical)
 }
 
-// stepRiskLocked: could the step in dir enter a death trap, and is it allowed?
-// Caller holds mapMu.
-func (s *Session) stepRiskLocked(dir string) (trapRisk, bool) {
+// stepRiskLocked: could the step in dir enter a death trap, is it allowed, and
+// does it enter a conditional trap that is safe now? Caller holds mapMu.
+func (s *Session) stepRiskLocked(dir string) (trapRisk, bool, bool) {
 	// A map without death traps pays nothing for the guard.
 	if s.mapTracker != nil && s.mapTracker.Index().HasDeathTraps() {
 		if j, ok := s.mapTracker.StepTargetsByLikelihood(dir); ok {
-			return s.riskLocked(j), s.mapDTAllow
+			risk, safeTrap := s.riskLocked(j)
+			return risk, s.mapDTAllow, safeTrap
 		}
 	}
-	return trapNone, s.mapDTAllow
+	return trapNone, s.mapDTAllow, false
 }
 
 // mayBePassage is the lock-free pre-filter for a command that is not a direction
@@ -125,21 +163,23 @@ func (s *Session) mayBePassage(cmd string) bool {
 }
 
 // passageRiskLocked: does cmd take a recorded passage from where the player may
-// stand, could that enter a trap, and is it allowed? Caller holds mapMu.
-func (s *Session) passageRiskLocked(cmd string) (bool, trapRisk, bool) {
+// stand, could that enter a trap, is it allowed, and does it enter a
+// conditional trap that is safe now? Caller holds mapMu.
+func (s *Session) passageRiskLocked(cmd string) (bool, trapRisk, bool, bool) {
 	if s.mapTracker == nil {
-		return false, trapNone, s.mapDTAllow
+		return false, trapNone, s.mapDTAllow, false
 	}
 	if !s.mapTracker.Index().HasDeathTraps() {
 		// Nothing to judge: the command is one of the map's passage commands
 		// (mayBePassage), and takes the hop slot like one.
-		return true, trapNone, s.mapDTAllow
+		return true, trapNone, s.mapDTAllow, false
 	}
 	j, ok := s.mapTracker.CommandTargetsByLikelihood(cmd)
 	if !ok || (len(j.Likely)+len(j.Hypothetical) == 0 && !j.Truncated) {
-		return false, trapNone, s.mapDTAllow
+		return false, trapNone, s.mapDTAllow, false
 	}
-	return true, s.riskLocked(j), s.mapDTAllow
+	risk, safeTrap := s.riskLocked(j)
+	return true, risk, s.mapDTAllow, safeTrap
 }
 
 // dtAllowEpochs hands every session object its own map_dt_allow epoch: the
@@ -165,7 +205,8 @@ func (s *Session) noticeRestDropped(count int) {
 }
 
 // spendDeathTrapStep is called after a movement command was written: it spends
-// an armed permission.
+// an armed permission. The caller skips it for a movement into a conditional
+// trap that was safe when it was admitted.
 func (s *Session) spendDeathTrapStep() {
 	s.mapMu.Lock()
 	if !s.mapDTAllow {

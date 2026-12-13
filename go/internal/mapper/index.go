@@ -540,6 +540,16 @@ func (idx *Index) DTConditionAt(c Coord) (DTCondition, bool) {
 	return cond, ok
 }
 
+// StoredDTCondition returns the condition stored for c, whether or not c is a
+// death trap right now.
+func (idx *Index) StoredDTCondition(c Coord) (DTCondition, bool) {
+	if idx == nil {
+		return DTCondition{}, false
+	}
+	cond, ok := idx.dtCond[c]
+	return cond, ok
+}
+
 // DeadlyAt is the conditional DeathTrapAt: a death trap whose safety condition
 // does not hold under vars right now. The move guard, routing and the walk ask
 // this with the session's live variables.

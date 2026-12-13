@@ -34,6 +34,17 @@ type dtGuardHarness struct {
 
 func newDTGuardHarness(t *testing.T) dtGuardHarness {
 	t.Helper()
+	return newDTGuardHarnessWithRooms(t, []storage.Room{
+		{Zone: "Z", X: 0, Y: 0, L: 0, Tag: intPtr(1), Hint: "Сырой погреб", Desc: "a", Exits: "S", EDirs: `["S"]`, Doors: "[]"},
+		{Zone: "Z", X: 1, Y: 0, L: 0, Tag: intPtr(2), Hint: "Ржавая решётка", Desc: "b", Exits: "N S E", EDirs: `["N","S","E"]`, Doors: "[]"},
+		{Zone: "Z", X: 1, Y: 1, L: 0, Tag: intPtr(3), Hint: "Тёплая ниша", Desc: "c", Exits: "W", EDirs: `["W"]`, Doors: "[]"},
+	})
+}
+
+// newDTGuardHarnessWithRooms is the harness on another map of zone "Z",
+// anchored at (1,0).
+func newDTGuardHarnessWithRooms(t *testing.T, rooms []storage.Room) dtGuardHarness {
+	t.Helper()
 	store := newProfileTestStore(t)
 	rec, err := store.CreateSession("t", "127.0.0.1", 4000)
 	if err != nil {
@@ -43,12 +54,7 @@ func newDTGuardHarness(t *testing.T) dtGuardHarness {
 		t.Fatalf("EnsureSessionProfiles: %v", err)
 	}
 	setID, err := store.CreateMapSet(storage.MapSetInput{
-		Name: "dt-guard", RoomCount: 3, ZoneCount: 1,
-		Rooms: []storage.Room{
-			{Zone: "Z", X: 0, Y: 0, L: 0, Tag: intPtr(1), Hint: "Сырой погреб", Desc: "a", Exits: "S", EDirs: `["S"]`, Doors: "[]"},
-			{Zone: "Z", X: 1, Y: 0, L: 0, Tag: intPtr(2), Hint: "Ржавая решётка", Desc: "b", Exits: "N S E", EDirs: `["N","S","E"]`, Doors: "[]"},
-			{Zone: "Z", X: 1, Y: 1, L: 0, Tag: intPtr(3), Hint: "Тёплая ниша", Desc: "c", Exits: "W", EDirs: `["W"]`, Doors: "[]"},
-		},
+		Name: "dt-guard", RoomCount: len(rooms), ZoneCount: 1, Rooms: rooms,
 	})
 	if err != nil {
 		t.Fatalf("CreateMapSet: %v", err)
@@ -767,8 +773,8 @@ func TestDTMarkReplayKeepsToItsSetAndZone(t *testing.T) {
 	h.s.testAfterIndexBuild = func() {
 		h.s.testAfterIndexBuild = nil
 		h.s.mapMu.Lock()
-		h.s.logDTMarkLocked(h.setID+100, mapper.Coord{Zone: "Z", X: 2, Y: 0, L: 0}, true)
-		h.s.logDTMarkLocked(h.setID, mapper.Coord{Zone: "Пропавшая", X: 0, Y: 0, L: 0}, true)
+		h.s.logDTMarkLocked(h.setID+100, mapper.Coord{Zone: "Z", X: 2, Y: 0, L: 0}, true, nil)
+		h.s.logDTMarkLocked(h.setID, mapper.Coord{Zone: "Пропавшая", X: 0, Y: 0, L: 0}, true, nil)
 		h.s.mapMu.Unlock()
 	}
 	h.s.reloadPreservingPosition()

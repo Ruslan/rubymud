@@ -665,14 +665,21 @@ func (s *Server) mapPath(w http.ResponseWriter, r *http.Request) {
 		}
 		// A death-trap target is refused up front, also when it is an empty
 		// coordinate the player marked (FindPath's own check sees only rooms).
-		if idx.DeathTrapAt(to) {
+		// A conditional trap is judged with the session's variables now.
+		vars := sess.TrapVars()
+		if idx.DeadlyAt(to, vars) {
 			resp = pathResultJSONLocale(mapper.PathResult{DTTarget: true, Reason: "target is a death trap"}, locale)
 			return
 		}
-		res := idx.FindPath(pos.Coord, func(rm *mapper.IndexRoom) bool {
+		res := idx.FindPathWith(pos.Coord, func(rm *mapper.IndexRoom) bool {
 			return rm.Zone == to.Zone && rm.X == to.X && rm.Y == to.Y && rm.L == to.L
-		})
+		}, vars)
 		resp = pathResultJSONLocale(res, locale)
+		if traps := conditionalTrapsJSON(idx, res.ConditionalTraps()); len(traps) > 0 {
+			// The route is safe only while these conditions hold; the walk checks
+			// them again before each hop.
+			resp["conditional_traps"] = traps
+		}
 	})
 	if !found {
 		writeJSON(w, addMapperReason(map[string]any{"reachable": false}, locale, appi18n.MapperNoActiveMapSet, nil))
@@ -1886,6 +1893,17 @@ func normalizeDirs(in []string) []string {
 // doors are, but it is no longer a place to stop.
 func pathResultJSON(res mapper.PathResult) map[string]any {
 	return pathResultJSONLocale(res, appi18n.English)
+}
+
+// conditionalTrapsJSON describes the conditional death traps a route enters:
+// [{zone,x,y,l,var,value}].
+func conditionalTrapsJSON(idx *mapper.Index, cells []mapper.Coord) []map[string]any {
+	var out []map[string]any
+	for _, c := range cells {
+		cond, _ := idx.DTConditionAt(c)
+		out = append(out, map[string]any{"zone": c.Zone, "x": c.X, "y": c.Y, "l": c.L, "var": cond.Var, "value": cond.Value})
+	}
+	return out
 }
 
 func pathResultJSONLocale(res mapper.PathResult, locale appi18n.Locale) map[string]any {

@@ -225,12 +225,15 @@ func (s *Session) planMapWalk(id uint64, to mapper.Coord) MapWalkState {
 	}
 	// A death-trap target is refused before planning, including an empty
 	// coordinate the player marked: FindPath's own DT check sees only rooms, and
-	// with no room there it would say "no route" instead of why.
-	if s.mapTracker.Index().DeathTrapAt(to) {
+	// with no room there it would say "no route" instead of why. A conditional
+	// trap is judged with the variables now, and the route through one is
+	// checked again at every hop (walkHopDeadlyLocked).
+	vars := s.trapVars()
+	if s.mapTracker.Index().DeadlyAt(to, vars) {
 		s.mapMu.Unlock()
 		return s.finishMapWalkPlan(id, "target is a death trap")
 	}
-	res = s.mapTracker.Index().FindPath(pos.Coord, func(room *mapper.IndexRoom) bool { return room.Coord == to })
+	res = s.mapTracker.Index().FindPathWith(pos.Coord, func(room *mapper.IndexRoom) bool { return room.Coord == to }, vars)
 	s.mapMu.Unlock()
 	if !res.Reachable {
 		return s.finishMapWalkPlan(id, res.Reason)
@@ -578,6 +581,23 @@ func (s *Session) dispatchMapWalk(id uint64) (MapWalkState, bool) {
 		s.mapWalkIOMu.Unlock()
 		return MapWalkState{}, false
 	}
+	// The route was planned while a conditional death trap on it was safe; the
+	// walk's own writes bypass the manual guard, so each hop asks again with the
+	// variables now, before anything of it is written.
+	if cond, deadly := s.walkHopDeadly(step); deadly {
+		job := s.mapWalk
+		job.dispatching = false
+		if job.timer != nil {
+			job.timer.Stop()
+		}
+		s.mapWalk = nil
+		st := s.terminalMapWalkStateLocked(job, "stopped", mapWalkDTConditionReason(cond))
+		s.mapWalkMu.Unlock()
+		s.mapWalkIOMu.Unlock()
+		s.broadcastMapWalk(st)
+		s.appendLocalNotice(appi18n.Message(s.appLocale(), appi18n.MapperWalkDTConditionFailed, map[string]string{"condition": dtConditionText(cond)}))
+		return st, true
+	}
 	s.mapWalkMu.Unlock()
 	s.cancelMapScanForOutbound()
 
@@ -676,6 +696,53 @@ func (s *Session) dispatchMapWalk(id uint64) (MapWalkState, bool) {
 	s.lastCommandAt = time.Now()
 	s.mu.Unlock()
 	return MapWalkState{}, false
+}
+
+// mapWalkDTConditionPrefix starts the reason of a walk stopped before a
+// conditional death trap whose condition failed after planning; the condition
+// follows it ("fly = 1"). The web layer localizes it by this prefix.
+const mapWalkDTConditionPrefix = "death trap safety condition no longer holds: "
+
+func mapWalkDTConditionReason(cond mapper.DTCondition) string {
+	return mapWalkDTConditionPrefix + dtConditionText(cond)
+}
+
+// MapWalkDTConditionFromReason returns the condition text of a walk reason made
+// by mapWalkDTConditionReason.
+func MapWalkDTConditionFromReason(reason string) (string, bool) {
+	if !strings.HasPrefix(reason, mapWalkDTConditionPrefix) {
+		return "", false
+	}
+	return strings.TrimPrefix(reason, mapWalkDTConditionPrefix), true
+}
+
+// dtConditionText renders a safety condition for the player: "fly = 1".
+func dtConditionText(cond mapper.DTCondition) string {
+	return cond.Var + " = " + cond.Value
+}
+
+// walkHopDeadly reports whether a route hop now enters a death trap: one of
+// the conditional traps it was planned through (PathStep.CondTraps), or its
+// landing cell, deadly with the variables now. It returns the failed condition.
+// Caller holds mapWalkMu, not mapMu.
+func (s *Session) walkHopDeadly(step mapper.PathStep) (mapper.DTCondition, bool) {
+	s.mapMu.Lock()
+	defer s.mapMu.Unlock()
+	if s.mapTracker == nil {
+		return mapper.DTCondition{}, false
+	}
+	idx := s.mapTracker.Index()
+	if !idx.HasDeathTraps() {
+		return mapper.DTCondition{}, false
+	}
+	vars := s.trapVars()
+	for _, c := range append(append([]mapper.Coord(nil), step.CondTraps...), step.To) {
+		if idx.DeadlyAt(c, vars) {
+			cond, _ := idx.DTConditionAt(c)
+			return cond, true
+		}
+	}
+	return mapper.DTCondition{}, false
 }
 
 // resumeMapWalkAfterOpen continues one route hop after its directed opening

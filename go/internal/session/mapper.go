@@ -217,12 +217,21 @@ func (s *Session) buildActiveIndexFromStorage() *mapper.Index {
 		return idx
 	}
 	var dt []mapper.Coord
+	var conds map[mapper.Coord]mapper.DTCondition
 	for _, a := range annos {
+		c := mapper.Coord{Zone: a.Zone, X: a.X, Y: a.Y, L: a.L}
 		if a.DT {
-			dt = append(dt, mapper.Coord{Zone: a.Zone, X: a.X, Y: a.Y, L: a.L})
+			dt = append(dt, c)
+		}
+		if name, value, ok := a.DTCondition(); ok {
+			if conds == nil {
+				conds = make(map[mapper.Coord]mapper.DTCondition)
+			}
+			conds[c] = mapper.DTCondition{Var: name, Value: value}
 		}
 	}
 	idx.ApplyAnnotationDT(dt)
+	idx.ApplyDTConditions(conds)
 	return idx
 }
 
@@ -1073,6 +1082,23 @@ func (s *Session) BroadcastMapPosition() {
 // only. Returns false when there is no tracker/index yet. Off the incoming-line
 // hot path.
 func (s *Session) ApplyAnnotationDT(zone string, x, y, l int, annoDT bool) bool {
+	return s.applyDTMark(mapper.Coord{Zone: zone, X: x, Y: y, L: l}, annoDT, nil, annoDT)
+}
+
+// ApplyDTMark sets one cell's death-trap mark and its safety condition (nil:
+// none) in the live index in place, exactly as storage now holds them. Like
+// ApplyAnnotationDT it stops a walk and drops a held step judged against the
+// old marks.
+func (s *Session) ApplyDTMark(zone string, x, y, l int, annoDT bool, cond *mapper.DTCondition) bool {
+	return s.applyDTMark(mapper.Coord{Zone: zone, X: x, Y: y, L: l}, annoDT, cond, false)
+}
+
+// applyDTMark: keepCond leaves the cell's condition as it is (a dt-only write
+// that keeps the mark); otherwise the condition becomes cond. ApplyAnnotationDT
+// passes keepCond only for dt=true: taking the mark off removes the condition,
+// as storage does. ApplyDTMark passes the stored state, which may be a
+// condition without a mark of its own (a native is_dt room).
+func (s *Session) applyDTMark(c mapper.Coord, annoDT bool, cond *mapper.DTCondition, keepCond bool) bool {
 	s.invalidateMapWalk("map topology changed")
 	// A held step was judged against the old marks.
 	s.clearHold(appi18n.MapperDTHoldReasonMark)
@@ -1085,8 +1111,14 @@ func (s *Session) ApplyAnnotationDT(zone string, x, y, l int, annoDT bool) bool 
 	if idx == nil {
 		return false
 	}
-	s.logDTMarkLocked(idx.MapSetID, mapper.Coord{Zone: zone, X: x, Y: y, L: l}, annoDT)
-	idx.SetAnnotationDT(mapper.Coord{Zone: zone, X: x, Y: y, L: l}, annoDT)
+	if keepCond {
+		if cur, ok := idx.StoredDTCondition(c); ok {
+			cond = &cur
+		}
+	}
+	s.logDTMarkLocked(idx.MapSetID, c, annoDT, cond)
+	idx.SetAnnotationDT(c, annoDT)
+	idx.SetDTCondition(c, cond)
 	return true
 }
 
@@ -1527,6 +1559,7 @@ type dtMarkEntry struct {
 	setID int64
 	cell  mapper.Coord
 	dt    bool
+	cond  *mapper.DTCondition // the cell's safety condition after the mark; nil: none
 }
 
 // maxDTMarkLog bounds the replay log; a rebuild window never spans this many
@@ -1534,9 +1567,9 @@ type dtMarkEntry struct {
 const maxDTMarkLog = 256
 
 // logDTMarkLocked records a mark for installIndexOverlaysLocked. Caller holds mapMu.
-func (s *Session) logDTMarkLocked(setID int64, c mapper.Coord, dt bool) {
+func (s *Session) logDTMarkLocked(setID int64, c mapper.Coord, dt bool, cond *mapper.DTCondition) {
 	s.dtMarkSeq++
-	s.dtMarks = append(s.dtMarks, dtMarkEntry{seq: s.dtMarkSeq, setID: setID, cell: c, dt: dt})
+	s.dtMarks = append(s.dtMarks, dtMarkEntry{seq: s.dtMarkSeq, setID: setID, cell: c, dt: dt, cond: cond})
 	if len(s.dtMarks) > maxDTMarkLog {
 		s.dtMarks = append([]dtMarkEntry(nil), s.dtMarks[len(s.dtMarks)-maxDTMarkLog:]...)
 	}
@@ -1558,6 +1591,7 @@ func (s *Session) installIndexOverlaysLocked(idx *mapper.Index) {
 	for _, m := range s.dtMarks {
 		if m.seq > idx.DTMarkSeq && m.setID == idx.MapSetID && idx.HasZone(m.cell.Zone) {
 			idx.SetAnnotationDT(m.cell, m.dt)
+			idx.SetDTCondition(m.cell, m.cond)
 		}
 	}
 	set := idx.PassageCommands()

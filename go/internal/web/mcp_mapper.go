@@ -188,7 +188,15 @@ func (s *Server) mcpLookMap(sid int64) (string, bool) {
 			sb.WriteString(fmt.Sprintf("Desc: %s\n", room.Desc))
 		}
 		if room.IsDT {
-			sb.WriteString("** DEATH TRAP **\n")
+			sb.WriteString("** DEATH TRAP **")
+			if cond, ok := t.Index().DTConditionAt(room.Coord); ok {
+				state := "deadly now"
+				if cond.Holds(sess.TrapVars()) {
+					state = "holds now: safe"
+				}
+				sb.WriteString(fmt.Sprintf(" (safe while %s = %q — %s)", cond.Var, cond.Value, state))
+			}
+			sb.WriteString("\n")
 		}
 		if room.Pipe {
 			sb.WriteString("(pipe corridor)\n")
@@ -305,6 +313,9 @@ func topologyTarget(idx *mapper.Index, edge mapper.TopologyEdge) string {
 	if idx != nil {
 		if room := idx.Room(edge.Target); room != nil && room.IsDT {
 			target += " is_dt=true"
+			if cond, ok := idx.DTConditionAt(edge.Target); ok {
+				target += fmt.Sprintf(" dt_safe_while=%q", cond.Var+" = "+cond.Value)
+			}
 		}
 	}
 	return target + "}"
@@ -381,13 +392,23 @@ func (s *Server) mcpPath(sid int64, args mcpPathArgs) (string, bool) {
 		}
 		// An exact target that is a marked empty coordinate has no room for
 		// FindPath's own death-trap check to see; refuse it the same way.
+		// Conditional death traps are judged with the session's variables now.
+		vars := sess.TrapVars()
 		var res mapper.PathResult
-		if args.To != nil && idx.DeathTrapAt(mapper.Coord{Zone: args.To.Zone, X: args.To.X, Y: args.To.Y, L: args.To.L}) {
+		if args.To != nil && idx.DeadlyAt(mapper.Coord{Zone: args.To.Zone, X: args.To.X, Y: args.To.Y, L: args.To.L}, vars) {
 			res = mapper.PathResult{DTTarget: true, Reason: "target is a death trap"}
 		} else {
-			res = idx.FindPath(start, goal)
+			res = idx.FindPathWith(start, goal, vars)
 		}
 		out, isErr = formatPath(desc, res)
+		if traps := res.ConditionalTraps(); res.Reachable && len(traps) > 0 {
+			out += "\nNote: this route goes through conditional death trap(s), safe only while their condition holds:"
+			for _, c := range traps {
+				cond, _ := idx.DTConditionAt(c)
+				out += fmt.Sprintf(" {%s %d,%d,%d} safe while %s = %q;", c.Zone, c.X, c.Y, c.L, cond.Var, cond.Value)
+			}
+			out += " mud_map_walk checks each before stepping in.\n"
+		}
 	})
 	if !found {
 		return "No tracker for this session yet (no active map set loaded).", true
@@ -611,6 +632,9 @@ func formatAnnotation(a storage.RoomAnnotation, showDT bool) string {
 	if showDT && a.DT {
 		sb.WriteString("  dt: true (DEATH TRAP — annotated)\n")
 	}
+	if name, value, ok := a.DTCondition(); ok {
+		sb.WriteString(fmt.Sprintf("  dt_safe_while: %s = %q (not deadly while the session variable equals the value)\n", name, value))
+	}
 	if a.Hazard != "" {
 		sb.WriteString("  hazard: " + a.Hazard + "\n")
 	}
@@ -667,6 +691,18 @@ func capField(p *string, label string) string {
 // written (dangling annotations are intentional) but flagged with a soft note.
 // Soft-fails (isError) when the session has no valid active map set.
 func (s *Server) mcpRoomAnnotate(sid int64, c mcpCoordArg, f storage.AnnotationFields) (string, bool) {
+	if f.DTCond != nil && !f.DTCond.Clear {
+		if f.DT != nil && !*f.DT {
+			return "dt_safe_var needs a death trap: it cannot be combined with dt:false.", true
+		}
+		name, err := storage.ValidateDTConditionVar(f.DTCond.Var)
+		if err != nil {
+			return err.Error() + ".", true
+		}
+		patch := *f.DTCond
+		patch.Var = name
+		f.DTCond = &patch
+	}
 	setID, ok, err := s.store.GetActiveMapSetID(sid)
 	if err != nil {
 		return "failed to resolve active map set: " + err.Error(), true
@@ -694,6 +730,14 @@ func (s *Server) mcpRoomAnnotate(sid int64, c mcpCoordArg, f storage.AnnotationF
 		}
 	}
 
+	if f.DTCond != nil && !f.DTCond.Clear && f.DT == nil {
+		// A condition alone needs a trap there already: a dt mark or native is_dt.
+		_, nativeDT, _ := s.store.RoomIsDTInSet(setID, c.Zone, c.X, c.Y, c.L)
+		existing, ok, _ := s.store.GetRoomAnnotation(setID, c.Zone, c.X, c.Y, c.L)
+		if !nativeDT && !(ok && existing.DT) {
+			return "the cell is not a death trap: pass dt:true with dt_safe_var, or mark it first.", true
+		}
+	}
 	anno, err := s.store.UpsertRoomAnnotation(setID, c.Zone, c.X, c.Y, c.L, f)
 	if err != nil {
 		return "failed to write annotation: " + err.Error(), true
@@ -713,7 +757,7 @@ func (s *Server) mcpRoomAnnotate(sid int64, c mcpCoordArg, f storage.AnnotationF
 	// Every live session on this set (not only the caller's) picks the mark up:
 	// its move guard and routes read the same index overlay. The stored zone is
 	// the normalized one the index is keyed by.
-	s.manager.ApplyAnnotationDTShared(setID, anno.Zone, anno.X, anno.Y, anno.L, f.DT)
+	s.manager.ApplyAnnotationDTShared(setID, anno, f.DT != nil || f.DTCond != nil)
 
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Annotated cell {%s %d,%d,%d} on map set %d.\n", c.Zone, c.X, c.Y, c.L, setID))
