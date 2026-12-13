@@ -78,6 +78,14 @@ export function seamsOf(room: SlimRoom): SeamTarget[] {
   }));
 }
 
+// A transition with neither an exact target nor a complete (zone, tag) selector
+// cannot be edited in place: it needs its target repaired first. An exact
+// portal (a manual one, or a repaired legacy transition) has no tag and is
+// addressed by its target cell.
+export function seamNeedsTargetRepair(seam: SeamTarget): boolean {
+  return seam.tag == null ? seam.to == null : seam.zone === "";
+}
+
 // Whether two seams at the same source order are the same transition. The order
 // alone is not an identity: a new portal reuses the order of a deleted one, and
 // converting a legacy tagged seam into an exact portal drops the (zone, tag)

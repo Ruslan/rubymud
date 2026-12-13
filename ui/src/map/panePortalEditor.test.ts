@@ -218,7 +218,6 @@ describe("map pane portal editor", () => {
     });
   });
 
-
   describe("client-side checks", () => {
     it("asks for a transition command before sending anything", async () => {
       const e = await openNewPortal();
@@ -248,6 +247,59 @@ describe("map pane portal editor", () => {
     });
   });
 
+  describe("attributes without a writable portal yet", () => {
+    it("keeps the attributes of a new portal and sends them with the create request", async () => {
+      const e = await openNewPortal();
+      const weight = pane.root.querySelector<HTMLInputElement>('[data-map-edge-attr="weight"]')!;
+      weight.value = "5";
+      weight.dispatchEvent(new FocusEvent("blur"));
+      await settle();
+      expect(pane.root.querySelector<HTMLInputElement>('[data-map-edge-attr="weight"]')!.value).toBe("5");
+      const noRoute = pane.root.querySelector<HTMLInputElement>('[data-map-edge-attr="no_route"]')!;
+      noRoute.checked = true;
+      noRoute.dispatchEvent(new Event("change"));
+      await settle();
+      expect(pane.root.querySelector<HTMLInputElement>('[data-map-edge-attr="no_route"]')!.checked).toBe(true);
+      expect(writes()).toHaveLength(0);
+
+      e.command.value = "enter";
+      choose(e.target, "4,4,0");
+      e.save.click();
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      expect(writes()[0]![1].method).toBe("POST");
+      expect(lastWriteBody()).toEqual({
+        zone: "Alpha", x: 0, y: 0, l: 0, command: "enter",
+        target: { zone: "Alpha", x: 4, y: 4, l: 0 }, weight: 5, no_route: true,
+      });
+    });
+
+    it.each([
+      ["an untagged dead seam", { o: 2, k: "seam", r: "parsed", p: true, tz: "Beta", c: "climb" }],
+      ["a tagged seam without a zone", { o: 2, k: "seam", r: "parsed", p: true, tz: "", tt: 9, c: "climb" }],
+    ] as const)("sends repair attributes of %s with the new target", async (_name, seam) => {
+      clickRoom({ ...source, se: [seam] });
+      pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__portal-repair")!.click();
+      const e = editor();
+      await vi.waitFor(() => expect(e.target.value).toBe("0,0,0"));
+      expect(pane.root.querySelector(".map-edge-menu__attrs-hint")?.textContent)
+        .toBe("Saved together with the portal target");
+      const weight = pane.root.querySelector<HTMLInputElement>('[data-map-edge-attr="weight"]')!;
+      weight.value = "3";
+      weight.dispatchEvent(new FocusEvent("blur"));
+      await settle();
+      expect(writes()).toHaveLength(0);
+      expect(pane.root.querySelector<HTMLInputElement>('[data-map-edge-attr="weight"]')!.value).toBe("3");
+
+      choose(e.target, "7,1,0");
+      e.save.click();
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      expect(writes()[0]![1].method).toBe("PATCH");
+      expect(lastWriteBody()).toEqual({
+        zone: "Alpha", x: 0, y: 0, l: 0, order: 2, command: "climb", expect_command: "climb",
+        target: { zone: "Alpha", x: 7, y: 1, l: 0 }, weight: 3,
+      });
+    });
+  });
 
   describe("stale selector", () => {
     const exact = { o: 3, k: "seam", r: "manual", p: true, tz: "Beta", c: "enter", z: "Beta", x: 5, y: 5, l: 0 } as const;
@@ -313,7 +365,6 @@ describe("map pane portal editor", () => {
       });
     });
   });
-
 
   describe("navigation and anchoring", () => {
     it("names an exact portal's target cell in the navigation tooltip", () => {

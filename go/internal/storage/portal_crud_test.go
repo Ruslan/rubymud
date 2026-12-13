@@ -150,6 +150,36 @@ func TestDeadLegacySeamRequiresTargetBeforePortalPromotion(t *testing.T) {
 	}
 }
 
+// The repair editor of a dead seam cannot write attributes on their own (there
+// is no target to keep), so it sends them with the new target. Both must land.
+func TestDeadSeamRepairAppliesAttributesSentWithTheTarget(t *testing.T) {
+	store := newMapperTestStore(t)
+	id, _ := store.CreateMapSet(sampleInputWithSeams("Missing|go"))
+	from := EdgeCell{"Alpha", 0, 0, 0}
+	if _, found, err := store.ApplyTopologyOp(id, TopologyOp{
+		Kind: TopoUpdatePortal, Zone: from.Zone, X: from.X, Y: from.Y, L: from.L,
+		PortalSelector: &PortalSelector{Order: 0},
+		PortalPatch:    PortalPatch{Attrs: EdgeAttrPatch{Weight: floatPtr(3)}},
+	}); err != nil || found {
+		t.Fatalf("attributes alone on a dead seam: found=%v err=%v", found, err)
+	}
+	target := PortalTarget{Zone: "Beta", X: 0, Y: 0, L: 1}
+	if _, found, err := store.ApplyTopologyOp(id, TopologyOp{
+		Kind: TopoUpdatePortal, Zone: from.Zone, X: from.X, Y: from.Y, L: from.L,
+		PortalSelector: &PortalSelector{Order: 0, Command: strPtr("go")},
+		PortalPatch:    PortalPatch{Target: &target, Attrs: EdgeAttrPatch{Weight: floatPtr(3), NoRoute: boolPtr(true)}},
+	}); err != nil || !found {
+		t.Fatalf("repair with attributes: found=%v err=%v", found, err)
+	}
+	edge, _ := portalAtOrderTx(store.db, id, from, PortalSelector{Order: 0})
+	if edge == nil {
+		t.Fatal("repaired seam missing")
+	}
+	if to, ok := edge.To(); !ok || to != target.Cell() || edge.Weight != 3 || !edge.NoRoute || edge.Source != EdgeSourceManual {
+		t.Fatalf("repaired seam: %+v", edge)
+	}
+}
+
 func TestPortalCommandValidationAllowsScriptsButRejectsControlsAndOversize(t *testing.T) {
 	store := newMapperTestStore(t)
 	id, _ := store.CreateMapSet(sampleInput())

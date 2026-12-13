@@ -42,6 +42,7 @@ import {
   portalExpectation,
   resolveSeamTarget,
   sameSeamIdentity,
+  seamNeedsTargetRepair,
   seamDirection,
   seamsOf,
 } from "./geometry";
@@ -2301,11 +2302,7 @@ export class MapPaneController {
       props.textContent = "⚙";
       props.setAttribute("aria-label", this.i18n.t('transitionPropsAria', { command: seam.command || this.i18n.t('transition'), zone: seam.zone }));
       props.title = this.i18n.t('transitionProps');
-      // An exact portal (a manual one, or a repaired legacy transition) is
-      // addressed by its target cell and has no tag. Only a transition with
-      // neither an exact target nor a complete (zone, tag) selector cannot be
-      // edited in place and needs its target repaired.
-      props.disabled = seam.tag == null ? seam.to == null : seam.zone === "";
+      props.disabled = seamNeedsTargetRepair(seam);
       if (props.disabled) props.title = this.i18n.t('legacyIncomplete');
       props.addEventListener("click", (event) => {
         const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -2381,11 +2378,24 @@ export class MapPaneController {
     title.className = "map-cell-menu__section";
     title.textContent = this.i18n.t('portalFrom', { room: room.h || this.i18n.t('cell'), coord: `${room.z} ${room.x},${room.y},${room.l}` });
     box.appendChild(title);
-    const attrs = this.appendDirectedAttrControls(box, seam ? seamAttrs(room, seam) : { weight: 1, phrase: "", door: false, locked: false, openCmd: "", openDelayMS: 0, noRoute: false }, seamDirection(seam?.command ?? ""), (patch) =>
-      seam
-        ? (seam.tag == null ? this.writePortalAttrs(room, seam, patch) : this.writeSeamAttrs(room, seam, patch))
-        : Promise.resolve(false),
-    );
+    // A new portal, and a transition whose target is being repaired, have no
+    // selector an attribute write could use yet. Their attributes stay in the
+    // editor and go out with the create / retarget request.
+    const attrsWithSave = seam == null || seamNeedsTargetRepair(seam);
+    let savedAttrs: AttrPatch = {};
+    const attrs = this.appendDirectedAttrControls(box, seam ? seamAttrs(room, seam) : { weight: 1, phrase: "", door: false, locked: false, openCmd: "", openDelayMS: 0, noRoute: false }, seamDirection(seam?.command ?? ""), (patch) => {
+      if (attrsWithSave) {
+        savedAttrs = { ...savedAttrs, ...patch };
+        return Promise.resolve(true);
+      }
+      return seam!.tag == null ? this.writePortalAttrs(room, seam!, patch) : this.writeSeamAttrs(room, seam!, patch);
+    });
+    if (attrsWithSave) {
+      const hint = document.createElement("div");
+      hint.className = "map-edge-menu__prov map-edge-menu__attrs-hint";
+      hint.textContent = this.i18n.t(seam ? 'attrsSavedWithTarget' : 'attrsSavedWithPortal');
+      box.appendChild(hint);
+    }
     const details = document.createElement("div");
     details.className = "map-edge-menu__portal-details";
     const command = document.createElement("input");
@@ -2494,7 +2504,7 @@ export class MapPaneController {
 
     // Validated here rather than by the server so the refusal is localized and
     // the editor stays open with what the user typed.
-    const readPortal = (): { command: string; target: { zone: string; x: number; y: number; l: number } } | null => {
+    const readPortal = (): { command: string; target: { zone: string; x: number; y: number; l: number }; attrs: AttrPatch } | null => {
       const refuse = (key: MapperMessageKey): null => {
         this.setStatus(this.i18n.t(key), { sticky: true });
         return null;
@@ -2503,7 +2513,7 @@ export class MapPaneController {
       const key = coordKey();
       if (key == null) return refuse('portalCoordsInteger');
       if (targetRoom.value !== key) return refuse('portalTargetRequired');
-      return { command: command.value, target: { zone: zone.value, x: coordOf(x), y: coordOf(y), l: coordOf(l) } };
+      return { command: command.value, target: { zone: zone.value, x: coordOf(x), y: coordOf(y), l: coordOf(l) }, attrs: savedAttrs };
     };
     const save = document.createElement("button");
     save.type = "button";
@@ -2539,7 +2549,7 @@ export class MapPaneController {
       );
       const now = current && seamsOf(current).find((candidate) => candidate.order === seam.order);
       if (!current || !now || !sameSeamIdentity(now, seam)) return false;
-      attrs.sync(seamAttrs(current, seam));
+      if (!attrsWithSave) attrs.sync(seamAttrs(current, seam));
       return true;
     };
     setTimeout(() => {
@@ -3109,7 +3119,7 @@ export class MapPaneController {
   private async writePortal(
     room: SlimRoom,
     seam: SeamTarget | null,
-    value: { command: string; target: { zone: string; x: number; y: number; l: number } },
+    value: { command: string; target: { zone: string; x: number; y: number; l: number }; attrs?: AttrPatch },
   ): Promise<void> {
     if (this.config.sessionID == null) { this.setStatus(this.i18n.t('noSessionPortal')); return; }
     const generation = ++this.portalWriteGeneration;
@@ -3117,7 +3127,7 @@ export class MapPaneController {
     try {
       const res = await fetchWithToken(`/api/sessions/${this.config.sessionID}/map-portals`, {
         method: seam ? "PATCH" : "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ zone: room.z, x: room.x, y: room.y, l: room.l, ...(seam ? { order: seam.order, ...portalExpectation(seam) } : {}), command: value.command, target: value.target }),
+        body: JSON.stringify({ zone: room.z, x: room.x, y: room.y, l: room.l, ...(seam ? { order: seam.order, ...portalExpectation(seam) } : {}), command: value.command, target: value.target, ...value.attrs }),
       });
       if (!res.ok) throw new Error(await res.text());
       const data: { ok?: boolean; reason?: string; forked_to?: number } = await res.json();
