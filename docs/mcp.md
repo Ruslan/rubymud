@@ -296,7 +296,9 @@ input. It returns unseen selected-buffer output before the command boundary,
 then output received in the wait window. More than 1000 unseen lines are
 represented by the most recent 200 plus a notice. Command responses are capped
 at 200 lines. A `buffer` filters this response but does not route the command.
-After each complete successful transport write, the canonical expanded command
+A movement step into a death trap is refused before it is sent while the map
+position is green or yellow (see "Death traps" below); `#dtallow` is refused
+from MCP. After each complete successful transport write, the canonical expanded command
 is also shown live in every browser attached to that MUD session and persists
 across reload. A failed write is neither broadcast nor persisted as a sent
 command. This compatibility presentation needs an existing visible output line
@@ -428,7 +430,10 @@ sends one hop at a time, waiting for confirmation. Do not send route directions
 with `mud_send_command` while it is active; manual and MCP movement share an
 in-flight-hop barrier. It intentionally accepts only exact targets. Returns the
 walk state fields below; unsafe starts, including lost/pending state, use soft
-errors. Already at the target is a successful no-op.
+errors. Already at the target is a successful no-op. A target that is a death
+trap (a native `is_dt` room or a `dt` annotation, including one on an empty
+coordinate) is refused before planning with `target is a death trap`; routes
+never pass through one.
 
 ### `mud_map_walk_status`
 
@@ -474,7 +479,31 @@ Arguments: required `zone`, `x`, `y`, `l`; optional `session_id` and any of
 fields stay unchanged; `false` clears `dt`, and an empty supplied string clears
 a text field. Text is capped at 2048 characters with a returned truncation
 note. Returns the saved annotation. It may intentionally create a dangling
-annotation for an unmapped logical cell; no active set is a soft error.
+annotation for an unmapped logical cell; no active set is a soft error. A `dt`
+mark on such an empty coordinate counts as a death trap for routes and for the
+step guard, exactly like a mark on a room, and it applies at once to every live
+session on the active set; open map panes get `annotations_changed`.
+
+### Death traps and the step guard
+
+The host refuses a movement step into a death trap before anything is written
+to the MUD, whatever its source: typed input, hotkeys, aliases, triggers,
+timers, `#N`, speedwalk and `mud_send_command`. It applies only while the map
+position is green or yellow; with a red or lost position the step is sent. The
+step is predicted from the end of the queue of unconfirmed steps, along the
+grid, a recorded passage or portal, and through pipe rooms. A death trap is a
+native `is_dt` room or a `dt` annotation on a room or an empty coordinate. The
+refused step is dropped, the rest of a `;` batch or speedwalk is still sent,
+and the localized notice (for example `Death trap to the north — step not
+sent. ...`) appears in the game output, so it is also in the `mud_send_command`
+response.
+
+The player's one-step permission (the map pane's «Разрешить шаг в ловушку», or
+`#dtallow` typed or from a trigger) lets the next movement step through and is
+spent by that step, whether or not it leads into a trap. MCP cannot arm it:
+`#dtallow` from `mud_send_command` is refused with a notice and nothing is
+sent. The permission is for manual steps only: a map walk never enters a death
+trap and does not spend it.
 
 ### `mud_room_annotations`
 
