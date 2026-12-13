@@ -48,6 +48,8 @@ type Server struct {
 	latest   int
 	nextConn int
 	received []Received
+	// closed refuses connections accepted after Close took the open ones.
+	closed bool
 
 	wg        sync.WaitGroup
 	closeOnce sync.Once
@@ -101,6 +103,7 @@ func (s *Server) Close() error {
 		gameErr := s.game.Close()
 		httpErr := s.http.Close()
 		s.mu.Lock()
+		s.closed = true
 		for _, conn := range s.conns {
 			_ = conn.Close()
 		}
@@ -123,12 +126,17 @@ func (s *Server) acceptLoop() {
 			return
 		}
 		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			_ = conn.Close()
+			return
+		}
 		s.nextConn++
 		id := s.nextConn
 		s.conns[id] = conn
 		s.latest = id
-		s.mu.Unlock()
 		s.wg.Add(1)
+		s.mu.Unlock()
 		go s.serve(conn, id)
 	}
 }
@@ -173,7 +181,8 @@ func (s *Server) write(conn net.Conn, lines []string) error {
 }
 
 // readLine returns one line without its CR LF terminator and without telnet
-// negotiation; every other byte is kept as sent.
+// negotiation; an escaped IAC IAC is a literal 0xFF byte, and every other byte
+// is kept as sent.
 func readLine(reader *bufio.Reader) (string, error) {
 	var line []byte
 	for {
@@ -183,10 +192,13 @@ func readLine(reader *bufio.Reader) (string, error) {
 		}
 		switch b {
 		case 255:
-			if err := discardTelnetSequence(reader); err != nil {
+			literal, err := readTelnetSequence(reader)
+			if err != nil {
 				return "", err
 			}
-			continue
+			if !literal {
+				continue
+			}
 		case '\n':
 			return strings.TrimSuffix(string(line), "\r"), nil
 		}
@@ -197,29 +209,33 @@ func readLine(reader *bufio.Reader) (string, error) {
 	}
 }
 
-func discardTelnetSequence(reader *bufio.Reader) error {
+// readTelnetSequence consumes the rest of a sequence after IAC. It reports
+// true for IAC IAC, an escaped literal 0xFF data byte.
+func readTelnetSequence(reader *bufio.Reader) (bool, error) {
 	command, err := reader.ReadByte()
 	if err != nil {
-		return err
+		return false, err
 	}
 	switch command {
+	case 255: // IAC IAC
+		return true, nil
 	case 251, 252, 253, 254: // WILL, WONT, DO, DONT
 		_, err = reader.ReadByte()
-		return err
+		return false, err
 	case 250: // SB ... IAC SE
 		previousIAC := false
 		for {
 			b, err := reader.ReadByte()
 			if err != nil {
-				return err
+				return false, err
 			}
 			if previousIAC && b == 240 {
-				return nil
+				return false, nil
 			}
-			previousIAC = b == 255
+			previousIAC = b == 255 && !previousIAC
 		}
 	default:
-		return nil
+		return false, nil
 	}
 }
 

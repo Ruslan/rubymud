@@ -71,6 +71,63 @@ func TestListenRefusesNonLoopback(t *testing.T) {
 	}
 }
 
+func TestReadLineKeepsEscapedIACAsLiteralByte(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want string
+	}{
+		{"a\xff\xffb\r\n", "a\xffb"},
+		{"\xff\xfb\x01x\xff\xff\n", "x\xff"},
+		// IAC IAC inside a subnegotiation is data of that subnegotiation.
+		{"\xff\xfa\x18\xff\xff\xff\xf0y\r\n", "y"},
+	}
+	for _, tt := range tests {
+		got, err := readLine(bufio.NewReader(bytes.NewBufferString(tt.raw)))
+		if err != nil || got != tt.want {
+			t.Errorf("readLine(%q) = %q, %v; want %q", tt.raw, got, err, tt.want)
+		}
+	}
+}
+
+// Connections arriving while Close runs must not keep Close waiting on a
+// connection it never saw. The window is narrow, so this repeats.
+func TestCloseReturnsWhileClientsConnect(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		server, err := Listen("127.0.0.1:0", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := server.GameAddr().String()
+		stop := make(chan struct{})
+		dialed := make(chan []net.Conn)
+		go func() {
+			var conns []net.Conn
+			for {
+				select {
+				case <-stop:
+					dialed <- conns
+					return
+				default:
+				}
+				if conn, err := net.Dial("tcp", addr); err == nil {
+					conns = append(conns, conn)
+				}
+			}
+		}()
+		closed := make(chan error, 1)
+		go func() { closed <- server.Close() }()
+		select {
+		case <-closed:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("iteration %d: Close hung", i)
+		}
+		close(stop)
+		for _, conn := range <-dialed {
+			conn.Close()
+		}
+	}
+}
+
 func TestPushRefusesEmbeddedLineBreaks(t *testing.T) {
 	server, err := Listen("127.0.0.1:0", "127.0.0.1:0")
 	if err != nil {
