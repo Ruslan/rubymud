@@ -310,6 +310,11 @@ const (
 	DeathTrapTargetDesc  = "Заброшенная сторожка стоит по ту сторону расселины, дверь сорвана с петель."
 	DeathTrapTargetExits = "N S"
 	DeathTrapDetourLen   = 20
+	// DeathTrapMarker is a command that is not a step: the MUD traces it and
+	// answers, so a test that waits for its trace line knows every earlier
+	// command has been traced.
+	DeathTrapMarker      = "зарубка"
+	DeathTrapMarkerReply = "Вы делаете зарубку на камне."
 )
 
 // Map coordinates (N = x-1, E = y+1): yard (0,0), ledge (-1,0), deadly cell

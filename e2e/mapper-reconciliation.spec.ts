@@ -623,7 +623,7 @@ test("marks an unknown cell as a death trap, refuses steps and routes into it, a
     .toEqual([{ zone: trapZone, x: -2, y: 0, l: 0, dt: 1 }]);
   await expect.poll(async () => (await mapProbe(page)).deathTraps ?? []).toContain(`${trapZone}:-2,0,0:empty`);
   await saveMapShot(page, "death-trap-marked.png");
-  const commandsAfterMark = traceLines();
+  const commandsAfterMark = traceRowCount();
 
   // The map refuses a route into it and says why; the MUD gets nothing.
   const tryRoute = async () => {
@@ -646,7 +646,7 @@ test("marks an unknown cell as a death trap, refuses steps and routes into it, a
   await page.locator("#input").fill("группа: держимся вместе");
   await page.locator("#input").press("Home");
   await expect(notices).toHaveCount(3);
-  expect(traceLines()).toBe(commandsAfterMark);
+  await expectNoStepSince(page, commandsAfterMark);
   await expect(badge).toHaveText("🟢");
 
   // 5. «Разрешить шаг в ловушку», then an unrelated step: it is sent and
@@ -656,9 +656,11 @@ test("marks an unknown cell as a death trap, refuses steps and routes into it, a
   await expect(allow).toHaveAttribute("aria-pressed", "false");
   await allow.click();
   await expect(allow).toHaveAttribute("aria-pressed", "true");
-  await expect(allow).toHaveText("Шаг в ловушку разрешён");
+  // Armed for a minute: the pane counts the seconds down.
+  await expect(allow).toContainText("Шаг в ловушку разрешён · ");
+  await expect(allow).toHaveAttribute("data-left", /^(60|59|58|57|56|55)$/);
   await tryRoute();
-  expect(traceLines()).toBe(commandsAfterMark);
+  await expectNoStepSince(page, commandsAfterMark);
   await expect(allow).toHaveAttribute("aria-pressed", "true");
   await sendAndExpectRoom(page, "юг", yard);
   expect(traceHasMove("юг", 2, 1, true)).toBe(true);
@@ -668,10 +670,10 @@ test("marks an unknown cell as a death trap, refuses steps and routes into it, a
   // Back on the ledge, north is blocked again.
   await sendAndExpectRoom(page, "север", ledge);
   await expect(badge).toHaveText("🟢");
-  const beforeRetry = traceLines();
+  const beforeRetry = traceRowCount();
   await sendCommand(page, "север");
   await expect(notices).toHaveCount(4);
-  expect(traceLines()).toBe(beforeRetry);
+  await expectNoStepSince(page, beforeRetry);
   expect(traceHasMove("север", 2, 3, true)).toBe(false);
 
   // 6. The deliberate step: the permission armed from the console this time.
@@ -711,7 +713,7 @@ test("refuses a route whose only way is a death trap, then routes round the expl
   const roomCount = () => stack.query<{ n: number }>(`SELECT count(*) AS n FROM rooms WHERE map_set_id=${setID}`)[0]!.n;
   const moves = () => readFileSync(stack.tracePath, "utf8").trim().split("\n").filter(Boolean)
     .map((line) => JSON.parse(line) as { command: string; from: number; to: number; moved: boolean })
-    .filter((row) => row.command !== "scan");
+    .filter((row) => row.command !== "scan" && row.command !== "зарубка");
   // A hop OBS recorded from the player's own step replays the word typed then;
   // the rest go as letters. Compare directions.
   const letter: Record<string, string> = { восток: "e", север: "n", запад: "w", юг: "s" };
@@ -753,7 +755,7 @@ test("refuses a route whose only way is a death trap, then routes round the expl
   await routeFromMenu(targetCell, "Вставить путь в чат");
   await expect(page.locator(".map-pane__status-text")).toHaveText(trapOnly);
   await expect(page.locator("#input")).toHaveValue("");
-  expect(moves()).toEqual([]);
+  await expectNoStepSince(page, 0);
   await saveMapShot(page, "death-trap-only-route.png");
 
   // 3. Explore the detour with OBS, step by step, each new room recorded green.
@@ -1137,12 +1139,25 @@ async function installMapLayout(page: Page): Promise<void> {
   await page.context().addInitScript(mapLayoutInit);
 }
 
-// Every command line the fake MUD has received so far, except OBS's own scan
-// probes (they come and go with the recorder's timing).
-function traceLines(): number {
+function traceRows(): { command: string; from: number; to: number; moved: boolean }[] {
   const raw = readFileSync(stack.tracePath, "utf8").trim();
-  if (!raw) return 0;
-  return raw.split("\n").filter((line) => (JSON.parse(line) as { command: string }).command !== "scan").length;
+  return raw ? raw.split("\n").map((line) => JSON.parse(line)) : [];
+}
+
+// How many command lines the fake MUD has traced so far.
+function traceRowCount(): number {
+  return traceRows().length;
+}
+
+// The fake MUD traces asynchronously, so "nothing arrived" is proved by a
+// non-movement marker sent after the refused commands: once its trace line is
+// there, everything sent before it has been traced, and no command since `from`
+// may be anything but OBS's scan probes and the markers.
+async function expectNoStepSince(page: Page, from: number): Promise<void> {
+  const markers = traceCommandCount("зарубка");
+  await sendCommand(page, "зарубка");
+  await expect.poll(() => traceCommandCount("зарубка")).toBe(markers + 1);
+  expect(traceRows().slice(from).filter((row) => row.command !== "scan" && row.command !== "зарубка")).toEqual([]);
 }
 
 // Game output text containing `text` anywhere.

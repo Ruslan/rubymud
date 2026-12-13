@@ -154,6 +154,16 @@ func (s *Server) handleConnection(conn net.Conn, connectionID uint64) {
 			}
 			continue
 		}
+		if s.options.DeathTrap && strings.EqualFold(command, DeathTrapMarker) {
+			entry := TraceEntry{Sequence: s.nextSequence.Add(1), ConnectionID: connectionID, From: from, Command: command, To: from, Moved: false, AtUnixMilli: time.Now().UnixMilli()}
+			if err := s.appendTrace(entry); err != nil {
+				return
+			}
+			if err := writeLinesBlock(conn, DeathTrapMarkerReply); err != nil {
+				return
+			}
+			continue
+		}
 		if strings.EqualFold(command, "scan") {
 			entry := TraceEntry{Sequence: s.nextSequence.Add(1), ConnectionID: connectionID, From: from, Command: command, To: from, Moved: false, AtUnixMilli: time.Now().UnixMilli()}
 			if err := s.appendTrace(entry); err != nil {
