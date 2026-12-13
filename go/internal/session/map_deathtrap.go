@@ -77,16 +77,21 @@ type trapRisk int
 const (
 	trapNone         trapRisk = iota // safe from every cell the player may stand in
 	trapLikely                       // into a trap from the end of the queue: refused
-	trapHypothetical                 // only if an earlier unconfirmed step failed: held
+	trapHypothetical                 // only if some unconfirmed steps failed: held
 )
 
 // riskLocked classifies the cells a movement enters (Tracker.*ByLikelihood).
-// Caller holds mapMu.
-func (s *Session) riskLocked(likely, hypothetical []mapper.Coord) trapRisk {
-	if s.anyDeathTrapLocked(likely) {
+// When the tracker could not list every cell the queue may leave the player
+// in, a map with death traps holds the movement: never sent on a partial
+// answer, never refused on one either. Caller holds mapMu.
+func (s *Session) riskLocked(j mapper.StepJudgement) trapRisk {
+	if s.anyDeathTrapLocked(j.Likely) {
 		return trapLikely
 	}
-	if s.anyDeathTrapLocked(hypothetical) {
+	if s.anyDeathTrapLocked(j.Hypothetical) {
+		return trapHypothetical
+	}
+	if j.Truncated && s.mapTracker.Index().HasDeathTraps() {
 		return trapHypothetical
 	}
 	return trapNone
@@ -96,8 +101,8 @@ func (s *Session) riskLocked(likely, hypothetical []mapper.Coord) trapRisk {
 // Caller holds mapMu.
 func (s *Session) stepRiskLocked(dir string) (trapRisk, bool) {
 	if s.mapTracker != nil {
-		if likely, hypothetical, ok := s.mapTracker.StepTargetsByLikelihood(dir); ok {
-			return s.riskLocked(likely, hypothetical), s.mapDTAllow
+		if j, ok := s.mapTracker.StepTargetsByLikelihood(dir); ok {
+			return s.riskLocked(j), s.mapDTAllow
 		}
 	}
 	return trapNone, s.mapDTAllow
@@ -122,11 +127,11 @@ func (s *Session) passageRiskLocked(cmd string) (bool, trapRisk, bool) {
 	if s.mapTracker == nil {
 		return false, trapNone, s.mapDTAllow
 	}
-	likely, hypothetical, ok := s.mapTracker.CommandTargetsByLikelihood(cmd)
-	if !ok || len(likely)+len(hypothetical) == 0 {
+	j, ok := s.mapTracker.CommandTargetsByLikelihood(cmd)
+	if !ok || (len(j.Likely)+len(j.Hypothetical) == 0 && !j.Truncated) {
 		return false, trapNone, s.mapDTAllow
 	}
-	return true, s.riskLocked(likely, hypothetical), s.mapDTAllow
+	return true, s.riskLocked(j), s.mapDTAllow
 }
 
 // dtAllowEpochs hands every session object its own map_dt_allow epoch: the

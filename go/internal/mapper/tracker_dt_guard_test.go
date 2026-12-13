@@ -281,33 +281,33 @@ func containsCoord(cells []Coord, c Coord) bool {
 	return false
 }
 
-// The prefix model: a step is judged from the position and from the end of each
-// prefix of the queue, never from a combination that skips an earlier step
-// (replies come in order). From the field (0,0) with S then E queued, the cells
-// are (0,0), (1,0) and (1,1): a trap at (-1,1) — reachable only had E happened
-// without S — must not refuse a step N, while (0,1), north of (1,1), is judged.
-func TestStepTargetsJudgesFromEachPrefixOfTheQueue(t *testing.T) {
+// Every combination of the queued steps: each is answered on its own, so a
+// refused S does not cancel the E after it. From the field (0,0) with S then E
+// queued the player may be at (0,0), (1,0), (0,1) or (1,1); a step N is judged
+// from all four — (-1,1) is where it leads if S failed and E succeeded.
+func TestStepTargetsJudgesFromEveryCombinationOfTheQueue(t *testing.T) {
 	rooms := []storage.Room{mkRoom("Z", 0, 0, 0, 1, "Поле", "a", "N S E W", 0)}
 	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil))
 	tr := NewTracker(idx)
 	tr.Anchor(Coord{"Z", 0, 0, 0})
 	tr.PushMove("S")
 	tr.PushMove("E")
-	got, ok := tr.StepTargets("N")
-	if !ok || len(got) != 3 {
-		t.Fatalf("N after S,E = %v,%v, want one cell per prefix", got, ok)
+	j, ok := tr.StepTargetsByLikelihood("N")
+	if !ok || len(j.Likely) != 1 || j.Likely[0] != (Coord{"Z", 0, 1, 0}) || j.Truncated {
+		t.Fatalf("N after S,E = %+v,%v, want (0,1) as the likely cell", j, ok)
 	}
-	for _, want := range []Coord{{"Z", -1, 0, 0}, {"Z", 0, 0, 0}, {"Z", 0, 1, 0}} {
-		if !containsCoord(got, want) {
-			t.Fatalf("N after S,E = %v, missing %v", got, want)
+	if len(j.Hypothetical) != 3 {
+		t.Fatalf("N after S,E hypothetical = %v, want one cell per other combination", j.Hypothetical)
+	}
+	for _, want := range []Coord{{"Z", -1, 0, 0}, {"Z", 0, 0, 0}, {"Z", -1, 1, 0}} {
+		if !containsCoord(j.Hypothetical, want) {
+			t.Fatalf("N after S,E hypothetical = %v, missing %v", j.Hypothetical, want)
 		}
-	}
-	if containsCoord(got, Coord{"Z", -1, 1, 0}) {
-		t.Fatalf("N after S,E = %v judged from E-without-S", got)
 	}
 }
 
-// A long queue: the cell the whole queue leads to is still judged.
+// A long queue: the cell the whole queue leads to is the likely one, and the
+// trap beyond it is seen.
 func TestStepTargetsJudgesTheEndOfALongQueue(t *testing.T) {
 	rooms := []storage.Room{mkRoom("Z", 0, 0, 0, 1, "Поле", "a", "N S E W", 0)}
 	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil))
@@ -321,9 +321,27 @@ func TestStepTargetsJudgesTheEndOfALongQueue(t *testing.T) {
 	}
 	trap := Coord{"Z", -16, 17, 0}
 	idx.ApplyAnnotationDT([]Coord{trap})
-	got, ok := tr.StepTargets("E")
-	if !ok || !containsCoord(got, trap) || len(got) != 33 {
-		t.Fatalf("E after 16N 16E: ok=%v cells=%d trapSeen=%v", ok, len(got), containsCoord(got, trap))
+	j, ok := tr.StepTargetsByLikelihood("E")
+	if !ok || len(j.Likely) != 1 || j.Likely[0] != trap || j.Truncated {
+		t.Fatalf("E after 16N 16E: %+v ok=%v, want the trap as the likely cell", j.Likely, ok)
+	}
+}
+
+// Past maxQueuePositions the list is cut short and says so: the guard holds.
+func TestStepTargetsSaysWhenTheCombinationsAreTooMany(t *testing.T) {
+	rooms := []storage.Room{mkRoom("Z", 0, 0, 0, 1, "Поле", "a", "N S E W U D", 0)}
+	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil))
+	tr := NewTracker(idx)
+	tr.Anchor(Coord{"Z", 0, 0, 0})
+	for i := 0; i < 36; i++ {
+		tr.PushMove([]string{"N", "E", "U"}[i%3])
+	}
+	j, ok := tr.StepTargetsByLikelihood("E")
+	if !ok || !j.Truncated {
+		t.Fatalf("36 queued N/E/U steps: truncated=%v ok=%v, want the cap reported", j.Truncated, ok)
+	}
+	if len(j.Likely) != 1 || j.Likely[0] != (Coord{"Z", -12, 13, 12}) {
+		t.Fatalf("the likely cell is still the end of the queue: %v", j.Likely)
 	}
 }
 
@@ -342,21 +360,21 @@ func TestPassageCommandsListsPortalsPhrasesAndCorridors(t *testing.T) {
 	}
 }
 
-// The guard's split: from the end of the queue (likely) and from the shorter
-// prefixes only (hypothetical).
-func TestStepTargetsByLikelihoodSplitsTheEndOfTheQueueFromItsPrefixes(t *testing.T) {
+// The guard's split: from the end of the queue (likely) and from the other
+// combinations (hypothetical).
+func TestStepTargetsByLikelihoodSplitsTheEndOfTheQueueFromTheRest(t *testing.T) {
 	rooms := []storage.Room{mkRoom("Z", 0, 0, 0, 1, "Поле", "a", "N S E W", 0)}
 	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil))
 	tr := NewTracker(idx)
 	tr.Anchor(Coord{"Z", 0, 0, 0})
-	likely, hypothetical, ok := tr.StepTargetsByLikelihood("E")
-	if !ok || len(likely) != 1 || likely[0] != (Coord{"Z", 0, 1, 0}) || len(hypothetical) != 0 {
-		t.Fatalf("empty queue: %v / %v, want only the confirmed position's step as likely", likely, hypothetical)
+	j, ok := tr.StepTargetsByLikelihood("E")
+	if !ok || len(j.Likely) != 1 || j.Likely[0] != (Coord{"Z", 0, 1, 0}) || len(j.Hypothetical) != 0 {
+		t.Fatalf("empty queue: %+v, want only the confirmed position's step as likely", j)
 	}
 	tr.PushMove("S")
-	likely, hypothetical, ok = tr.StepTargetsByLikelihood("E")
-	if !ok || len(likely) != 1 || likely[0] != (Coord{"Z", 1, 1, 0}) ||
-		len(hypothetical) != 1 || hypothetical[0] != (Coord{"Z", 0, 1, 0}) {
-		t.Fatalf("after S: %v / %v", likely, hypothetical)
+	j, ok = tr.StepTargetsByLikelihood("E")
+	if !ok || len(j.Likely) != 1 || j.Likely[0] != (Coord{"Z", 1, 1, 0}) ||
+		len(j.Hypothetical) != 1 || j.Hypothetical[0] != (Coord{"Z", 0, 1, 0}) {
+		t.Fatalf("after S: %+v", j)
 	}
 }

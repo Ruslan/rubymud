@@ -17,6 +17,7 @@ import (
 var (
 	grateBlock  = mapper.RoomEvent{Hint: "Ржавая решётка", Desc: "b", Exits: "N S E"}
 	cellarBlock = mapper.RoomEvent{Hint: "Сырой погреб", Desc: "a", Exits: "S"}
+	nicheBlock  = mapper.RoomEvent{Hint: "Тёплая ниша", Desc: "c", Exits: "W"}
 )
 
 // mudAnswers feeds room blocks to the session as the MUD's replies, one per

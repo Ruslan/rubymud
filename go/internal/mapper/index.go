@@ -487,6 +487,23 @@ func (idx *Index) DeathTrapAt(c Coord) bool {
 	return idx.dtAnno[c]
 }
 
+// HasDeathTraps reports whether any cell of the index is an effective death
+// trap: a native is_dt room or a dt annotation.
+func (idx *Index) HasDeathTraps() bool {
+	if idx == nil {
+		return false
+	}
+	if len(idx.dtAnno) > 0 {
+		return true
+	}
+	for _, r := range idx.rooms {
+		if r.IsDT {
+			return true
+		}
+	}
+	return false
+}
+
 // decodeDirs decodes a JSON string array column into a slice; "" / bad => nil.
 // It delegates to the storage decoder rather than keeping a local one: the same
 // columns are decoded there when edges are materialized, and the two MUST agree.

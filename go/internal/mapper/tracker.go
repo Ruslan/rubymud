@@ -1065,12 +1065,12 @@ func (t *Tracker) PredictReportedLanding(c Coord, dir string) (Coord, bool) {
 // death-trap guard's question, so it errs towards "could": a false refusal costs
 // the player a #dtallow, a missed trap costs the character.
 //
-// The step is judged from the confirmed position and from the cell after each
-// prefix of the queue (positionsAfterQueue): the queued steps are answered in
-// order, so if the MUD refuses one with a reply the format does not list, the
-// player stands where the queue up to it led. Judging only from the end of the
-// queue would let the step into the trap next to where they really stand.
-// From each such cell the step follows the same seam/portal, recorded grid or
+// The step is judged from every cell the queue of unconfirmed steps can leave
+// the player in (queuePositions): each queued step is answered on its own — a
+// refused n does not cancel the e after it — so any combination of them may
+// have failed, possibly with a reply the format does not list. Judging only
+// from the end of the queue would let the step into the trap next to where
+// they really stand. From each such cell the step follows the same seam/portal, recorded grid or
 // corridor face, or coordinate delta Reconcile uses (predict), then through a
 // pipe run as far as skipPipeRun would land — including a room-less cell where
 // the run leaves the map. A face marked "no passage" still has a cell beyond it:
@@ -1080,30 +1080,52 @@ func (t *Tracker) PredictReportedLanding(c Coord, dir string) (Coord, bool) {
 // ok=false means the tracker cannot know where the step leads: no index, no
 // valid position or a 🔴 position. The guard lets such a step through.
 func (t *Tracker) StepTargets(dir string) ([]Coord, bool) {
-	likely, hypothetical, ok := t.StepTargetsByLikelihood(dir)
+	j, ok := t.StepTargetsByLikelihood(dir)
 	if !ok {
 		return nil, false
 	}
-	return mergeCoords(hypothetical, likely), true
+	return mergeCoords(j.Hypothetical, j.Likely), true
 }
 
-// StepTargetsByLikelihood splits StepTargets: likely is what the step enters
-// from the end of the queue — where the player stands if every queued step
-// succeeded, or the confirmed position with an empty queue — and hypothetical
-// is what it enters from the other prefixes only, which needs an earlier queued
-// step to have failed. The guard refuses a step whose likely cells hold a trap
-// and holds one whose hypothetical cells do until the queue is answered.
-func (t *Tracker) StepTargetsByLikelihood(dir string) (likely, hypothetical []Coord, ok bool) {
+// StepJudgement is StepTargets split for the death-trap guard.
+type StepJudgement struct {
+	// Likely is what the step enters from the end of the queue — where the
+	// player stands if every queued step succeeded, or the confirmed position
+	// with an empty queue. A trap here refuses the step.
+	Likely []Coord
+	// Hypothetical is what it enters only from a cell some failed queued steps
+	// leave the player in. A trap here holds the step until the queue is
+	// answered.
+	Hypothetical []Coord
+	// Truncated: there were more such cells than maxQueuePositions, so
+	// Hypothetical is partial. The guard then holds the step (fails closed).
+	Truncated bool
+}
+
+// StepTargetsByLikelihood splits StepTargets into the likely and the
+// hypothetical cells (StepJudgement).
+func (t *Tracker) StepTargetsByLikelihood(dir string) (StepJudgement, bool) {
 	if _, ok := dirDelta[dir]; !ok {
-		return nil, nil, false
+		return StepJudgement{}, false
 	}
-	from, ok := t.positionsAfterQueue()
+	end, all, truncated, ok := t.queuePositions()
 	if !ok {
-		return nil, nil, false
+		return StepJudgement{}, false
 	}
-	likely = t.stepTargetsFrom(from[len(from)-1:], dir)
-	hypothetical = t.stepTargetsFrom(from[:len(from)-1], dir)
-	return likely, subtractCoords(hypothetical, likely), true
+	likely := t.stepTargetsFrom([]Coord{end}, dir)
+	hypothetical := t.stepTargetsFrom(withoutCoord(all, end), dir)
+	return StepJudgement{Likely: likely, Hypothetical: subtractCoords(hypothetical, likely), Truncated: truncated}, true
+}
+
+// withoutCoord is list without c.
+func withoutCoord(list []Coord, c Coord) []Coord {
+	out := make([]Coord, 0, len(list))
+	for _, x := range list {
+		if x != c {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // mergeCoords is a ∪ b, keeping order, without repeats.
@@ -1114,16 +1136,13 @@ func mergeCoords(a, b []Coord) []Coord {
 
 // subtractCoords is a \ b, keeping order.
 func subtractCoords(a, b []Coord) []Coord {
+	drop := make(map[Coord]bool, len(b))
+	for _, x := range b {
+		drop[x] = true
+	}
 	var out []Coord
 	for _, c := range a {
-		found := false
-		for _, x := range b {
-			if x == c {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !drop[c] {
 			out = append(out, c)
 		}
 	}
@@ -1174,27 +1193,27 @@ func (t *Tracker) stepTargetsFrom(from []Coord, dir string) []Coord {
 // cell the queued steps could have left the player in. ok=false as StepTargets;
 // an empty result means the command takes no known passage.
 func (t *Tracker) CommandTargets(cmd string) ([]Coord, bool) {
-	likely, hypothetical, ok := t.CommandTargetsByLikelihood(cmd)
+	j, ok := t.CommandTargetsByLikelihood(cmd)
 	if !ok {
 		return nil, false
 	}
-	return mergeCoords(hypothetical, likely), true
+	return mergeCoords(j.Hypothetical, j.Likely), true
 }
 
 // CommandTargetsByLikelihood splits CommandTargets as StepTargetsByLikelihood
 // splits StepTargets.
-func (t *Tracker) CommandTargetsByLikelihood(cmd string) (likely, hypothetical []Coord, ok bool) {
+func (t *Tracker) CommandTargetsByLikelihood(cmd string) (StepJudgement, bool) {
 	cmd = strings.ToLower(strings.TrimSpace(cmd))
 	if cmd == "" {
-		return nil, nil, false
+		return StepJudgement{}, false
 	}
-	from, ok := t.positionsAfterQueue()
+	end, all, truncated, ok := t.queuePositions()
 	if !ok {
-		return nil, nil, false
+		return StepJudgement{}, false
 	}
-	likely = t.commandTargetsFrom(from[len(from)-1:], cmd)
-	hypothetical = t.commandTargetsFrom(from[:len(from)-1], cmd)
-	return likely, subtractCoords(hypothetical, likely), true
+	likely := t.commandTargetsFrom([]Coord{end}, cmd)
+	hypothetical := t.commandTargetsFrom(withoutCoord(all, end), cmd)
+	return StepJudgement{Likely: likely, Hypothetical: subtractCoords(hypothetical, likely), Truncated: truncated}, true
 }
 
 // commandTargetsFrom is CommandTargets from the given start cells; cmd is
@@ -1231,29 +1250,48 @@ func (t *Tracker) commandTargetsFrom(from []Coord, cmd string) []Coord {
 	return cells
 }
 
-// positionsAfterQueue is the confirmed position followed by the cell after each
-// prefix of the queue: after the first queued step succeeded, after the first
-// two, ..., after all of them. Replies arrive in order, so when one step is
-// refused (possibly with a reply the format does not list) the player stands at
-// the end of the prefix before it; a later step cannot have happened without
-// the earlier ones. That is at most len(pending)+1 cells, bounded by the
-// tracker's queue cap. A queued step across a face marked "no passage" does not
-// advance the prefix.
-func (t *Tracker) positionsAfterQueue() ([]Coord, bool) {
+// queuePositions answers where the queue of unconfirmed steps can leave the
+// player. end is the cell after all of them succeeded (a step across a face
+// marked "no passage" does not move it). all is every cell some combination of
+// them succeeding or failing leaves the player in — the replies come in order,
+// but each step is answered on its own: a refused n does not cancel the e
+// after it — the confirmed position included, without repeats and at most
+// maxQueuePositions cells; truncated reports that the cap cut it short.
+func (t *Tracker) queuePositions() (end Coord, all []Coord, truncated, ok bool) {
 	if t.idx == nil || !t.pos.Valid || t.pos.Confidence == Red {
-		return nil, false
+		return Coord{}, nil, false, false
 	}
-	cur := t.pos.Coord
-	out := make([]Coord, 0, len(t.pending)+1)
-	out = append(out, cur)
+	end = t.pos.Coord
+	all = []Coord{end}
+	seen := map[Coord]bool{end: true}
 	for _, queued := range t.pending {
-		if next, ok := t.PredictReportedLanding(cur, queued); ok {
-			cur = next
-			out = append(out, cur)
+		if next, ok := t.PredictReportedLanding(end, queued); ok {
+			end = next
+		}
+		if truncated {
+			continue
+		}
+		for i, n := 0, len(all); i < n; i++ {
+			next, ok := t.PredictReportedLanding(all[i], queued)
+			if !ok || seen[next] {
+				continue
+			}
+			if len(all) >= maxQueuePositions {
+				truncated = true
+				break
+			}
+			seen[next] = true
+			all = append(all, next)
 		}
 	}
-	return out, true
+	return end, all, truncated, true
 }
+
+// maxQueuePositions bounds queuePositions. A straight line of n steps has n+1
+// such cells and a walk mixing the four compass directions about (n/4+1)^4, so
+// a 20-step speedwalk stays well under it; past it the guard holds a step on a
+// map with death traps rather than judge it from a partial list.
+const maxQueuePositions = 1024
 
 // maxPipeSkip caps how many consecutive pipe cells the dead-reckoning skip will
 // step over, to guard against an unbounded loop on malformed pipe data.
