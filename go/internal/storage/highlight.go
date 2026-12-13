@@ -1,12 +1,18 @@
 package storage
 
-import "errors"
+import (
+	"errors"
+
+	"gorm.io/gorm"
+	"rubymud/go/internal/rulepattern"
+)
 
 type HighlightRule struct {
 	ID            int64      `gorm:"primaryKey" json:"id"`
 	ProfileID     int64      `json:"profile_id"`
 	Position      int        `json:"position"`
 	Pattern       string     `json:"pattern"`
+	PatternSyntax string     `json:"pattern_syntax"`
 	FG            string     `json:"fg"`
 	BG            string     `json:"bg"`
 	Bold          bool       `json:"bold"`
@@ -25,6 +31,20 @@ func (s *HighlightRule) TableName() string {
 	return "highlight_rules"
 }
 
+// BeforeSave makes a row from a caller that predates pattern syntaxes a regexp.
+func (h *HighlightRule) BeforeSave(*gorm.DB) error {
+	if h.PatternSyntax == "" {
+		h.PatternSyntax = rulepattern.Regex
+	}
+	return nil
+}
+
+// NewHighlightRule is a highlight with the defaults a client that sends only
+// some fields gets: regex syntax, enabled, group default.
+func NewHighlightRule() HighlightRule {
+	return HighlightRule{PatternSyntax: rulepattern.Regex, Enabled: true, GroupName: "default"}
+}
+
 func (s *Store) ListHighlights(profileID int64) ([]HighlightRule, error) {
 	var highlights []HighlightRule
 	err := s.db.Where("profile_id = ?", profileID).Order("position ASC").Find(&highlights).Error
@@ -41,6 +61,9 @@ func (s *Store) CreateHighlight(h HighlightRule) error {
 	if h.GroupName == "" {
 		h.GroupName = "default"
 	}
+	if err := normalizePatternSyntax(&h.PatternSyntax); err != nil {
+		return err
+	}
 	h.UpdatedAt = nowSQLiteTime()
 	if h.Position == 0 {
 		var maxPos int
@@ -50,29 +73,38 @@ func (s *Store) CreateHighlight(h HighlightRule) error {
 	return s.db.Create(&h).Error
 }
 
+// UpdateHighlight stores every field of h. An empty PatternSyntax keeps the
+// stored one.
 func (s *Store) UpdateHighlight(h HighlightRule) error {
 	if h.GroupName == "" {
 		h.GroupName = "default"
 	}
 	h.UpdatedAt = nowSQLiteTime()
+	updates := map[string]interface{}{
+		"position":      h.Position,
+		"pattern":       h.Pattern,
+		"fg":            h.FG,
+		"bg":            h.BG,
+		"bold":          h.Bold,
+		"faint":         h.Faint,
+		"italic":        h.Italic,
+		"underline":     h.Underline,
+		"strikethrough": h.Strikethrough,
+		"blink":         h.Blink,
+		"reverse":       h.Reverse,
+		"enabled":       h.Enabled,
+		"group_name":    h.GroupName,
+		"updated_at":    h.UpdatedAt,
+	}
+	if h.PatternSyntax != "" {
+		if err := normalizePatternSyntax(&h.PatternSyntax); err != nil {
+			return err
+		}
+		updates["pattern_syntax"] = h.PatternSyntax
+	}
 	result := s.db.Model(&HighlightRule{}).
 		Where("id = ? AND profile_id = ?", h.ID, h.ProfileID).
-		Updates(map[string]interface{}{
-			"position":      h.Position,
-			"pattern":       h.Pattern,
-			"fg":            h.FG,
-			"bg":            h.BG,
-			"bold":          h.Bold,
-			"faint":         h.Faint,
-			"italic":        h.Italic,
-			"underline":     h.Underline,
-			"strikethrough": h.Strikethrough,
-			"blink":         h.Blink,
-			"reverse":       h.Reverse,
-			"enabled":       h.Enabled,
-			"group_name":    h.GroupName,
-			"updated_at":    h.UpdatedAt,
-		})
+		Updates(updates)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -102,10 +134,15 @@ func (s *Store) LoadHighlightsForProfiles(profileIDs []int64) ([]HighlightRule, 
 	return highlights, err
 }
 
+// SaveHighlight creates or replaces (by pattern text) a highlight made by the
+// console #highlight command. An empty PatternSyntax means regex.
 func (s *Store) SaveHighlight(profileID int64, h HighlightRule) error {
 	h.ProfileID = profileID
 	if h.GroupName == "" {
 		h.GroupName = "default"
+	}
+	if err := normalizePatternSyntax(&h.PatternSyntax); err != nil {
+		return err
 	}
 	h.UpdatedAt = nowSQLiteTime()
 	// UPSERT by pattern
@@ -124,6 +161,8 @@ func (s *Store) SaveHighlight(profileID int64, h HighlightRule) error {
 	return s.db.Create(&h).Error
 }
 
-func (s *Store) DeleteHighlight(profileID int64, pattern string) error {
-	return s.db.Where("profile_id = ? AND pattern = ?", profileID, pattern).Delete(&HighlightRule{}).Error
+// DeleteHighlight removes the profile's highlights whose stored pattern is any
+// of patterns (the console #unhighlight command).
+func (s *Store) DeleteHighlight(profileID int64, patterns ...string) error {
+	return s.db.Where("profile_id = ? AND pattern IN ?", profileID, patterns).Delete(&HighlightRule{}).Error
 }

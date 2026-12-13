@@ -36,7 +36,7 @@ func TestMigration026BackfillsAndDropsLegacyAutomaps(t *testing.T) {
 		('028_room_inhabitants.sql'), ('029_room_layouts.sql'), ('030_exact_corridors.sql'),
 		('031_app_language.sql'), ('032_autorecord_provenance.sql'),
 		('033_autorecord_bidirectional.sql'), ('034_mutable_room_exits.sql'),
-		('035_drop_orphan_room_layouts.sql'),
+		('035_drop_orphan_room_layouts.sql'), ('038_rule_pattern_syntax.sql'), ('039_trigger_priority.sql'),
 		('025b_map_edge_open_delay.sql')`).Error; err != nil {
 		t.Fatalf("fence future migrations: %v", err)
 	}

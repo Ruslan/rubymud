@@ -12,6 +12,7 @@ import (
 
 	"gorm.io/gorm"
 	"rubymud/go/internal/colorreg"
+	"rubymud/go/internal/rulepattern"
 )
 
 type ProfileScript struct {
@@ -75,6 +76,45 @@ func splitBraceArg(s string) (string, string) {
 	return strings.Trim(s, string(delim)+string(closer)), ""
 }
 
+// profileScriptVersion is written to the rubymud:profile header. Version 1
+// files predate pattern syntaxes: every pattern in them is a regexp written
+// bare. From version 2 a pattern is written as the console takes it: /re/ for
+// a regexp, bare for a simple pattern. A file without the header (a script from
+// another client, or written by hand) is read the version 2 way.
+const profileScriptVersion = "2"
+
+// scriptPattern is the text a script writes for a stored pattern. A simple
+// pattern that would read back as /re/ gets an explicit syntax in its meta.
+func scriptPattern(pattern, syntax string, meta map[string]any) string {
+	text, ambiguous := rulepattern.FormatConsole(pattern, syntax)
+	if ambiguous {
+		meta["pattern_syntax"] = rulepattern.Pattern
+	}
+	return text
+}
+
+// readScriptPattern is the inverse of scriptPattern for one rule line.
+func readScriptPattern(text string, legacy bool, meta map[string]any) (string, string) {
+	if meta != nil {
+		if syntax, ok := meta["pattern_syntax"].(string); ok {
+			if n, err := rulepattern.Normalize(syntax); err == nil {
+				return text, n
+			}
+		}
+	}
+	if legacy {
+		return text, rulepattern.Regex
+	}
+	return rulepattern.ParseConsole(text)
+}
+
+func metaEnabled(meta map[string]any) bool {
+	if b, ok := meta["enabled"].(bool); ok {
+		return b
+	}
+	return true
+}
+
 func (s *Store) ExportProfileScript(profileID int64) (string, error) {
 	p, err := s.GetProfile(profileID)
 	if err != nil {
@@ -87,7 +127,7 @@ func (s *Store) ExportProfileScript(profileID int64) (string, error) {
 		sb.WriteString(fmt.Sprintf("#nop Description: %s\n", p.Description))
 	}
 
-	meta := map[string]string{"version": "1", "exported": time.Now().UTC().Format(time.RFC3339)}
+	meta := map[string]string{"version": profileScriptVersion, "exported": time.Now().UTC().Format(time.RFC3339)}
 	metaJson, _ := json.Marshal(meta)
 	sb.WriteString(fmt.Sprintf("#nop rubymud:profile %s\n\n", string(metaJson)))
 
@@ -139,11 +179,19 @@ func (s *Store) ExportProfileScript(profileID int64) (string, error) {
 			if t.BufferAction != "" {
 				meta["buffer_action"] = t.BufferAction
 			}
+			if !t.Enabled {
+				meta["enabled"] = false
+			}
+			pattern := scriptPattern(t.Pattern, t.PatternSyntax, meta)
 			if len(meta) > 0 {
 				mj, _ := json.Marshal(meta)
 				sb.WriteString(fmt.Sprintf("#nop rubymud:rule %s\n", string(mj)))
 			}
-			sb.WriteString(fmt.Sprintf("#action {%s} {%s}\n", t.Pattern, t.Command))
+			if t.Priority != DefaultTriggerPriority {
+				sb.WriteString(fmt.Sprintf("#action {%s} {%s} {%d}\n", pattern, t.Command, t.Priority))
+			} else {
+				sb.WriteString(fmt.Sprintf("#action {%s} {%s}\n", pattern, t.Command))
+			}
 		}
 		sb.WriteString("\n")
 	}
@@ -161,14 +209,15 @@ func (s *Store) ExportProfileScript(profileID int64) (string, error) {
 			if !sub.Enabled {
 				meta["enabled"] = false
 			}
+			pattern := scriptPattern(sub.Pattern, sub.PatternSyntax, meta)
 			if len(meta) > 0 {
 				mj, _ := json.Marshal(meta)
 				sb.WriteString(fmt.Sprintf("#nop rubymud:rule %s\n", string(mj)))
 			}
 			if sub.IsGag {
-				sb.WriteString(fmt.Sprintf("#gag {%s}\n", sub.Pattern))
+				sb.WriteString(fmt.Sprintf("#gag {%s}\n", pattern))
 			} else {
-				sb.WriteString(fmt.Sprintf("#sub {%s} {%s}\n", sub.Pattern, sub.Replacement))
+				sb.WriteString(fmt.Sprintf("#sub {%s} {%s}\n", pattern, sub.Replacement))
 			}
 		}
 		sb.WriteString("\n")
@@ -185,6 +234,10 @@ func (s *Store) ExportProfileScript(profileID int64) (string, error) {
 			if h.GroupName != "default" && h.GroupName != "" {
 				meta["group_name"] = h.GroupName
 			}
+			if !h.Enabled {
+				meta["enabled"] = false
+			}
+			pattern := scriptPattern(h.Pattern, h.PatternSyntax, meta)
 			mj, _ := json.Marshal(meta)
 			sb.WriteString(fmt.Sprintf("#nop rubymud:rule %s\n", string(mj)))
 
@@ -192,7 +245,7 @@ func (s *Store) ExportProfileScript(profileID int64) (string, error) {
 			if fg == "" {
 				fg = "default"
 			}
-			sb.WriteString(fmt.Sprintf("#highlight {%s} {%s}\n", fg, h.Pattern))
+			sb.WriteString(fmt.Sprintf("#highlight {%s} {%s}\n", fg, pattern))
 		}
 		sb.WriteString("\n")
 	}
@@ -283,6 +336,8 @@ func ParseProfileScript(text string) (*ProfileScript, error) {
 	scanner := bufio.NewScanner(strings.NewReader(text))
 
 	var pendingMeta map[string]any
+	// legacy: a version 1 export, whose bare patterns are all regexps.
+	legacy := false
 
 	aliasPos := 1
 	triggerPos := 1
@@ -323,6 +378,13 @@ func ParseProfileScript(text string) (*ProfileScript, error) {
 			} else if strings.HasPrefix(nopText, "Description: ") {
 				if ps.Description == "" {
 					ps.Description = strings.TrimSpace(strings.TrimPrefix(nopText, "Description: "))
+				}
+			} else if strings.HasPrefix(nopText, "rubymud:profile ") {
+				var header map[string]any
+				if json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(nopText, "rubymud:profile "))), &header) == nil {
+					version, _ := header["version"].(string)
+					n, err := strconv.Atoi(version)
+					legacy = err != nil || n < 2
 				}
 			} else if strings.HasPrefix(nopText, "rubymud:rule ") {
 				jsonText := strings.TrimSpace(strings.TrimPrefix(nopText, "rubymud:rule "))
@@ -383,20 +445,27 @@ func ParseProfileScript(text string) (*ProfileScript, error) {
 				}
 			}
 
-			// Support for legacy positional button/group args if meta is missing
-			oldGroup, rest := splitBraceArg(rest)
-			remaining := strings.TrimSpace(rest)
-			if oldGroup != "" && (pendingMeta == nil || pendingMeta["group_name"] == nil) {
-				group = oldGroup
+			// Positional {priority} {group} {button} (JMC order) or the older
+			// {group} {button}; meta wins over a positional group or button.
+			arg3, rest := splitBraceArg(rest)
+			arg4, rest := splitBraceArg(rest)
+			arg5, _ := splitBraceArg(rest)
+			priority, posGroup, posButton := ActionArgs(arg3, arg4, arg5)
+			if posGroup != "" && (pendingMeta == nil || pendingMeta["group_name"] == nil) {
+				group = posGroup
 			}
-			if (remaining == "button" || remaining == "{button}") && (pendingMeta == nil || pendingMeta["is_button"] == nil) {
+			if posButton && (pendingMeta == nil || pendingMeta["is_button"] == nil) {
 				isButton = true
 			}
 
 			if pattern != "" && command != "" {
+				pattern, syntax := readScriptPattern(pattern, legacy, pendingMeta)
+				if name == "" || pendingMeta == nil || pendingMeta["name"] == nil {
+					name = pattern
+				}
 				ps.Triggers = append(ps.Triggers, TriggerRule{
-					Position: triggerPos, Name: name, Pattern: pattern, Command: command,
-					IsButton: isButton, Enabled: true, StopAfterMatch: stopAfterMatch, GroupName: group,
+					Position: triggerPos, Name: name, Pattern: pattern, PatternSyntax: syntax, Priority: priority, Command: command,
+					IsButton: isButton, Enabled: metaEnabled(pendingMeta), StopAfterMatch: stopAfterMatch, GroupName: group,
 					TargetBuffer: targetBuffer, BufferAction: bufferAction,
 				})
 				triggerPos++
@@ -430,8 +499,9 @@ func ParseProfileScript(text string) (*ProfileScript, error) {
 			}
 
 			if pattern != "" {
+				pattern, syntax := readScriptPattern(pattern, legacy, pendingMeta)
 				ps.Substitutes = append(ps.Substitutes, SubstituteRule{
-					Position: position, Pattern: pattern, Replacement: replacement,
+					Position: position, Pattern: pattern, PatternSyntax: syntax, Replacement: replacement,
 					Enabled: enabled, GroupName: group,
 				})
 				subPos++
@@ -461,8 +531,9 @@ func ParseProfileScript(text string) (*ProfileScript, error) {
 			}
 
 			if pattern != "" {
+				pattern, syntax := readScriptPattern(pattern, legacy, pendingMeta)
 				ps.Substitutes = append(ps.Substitutes, SubstituteRule{
-					Position: position, Pattern: pattern, Replacement: "", IsGag: true,
+					Position: position, Pattern: pattern, PatternSyntax: syntax, Replacement: "", IsGag: true,
 					Enabled: enabled, GroupName: group,
 				})
 				subPos++
@@ -483,8 +554,9 @@ func ParseProfileScript(text string) (*ProfileScript, error) {
 			}
 
 			h := HighlightRule{
-				Position: hlPos, Pattern: pattern, FG: fg, Enabled: true, GroupName: group,
+				Position: hlPos, FG: fg, Enabled: metaEnabled(pendingMeta), GroupName: group,
 			}
+			h.Pattern, h.PatternSyntax = readScriptPattern(pattern, legacy, pendingMeta)
 			if pendingMeta != nil {
 				if g, ok := pendingMeta["group_name"].(string); ok && g != "" {
 					h.GroupName = g

@@ -174,7 +174,7 @@ func TestHistoryUniqueLineMigrationDedupesExistingRows(t *testing.T) {
 		"011_session_timezone.sql", "012_mapper.sql", "013_mapper_editable.sql",
 		"014_mapper_profiles.sql", "015_mapper_format.sql", "021_log_buffer_cursor_index.sql",
 		"025_map_set_topology_revision.sql", "034_mutable_room_exits.sql",
-		"035_drop_orphan_room_layouts.sql",
+		"035_drop_orphan_room_layouts.sql", "038_rule_pattern_syntax.sql", "039_trigger_priority.sql",
 	} {
 		if err := db.Exec("INSERT INTO schema_migrations (version) VALUES (?)", version).Error; err != nil {
 			t.Fatalf("insert schema migration %s: %v", version, err)
