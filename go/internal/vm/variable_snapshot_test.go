@@ -44,3 +44,24 @@ func TestVariableSnapshotFollowsEveryChange(t *testing.T) {
 		check(t, v, "fly", "", false)
 	})
 }
+
+// A saved variable is published even when the reload after it fails (here the
+// alias table is gone, so the reload stops before it reads the variables).
+func TestVariableSnapshotSurvivesAFailedReload(t *testing.T) {
+	store := newRuntimeTestStore(t)
+	v := New(store, 1)
+	if err := v.Reload(); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	if err := store.DB().Exec(`DROP TABLE alias_rules`).Error; err != nil {
+		t.Fatalf("drop alias_rules: %v", err)
+	}
+	v.ProcessInputDetailed("#var {fly} {1}")
+	if got, ok := v.Variable("fly"); got != "1" || !ok {
+		t.Fatalf("after #var with a failing reload Variable(fly) = %q, %v; want 1", got, ok)
+	}
+	v.ProcessInputDetailed("#math {fly} {$fly + 1}")
+	if got, _ := v.Variable("fly"); got != "2" {
+		t.Fatalf("after #math with a failing reload Variable(fly) = %q; want 2", got)
+	}
+}

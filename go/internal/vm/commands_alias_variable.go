@@ -127,6 +127,7 @@ func (v *VM) cmdVariable(rest string, depth int) []Result {
 		if err := v.store.SetVariable(v.sessionID, normalizedName, value); err != nil {
 			return echoResults([]string{fmt.Sprintf("#variable: save error: %v", err)}, depth)
 		}
+		v.setVariableLocked(normalizedName, value)
 		v.rulesVersion++
 		v.ensureFresh()
 	} else {

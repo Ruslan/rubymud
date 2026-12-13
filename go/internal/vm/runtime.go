@@ -240,6 +240,17 @@ func (v *VM) Aliases() []storage.AliasRule {
 	return out
 }
 
+// setVariableLocked records a variable the store has just saved and publishes
+// it at once: the reload that follows may fail (it loads other rules first),
+// and a saved value must still be what Variable and $name read. Caller holds mu.
+func (v *VM) setVariableLocked(name, value string) {
+	if v.variables == nil {
+		v.variables = make(map[string]string)
+	}
+	v.variables[name] = value
+	v.publishVariablesLocked()
+}
+
 // publishVariablesLocked publishes a copy of the variables for Variable. Caller
 // holds mu and calls it after every change of v.variables.
 func (v *VM) publishVariablesLocked() {

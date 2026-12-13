@@ -40,6 +40,7 @@ func (v *VM) storeVariable(name, value string) error {
 		if err := v.store.SetVariable(v.sessionID, name, value); err != nil {
 			return err
 		}
+		v.setVariableLocked(name, value)
 		v.rulesVersion++
 		v.ensureFresh()
 		return nil
