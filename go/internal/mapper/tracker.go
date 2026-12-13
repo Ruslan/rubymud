@@ -1080,13 +1080,58 @@ func (t *Tracker) PredictReportedLanding(c Coord, dir string) (Coord, bool) {
 // ok=false means the tracker cannot know where the step leads: no index, no
 // valid position or a 🔴 position. The guard lets such a step through.
 func (t *Tracker) StepTargets(dir string) ([]Coord, bool) {
-	if _, ok := dirDelta[dir]; !ok {
-		return nil, false
-	}
-	from, ok := t.positionsAfterQueue()
+	likely, hypothetical, ok := t.StepTargetsByLikelihood(dir)
 	if !ok {
 		return nil, false
 	}
+	return mergeCoords(hypothetical, likely), true
+}
+
+// StepTargetsByLikelihood splits StepTargets: likely is what the step enters
+// from the end of the queue — where the player stands if every queued step
+// succeeded, or the confirmed position with an empty queue — and hypothetical
+// is what it enters from the other prefixes only, which needs an earlier queued
+// step to have failed. The guard refuses a step whose likely cells hold a trap
+// and holds one whose hypothetical cells do until the queue is answered.
+func (t *Tracker) StepTargetsByLikelihood(dir string) (likely, hypothetical []Coord, ok bool) {
+	if _, ok := dirDelta[dir]; !ok {
+		return nil, nil, false
+	}
+	from, ok := t.positionsAfterQueue()
+	if !ok {
+		return nil, nil, false
+	}
+	likely = t.stepTargetsFrom(from[len(from)-1:], dir)
+	hypothetical = t.stepTargetsFrom(from[:len(from)-1], dir)
+	return likely, subtractCoords(hypothetical, likely), true
+}
+
+// mergeCoords is a ∪ b, keeping order, without repeats.
+func mergeCoords(a, b []Coord) []Coord {
+	out := append([]Coord(nil), a...)
+	return append(out, subtractCoords(b, a)...)
+}
+
+// subtractCoords is a \ b, keeping order.
+func subtractCoords(a, b []Coord) []Coord {
+	var out []Coord
+	for _, c := range a {
+		found := false
+		for _, x := range b {
+			if x == c {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// stepTargetsFrom is StepTargets from the given start cells.
+func (t *Tracker) stepTargetsFrom(from []Coord, dir string) []Coord {
 	var cells []Coord
 	seen := map[Coord]bool{}
 	add := func(c Coord) {
@@ -1120,7 +1165,7 @@ func (t *Tracker) StepTargets(dir string) ([]Coord, bool) {
 			cur = next
 		}
 	}
-	return cells, true
+	return cells
 }
 
 // CommandTargets predicts the cells a command that is not a direction word could
@@ -1129,14 +1174,32 @@ func (t *Tracker) StepTargets(dir string) ([]Coord, bool) {
 // cell the queued steps could have left the player in. ok=false as StepTargets;
 // an empty result means the command takes no known passage.
 func (t *Tracker) CommandTargets(cmd string) ([]Coord, bool) {
-	cmd = strings.ToLower(strings.TrimSpace(cmd))
-	if cmd == "" {
-		return nil, false
-	}
-	from, ok := t.positionsAfterQueue()
+	likely, hypothetical, ok := t.CommandTargetsByLikelihood(cmd)
 	if !ok {
 		return nil, false
 	}
+	return mergeCoords(hypothetical, likely), true
+}
+
+// CommandTargetsByLikelihood splits CommandTargets as StepTargetsByLikelihood
+// splits StepTargets.
+func (t *Tracker) CommandTargetsByLikelihood(cmd string) (likely, hypothetical []Coord, ok bool) {
+	cmd = strings.ToLower(strings.TrimSpace(cmd))
+	if cmd == "" {
+		return nil, nil, false
+	}
+	from, ok := t.positionsAfterQueue()
+	if !ok {
+		return nil, nil, false
+	}
+	likely = t.commandTargetsFrom(from[len(from)-1:], cmd)
+	hypothetical = t.commandTargetsFrom(from[:len(from)-1], cmd)
+	return likely, subtractCoords(hypothetical, likely), true
+}
+
+// commandTargetsFrom is CommandTargets from the given start cells; cmd is
+// already lower-cased and trimmed.
+func (t *Tracker) commandTargetsFrom(from []Coord, cmd string) []Coord {
 	matches := func(e *Edge) bool {
 		if e == nil || !e.Passable || e.To == nil {
 			return false
@@ -1165,7 +1228,7 @@ func (t *Tracker) CommandTargets(cmd string) ([]Coord, bool) {
 			}
 		}
 	}
-	return cells, true
+	return cells
 }
 
 // positionsAfterQueue is the confirmed position followed by the cell after each

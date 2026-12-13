@@ -341,3 +341,22 @@ func TestPassageCommandsListsPortalsPhrasesAndCorridors(t *testing.T) {
 		t.Fatal("a command that is no passage is not in the set")
 	}
 }
+
+// The guard's split: from the end of the queue (likely) and from the shorter
+// prefixes only (hypothetical).
+func TestStepTargetsByLikelihoodSplitsTheEndOfTheQueueFromItsPrefixes(t *testing.T) {
+	rooms := []storage.Room{mkRoom("Z", 0, 0, 0, 1, "Поле", "a", "N S E W", 0)}
+	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil))
+	tr := NewTracker(idx)
+	tr.Anchor(Coord{"Z", 0, 0, 0})
+	likely, hypothetical, ok := tr.StepTargetsByLikelihood("E")
+	if !ok || len(likely) != 1 || likely[0] != (Coord{"Z", 0, 1, 0}) || len(hypothetical) != 0 {
+		t.Fatalf("empty queue: %v / %v, want only the confirmed position's step as likely", likely, hypothetical)
+	}
+	tr.PushMove("S")
+	likely, hypothetical, ok = tr.StepTargetsByLikelihood("E")
+	if !ok || len(likely) != 1 || likely[0] != (Coord{"Z", 1, 1, 0}) ||
+		len(hypothetical) != 1 || hypothetical[0] != (Coord{"Z", 0, 1, 0}) {
+		t.Fatalf("after S: %v / %v", likely, hypothetical)
+	}
+}
