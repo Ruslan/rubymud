@@ -918,7 +918,43 @@ func (s *Server) mcpZoneMove(sid int64, in storage.ZoneMoveInput, dryRun bool) (
 // free-text fields (hint/desc/note) are capped to annotationFieldCap runes —
 // truncated with a soft note rather than rejected — so an agent in a loop cannot
 // bloat a room row (matching the annotation cap used by the annotation API).
+// mcpCellIsDeathTrap reports whether the cell of the session's active map set
+// is a death trap: a native is_dt room or a dt annotation. errText is set
+// when that cannot be read.
+func (s *Server) mcpCellIsDeathTrap(sid int64, c mcpCoordArg) (trap bool, errText string) {
+	setID, ok, err := s.store.GetActiveMapSetID(sid)
+	if err != nil {
+		return false, "failed to resolve active map set: " + err.Error()
+	}
+	if !ok || setID <= 0 {
+		return false, ""
+	}
+	_, native, err := s.store.RoomIsDTInSet(setID, c.Zone, c.X, c.Y, c.L)
+	if err != nil {
+		return false, "failed to read the room: " + err.Error()
+	}
+	if native {
+		return true, ""
+	}
+	anno, found, err := s.store.GetRoomAnnotation(setID, c.Zone, c.X, c.Y, c.L)
+	if err != nil {
+		return false, "failed to read the annotation: " + err.Error()
+	}
+	return found && anno.DT, ""
+}
+
 func (s *Server) mcpRoomUpsert(sid int64, c mcpCoordArg, f storage.RoomFields) (string, bool) {
+	// An agent never weakens a death trap: is_dt:false on a trap is the
+	// player's call.
+	if f.IsDT != nil && !*f.IsDT {
+		trap, errText := s.mcpCellIsDeathTrap(sid, c)
+		if errText != "" {
+			return errText, true
+		}
+		if trap {
+			return "is_dt:false refused: an agent cannot remove a death trap — only the player can, from the map's cell menu.", true
+		}
+	}
 	var clipped []string
 	for _, lbl := range []string{
 		capField(f.Hint, "hint"),
@@ -1239,6 +1275,14 @@ func (s *Server) mcpRoomMarkEdge(sid int64, c mcpCoordArg, dir string, kind stor
 // mcpRoomDelete implements mud_room_delete: delete the room at the cell. Its
 // room_annotations / room_images are left dangling (annotation-overlay model).
 func (s *Server) mcpRoomDelete(sid int64, c mcpCoordArg) (string, bool) {
+	// Deleting a death-trap room would take the trap off the map with it.
+	trap, errText := s.mcpCellIsDeathTrap(sid, c)
+	if errText != "" {
+		return errText, true
+	}
+	if trap {
+		return "delete refused: the room is a death trap, and an agent cannot remove a death trap — only the player can, from the map's cell menu.", true
+	}
 	res, errText, isErr := s.topoWrite(sid, storage.TopologyOp{
 		Kind: storage.TopoDeleteRoom, Zone: c.Zone, X: c.X, Y: c.Y, L: c.L,
 	})

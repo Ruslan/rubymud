@@ -302,3 +302,51 @@ func TestWalkStoppedByAFailedConditionIsLocalized(t *testing.T) {
 		t.Fatalf("en = %+v", en)
 	}
 }
+
+// An agent cannot take a native death trap off the map through topology
+// either: mud_room_upsert is_dt:false and mud_room_delete are refused on a
+// death-trap cell (native is_dt or a dt mark), and routes still avoid it.
+func TestMCPCannotRemoveADeathTrapThroughTopology(t *testing.T) {
+	s, sess := setupMcpTestServer(t)
+	sid := sess.SessionID()
+	setID := seedNoFlySet(t, s, sid, true)
+	sess.LoadActiveMapSet()
+	call := func(name, args string) (string, bool) {
+		res := callTool(t, s, name, fmt.Sprintf(`{"session_id":%d%s}`, sid, args))
+		return toolText(t, res), res["isError"] == true
+	}
+	trapCell := `,"zone":"Z","x":2,"y":0,"l":0`
+	if text, isErr := call("mud_room_upsert", trapCell+`,"is_dt":false`); !isErr || !strings.Contains(text, "only the player") {
+		t.Fatalf("upsert is_dt:false on the native trap = %q %v, want refused", text, isErr)
+	}
+	if text, isErr := call("mud_room_delete", trapCell); !isErr || !strings.Contains(text, "only the player") {
+		t.Fatalf("delete of the native trap = %q %v, want refused", text, isErr)
+	}
+	if active, _, _ := s.store.GetActiveMapSetID(sid); active != setID {
+		t.Fatalf("a refused write forked the set: active %d, want %d", active, setID)
+	}
+	if _, native, _ := s.store.RoomIsDTInSet(setID, "Z", 2, 0, 0); !native {
+		t.Fatal("the native trap is gone")
+	}
+	call("mud_anchor_here", `,"zone":"Z","x":0,"y":0,"l":0`)
+	if text, _ := call("mud_path", `,"to":{"zone":"Z","x":3,"y":0,"l":0}`); strings.Contains(text, "Commands: s; s; s") {
+		t.Fatalf("mud_path through the native trap: %q", text)
+	}
+	// A cell marked by annotation: the room under it is protected the same way.
+	if text, isErr := call("mud_room_annotate", `,"zone":"Z","x":3,"y":1,"l":0,"dt":true`); isErr {
+		t.Fatalf("mark = %q", text)
+	}
+	if text, isErr := call("mud_room_delete", `,"zone":"Z","x":3,"y":1,"l":0`); !isErr || !strings.Contains(text, "only the player") {
+		t.Fatalf("delete of a marked room = %q %v, want refused", text, isErr)
+	}
+	if text, isErr := call("mud_room_upsert", `,"zone":"Z","x":3,"y":1,"l":0,"is_dt":false`); !isErr || !strings.Contains(text, "only the player") {
+		t.Fatalf("upsert is_dt:false on a marked room = %q %v, want refused", text, isErr)
+	}
+	// Other cells stay editable: is_dt:false on a plain room and deleting one.
+	if text, isErr := call("mud_room_upsert", `,"zone":"Z","x":1,"y":1,"l":0,"is_dt":false,"note":"тихо"`); isErr {
+		t.Fatalf("upsert of a plain room = %q", text)
+	}
+	if text, isErr := call("mud_room_delete", `,"zone":"Z","x":2,"y":1,"l":0`); isErr {
+		t.Fatalf("delete of a plain room = %q", text)
+	}
+}

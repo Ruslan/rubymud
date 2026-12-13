@@ -740,7 +740,7 @@ func (s *Server) mcpListTools() any {
 						"exits":      map[string]any{"type": "string", "description": "Display exits string with optional door markers, e.g. \"N (S) U\". Rewrites edirs/ch/exits."},
 						"edirs":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Canonical exit dir letters, e.g. [\"N\",\"S\",\"U\"]. Alternative to exits; pass [] to clear all exits."},
 						"ch":         map[string]any{"type": "integer", "description": "Connectivity bitmask (accepted but derived from the resolved edirs — the mask never drifts from the exit set)."},
-						"is_dt":      map[string]any{"type": "boolean", "description": "Mark the cell a death trap."},
+						"is_dt":      map[string]any{"type": "boolean", "description": "true marks the cell a death trap. false on a death trap is refused: only the player removes one."},
 						"pipe":       map[string]any{"type": "boolean", "description": "Mark the cell a pipe corridor."},
 						"imageindex": map[string]any{"type": "integer", "description": "Room image index."},
 						"note":       map[string]any{"type": "string"},
