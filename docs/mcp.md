@@ -407,7 +407,10 @@ target form: `to:{zone,x,y,l}`, `to_zone`, or `to_hint`. If a caller supplies
 several despite that contract, precedence is `to`, then `to_hint`, then
 `to_zone`. Returns an ordered command route, command count, cost, seam
 crossings, pipe-run cell annotations, and known death-trap or door warnings.
-Without `from`, a red/lost tracker position is a soft error. `to_zone` and
+Without `from`, a red/lost tracker position is a soft error. A route through a
+conditional death trap whose condition holds now adds a `Note:` line naming
+it (`{Zone x,y,l} safe while fly = "1"`); when the condition fails the trap is
+avoided like any other. `to_zone` and
 `to_hint` route to a lowest-cost matching room, so use `to` when ambiguity is
 unacceptable.
 
@@ -435,7 +438,11 @@ trap (a native `is_dt` room or a `dt` annotation, including one on an empty
 coordinate) is refused before planning with `target is a death trap`; routes
 never pass through one. When the only known way to the target goes through a
 death trap, the walk and `mud_path` fail with `the only known route to the
-target goes through a death trap` instead of a plain no-route reason.
+target goes through a death trap` instead of a plain no-route reason. A
+conditional death trap counts only while its condition fails; a walk planned
+through one whose condition held re-checks it before that hop and stops before
+the trap (`death trap safety condition no longer holds: fly = 1`) if the
+variable changed meanwhile.
 
 ### `mud_map_walk_status`
 
@@ -477,14 +484,28 @@ in place, and never fork.
 ### `mud_room_annotate`
 
 Arguments: required `zone`, `x`, `y`, `l`; optional `session_id` and any of
-`dt`, `hazard`, `note`, `battle_log`, `author`. Partial overlay update: omitted
-fields stay unchanged; `false` clears `dt`, and an empty supplied string clears
-a text field. Text is capped at 2048 characters with a returned truncation
-note. Returns the saved annotation. It may intentionally create a dangling
-annotation for an unmapped logical cell; no active set is a soft error. A `dt`
-mark on such an empty coordinate counts as a death trap for routes and for the
-step guard, exactly like a mark on a room, and it applies at once to every live
-session on the active set; open map panes get `annotations_changed`.
+`dt`, `dt_safe_var`, `dt_safe_value`, `hazard`, `note`, `battle_log`, `author`.
+Partial overlay update: omitted fields stay unchanged; `false` clears `dt`, and
+an empty supplied string clears a text field. Text is capped at 2048
+characters with a returned truncation note. Returns the saved annotation. It
+may intentionally create a dangling annotation for an unmapped logical cell; no
+active set is a soft error. A `dt` mark on such an empty coordinate counts as a
+death trap for routes and for the step guard, exactly like a mark on a room,
+and it applies at once to every live session on the active set; open map panes
+get `annotations_changed`.
+
+`dt_safe_var` with `dt_safe_value` gives a death trap a safety condition: the
+cell is not deadly while that session variable equals the value (an exact
+string compare; a missing variable fails). It needs a death trap: `dt=true` in
+the same call, an existing mark, or a native `is_dt` room; otherwise it is a
+soft error. An empty `dt_safe_var` clears the condition, and `dt=false` clears
+it with the mark. The condition is judged at decision time with the session's
+current variables — the step guard, a held step's re-judge, map walks and
+`mud_path` — so a trigger such as `#action {You float} {#var {fly} {1}}` makes
+the cell passable at once. `mud_room_annotations` prints it as a
+`dt_safe_while: fly = "1"` line, and `mud_look_map` marks the room
+`** DEATH TRAP ** (safe while fly = "1" — deadly now)` or
+`(... — holds now: safe)` with the session's current value.
 
 ### Death traps and the step guard
 
@@ -496,6 +517,10 @@ Steps are followed along the grid, a recorded passage or portal, and through
 pipe rooms; a command that is not a direction word but is a portal's command
 or a passage's traversal phrase is guarded the same way. A death trap is a
 native `is_dt` room or a `dt` annotation on a room or an empty coordinate.
+A death trap with a safety condition (`dt_safe_var`/`dt_safe_value`) is one
+only while the condition fails: while it holds, the step is sent without the
+permission and does not spend an armed one. A held step is re-judged with the
+variable values at re-judge time.
 
 While earlier steps are still unconfirmed, a step is judged from where they
 all lead (the most likely position) and from every cell some of them failing

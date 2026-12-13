@@ -311,6 +311,7 @@ The following row counts were observed in the current `data/mudhost.db` at inspe
   `16/32`). An empty `edirs` therefore does **not** prove a hidden passage for a
   pipe cell. The canvas keeps CH-backed pipe faces solid; only additional graph
   faces absent from both `edirs` and `ch` receive concealed styling.
+- `room_annotations`: per-map-set overlay keyed by (`map_set_id`, `zone`, `x`, `y`, `l`); a row may name a cell with no room. `dt` marks a death trap; `dt_safe_var` / `dt_safe_value` (migration `040`, both nullable TEXT) make it safe while the session variable equals the value (exact string). A condition exists only with `dt=1` or over a native `rooms.is_dt` room; clearing `dt` clears it. Writes are overlay-only and do not fork a frozen set.
 - `room_inhabitants`: room-specific placements (`zone,x,y,l`, `presence_text`, `resident`). The composite FK keeps the entity in the same map set, but there is intentionally no FK to `rooms`: knowledge can survive a temporary room delete/undo. Writes are overlay-only and do not fork a frozen set or advance `topology_revision`.
   Catalogue search keeps ASCII queries in SQLite. SQLite `NOCASE` is
   ASCII-only, so non-ASCII queries stream the ordered compact projection through
