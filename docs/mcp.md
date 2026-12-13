@@ -491,19 +491,34 @@ session on the active set; open map panes get `annotations_changed`.
 The host refuses a movement step into a death trap before anything is written
 to the MUD, whatever its source: typed input, hotkeys, aliases, triggers,
 timers, `#N`, speedwalk and `mud_send_command`. It applies only while the map
-position is green or yellow; with a red or lost position the step is sent. The
-step is judged from the confirmed position and from the cell after each prefix
-of the unconfirmed steps (replies come in order, so a refused step leaves the
-character where the steps before it led), along the grid, a
-recorded passage or portal, and through pipe rooms; a command that is not a
-direction word but is a portal's command or a passage's traversal phrase is
-guarded the same way. A death trap is a native `is_dt` room or a `dt`
-annotation on a room or an empty coordinate. After a refused step the rest of
-the movement commands of the same line are dropped too (non-movement commands
-still run), and localized notices (for example `Death trap to the north — step
-not sent. ...`) appear in the game output. `mud_send_command` then reports
-`NOT sent` or `partly sent` with the number of refused movement commands
-instead of `sent`.
+position is green or yellow; with a red or lost position the step is sent.
+Steps are followed along the grid, a recorded passage or portal, and through
+pipe rooms; a command that is not a direction word but is a portal's command
+or a passage's traversal phrase is guarded the same way. A death trap is a
+native `is_dt` room or a `dt` annotation on a room or an empty coordinate.
+
+While earlier steps are still unconfirmed, a step is judged from where they
+all lead (the most likely position) and from where each of them would leave
+the character if it failed:
+
+- a trap from the most likely position (or, with nothing unconfirmed, from the
+  confirmed one) **refuses** the step: the rest of the movement commands of the
+  same line are dropped too (non-movement commands still run), and localized
+  notices (for example `Death trap to the north — step not sent. ...`) appear
+  in the game output;
+- a trap only if an earlier step failed **holds** the step, with everything
+  after it — the rest of the line and anything sent meanwhile — in order, until
+  the earlier steps are confirmed. Then it is judged again from the known
+  position: sent if safe, refused if not, and the commands behind it follow.
+  Without a confirmation within the walk's hop timeout (12 s), or when the
+  position goes red, the held step and the rest of its line are dropped with a
+  notice, never sent blind. A disconnect, the start of a map walk or a
+  death-trap mark change drops everything held.
+
+`mud_send_command` waits for a held line to resolve (at most the hold timeout
+and a little more) and then reports `sent`, or `NOT sent` / `partly sent` with
+the number of commands refused or dropped by the guard and, if any are still
+waiting, the number HELD.
 
 The player's one-step permission (the map pane's «Разрешить шаг в ловушку», or
 `#dtallow` from the input line, a hotkey or a clicked button) lets the next
