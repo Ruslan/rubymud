@@ -312,6 +312,15 @@ func TestDTAllowConsoleCommandArmsOnlyForThePlayer(t *testing.T) {
 	if h.s.DeathTrapStepAllowed() {
 		t.Fatal("the step spent the permission")
 	}
+	// In a list it arms where it stands: the step before it spends nothing,
+	// the step after it is the one allowed.
+	h.anchor(0, 0)
+	h.conn.Reset()
+	h.send(t, "s;#dtallow;s", "input")
+	if got := h.conn.String(); got != "s\ns\n" {
+		t.Fatalf("s;#dtallow;s = %q, want both steps sent", got)
+	}
+
 	h.send(t, "#dtallow", "input")
 	h.send(t, "#dtallow off", "input")
 	if h.s.DeathTrapStepAllowed() {

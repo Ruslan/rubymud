@@ -58,6 +58,13 @@ func TestStepTargetsPredictsFromTheEndOfTheQueue(t *testing.T) {
 	if !ok || len(got) != 1 || got[0] != (Coord{"Z", 2, 0, 0}) {
 		t.Fatalf("step after a queued S = %v,%v, want the unknown cell beyond it", got, ok)
 	}
+	// 🔴 "lost at a coordinate" keeps Valid and the last coordinate (the
+	// tracker's own lost-position shape): still no prediction.
+	tr.pos = Position{Valid: true, Coord: Coord{"Z", 0, 0, 0}, Confidence: Red, Reason: "lost"}
+	tr.pending = nil
+	if _, ok := tr.StepTargets("S"); ok {
+		t.Fatal("a 🔴 position must not predict a step, even with a last coordinate")
+	}
 	tr.Invalidate("lost")
 	if _, ok := tr.StepTargets("S"); ok {
 		t.Fatal("a 🔴 position must not predict a step")
