@@ -280,8 +280,27 @@ func validateIdentifiers(input string) error {
 				j--
 			}
 			if j >= 0 && (unicode.IsLetter(runes[j]) || unicode.IsDigit(runes[j]) || runes[j] == '_') {
-				return fmt.Errorf("function calls are not supported")
+				k := j
+				for k > 0 && (unicode.IsLetter(runes[k-1]) || unicode.IsDigit(runes[k-1]) || runes[k-1] == '_') {
+					k--
+				}
+				if !allowedFunctions[string(runes[k:j+1])] {
+					return fmt.Errorf("function calls are not supported, except %s", allowedFunctionList)
+				}
 			}
+		}
+
+		// The range operator 1..n builds an n-element array, and | pipes
+		// into functions: neither belongs in a script expression.
+		if r == '.' && i+1 < len(runes) && runes[i+1] == '.' {
+			return fmt.Errorf("ranges (..) are not supported")
+		}
+		if r == '|' {
+			if i+1 < len(runes) && runes[i+1] == '|' {
+				i++
+				continue
+			}
+			return fmt.Errorf("operator %q is not supported; use || for or", r)
 		}
 
 		if r == '[' || r == ']' {
@@ -312,8 +331,20 @@ func validateIdentifiers(input string) error {
 	return nil
 }
 
+// allowedFunctions are the expr-lang builtins an expression may call: numeric
+// only, each bounded by its arguments.
+var allowedFunctions = map[string]bool{
+	"int": true, "float": true, "round": true, "floor": true, "ceil": true,
+	"abs": true, "min": true, "max": true,
+}
+
+const allowedFunctionList = "int, float, round, floor, ceil, abs, min, max"
+
 func isAllowedIdentifier(id string) bool {
 	if strings.HasPrefix(id, "__var_") || strings.HasPrefix(id, "__cap_") {
+		return true
+	}
+	if allowedFunctions[id] {
 		return true
 	}
 	allowed := map[string]bool{

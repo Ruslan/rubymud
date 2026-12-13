@@ -55,6 +55,9 @@ func (v *VM) evalStatement(stmt string, depth int, captures []string) []Result {
 		if stmt == "#if" || strings.HasPrefix(stmt, "#if ") || strings.HasPrefix(stmt, "#if	") || strings.HasPrefix(stmt, "#if{") {
 			return v.dispatchIf(stmt, depth, captures)
 		}
+		if stmt == "#math" || strings.HasPrefix(stmt, "#math ") || strings.HasPrefix(stmt, "#math	") || strings.HasPrefix(stmt, "#math{") {
+			return v.dispatchMath(stmt, depth, captures)
+		}
 		if len(captures) > 0 {
 			stmt = ExpandCaptures(stmt, captures)
 		}
@@ -188,6 +191,14 @@ func (v *VM) dispatchCommand(input string, depth int, captures []string) []Resul
 		return v.cmdExec(rest, depth, captures)
 	case "webfetch", "httpget":
 		return v.cmdWebFetch(rest, depth, captures)
+	case "group":
+		return v.cmdGroup(rest, depth)
+	case "math":
+		return v.dispatchMath("#"+cmd, depth, captures)
+	case "strop":
+		return v.cmdStrop(rest, depth)
+	case "send":
+		return v.cmdSend(rest, depth)
 	case "woutput":
 		buffer, afterBuffer := splitBraceArg(rest)
 		text, _ := splitBraceArg(afterBuffer)
@@ -198,7 +209,7 @@ func (v *VM) dispatchCommand(input string, depth int, captures []string) []Resul
 		return []Result{{Text: text, Kind: ResultEcho, TargetBuffer: buffer, IsInternal: false, Depth: depth}}
 	}
 
-	return []Result{{Text: input, Kind: ResultCommand, IsInternal: false, Depth: depth}}
+	return unknownCommandResults(input, depth)
 }
 
 func (v *VM) dispatchIf(input string, depth int, captures []string) []Result {
@@ -280,11 +291,12 @@ func inputEchoResults(lines []string, depth int) []Result {
 	}
 	return results
 }
+
 // isCodeBearingCommand reports a command whose arguments keep their $vars:
 // code run later, or a pattern template (stored as typed and resolved when the
 // matcher is compiled), and the un-commands that name a stored pattern.
 func isCodeBearingCommand(stmt string) bool {
-	cmds := []string{"#if", "#alias", "#ali", "#action", "#act", "#unaction", "#unact", "#hotkey", "#hot", "#tickat", "#delay", "#ticker", "#sub", "#substitute", "#gag", "#unsub", "#highlight", "#high", "#unhighlight", "#unhigh"}
+	cmds := []string{"#if", "#math", "#alias", "#ali", "#action", "#act", "#unaction", "#unact", "#hotkey", "#hot", "#tickat", "#delay", "#ticker", "#sub", "#substitute", "#gag", "#unsub", "#highlight", "#high", "#unhighlight", "#unhigh"}
 	for _, c := range cmds {
 		if stmt == c || strings.HasPrefix(stmt, c+" ") || strings.HasPrefix(stmt, c+"\t") || strings.HasPrefix(stmt, c+"{") {
 			return true

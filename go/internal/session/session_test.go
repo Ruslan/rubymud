@@ -271,7 +271,42 @@ func TestSendCommandWithTraceReturnsCanonicalCommands(t *testing.T) {
 	}
 }
 
-func TestSendCommandUnknownHashCommandPassesThrough(t *testing.T) {
+// An unknown #command (a typo, another client's command) is answered locally
+// and never reaches the MUD, typed or run from an alias.
+func TestSendCommandUnknownHashCommandIsNotSent(t *testing.T) {
+	store, sess, _, _ := newSubTestSession(t)
+	conn := sess.conn.(*recordingConn)
+
+	if err := sess.SendCommand("#foo bar", "input"); err != nil {
+		t.Fatalf("SendCommand(#foo): %v", err)
+	}
+	if err := sess.SendCommand("#alias {oops} {#wiat 2;look}", "input"); err != nil {
+		t.Fatalf("SendCommand(#alias): %v", err)
+	}
+	if err := sess.SendCommand("oops", "input"); err != nil {
+		t.Fatalf("SendCommand(oops): %v", err)
+	}
+
+	if got := conn.String(); got != "look\n" {
+		t.Fatalf("MUD received %q, want only the alias's known command %q", got, "look\n")
+	}
+	logs, err := store.RecentLogs(1, 10)
+	if err != nil {
+		t.Fatalf("RecentLogs: %v", err)
+	}
+	var errorsShown []string
+	for _, entry := range logs {
+		if strings.Contains(entry.PlainText, "unknown command") {
+			errorsShown = append(errorsShown, entry.PlainText)
+		}
+	}
+	if len(errorsShown) != 2 || !strings.HasPrefix(errorsShown[0], "#foo:") || !strings.HasPrefix(errorsShown[1], "#wiat:") {
+		t.Fatalf("local errors = %q, want one for #foo and one for #wiat", errorsShown)
+	}
+}
+
+// #send is the way to send a line that starts with # to the MUD.
+func TestSendCommandHashSendWritesLiteralLine(t *testing.T) {
 	store := newTestStore(t)
 	conn := &recordingConn{}
 
@@ -283,12 +318,11 @@ func TestSendCommandUnknownHashCommandPassesThrough(t *testing.T) {
 		clients:   map[int]clientSink{},
 	}
 
-	if err := sess.SendCommand("#foo", "input"); err != nil {
-		t.Fatalf("SendCommand(#foo): %v", err)
+	if err := sess.SendCommand("#send {#foo bar}", "input"); err != nil {
+		t.Fatalf("SendCommand(#send): %v", err)
 	}
-
-	if got := conn.String(); got != "#foo\n" {
-		t.Fatalf("unknown #command write = %q, want %q", got, "#foo\n")
+	if got := conn.String(); got != "#foo bar\n" {
+		t.Fatalf("#send write = %q, want %q", got, "#foo bar\n")
 	}
 }
 
