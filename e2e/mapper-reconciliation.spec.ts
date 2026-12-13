@@ -684,6 +684,127 @@ test("marks an unknown cell as a death trap, refuses steps and routes into it, a
   await expect(allow).toHaveAttribute("aria-pressed", "false");
 });
 
+// The target beyond the trap: on the map, but the only known way to it is the
+// marked deadly cell. The map refuses the route and says why; the player
+// explores the detour with OBS, and then the route goes round, all the way.
+test("refuses a route whose only way is a death trap, then routes round the explored detour", async ({ page }) => {
+  stack = await startStack({
+    deathTrap: true,
+    deathTrapTarget: true,
+    roomBoundary: true,
+    beforeMudhost: ({ dbPath }) => {
+      execFileSync("sqlite3", [dbPath, "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('language', 'ru');"], { encoding: "utf8", timeout: 10_000 });
+    },
+  });
+  const consolePath = join(stack.artifactsDir, "browser.log");
+  page.on("console", (message) => appendFileSync(consolePath, `[console:${message.type()}] ${message.text()}\n`));
+  page.on("pageerror", (error) => appendFileSync(consolePath, `[pageerror] ${error.stack ?? error.message}\n`));
+  await installMapLayout(page);
+  await installMapProbe(page);
+  await page.goto(`${stack.baseURL}/?session_id=${stack.seed.session_id}`);
+  const session = stack.seed.session_id;
+  const setID = stack.seed.map_set_id;
+  const yard = "Двор с медным флюгером";
+  const target = "Сторожка за расселиной";
+  const trapZone = "Death Trap Test";
+  const trapOnly = "маршрута нет: единственный известный путь проходит через смертельную ловушку";
+  const roomCount = () => stack.query<{ n: number }>(`SELECT count(*) AS n FROM rooms WHERE map_set_id=${setID}`)[0]!.n;
+  const moves = () => readFileSync(stack.tracePath, "utf8").trim().split("\n").filter(Boolean)
+    .map((line) => JSON.parse(line) as { command: string; from: number; to: number; moved: boolean })
+    .filter((row) => row.command !== "scan");
+  // A hop OBS recorded from the player's own step replays the word typed then;
+  // the rest go as letters. Compare directions.
+  const letter: Record<string, string> = { восток: "e", север: "n", запад: "w", юг: "s" };
+  const directions = (rows: { command: string }[]) => rows.map((row) => letter[row.command] ?? row.command);
+
+  // Setup, not under test: the yard, the ledge and the target are on the map,
+  // the empty deadly cell between them is marked, the detour is not recorded.
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "disconnected");
+  await page.locator("#connection-status").click();
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "connected");
+  const token = await page.evaluate(() => (window as Window & { API_TOKEN?: string }).API_TOKEN ?? "");
+  const headers = { "X-Session-Token": token };
+  await expect.poll(async () => {
+    const body = await (await page.request.get(`${stack.baseURL}/api/sessions/${session}/map-live-room`, { headers })).json();
+    return body.seen ? body.hint : "";
+  }).toBe(yard);
+  const anchor = await page.request.post(`${stack.baseURL}/api/sessions/${session}/map-anchor`, { data: stack.seed.rooms["1"], headers });
+  expect((await anchor.json()).exact).toBe(true);
+  const badge = page.locator(".map-pane__confidence");
+  await expect(badge).toHaveText("🟢");
+  expect(roomCount()).toBe(3);
+  expect(stack.query(`SELECT x, y, dt FROM room_annotations WHERE map_set_id=${setID}`)).toEqual([{ x: -2, y: 0, dt: 1 }]);
+  await expect.poll(async () => (await mapProbe(page)).deathTraps ?? []).toContain(`${trapZone}:-2,0,0:empty`);
+
+  // 1-2. Both route actions on the target refuse and name the trap as the
+  // cause; the MUD receives nothing.
+  const canvas = page.locator(".map-pane__canvas");
+  const menu = page.locator(".map-cell-menu");
+  const status = page.locator(".map-pane__status");
+  const targetCell = { x: -3, y: 0 };
+  const routeFromMenu = async (cell: { x: number; y: number }, label: string) => {
+    await canvas.click({ position: await cellPoint(page, cell) });
+    await expect(menu).toBeVisible();
+    await menu.getByRole("button", { name: label }).click();
+  };
+  await routeFromMenu(targetCell, "Начать маршрут");
+  await expect(status).toContainText(trapOnly);
+  await page.locator(".map-pane__status-close").click();
+  await routeFromMenu(targetCell, "Вставить путь в чат");
+  await expect(page.locator(".map-pane__status-text")).toHaveText(trapOnly);
+  await expect(page.locator("#input")).toHaveValue("");
+  expect(moves()).toEqual([]);
+  await saveMapShot(page, "death-trap-only-route.png");
+
+  // 3. Explore the detour with OBS, step by step, each new room recorded green.
+  const obs = page.locator(".map-pane__recording-toggle");
+  await obs.click();
+  await expect(obs).toHaveText("СТОП НАБЛ");
+  const words: Record<string, string> = { E: "восток", N: "север", W: "запад", S: "юг" };
+  const detourMoves = ["E", "E", "E", "E", "E", "E", "N", "N", "N", "N", "N", "N", "W", "W", "W", "W", "W", "W", "S", "S", "S"];
+  for (const [i, move] of detourMoves.entries()) {
+    const last = i === detourMoves.length - 1;
+    await sendAndExpectRoom(page, words[move]!, last ? target : `Обходная тропа, поворот ${i + 1}`);
+    await expect.poll(roomCount).toBe(last ? 23 : 4 + i);
+    await expect(badge).toHaveText("🟢");
+  }
+  // The loop is closed on the map: the last detour room's south is the target.
+  await expect.poll(() => stack.query(`SELECT count(*) AS n FROM map_edges WHERE map_set_id=${setID} AND from_x=-4 AND from_y=0 AND dir='S' AND to_x=-3 AND to_y=0`)).toEqual([{ n: 1 }]);
+  await obs.click();
+  await expect(obs).not.toHaveText("СТОП НАБЛ");
+  await saveMapShot(page, "death-trap-detour-recorded.png");
+
+  // Back to the yard by the map: the walk itself takes the detour backwards.
+  const toYard = moves().length;
+  await routeFromMenu({ x: 0, y: 0 }, "Начать маршрут");
+  await expect.poll(async () => {
+    const body = await (await page.request.get(`${stack.baseURL}/api/sessions/${session}/map-live-room`, { headers })).json();
+    return body.hint;
+  }, { timeout: 30_000 }).toBe(yard);
+  await expect(badge).toHaveText("🟢");
+  expect(directions(moves().slice(toYard))).toEqual(["n", "n", "n", "e", "e", "e", "e", "e", "e", "s", "s", "s", "s", "s", "s", "w", "w", "w", "w", "w", "w"]);
+
+  // 4. The planned route to the target goes round: 21 steps, never the 3-step
+  // way north through the trap (the ledge, then the deadly cell).
+  const plan = await (await page.request.post(`${stack.baseURL}/api/sessions/${session}/map-path`, { data: { to: stack.seed.rooms["4"] }, headers })).json();
+  expect(plan.reachable).toBe(true);
+  expect(plan.directions).toEqual(detourMoves.map((move) => move.toLowerCase()));
+  const toTarget = moves().length;
+  await routeFromMenu(targetCell, "Начать маршрут");
+  await expect.poll(async () => {
+    const body = await (await page.request.get(`${stack.baseURL}/api/sessions/${session}/map-live-room`, { headers })).json();
+    return body.hint;
+  }, { timeout: 30_000 }).toBe(target);
+  await expect(badge).toHaveText("🟢");
+  const walked = moves().slice(toTarget);
+  expect(directions(walked)).toEqual(detourMoves.map((move) => move.toLowerCase()));
+  expect(walked.every((row) => row.moved)).toBe(true);
+  expect(walked.at(-1)?.to).toBe(4);
+  // The MUD never received a step into the deadly room, nor even onto the ledge.
+  expect(moves().filter((row) => row.to === 3 || row.from === 2 || row.to === 2)).toEqual([]);
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "connected");
+});
+
 // Open the edge popup on the boundary `dx` CSS px east of the followed player.
 // The pane refreshes its rooms after a write, so a fresh popup is retried until
 // it describes the expected face state.

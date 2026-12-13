@@ -26,6 +26,9 @@ export type LiveStackOptions = {
   // A ledge whose north is a deadly room: the MUD kills the character there and
   // hangs up (fiveroom.WorldOptions.DeathTrap). Only the yard is seeded.
   deathTrap?: boolean;
+  // With deathTrap: the ledge and the target beyond the deadly cell are on the
+  // map too, and the deadly cell is marked; the detour is not.
+  deathTrapTarget?: boolean;
   // Seed no map set at all; the seeder writes a synthetic import ZIP instead.
   noMapSet?: boolean;
   // Five-room loop plus a Room 1 corridor, a placed leaf annex and a legacy
@@ -133,6 +136,7 @@ export class LiveStack {
       if (options.hiddenHatch) seedArgs.push("--hidden-hatch");
       if (options.doorCorridor) seedArgs.push("--door-corridor");
       if (options.deathTrap) seedArgs.push("--death-trap");
+      if (options.deathTrapTarget) seedArgs.push("--death-trap-target");
       if (options.noMapSet || options.scriptMud) seedArgs.push("--no-map-set");
       if (options.mapDebts) seedArgs.push("--map-debts");
       if (options.walkFixture) seedArgs.push("--walk", resolve(repoRoot, options.walkFixture));
