@@ -567,6 +567,15 @@ func TestDTPermissionChangesAreOrderedAndExpire(t *testing.T) {
 	if snap.MapDTAllow == nil || !*snap.MapDTAllow || snap.MapDTAllowLeftMS <= 0 || snap.MapDTAllowLeftMS > 400 || snap.MapDTAllowSeq == 0 {
 		t.Fatalf("armed snapshot = %+v", snap)
 	}
+	// A per-session counter from 1 and an epoch per session object, both well
+	// inside a JS safe integer (2^53).
+	const jsSafe = 1 << 53
+	if snap.MapDTAllowSeq != 1 || snap.MapDTAllowEpoch == 0 || snap.MapDTAllowEpoch >= jsSafe {
+		t.Fatalf("seq/epoch = %d/%d, want 1 and a safe epoch", snap.MapDTAllowSeq, snap.MapDTAllowEpoch)
+	}
+	if other := newDTGuardHarness(t).s.DeathTrapStepMsg(); other.MapDTAllowEpoch <= snap.MapDTAllowEpoch {
+		t.Fatalf("a later session must have a later epoch: %d after %d", other.MapDTAllowEpoch, snap.MapDTAllowEpoch)
+	}
 	deadline := time.Now().Add(5 * time.Second)
 	for h.s.DeathTrapStepAllowed() && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -681,4 +690,73 @@ func TestMCPSendReportCountsRefusedSteps(t *testing.T) {
 	if report.Refused != 2 || len(report.Sent) != 0 {
 		t.Fatalf("report = %+v, want the refused step and the dropped one", report)
 	}
+}
+
+// The passage check and the permission it relies on share the hop slot with
+// direction steps: with the permission armed and a passage into the trap
+// admitted, a step sent before the passage is written cannot get in between and
+// spend the permission — one permission, one movement into danger.
+func TestDTPassageAndStepShareThePermissionAtomically(t *testing.T) {
+	h := newDTGuardHarness(t)
+	phrase := "протиснуться в нишу"
+	if _, found, err := h.store.ApplyTopologyOp(h.setID, storage.TopologyOp{
+		Kind: storage.TopoSetEdgeAttrs, Zone: "Z", X: 1, Y: 0, L: 0, Dir: "E",
+		Attrs: storage.EdgeAttrPatch{Phrase: &phrase},
+	}); err != nil || !found {
+		t.Fatalf("set phrase: found=%v err=%v", found, err)
+	}
+	h.s.reloadPreservingPosition()
+	h.markDT(t, 1, 1, true)
+	h.s.SetDeathTrapStepAllowed(true)
+	h.s.testBeforePassageWrite = func() {
+		h.s.testBeforePassageWrite = nil
+		_ = h.s.SendCommand("n", "input")
+	}
+	h.send(t, phrase, "input")
+	got := h.conn.String()
+	if strings.Contains(got, phrase) && strings.Contains(got, "n\n") {
+		t.Fatalf("one permission let both the passage into the trap and a step through: %q", got)
+	}
+	if got != phrase+"\n" {
+		t.Fatalf("sent %q, want only the admitted passage", got)
+	}
+}
+
+// Only a known passage command is looked at under the map lock.
+func TestDTPassagePreFilterKnowsOnlyTheIndexCommands(t *testing.T) {
+	h := newDTGuardHarness(t)
+	phrase := "протиснуться в нишу"
+	if _, found, err := h.store.ApplyTopologyOp(h.setID, storage.TopologyOp{
+		Kind: storage.TopoSetEdgeAttrs, Zone: "Z", X: 1, Y: 0, L: 0, Dir: "E",
+		Attrs: storage.EdgeAttrPatch{Phrase: &phrase},
+	}); err != nil || !found {
+		t.Fatalf("set phrase: found=%v err=%v", found, err)
+	}
+	h.s.reloadPreservingPosition()
+	if !h.s.mayBePassage("  Протиснуться в нишу ") || h.s.mayBePassage("смотреть") {
+		t.Fatal("the pre-filter must know the phrase and nothing else")
+	}
+}
+
+// A logged mark of another map set (or of a zone the new index no longer has)
+// is not replayed onto the index being installed.
+func TestDTMarkReplayKeepsToItsSetAndZone(t *testing.T) {
+	h := newDTGuardHarness(t)
+	h.s.testAfterIndexBuild = func() {
+		h.s.testAfterIndexBuild = nil
+		h.s.mapMu.Lock()
+		h.s.logDTMarkLocked(h.setID+100, mapper.Coord{Zone: "Z", X: 2, Y: 0, L: 0}, true)
+		h.s.logDTMarkLocked(h.setID, mapper.Coord{Zone: "Пропавшая", X: 0, Y: 0, L: 0}, true)
+		h.s.mapMu.Unlock()
+	}
+	h.s.reloadPreservingPosition()
+	h.s.WithMapTracker(func(tr *mapper.Tracker) {
+		idx := tr.Index()
+		if idx.DeathTrapAt(mapper.Coord{Zone: "Z", X: 2, Y: 0, L: 0}) {
+			t.Fatal("a mark of another map set was replayed")
+		}
+		if idx.DeathTrapAt(mapper.Coord{Zone: "Пропавшая", X: 0, Y: 0, L: 0}) {
+			t.Fatal("a mark of a zone the index does not have was replayed")
+		}
+	})
 }

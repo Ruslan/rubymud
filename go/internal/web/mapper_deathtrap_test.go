@@ -205,7 +205,7 @@ func TestMapDTAllowArmsTheSessionAndTellsEveryTab(t *testing.T) {
 	if status != http.StatusOK || out["armed"] != true || !sess.DeathTrapStepAllowed() {
 		t.Fatalf("arm = %d %#v", status, out)
 	}
-	if seq, _ := out["seq"].(float64); seq <= 0 || out["left_ms"].(float64) <= 0 {
+	if seq, _ := out["seq"].(float64); seq <= 0 || out["left_ms"].(float64) <= 0 || out["epoch"].(float64) <= 0 {
 		t.Fatalf("the answer must carry the sequence and the time left: %#v", out)
 	}
 	mu.Lock()

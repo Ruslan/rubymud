@@ -113,6 +113,9 @@ type ServerMsg struct {
 	// sequence is not newer than the last one it applied (broadcasts leave the
 	// lock and may cross on the way out).
 	MapDTAllowSeq uint64 `json:"map_dt_allow_seq,omitempty"`
+	// MapDTAllowEpoch names the session object the sequence belongs to; a newer
+	// epoch (a reconnect, a restart) orders after any sequence of an older one.
+	MapDTAllowEpoch uint64 `json:"map_dt_allow_epoch,omitempty"`
 	// MapDTAllowLeftMS is how long an armed permission has left.
 	MapDTAllowLeftMS int64 `json:"map_dt_allow_left_ms,omitempty"`
 

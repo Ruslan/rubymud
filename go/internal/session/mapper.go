@@ -47,10 +47,10 @@ func (s *Session) LoadActiveMapSet() {
 	recordingWasActive := s.mapRecordingMode != "" && s.mapRecordingMode != MapRecordingOff
 	s.stopMapRecordingLocked("active map changed")
 	if s.mapTracker == nil {
-		s.catchUpDTMarksLocked(idx)
+		s.installIndexOverlaysLocked(idx)
 		s.mapTracker = mapper.NewTracker(idx)
 	} else {
-		s.catchUpDTMarksLocked(idx)
+		s.installIndexOverlaysLocked(idx)
 		s.mapTracker.SetIndex(idx)
 	}
 	s.syncFormatRulesLocked()
@@ -93,10 +93,10 @@ func (s *Session) LoadActiveMapSetUnlocked() {
 	recordingWasActive := s.mapRecordingMode != "" && s.mapRecordingMode != MapRecordingOff
 	s.stopMapRecordingLocked("active map changed")
 	if s.mapTracker == nil {
-		s.catchUpDTMarksLocked(idx)
+		s.installIndexOverlaysLocked(idx)
 		s.mapTracker = mapper.NewTracker(idx)
 	} else {
-		s.catchUpDTMarksLocked(idx)
+		s.installIndexOverlaysLocked(idx)
 		s.mapTracker.SetIndex(idx)
 	}
 	s.syncFormatRulesLocked()
@@ -164,7 +164,7 @@ func (s *Session) Moves() *mapper.MoveTable { return s.mapMoves.Load() }
 // and OUTSIDE mapMu (callers take the lock only to swap the built index in).
 func (s *Session) buildActiveIndex() *mapper.Index {
 	// Marks applied from here on may be missing from what storage returns
-	// below; catchUpDTMarksLocked replays them when the index is installed.
+	// below; installIndexOverlaysLocked replays them when the index is installed.
 	s.mapMu.Lock()
 	markSeq := s.dtMarkSeq
 	s.mapMu.Unlock()
@@ -1073,7 +1073,6 @@ func (s *Session) ApplyAnnotationDT(zone string, x, y, l int, annoDT bool) bool 
 	s.invalidateMapWalk("map topology changed")
 	s.mapMu.Lock()
 	defer s.mapMu.Unlock()
-	s.logDTMarkLocked(mapper.Coord{Zone: zone, X: x, Y: y, L: l}, annoDT)
 	if s.mapTracker == nil {
 		return false
 	}
@@ -1081,6 +1080,7 @@ func (s *Session) ApplyAnnotationDT(zone string, x, y, l int, annoDT bool) bool 
 	if idx == nil {
 		return false
 	}
+	s.logDTMarkLocked(idx.MapSetID, mapper.Coord{Zone: zone, X: x, Y: y, L: l}, annoDT)
 	idx.SetAnnotationDT(mapper.Coord{Zone: zone, X: x, Y: y, L: l}, annoDT)
 	return true
 }
@@ -1128,10 +1128,10 @@ func (s *Session) reloadPreservingPositionWithBroadcast(broadcast bool) {
 	s.invalidateMapWalk("map topology changed")
 	s.mapMu.Lock()
 	if s.mapTracker == nil {
-		s.catchUpDTMarksLocked(idx)
+		s.installIndexOverlaysLocked(idx)
 		s.mapTracker = mapper.NewTracker(idx)
 	} else {
-		s.catchUpDTMarksLocked(idx)
+		s.installIndexOverlaysLocked(idx)
 		s.mapTracker.SetIndexPreservingPosition(idx)
 	}
 	s.syncFormatRulesLocked()
@@ -1403,7 +1403,7 @@ func (s *Session) reloadPreservingPositionAfterZoneMove(move storage.ZoneMoveInp
 	s.stopMapWalkForZoneMove("map topology changed")
 	s.mapMu.Lock()
 	if s.mapTracker == nil {
-		s.catchUpDTMarksLocked(idx)
+		s.installIndexOverlaysLocked(idx)
 		s.mapTracker = mapper.NewTracker(idx)
 	} else {
 		pos := s.mapTracker.Position()
@@ -1421,7 +1421,7 @@ func (s *Session) reloadPreservingPositionAfterZoneMove(move storage.ZoneMoveInp
 				s.mapTracker.RelocatePosition(move.SourceZone, move.TargetZone, pos.Coord.X, pos.Coord.Y, pos.Coord.L)
 			}
 		}
-		s.catchUpDTMarksLocked(idx)
+		s.installIndexOverlaysLocked(idx)
 		s.mapTracker.SetIndexPreservingPosition(idx)
 	}
 	s.syncFormatRulesLocked()
@@ -1515,37 +1515,45 @@ func (s *Session) broadcastMapSetChanged(mapSetID int64) {
 	s.BroadcastServerMsg(ServerMsg{Type: "map_sets_changed", MapSetID: mapSetID})
 }
 
-// dtMarkEntry is one death-trap mark applied to the live index.
+// dtMarkEntry is one death-trap mark applied to the live index of map set setID.
 type dtMarkEntry struct {
-	seq  uint64
-	cell mapper.Coord
-	dt   bool
+	seq   uint64
+	setID int64
+	cell  mapper.Coord
+	dt    bool
 }
 
 // maxDTMarkLog bounds the replay log; a rebuild window never spans this many
 // marks.
 const maxDTMarkLog = 256
 
-// logDTMarkLocked records a mark for catchUpDTMarksLocked. Caller holds mapMu.
-func (s *Session) logDTMarkLocked(c mapper.Coord, dt bool) {
+// logDTMarkLocked records a mark for installIndexOverlaysLocked. Caller holds mapMu.
+func (s *Session) logDTMarkLocked(setID int64, c mapper.Coord, dt bool) {
 	s.dtMarkSeq++
-	s.dtMarks = append(s.dtMarks, dtMarkEntry{seq: s.dtMarkSeq, cell: c, dt: dt})
+	s.dtMarks = append(s.dtMarks, dtMarkEntry{seq: s.dtMarkSeq, setID: setID, cell: c, dt: dt})
 	if len(s.dtMarks) > maxDTMarkLog {
 		s.dtMarks = append([]dtMarkEntry(nil), s.dtMarks[len(s.dtMarks)-maxDTMarkLog:]...)
 	}
 }
 
-// catchUpDTMarksLocked replays onto a freshly built index the marks applied to
-// the live one after the build began reading storage: such a mark may have
-// been written after the read and would otherwise vanish with the swap.
-// Replaying one storage already had is harmless. Caller holds mapMu.
-func (s *Session) catchUpDTMarksLocked(idx *mapper.Index) {
+// installIndexOverlaysLocked prepares a freshly built index for installation.
+// It replays the marks applied to the live index after the build began reading
+// storage — such a mark may have been written after the read and would
+// otherwise vanish with the swap; replaying one storage already had is harmless
+// — but only marks of this index's map set and of a zone it still has (a set
+// switch or a zone rename in between makes an entry meaningless here). And it
+// publishes the index's passage commands for the guard's lock-free pre-filter.
+// Caller holds mapMu.
+func (s *Session) installIndexOverlaysLocked(idx *mapper.Index) {
 	if idx == nil {
+		s.passageCommands.Store(nil)
 		return
 	}
 	for _, m := range s.dtMarks {
-		if m.seq > idx.DTMarkSeq {
+		if m.seq > idx.DTMarkSeq && m.setID == idx.MapSetID && idx.HasZone(m.cell.Zone) {
 			idx.SetAnnotationDT(m.cell, m.dt)
 		}
 	}
+	set := idx.PassageCommands()
+	s.passageCommands.Store(&set)
 }

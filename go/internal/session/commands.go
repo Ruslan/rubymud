@@ -43,29 +43,24 @@ func (s *Session) sendTriggerCommand(cmd string, entryID int64, buffer string) e
 
 func (s *Session) sendTriggerCommandInBatch(batch *dtLineBatch, cmd string, entryID int64, buffer string) error {
 	dir, manualMove := s.moveDir(cmd)
-	passage, passageTrap, allowed := false, false, false
-	if !manualMove {
-		passage, passageTrap, allowed = s.passageCommand(cmd)
-	}
+	passage := !manualMove && s.mayBePassage(cmd)
 	if (manualMove || passage) && batch.refused > 0 {
 		batch.dropped++
 		return nil
 	}
-	if passage && passageTrap && !allowed {
-		batch.refused++
-		s.noticePassageRefused(cmd)
-		return nil
-	}
 	log.Printf("trigger sending command: %q (entry=%d, buffer=%s)", cmd, entryID, buffer)
-	if manualMove {
+	if manualMove || passage {
 		// A step into a known death trap is not written (map_deathtrap.go).
-		refused, err := s.reserveManualMapMove(dir)
+		verdict, err := s.reserveMove(dir, cmd)
 		if err != nil {
 			return err
 		}
-		if refused {
+		switch verdict {
+		case moveRefused:
 			batch.refused++
 			return nil
+		case moveNotPassage:
+			passage = false
 		}
 	}
 	if err := s.store.AppendHistoryEntry(s.sessionID, "trigger", cmd); err != nil {
@@ -86,15 +81,15 @@ func (s *Session) sendTriggerCommandInBatch(batch *dtLineBatch, cmd string, entr
 	if err == nil && n != len(payload) {
 		err = io.ErrShortWrite
 	}
+	if passage {
+		s.finishPassageMove(err == nil)
+	}
 	if err == nil {
 		// Mapper: detect a movement direction only after the command actually
 		// reached the MUD, covering trigger/alias/speedwalk-sent moves (already
 		// alias/VM-expanded). Queuing before a failed write would leave an unsent
 		// direction in the FIFO and mis-reconcile the next room event.
 		s.observeOutgoingMove(cmd, "trigger")
-		if passage {
-			s.spendDeathTrapStep()
-		}
 	}
 	return err
 }
@@ -222,31 +217,26 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 		}
 
 		dir, manualMove := s.moveDir(cmd)
-		passage, passageTrap, allowed := false, false, false
-		if !manualMove {
-			passage, passageTrap, allowed = s.passageCommand(cmd)
-		}
+		passage := !manualMove && s.mayBePassage(cmd)
 		// After a refused step the rest of the line's movement commands are
 		// dropped too (one notice at the end); its other commands still run.
 		if (manualMove || passage) && batch.refused > 0 {
 			batch.dropped++
 			continue
 		}
-		if passage && passageTrap && !allowed {
-			batch.refused++
-			s.noticePassageRefused(cmd)
-			continue
-		}
-		if manualMove {
+		if manualMove || passage {
 			// A step into a known death trap is refused with a local notice and
 			// nothing reaches the MUD (map_deathtrap.go).
-			refused, err := s.reserveManualMapMove(dir)
+			verdict, err := s.reserveMove(dir, cmd)
 			if err != nil {
 				return canonicalCommands, err
 			}
-			if refused {
+			switch verdict {
+			case moveRefused:
 				batch.refused++
 				continue
+			case moveNotPassage:
+				passage = false
 			}
 		}
 
@@ -311,6 +301,26 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 			publishMCPHint()
 			continue
 		}
+		if passage {
+			if s.testBeforePassageWrite != nil {
+				s.testBeforePassageWrite()
+			}
+			payload := []byte(cmd + "\n")
+			n, err := s.writeCommandPayload(payload)
+			if err == nil && n != len(payload) {
+				err = io.ErrShortWrite
+			}
+			s.finishPassageMove(err == nil)
+			if err != nil {
+				return canonicalCommands, err
+			}
+			canonicalCommands = append(canonicalCommands, cmd)
+			publishMCPHint()
+			s.mu.Lock()
+			s.lastCommandAt = time.Now()
+			s.mu.Unlock()
+			continue
+		}
 		if handled, err := s.writeManualMapScan(cmd); handled {
 			if err != nil {
 				return canonicalCommands, err
@@ -334,9 +344,6 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 		// alias/VM expansion). Pushing before the write would leave an unsent
 		// direction in the FIFO on a mid-speedwalk write error.
 		s.observeOutgoingMove(cmd, source)
-		if passage {
-			s.spendDeathTrapStep()
-		}
 		canonicalCommands = append(canonicalCommands, cmd)
 		publishMCPHint()
 		s.mu.Lock()
@@ -401,33 +408,77 @@ func (s *Session) noteMapCommandSent(command string) {
 // reserveManualMapMove claims the physical-hop slot before any history or UI
 // side effects. A rejected movement therefore never appears as an optimistic
 // command. It does no blocking I/O under mapWalkMu.
+// moveVerdict is reserveMove's answer.
+type moveVerdict int
+
+const (
+	moveReserved   moveVerdict = iota // admitted; commit/finish releases the slot
+	moveRefused                       // into a death trap without the permission; notice written
+	moveNotPassage                    // cmd takes no passage from here: an ordinary command, no slot
+)
+
 // reserveManualMapMove admits the manual step in dir to the one physical-hop
-// slot. The death-trap guard is asked here, under the same lock and before the
-// reservation, so two steps sent at once are judged one after the other (the
-// second with the first already reserved or queued), and a refused step has no
-// side effect: no walk stop, no history, no hint. refused=true means the step
-// leads into a death trap without the permission; the notice is written.
+// slot (see reserveMove). refused=true means the step was refused.
 func (s *Session) reserveManualMapMove(dir string) (refused bool, err error) {
+	verdict, err := s.reserveMove(dir, "")
+	return verdict == moveRefused, err
+}
+
+// finishPassageMove releases the slot a passage command reserved, and spends the
+// one-step permission when the command was written.
+func (s *Session) finishPassageMove(written bool) {
+	s.mapWalkMu.Lock()
+	s.manualMoveReserved = false
+	s.mapWalkMu.Unlock()
+	if written {
+		s.spendDeathTrapStep()
+	}
+}
+
+// reserveMove admits a manual movement — a direction step (dir) or a command
+// that takes a recorded passage (cmd, with dir empty) — to the one physical-hop
+// slot. The death-trap guard is asked here, under the same lock and before the
+// reservation, so two movements sent at once are judged one after the other
+// (the second with the first already reserved or queued), the permission it
+// relies on cannot be spent by another movement before this one is written
+// (the slot is held until then), and a refused movement has no side effect: no
+// walk stop, no history, no hint.
+func (s *Session) reserveMove(dir, cmd string) (moveVerdict, error) {
 	s.mapWalkMu.Lock()
 	var stopped *MapWalkState
 	if s.manualMoveReserved {
 		s.mapWalkMu.Unlock()
-		return false, errMapWalkManualBarrier
+		return moveReserved, errMapWalkManualBarrier
 	}
 	s.mapMu.Lock()
-	intoTrap, allowed := s.stepIntoTrapLocked(dir)
+	var intoTrap, allowed bool
+	if dir != "" {
+		intoTrap, allowed = s.stepIntoTrapLocked(dir)
+	} else {
+		var passage bool
+		passage, intoTrap, allowed = s.passageIntoTrapLocked(cmd)
+		if !passage {
+			s.mapMu.Unlock()
+			s.mapWalkMu.Unlock()
+			return moveNotPassage, nil
+		}
+	}
 	s.mapMu.Unlock()
 	if intoTrap && !allowed {
 		s.mapWalkMu.Unlock()
-		s.noticeStepRefused(dir)
-		return true, nil
+		if dir != "" {
+			s.noticeStepRefused(dir)
+		} else {
+			s.noticePassageRefused(cmd)
+		}
+		return moveRefused, nil
 	}
 	if s.mapWalk != nil {
 		job := s.mapWalk
 		if job.paused {
 			s.manualMoveReserved = true
 			s.mapWalkMu.Unlock()
-			return false, nil
+			return moveReserved, nil
 		}
 		job.stopping = true
 		job.stopReason = "manual movement requested; waiting for route hop"
@@ -436,7 +487,7 @@ func (s *Session) reserveManualMapMove(dir string) (refused bool, err error) {
 			st := s.mapWalkStateLocked("")
 			s.mapWalkMu.Unlock()
 			s.broadcastMapWalk(st)
-			return false, errMapWalkManualBarrier
+			return moveReserved, errMapWalkManualBarrier
 		}
 		if job.timer != nil {
 			job.timer.Stop()
@@ -450,7 +501,7 @@ func (s *Session) reserveManualMapMove(dir string) (refused bool, err error) {
 	if stopped != nil {
 		s.broadcastMapWalk(*stopped)
 	}
-	return false, nil
+	return moveReserved, nil
 }
 
 // commitManualMapMove writes and publishes the reserved manual hop without

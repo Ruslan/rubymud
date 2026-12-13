@@ -3,6 +3,8 @@ package session
 import (
 	"log"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	appi18n "rubymud/go/internal/i18n"
@@ -76,11 +78,22 @@ func (s *Session) stepIntoTrapLocked(dir string) (intoTrap, allowed bool) {
 	return intoTrap, s.mapDTAllow
 }
 
-// passageCommand classifies a command that is not a direction word: does it take
-// a recorded passage (and so count as a step), and could that enter a trap?
-func (s *Session) passageCommand(cmd string) (passage, intoTrap, allowed bool) {
-	s.mapMu.Lock()
-	defer s.mapMu.Unlock()
+// mayBePassage is the lock-free pre-filter for a command that is not a direction
+// word: true only when the installed index has a portal, traversal phrase or
+// corridor with this command, so ordinary commands (trigger ones included)
+// never take mapMu for the guard.
+func (s *Session) mayBePassage(cmd string) bool {
+	set := s.passageCommands.Load()
+	if set == nil {
+		return false
+	}
+	_, ok := (*set)[strings.ToLower(strings.TrimSpace(cmd))]
+	return ok
+}
+
+// passageIntoTrapLocked: does cmd take a recorded passage from where the player
+// may stand, could that enter a trap, and is it allowed? Caller holds mapMu.
+func (s *Session) passageIntoTrapLocked(cmd string) (passage, intoTrap, allowed bool) {
 	if s.mapTracker == nil {
 		return false, false, s.mapDTAllow
 	}
@@ -90,6 +103,13 @@ func (s *Session) passageCommand(cmd string) (passage, intoTrap, allowed bool) {
 	}
 	return true, s.anyDeathTrapLocked(cells), s.mapDTAllow
 }
+
+// dtAllowEpochs hands every session object its own map_dt_allow epoch: the
+// process start in ms plus a counter, so a later session — after a reconnect
+// or a restart — always has a larger one, well inside a JS safe integer.
+var dtAllowEpochs atomic.Uint64
+
+func init() { dtAllowEpochs.Store(uint64(time.Now().UnixMilli())) }
 
 // noticeStepRefused writes the local explanation for a refused step in dir.
 func (s *Session) noticeStepRefused(dir string) {
@@ -125,11 +145,8 @@ func (s *Session) spendDeathTrapStep() {
 // unlocking.
 func (s *Session) setDTAllowLocked(armed bool) ServerMsg {
 	s.mapDTAllow = armed
-	next := uint64(time.Now().UnixNano())
-	if next <= s.mapDTAllowSeq {
-		next = s.mapDTAllowSeq + 1
-	}
-	s.mapDTAllowSeq = next
+	s.mapDTAllowSeq++
+	next := s.mapDTAllowSeq
 	if s.mapDTAllowTimer != nil {
 		s.mapDTAllowTimer.Stop()
 		s.mapDTAllowTimer = nil
@@ -165,7 +182,10 @@ func (s *Session) expireDeathTrapStep(seq uint64) {
 // mapMu.
 func (s *Session) dtAllowMsgLocked() ServerMsg {
 	value := s.mapDTAllow
-	msg := ServerMsg{Type: "map_dt_allow", MapDTAllow: &value, MapDTAllowSeq: s.mapDTAllowSeq}
+	if s.mapDTAllowEpoch == 0 {
+		s.mapDTAllowEpoch = dtAllowEpochs.Add(1)
+	}
+	msg := ServerMsg{Type: "map_dt_allow", MapDTAllow: &value, MapDTAllowSeq: s.mapDTAllowSeq, MapDTAllowEpoch: s.mapDTAllowEpoch}
 	if value && !s.mapDTAllowUntil.IsZero() {
 		left := time.Until(s.mapDTAllowUntil).Milliseconds()
 		if left < 1 {

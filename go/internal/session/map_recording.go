@@ -619,10 +619,10 @@ func (s *Session) applyMapReconciliationLocked(conflictID uint64, token string) 
 		return s.MapRecordingState(), cp.MapSetID, fmt.Errorf("conflict changed while reconciliation committed")
 	}
 	if s.mapTracker == nil {
-		s.catchUpDTMarksLocked(idx)
+		s.installIndexOverlaysLocked(idx)
 		s.mapTracker = mapper.NewTracker(idx)
 	} else {
-		s.catchUpDTMarksLocked(idx)
+		s.installIndexOverlaysLocked(idx)
 		s.mapTracker.SetIndexPreservingPosition(idx)
 	}
 	s.mapTracker.Anchor(cp.Target)

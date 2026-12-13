@@ -198,15 +198,26 @@ type Session struct {
 	dtAllowTimeout  time.Duration
 	// dtMarks logs the death-trap marks applied to the live index, so an index
 	// built from storage while a mark was being written gets it replayed when
-	// it is installed (catchUpDTMarksLocked). Guarded by mapMu.
+	// it is installed (installIndexOverlaysLocked). Guarded by mapMu.
 	dtMarks   []dtMarkEntry
 	dtMarkSeq uint64
+	// passageCommands is the installed index's portal/phrase/corridor command
+	// strings (mapper.Index.PassageCommands): the guard takes mapMu for a
+	// non-direction command only when it is one of them.
+	passageCommands atomic.Pointer[map[string]struct{}]
+	// mapDTAllowEpoch identifies this session object in map_dt_allow messages:
+	// sequence numbers restart with a new session, so a client orders by
+	// (epoch, seq). Set once at first use; guarded by mapMu.
+	mapDTAllowEpoch uint64
 	// testAfterIndexBuild runs after buildActiveIndex read storage. Nil in
 	// production.
 	testAfterIndexBuild func()
-	nextWalk            uint64
-	nextWalkRequest     uint64
-	mapWalkEpoch        int64
+	// testBeforePassageWrite runs between a passage command's admission and
+	// its write. Nil in production.
+	testBeforePassageWrite func()
+	nextWalk               uint64
+	nextWalkRequest        uint64
+	mapWalkEpoch           int64
 	// Test-only interleaving hook. Nil in production.
 	mapWalkBeforeTimeoutInvalidate func()
 	// Test-only hook after a manual FIFO has been published but before its stale

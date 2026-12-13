@@ -143,5 +143,5 @@ func (s *Server) mapDTAllow(w http.ResponseWriter, r *http.Request) {
 	// The same snapshot every tab gets over the WS, with its sequence number, so
 	// the caller can order this answer against a broadcast that overtakes it.
 	msg := sess.DeathTrapStepMsg()
-	writeJSON(w, map[string]any{"armed": msg.MapDTAllow != nil && *msg.MapDTAllow, "seq": msg.MapDTAllowSeq, "left_ms": msg.MapDTAllowLeftMS})
+	writeJSON(w, map[string]any{"armed": msg.MapDTAllow != nil && *msg.MapDTAllow, "seq": msg.MapDTAllowSeq, "epoch": msg.MapDTAllowEpoch, "left_ms": msg.MapDTAllowLeftMS})
 }
