@@ -505,6 +505,20 @@ func TestDTGuardJudgesAStepAfterAnUnansweredOne(t *testing.T) {
 	}
 }
 
+// A queued step is judged from the end of each prefix of the queue, not from a
+// combination that skips an earlier step: "s;e;n" from the cellar with a trap
+// at (-1,1) — reachable only had e happened without s — goes out whole.
+func TestDTGuardJudgesFromPrefixesOfTheQueueOnly(t *testing.T) {
+	h := newDTGuardHarness(t)
+	h.markDT(t, -1, 1, true)
+	h.anchor(0, 0)
+	h.conn.Reset()
+	h.send(t, "s;e;n", "input")
+	if got := h.conn.String(); got != "s\ne\nn\n" {
+		t.Fatalf("sent %q, want the whole trap-free line; notices %q", got, h.notices(t))
+	}
+}
+
 // Two steps sent at once (input and a hotkey) are judged one after the other:
 // the trap two cells south of the cellar is never reached by both going.
 func TestDTGuardSerializesConcurrentSteps(t *testing.T) {
