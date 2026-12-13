@@ -117,7 +117,7 @@ export interface PatternPreviewBody {
   sample?: string;
   replacement?: string;
   is_gag?: boolean;
-  session_id?: number;
+  session_id?: number | undefined;
 }
 
 // What a pattern compiles to (and, with a sample, what a substitution makes

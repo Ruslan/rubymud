@@ -34,6 +34,7 @@
   import { createSettingsI18n, type SettingsMessageKey } from './settings/settingsI18n';
   import { duplicateHotkeyShortcutError } from './settings/hotkeyValidation';
   import { DEFAULT_TRIGGER_PRIORITY, priorityOf, syntaxOf, withExplicitSyntax } from './settings/patternSyntax';
+  import { SubPreviews } from './settings/subPreviews';
   import type {
     Alias,
     Highlight,
@@ -1601,36 +1602,33 @@
     };
   }
 
-  // Substitution previews come from the server, which runs the live matcher:
-  // the browser's RegExp is not Go's (no inline (?i)) and knows nothing of
-  // simple patterns, capture numbering or $vars.
-  let subPreviewCache: Record<string, string> = {};
-  const subPreviewPending = new Set<string>();
+  // Substitution previews come from the server, which runs the live matcher
+  // (see settings/subPreviews.ts): debounced, cached and bounded.
+  let subPreviewTick = 0;
+  const subPreviews = new SubPreviews(
+    (request) => api.previewPatternRequest(request),
+    () => { subPreviewTick += 1; },
+    () => ({ pending: '…', gagged: i18n.t('gagged'), invalid: i18n.t('invalidPattern'), unavailable: i18n.t('patternPreviewUnavailable') }),
+  );
 
-  function requestSubPreview(rule: Substitute, sample: string, key: string) {
-    if (subPreviewPending.has(key)) return;
-    subPreviewPending.add(key);
-    api.previewPatternRequest({
-      syntax: syntaxOf(rule), pattern: rule.pattern, replacement: rule.replacement, is_gag: rule.is_gag,
-      sample, session_id: selectedSessionID ?? undefined,
-    })
-      .then((preview) => {
-        const text = !preview.valid ? i18n.t('invalidPattern') : (preview.gagged ? i18n.t('gagged') : (preview.result ?? ''));
-        subPreviewCache = { ...subPreviewCache, [key]: text };
-      })
-      .catch(() => { subPreviewCache = { ...subPreviewCache, [key]: i18n.t('patternPreviewUnavailable') }; })
-      .finally(() => subPreviewPending.delete(key));
+  function subPreviewSlot(rule: Substitute): string {
+    if (rule === subEditor) return 'editor';
+    if (rule === editingSubDraft) return 'inline';
+    return `row:${rule.id ?? rule.pattern}`;
   }
 
-  function previewSubstitutionFrom(cache: Record<string, string>, sample: string, rule: Substitute): string {
-    if (!rule.pattern.trim()) return sample;
-    const key = JSON.stringify([syntaxOf(rule), rule.pattern, rule.replacement, !!rule.is_gag, sample, selectedSessionID]);
-    if (key in cache) return cache[key];
-    requestSubPreview(rule, sample, key);
-    return '…';
-  }
+  // The variables the Settings page has seen are part of the answer: a rule
+  // with $vars previews again when they change.
+  $: subPreviewVariablesKey = JSON.stringify(variables.map((v) => [v.key, v.value]));
+  // Opening the Substitutions tab asks again: the game may have changed the
+  // session's variables since.
+  $: if (currentTab === 'subs') subPreviews.clear();
 
-  $: previewSubstitution = (rule: Substitute) => previewSubstitutionFrom(subPreviewCache, subPreviewText, rule);
+  $: previewSubstitution = ((_tick: number, sample: string, sessionID: number | null, variablesKey: string) => (rule: Substitute) =>
+    subPreviews.text(subPreviewSlot(rule), {
+      syntax: syntaxOf(rule), pattern: rule.pattern, replacement: rule.replacement, is_gag: !!rule.is_gag,
+      sample, session_id: sessionID ?? undefined,
+    }, variablesKey))(subPreviewTick, subPreviewText, selectedSessionID, subPreviewVariablesKey);
 
   $: {
     const fetchKey = `${currentTab}|${selectedSessionID ?? ''}|${selectedProfileID ?? ''}`;

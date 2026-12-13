@@ -134,7 +134,7 @@ describe('TriggersSection pattern modes', () => {
       props: {
         currentProfile: { id: 1, name: 'default', description: '' }, locale: 'en', triggers,
         triggerEditor: trigger({ pattern_syntax: 'pattern', priority: 5 }),
-        editingTriggerID: 3, editingTriggerDraft: withExplicitSyntax(triggers[2]),
+        editingTriggerID: 3, editingTriggerDraft: withExplicitSyntax(triggers[2]!),
         addTrigger: noop, moveTrigger: noop, toggleTrigger: noop, startInlineTriggerEdit: noop,
         deleteTrigger: noop, saveInlineTriggerEdit: noop, cancelInlineTriggerEdit: noop,
       },
@@ -153,11 +153,11 @@ describe('TriggersSection pattern modes', () => {
     // Priority 1 sorts first and shows a badge; the arrows do not swap rules
     // of different priorities.
     const rows = root.querySelectorAll('tbody tr');
-    expect(rows[0].querySelector('.priority-badge')!.textContent).toBe('P1');
-    const down = rows[0].querySelectorAll<HTMLButtonElement>('.order-cell button')[1];
-    expect(down.disabled).toBe(true);
-    const secondDown = rows[1].querySelectorAll<HTMLButtonElement>('.order-cell button')[1];
-    expect(secondDown.disabled).toBe(false);
+    expect(rows[0]!.querySelector('.priority-badge')!.textContent).toBe('P1');
+    const down = rows[0]!.querySelectorAll<HTMLButtonElement>('.order-cell button')[1];
+    expect(down!.disabled).toBe(true);
+    const secondDown = rows[1]!.querySelectorAll<HTMLButtonElement>('.order-cell button')[1];
+    expect(secondDown!.disabled).toBe(false);
   });
 });
 
