@@ -492,20 +492,26 @@ The host refuses a movement step into a death trap before anything is written
 to the MUD, whatever its source: typed input, hotkeys, aliases, triggers,
 timers, `#N`, speedwalk and `mud_send_command`. It applies only while the map
 position is green or yellow; with a red or lost position the step is sent. The
-step is predicted from the end of the queue of unconfirmed steps, along the
-grid, a recorded passage or portal, and through pipe rooms. A death trap is a
-native `is_dt` room or a `dt` annotation on a room or an empty coordinate. The
-refused step is dropped, the rest of a `;` batch or speedwalk is still sent,
-and the localized notice (for example `Death trap to the north — step not
-sent. ...`) appears in the game output, so it is also in the `mud_send_command`
-response.
+step is judged from every cell the unconfirmed steps could have left the
+character in (each may have landed or not happened), along the grid, a
+recorded passage or portal, and through pipe rooms; a command that is not a
+direction word but is a portal's command or a passage's traversal phrase is
+guarded the same way. A death trap is a native `is_dt` room or a `dt`
+annotation on a room or an empty coordinate. After a refused step the rest of
+the movement commands of the same line are dropped too (non-movement commands
+still run), and localized notices (for example `Death trap to the north — step
+not sent. ...`) appear in the game output. `mud_send_command` then reports
+`NOT sent` or `partly sent` with the number of refused movement commands
+instead of `sent`.
 
 The player's one-step permission (the map pane's «Разрешить шаг в ловушку», or
-`#dtallow` typed or from a trigger) lets the next movement step through and is
-spent by that step, whether or not it leads into a trap. MCP cannot arm it:
-`#dtallow` from `mud_send_command` is refused with a notice and nothing is
-sent. The permission is for manual steps only: a map walk never enters a death
-trap and does not spend it.
+`#dtallow` from the input line, a hotkey or a clicked button) lets the next
+movement step through and is spent when that step is written, whether or not
+it leads into a trap. It ends after 60 seconds, when a map walk starts and on
+disconnect. MCP cannot arm it in any form: `#dtallow` from `mud_send_command`,
+and from a `#delay`, `#ticker` or trigger, is refused with a notice and nothing
+is sent (`#dtallow off` is accepted). The permission is for manual steps only:
+a map walk never enters a death trap.
 
 ### `mud_room_annotations`
 
