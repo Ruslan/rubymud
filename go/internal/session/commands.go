@@ -35,7 +35,16 @@ func (s *Session) sendTriggerCommandInBatch(batch *dtLineBatch, cmd string, entr
 // (map_hold.go), queues it behind that step so the line keeps its order. The
 // hold's own resume passes resuming=true.
 func (s *Session) dispatchOutgoing(b *dtLineBatch, item outgoing, resuming bool) error {
+	if b.isCancelled() {
+		// The connection closed while the line was held: nothing more of it.
+		b.discard(1)
+		return nil
+	}
 	if !resuming && s.queueBehindHold(b, item) {
+		return nil
+	}
+	if item.dtAllow && b.isMovesDropped() {
+		b.discard(1)
 		return nil
 	}
 	if item.dtAllow {
@@ -62,8 +71,13 @@ func (s *Session) guardMovement(b *dtLineBatch, item outgoing) (dir string, manu
 		return dir, false, false, true, nil
 	}
 	// After a refused step the rest of the line's movement commands are dropped
-	// too (one notice at the end); its other commands still run.
-	if b.isRefused() {
+	// too (one notice at the end); its other commands still run. The same after
+	// its held step's wait ended, whose notice already said so.
+	if b.isMovesDropped() {
+		b.discard(1)
+		return dir, manualMove, passage, false, nil
+	}
+	if b.stopsMoves() {
 		b.drop(1)
 		return dir, manualMove, passage, false, nil
 	}
@@ -495,10 +509,7 @@ func (s *Session) reserveMove(dir, cmd string) (moveVerdict, error) {
 		}
 	}
 	s.mapMu.Unlock()
-	if risk == trapHypothetical && !allowed {
-		s.mapWalkMu.Unlock()
-		return moveHeld, nil
-	}
+	held := risk == trapHypothetical && !allowed
 	if risk == trapLikely && !allowed {
 		s.mapWalkMu.Unlock()
 		if dir != "" {
@@ -508,9 +519,16 @@ func (s *Session) reserveMove(dir, cmd string) (moveVerdict, error) {
 		}
 		return moveRefused, nil
 	}
+	// A manual movement during a map walk stops it — or meets the barrier while
+	// a hop is in flight — before it may be held: a held step must not wait
+	// behind a walk that goes on.
 	if s.mapWalk != nil {
 		job := s.mapWalk
 		if job.paused {
+			if held {
+				s.mapWalkMu.Unlock()
+				return moveHeld, nil
+			}
 			s.manualMoveReserved = true
 			s.mapWalkMu.Unlock()
 			return moveReserved, nil
@@ -530,6 +548,13 @@ func (s *Session) reserveMove(dir, cmd string) (moveVerdict, error) {
 		s.mapWalk = nil
 		st := MapWalkState{JobID: job.id, Current: job.current, Total: len(job.steps), Reason: "manual movement requested", State: "stopped"}
 		stopped = &st
+	}
+	if held {
+		s.mapWalkMu.Unlock()
+		if stopped != nil {
+			s.broadcastMapWalk(*stopped)
+		}
+		return moveHeld, nil
 	}
 	s.manualMoveReserved = true
 	s.mapWalkMu.Unlock()

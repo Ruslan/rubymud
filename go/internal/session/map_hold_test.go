@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	appi18n "rubymud/go/internal/i18n"
 	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/storage"
 )
@@ -115,20 +116,83 @@ func TestDTHoldDropsTheLineWhenThePositionIsLost(t *testing.T) {
 }
 
 // The MUD answers s with a refusal the format does not know: the queue never
-// drains, the hold times out, e is dropped and never sent.
+// drains and the hold times out. e and the line's other step w are dropped and
+// never sent; the line's look still goes, in its place; the notice tells the
+// player to look.
 func TestDTHoldDropsTheLineWhenAnUnknownReplyLeavesTheStepUnanswered(t *testing.T) {
 	h := newHoldHarness(t)
 	h.s.dtHoldTimeout = 300 * time.Millisecond
-	h.send(t, "s;e;смотреть", "input")
+	h.send(t, "s;e;смотреть;w", "input")
 	h.s.processLine("Решётка не поддаётся.")
 	waitForWithin(t, 3*time.Second, func() bool { return h.holdNotices(t, "not confirmed in time") == 1 })
-	if got := h.conn.String(); got != "s\n" {
-		t.Fatalf("sent %q, want only s", got)
+	if got := h.conn.String(); got != "s\nсмотреть\n" {
+		t.Fatalf("sent %q, want s, then only the look of the held line", got)
+	}
+	if h.holdNotices(t, "Type „look“ to confirm the position") != 1 {
+		t.Fatal("the timeout notice must tell the player to look")
 	}
 	// The hold is over: a new command goes straight out.
-	h.send(t, "смотреть", "input")
-	if got := h.conn.String(); got != "s\nсмотреть\n" {
+	h.send(t, "зарубка", "input")
+	if got := h.conn.String(); got != "s\nсмотреть\nзарубка\n" {
 		t.Fatalf("after the timeout: sent %q", got)
+	}
+}
+
+// lookingDetector answers room blocks in turn and knows смотреть as a look.
+type lookingDetector struct{ queuedWalkDetector }
+
+func (d *lookingDetector) IsLookCommand(command string) bool {
+	return strings.TrimSpace(command) == "смотреть"
+}
+
+// After a timeout the unanswered s stays queued and would hold every later
+// step again. A look the player types goes out at once (it is not movement),
+// is answered with the cellar, and clears the stale step: e is then judged
+// from the cellar alone and refused at once, not held for another timeout.
+func TestDTHoldALookClearsTheStaleStepAfterATimeout(t *testing.T) {
+	h := newHoldHarness(t)
+	h.s.dtHoldTimeout = 300 * time.Millisecond
+	h.s.mapMu.Lock()
+	h.s.mapDetector = &lookingDetector{}
+	h.s.mapMu.Unlock()
+	h.send(t, "s;e", "input")
+	h.s.processLine("Решётка не поддаётся.")
+	waitForWithin(t, 3*time.Second, func() bool { return h.holdNotices(t, "not confirmed in time") == 1 })
+	h.send(t, "смотреть", "input")
+	h.s.mapMu.Lock()
+	h.s.mapDetector = &lookingDetector{queuedWalkDetector{events: []mapper.RoomEvent{cellarBlock}}}
+	h.s.mapMu.Unlock()
+	h.s.processLine("—")
+	h.s.mapMu.Lock()
+	pending := h.s.mapTracker.PendingCount()
+	h.s.mapMu.Unlock()
+	if pending != 0 {
+		t.Fatalf("pending = %d after the look, want the stale step cleared", pending)
+	}
+	h.send(t, "e", "input")
+	if got := h.conn.String(); got != "s\nсмотреть\n" {
+		t.Fatalf("sent %q", got)
+	}
+	if n := h.notices(t); len(n) != 1 || !strings.Contains(n[0], "east") {
+		t.Fatalf("notices %q, want e refused at once", n)
+	}
+}
+
+// A trigger's non-movement command (a heal) and a typed look are not held
+// behind another line's held step: only movement keeps its order.
+func TestDTHoldLetsOtherLinesNonMovementThrough(t *testing.T) {
+	h := newHoldHarness(t)
+	h.send(t, "s;e", "input")
+	if err := h.s.sendTriggerCommand("cast heal", 0, "main"); err != nil {
+		t.Fatal(err)
+	}
+	h.send(t, "смотреть", "input")
+	if got := h.conn.String(); got != "s\ncast heal\nсмотреть\n" {
+		t.Fatalf("sent %q, want the heal and the look at once", got)
+	}
+	h.mudAnswers(grateBlock)
+	if got := h.conn.String(); got != "s\ncast heal\nсмотреть\ne\n" {
+		t.Fatalf("sent %q, want e released after s was confirmed", got)
 	}
 }
 
@@ -149,20 +213,28 @@ func TestDTHoldTimeoutIsReportedToMCP(t *testing.T) {
 	}
 }
 
-// Input typed while a line is held queues behind it and keeps the order.
-func TestDTHoldKeepsTheOrderOfInputTypedMeanwhile(t *testing.T) {
+// Movement typed while a line is held queues behind it and keeps the order;
+// one "queued" notice per hold, however many lines queue.
+func TestDTHoldKeepsTheOrderOfMovementTypedMeanwhile(t *testing.T) {
 	h := newHoldHarness(t)
 	h.send(t, "s;e;w", "input")
-	h.send(t, "смотреть", "key")
+	h.send(t, "n", "key")
+	h.send(t, "n", "input")
 	if got := h.conn.String(); got != "s\n" {
 		t.Fatalf("before the reply: sent %q", got)
 	}
-	if h.holdNotices(t, "is queued") != 1 {
-		t.Fatal("the queued notice is missing")
+	if n := h.holdNotices(t, "is queued"); n != 1 {
+		t.Fatalf("queued notices = %d, want one per hold", n)
 	}
 	h.mudAnswers(grateBlock)
-	if got := h.conn.String(); got != "s\ne\nw\nсмотреть\n" {
-		t.Fatalf("sent %q, want the held line, then the typed command", got)
+	// e and w go; the first n is deadly if e failed and w landed (n from the
+	// niche's west neighbour... (0,1) north of the niche): held again.
+	if got := h.conn.String(); got != "s\ne\nw\n" {
+		t.Fatalf("sent %q, want the held line in order", got)
+	}
+	h.mudAnswers(nicheBlock, grateBlock)
+	if got := h.conn.String(); got != "s\ne\nw\nn\nn\n" {
+		t.Fatalf("sent %q, want the typed n's after e and w were confirmed", got)
 	}
 }
 
@@ -285,5 +357,125 @@ func TestDTHoldAppliesToPassageCommands(t *testing.T) {
 	}
 	if !h.hasLog(t, "Death trap behind \"протиснуться в нишу\" — command not sent.") {
 		t.Fatal("the passage refusal notice is missing")
+	}
+}
+
+// A manual step during a map walk stops the walk (or meets the barrier while a
+// hop is in flight), exactly as without the hold; it is never held behind the
+// walk.
+func TestDTHoldNeverHoldsAStepBehindAWalk(t *testing.T) {
+	h := newHoldHarness(t)
+	st := h.s.StartMapWalk(mapper.Coord{Zone: "Z", X: 1, Y: 1, L: 0})
+	if !st.Active {
+		t.Fatalf("precondition: the walk must start, got %+v", st)
+	}
+	err := h.s.SendCommand("e", "input")
+	if !IsMapWalkManualBarrier(err) {
+		t.Fatalf("manual e during the walk's hop: err=%v, want the barrier", err)
+	}
+	h.s.holdMu.Lock()
+	held := h.s.hold != nil
+	h.s.holdMu.Unlock()
+	if held {
+		t.Fatal("a step during a walk must not be held")
+	}
+	if snap, ok := h.s.MapWalkSnapshot(); ok && snap.Active && snap.State != "stopping" {
+		t.Fatalf("the walk must be stopping: %+v", snap)
+	}
+}
+
+// A release that meets the barrier (another movement holds the hop slot) keeps
+// the step held at the head; it is not a disconnect.
+func TestDTHoldReleaseThatMeetsTheBarrierKeepsWaiting(t *testing.T) {
+	h := newHoldHarness(t)
+	h.send(t, "s;e", "input")
+	h.s.mapWalkMu.Lock()
+	h.s.manualMoveReserved = true
+	h.s.mapWalkMu.Unlock()
+	h.mudAnswers(grateBlock)
+	if got := h.conn.String(); got != "s\n" {
+		t.Fatalf("sent %q", got)
+	}
+	if h.holdNotices(t, "the connection closed") != 0 {
+		t.Fatal("a barrier is not a disconnect")
+	}
+	h.s.mapWalkMu.Lock()
+	h.s.manualMoveReserved = false
+	h.s.mapWalkMu.Unlock()
+	h.s.pokeHold()
+	if got := h.conn.String(); got != "s\ne\n" {
+		t.Fatalf("sent %q, want e once the slot is free", got)
+	}
+}
+
+// The reply that drains the queue may be read while the step is being judged,
+// before the wait starts: the wait looks once more and releases the step.
+func TestDTHoldDoesNotMissADrainBeforeTheWaitStarts(t *testing.T) {
+	h := newHoldHarness(t)
+	h.s.dtHoldTimeout = 5 * time.Second
+	h.send(t, "s", "input")
+	h.mudAnswers(grateBlock)
+	b := newInputBatch("input", false)
+	h.s.holdOutgoing(b, outgoing{text: "e"})
+	b.finishPass(h.s)
+	if got := h.conn.String(); got != "s\ne\n" {
+		t.Fatalf("sent %q, want e released at once", got)
+	}
+}
+
+// A drain without an incoming line — the player re-anchors — releases the step.
+func TestDTHoldIsReleasedByAReAnchor(t *testing.T) {
+	h := newHoldHarness(t)
+	h.send(t, "s;e", "input")
+	if ok, _ := h.s.AnchorMapPosition(mapper.Coord{Zone: "Z", X: 1, Y: 0, L: 0}); !ok {
+		t.Fatal("anchor failed")
+	}
+	if got := h.conn.String(); got != "s\ne\n" {
+		t.Fatalf("sent %q, want e released by the anchor", got)
+	}
+}
+
+// Any other drain is found by the wait's own poll.
+func TestDTHoldPollsForADrainWithoutALine(t *testing.T) {
+	h := newHoldHarness(t)
+	h.send(t, "s;e", "input")
+	h.anchor(1, 0) // straight on the tracker: no line, no poke
+	waitForWithin(t, 2*time.Second, func() bool { return h.conn.String() == "s\ne\n" })
+}
+
+// A timer of an earlier wait never drops a later one.
+func TestDTHoldStaleTimerDoesNotDropAFreshHold(t *testing.T) {
+	h := newHoldHarness(t)
+	h.send(t, "s;e", "input")
+	h.s.holdMu.Lock()
+	oldGen := h.s.hold.gen
+	h.s.holdMu.Unlock()
+	h.mudAnswers(grateBlock) // e released
+	h.anchor(0, 0)
+	h.conn.Reset()
+	h.send(t, "s;e", "input") // a fresh hold
+	h.s.expireHold(oldGen)
+	h.s.holdMu.Lock()
+	alive := h.s.hold != nil && h.s.hold.waiting
+	h.s.holdMu.Unlock()
+	if !alive {
+		t.Fatal("a stale timer dropped the fresh hold")
+	}
+}
+
+// A line whose hold ended on a disconnect sends nothing more, even of what it
+// was still dispatching.
+func TestDTHoldDisconnectedLineSendsNothingMore(t *testing.T) {
+	h := newHoldHarness(t)
+	h.send(t, "s", "input")
+	b := newInputBatch("input", false)
+	h.s.holdOutgoing(b, outgoing{text: "e"})
+	h.s.clearHold(appi18n.MapperDTHoldReasonDisconnect)
+	if err := h.s.dispatchOutgoing(b, outgoing{text: "зарубка"}, false); err != nil {
+		t.Fatal(err)
+	}
+	b.finishPass(h.s)
+	if got := h.conn.String(); got != "s\n" {
+		t.Fatalf("sent %q, the cancelled line must send nothing more", got)
 	}
 }

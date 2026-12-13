@@ -1050,6 +1050,8 @@ func (s *Session) AnchorMapPosition(c mapper.Coord) (ok bool, exact bool) {
 		return false, false
 	}
 	s.BroadcastMapPosition()
+	// The anchor cleared the queue of unconfirmed steps a held one waits for.
+	s.pokeHold()
 	return true, exact
 }
 
@@ -1142,6 +1144,7 @@ func (s *Session) reloadPreservingPositionWithBroadcast(broadcast bool) {
 	if broadcast {
 		s.BroadcastMapPosition()
 	}
+	s.pokeHold()
 }
 
 // TopologyWriteResult reports the outcome of a WriteTopology / UndoTopology call.

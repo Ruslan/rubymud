@@ -12,25 +12,35 @@ import (
 
 // The death-trap guard's hold.
 //
-// A movement that enters a trap only if an earlier unconfirmed step failed (its
-// trap cells come from a shorter prefix of the queue, not from its end) is
-// neither sent nor refused: it is HELD, with everything after it — the rest of
-// its line, non-movement commands included, and any command sent meanwhile from
-// any source — so the order the player typed is kept. When the queue of
-// unconfirmed steps drains (the room blocks arrived, or the refusals were
-// recognised) the held commands are released in order through the same guard:
-// the held step is judged again from the now-known position — sent if safe,
-// refused with the notice if it leads into a trap — and so is every movement
-// after it, which may hold again.
+// A movement that enters a trap only if some unconfirmed steps failed (its trap
+// cells come from a combination of the queue other than all of it succeeding)
+// is neither sent nor refused: it is HELD. Behind it wait the rest of its own
+// line — non-movement commands included, so the line keeps its order — and
+// every MOVEMENT command (a direction, a known passage, #dtallow) sent meanwhile
+// from any source, together with the later commands of those lines. A
+// non-movement command of another line (a trigger's heal, a timer, a typed
+// look, MCP chat, a bare Enter) is not held: only the order of movement is kept
+// across sources. When the queue of unconfirmed steps drains (the room blocks
+// arrived, a refusal was recognised, a look found the player in place, the
+// player re-anchored) the held commands are released in order through the same
+// guard: the held step is judged again from the now-known position — sent if
+// safe, refused with the notice if it leads into a trap — and so is every
+// movement after it, which may hold again.
 //
 // The wait is bounded: without a drain within holdTimeout (the map walk's hop
 // timeout), or when the position goes 🔴/lost, the held step and the rest of
-// its line are dropped with a notice — never sent blind — and the commands of
-// later lines queued behind it go on. A disconnect, the start of a map walk or
-// a death-trap mark change drops everything held, with a notice. There is one
-// hold per session; the one-step permission is read when a held step is judged,
-// so disarming or expiry while it waits applies to it, and a held step that is
-// eventually sent spends it as usual.
+// its line's movement commands are dropped with a notice — never sent blind —
+// while the line's other commands and the commands of later lines go on. A
+// death-trap mark change or the start of a map walk drops every held movement
+// the same way; a disconnect drops everything held. There is one hold per
+// session, released by one runner at a time. The one-step permission is read
+// when a held step is judged, so disarming or expiry while it waits applies to
+// it, and a held step that is eventually sent spends it as usual.
+
+// holdPollInterval is how often a waiting hold looks at the queue of
+// unconfirmed steps by itself, for drains that do not come with an incoming
+// line (a re-anchor, a re-index).
+const holdPollInterval = 200 * time.Millisecond
 
 // outgoing is one command of a line after alias/VM expansion: a MUD command or
 // a #dtallow request, with the log entry a trigger command answers.
@@ -57,10 +67,12 @@ type dtLineBatch struct {
 	refused      int
 	dropped      int // dropped since the last notice
 	droppedTotal int
-	held         int // commands of this batch waiting in the hold
+	held         int  // commands of this batch waiting in the hold
+	inHold       bool // a command of this batch went into the hold: the rest follow it
+	movesDropped bool // its held step's wait ended: the rest of its movement is dropped
+	cancelled    bool // the connection closed while it was held: nothing more is sent
 	sent         []string
 	passDone     bool
-	queuedNoted  bool
 	doneOnce     sync.Once
 	done         chan struct{} // closed when the first pass ended and nothing of the batch is held
 }
@@ -76,10 +88,24 @@ func newTriggerBatch() *dtLineBatch {
 	return &dtLineBatch{source: "trigger", trigger: true, done: make(chan struct{})}
 }
 
-func (b *dtLineBatch) isRefused() bool {
+// stopsMoves: the batch's remaining movement commands are not sent — after a
+// refused step, or after its held step's wait ended.
+func (b *dtLineBatch) stopsMoves() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.refused > 0
+	return b.refused > 0 || b.movesDropped || b.cancelled
+}
+
+func (b *dtLineBatch) isMovesDropped() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.movesDropped || b.cancelled
+}
+
+func (b *dtLineBatch) isCancelled() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.cancelled
 }
 
 func (b *dtLineBatch) refuse() {
@@ -91,6 +117,14 @@ func (b *dtLineBatch) refuse() {
 func (b *dtLineBatch) drop(n int) {
 	b.mu.Lock()
 	b.dropped += n
+	b.droppedTotal += n
+	b.mu.Unlock()
+}
+
+// discard counts n commands not sent without a "rest dropped" notice of their
+// own (the notice that ended the hold covers them).
+func (b *dtLineBatch) discard(n int) {
+	b.mu.Lock()
 	b.droppedTotal += n
 	b.mu.Unlock()
 }
@@ -115,10 +149,21 @@ func (b *dtLineBatch) report() (sent []string, refused, held int) {
 	return append([]string{}, b.sent...), b.refused + b.droppedTotal, b.held
 }
 
-func (b *dtLineBatch) addHeld(n int) {
+// enterHold counts one more command of the batch in the hold and reports
+// whether the batch was in the hold before.
+func (b *dtLineBatch) enterHold() (wasIn bool) {
 	b.mu.Lock()
-	b.held += n
-	b.mu.Unlock()
+	defer b.mu.Unlock()
+	wasIn = b.inHold
+	b.inHold = true
+	b.held++
+	return wasIn
+}
+
+func (b *dtLineBatch) isInHold() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.inHold
 }
 
 // resolveHeld: n held commands of the batch were sent, refused or dropped.
@@ -129,13 +174,16 @@ func (b *dtLineBatch) resolveHeld(n int) {
 	b.maybeDone()
 }
 
-// dropHeld: n held commands of the batch were dropped for good.
-func (b *dtLineBatch) dropHeld(n int) {
+func (b *dtLineBatch) dropMoves() {
 	b.mu.Lock()
-	b.droppedTotal += n
-	b.held -= n
+	b.movesDropped = true
 	b.mu.Unlock()
-	b.maybeDone()
+}
+
+func (b *dtLineBatch) cancel() {
+	b.mu.Lock()
+	b.cancelled = true
+	b.mu.Unlock()
 }
 
 func (b *dtLineBatch) maybeDone() {
@@ -145,15 +193,6 @@ func (b *dtLineBatch) maybeDone() {
 	if done {
 		b.doneOnce.Do(func() { close(b.done) })
 	}
-}
-
-// firstQueued reports, once, that a command of this batch waits behind a hold.
-func (b *dtLineBatch) firstQueued() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	first := !b.queuedNoted
-	b.queuedNoted = true
-	return first
 }
 
 // flushNotice writes the "rest dropped" notice for drops since the last one.
@@ -185,11 +224,13 @@ type heldCommand struct {
 
 // dtHold is the session's one hold: queue[0] is the held step while waiting.
 type dtHold struct {
-	queue   []heldCommand
-	waiting bool
-	running bool // a runHold is releasing the queue; there is never a second
-	gen     uint64
-	timer   *time.Timer
+	queue       []heldCommand
+	waiting     bool
+	running     bool // a runHold is releasing the queue; there is never a second
+	queuedNoted bool // the "queued behind the hold" notice was written
+	gen         uint64
+	deadline    time.Time
+	timer       *time.Timer
 }
 
 // holdTimeout bounds the wait for the queue of unconfirmed steps.
@@ -200,19 +241,36 @@ func (s *Session) holdTimeout() time.Duration {
 	return mapWalkHopTimeout
 }
 
-// queueBehindHold puts a command behind the current hold, if there is one.
+// isMovementItem: does the command take part in the order of movement — a
+// direction word, a known passage command, or #dtallow (the permission applies
+// to the next step after it)?
+func (s *Session) isMovementItem(item outgoing) bool {
+	if item.dtAllow {
+		return true
+	}
+	if _, move := s.moveDir(item.text); move {
+		return true
+	}
+	return s.mayBePassage(item.text)
+}
+
+// queueBehindHold puts a command behind the current hold, if there is one and
+// the command has to keep its place: a movement command, or any command of a
+// line that already has one in the hold.
 func (s *Session) queueBehindHold(b *dtLineBatch, item outgoing) bool {
 	s.holdMu.Lock()
 	h := s.hold
-	if h == nil {
+	if h == nil || (!b.isInHold() && !s.isMovementItem(item)) {
 		s.holdMu.Unlock()
 		return false
 	}
 	h.queue = append(h.queue, heldCommand{batch: b, item: item})
-	b.addHeld(1)
-	first := b.firstQueued()
+	notice := !b.enterHold() && !h.queuedNoted
+	if notice {
+		h.queuedNoted = true
+	}
 	s.holdMu.Unlock()
-	if first && !item.dtAllow {
+	if notice {
 		s.appendLocalNotice(appi18n.Message(s.appLocale(), appi18n.MapperDTHoldQueued, map[string]string{"command": item.text}))
 	}
 	return true
@@ -227,24 +285,76 @@ func (s *Session) holdOutgoing(b *dtLineBatch, item outgoing) {
 		s.hold = h
 	}
 	h.queue = append([]heldCommand{{batch: b, item: item}}, h.queue...)
-	b.addHeld(1)
-	b.firstQueued()
+	b.enterHold()
+	h.deadline = time.Now().Add(s.holdTimeout())
+	s.startWaitLocked(h)
+	s.holdMu.Unlock()
+	s.appendLocalNotice(appi18n.Message(s.appLocale(), appi18n.MapperDTHoldWaiting, map[string]string{"command": item.text}))
+	// The reply that drains the queue may have been read while this step was
+	// being judged, before the wait began: look once more now.
+	s.checkHold()
+}
+
+// startWaitLocked starts (or resumes) h's wait until h.deadline, polling the
+// queue of unconfirmed steps meanwhile. Caller holds holdMu.
+func (s *Session) startWaitLocked(h *dtHold) {
 	h.waiting = true
 	s.holdWaiting.Store(true)
 	s.holdGen++
-	gen := s.holdGen
-	h.gen = gen
+	h.gen = s.holdGen
 	if h.timer != nil {
 		h.timer.Stop()
 	}
-	h.timer = time.AfterFunc(s.holdTimeout(), func() { s.expireHold(gen) })
-	s.holdMu.Unlock()
-	s.appendLocalNotice(appi18n.Message(s.appLocale(), appi18n.MapperDTHoldWaiting, map[string]string{"command": item.text}))
+	s.armHoldTimerLocked(h, h.gen)
 }
 
-// checkHold is called after an incoming line was reconciled while a step is
-// held: a drained queue releases it, a lost position drops its line.
+// armHoldTimerLocked schedules the next look at the hold: a poll, or the
+// timeout when the deadline comes first. Caller holds holdMu.
+func (s *Session) armHoldTimerLocked(h *dtHold, gen uint64) {
+	wait := time.Until(h.deadline)
+	if wait <= 0 {
+		wait = time.Millisecond
+	}
+	if wait > holdPollInterval {
+		h.timer = time.AfterFunc(holdPollInterval, func() { s.pollHold(gen) })
+		return
+	}
+	h.timer = time.AfterFunc(wait, func() { s.expireHold(gen) })
+}
+
+// pollHold looks at the queue of unconfirmed steps of the wait gen, and plans
+// the next look if it still waits.
+func (s *Session) pollHold(gen uint64) {
+	s.checkHold()
+	s.holdMu.Lock()
+	h := s.hold
+	if h != nil && h.waiting && h.gen == gen {
+		s.armHoldTimerLocked(h, gen)
+	}
+	s.holdMu.Unlock()
+}
+
+// pokeHold checks a waiting hold; cheap when there is none.
+func (s *Session) pokeHold() {
+	if s.holdWaiting.Load() {
+		s.checkHold()
+	}
+}
+
+// checkHold: a drained queue releases the held step, a lost position drops its
+// line's movement.
 func (s *Session) checkHold() {
+	s.holdMu.Lock()
+	h := s.hold
+	waiting := h != nil && h.waiting
+	gen := uint64(0)
+	if waiting {
+		gen = h.gen
+	}
+	s.holdMu.Unlock()
+	if !waiting {
+		return
+	}
 	s.mapMu.Lock()
 	lost, drained := true, false
 	if s.mapTracker != nil {
@@ -255,17 +365,17 @@ func (s *Session) checkHold() {
 	s.mapMu.Unlock()
 	switch {
 	case lost:
-		s.dropHeldLine(appi18n.MapperDTHoldLost)
+		s.dropHeldLine(appi18n.MapperDTHoldLost, gen)
 	case drained:
-		s.resumeHold()
+		s.resumeHold(gen)
 	}
 }
 
-// resumeHold releases a waiting hold.
-func (s *Session) resumeHold() {
+// resumeHold releases the wait gen.
+func (s *Session) resumeHold(gen uint64) {
 	s.holdMu.Lock()
 	h := s.hold
-	if h == nil || !h.waiting {
+	if h == nil || !h.waiting || h.gen != gen {
 		s.holdMu.Unlock()
 		return
 	}
@@ -317,6 +427,19 @@ func (s *Session) runHold(h *dtHold) {
 			touched = append(touched, next.batch)
 		}
 		err := s.dispatchOutgoing(next.batch, next.item, true)
+		if IsMapWalkManualBarrier(err) {
+			// A map walk's hop is in flight (the attempt asked it to stop): the
+			// step keeps its place and the wait goes on, against the same
+			// deadline, until the hop is answered.
+			s.holdMu.Lock()
+			if s.hold == h {
+				h.queue = append([]heldCommand{next}, h.queue...)
+				s.startWaitLocked(h)
+			}
+			h.running = false
+			s.holdMu.Unlock()
+			break
+		}
 		next.batch.resolveHeld(1)
 		if err != nil {
 			log.Printf("held command %q failed: %v", next.item.text, err)
@@ -338,51 +461,36 @@ func containsBatch(list []*dtLineBatch, b *dtLineBatch) bool {
 	return false
 }
 
-// expireHold ends the wait started as generation gen when nothing released it.
+// expireHold ends the wait gen when nothing released it in time.
 func (s *Session) expireHold(gen uint64) {
-	s.holdMu.Lock()
-	h := s.hold
-	stale := h == nil || !h.waiting || h.gen != gen
-	s.holdMu.Unlock()
-	if !stale {
-		s.dropHeldLine(appi18n.MapperDTHoldTimedOut)
-	}
+	s.dropHeldLine(appi18n.MapperDTHoldTimedOut, gen)
 }
 
-// dropHeldLine drops the held step and the rest of its line, with the notice
-// key, and lets the commands of later lines go on.
-func (s *Session) dropHeldLine(key appi18n.Key) {
+// dropHeldLine ends the wait gen without sending the held step: it and the
+// rest of its line's movement commands are dropped with the notice key; the
+// line's other commands and the commands of later lines go on.
+func (s *Session) dropHeldLine(key appi18n.Key, gen uint64) {
 	s.holdMu.Lock()
 	h := s.hold
-	if h == nil || !h.waiting || len(h.queue) == 0 {
+	if h == nil || !h.waiting || h.gen != gen || len(h.queue) == 0 {
 		s.holdMu.Unlock()
 		return
 	}
 	head := h.queue[0]
-	keep := make([]heldCommand, 0, len(h.queue))
-	n := 0
-	for _, c := range h.queue {
-		if c.batch == head.batch {
-			n++
-		} else {
-			keep = append(keep, c)
-		}
-	}
-	h.queue = keep
+	h.queue = h.queue[1:]
+	head.batch.dropMoves()
 	s.stopWaitLocked(h)
-	if len(keep) == 0 {
-		s.hold = nil
-	}
 	s.holdMu.Unlock()
-	head.batch.dropHeld(n)
-	s.appendLocalNotice(appi18n.Message(s.appLocale(), key, map[string]string{"command": head.item.text, "count": strconv.Itoa(n)}))
-	if len(keep) > 0 {
-		s.runHold(h)
-	}
+	head.batch.discard(1)
+	head.batch.resolveHeld(1)
+	s.appendLocalNotice(appi18n.Message(s.appLocale(), key, map[string]string{"command": head.item.text}))
+	s.runHold(h)
 }
 
-// clearHold drops everything held, with a notice naming why (reason is one of
-// the MapperDTHoldReason keys).
+// clearHold ends the hold for reason (one of the MapperDTHoldReason keys). On a
+// disconnect nothing held is sent; otherwise (a map walk started, a death-trap
+// mark changed) every held movement command is dropped and the other held
+// commands go out in order.
 func (s *Session) clearHold(reason appi18n.Key) {
 	s.holdMu.Lock()
 	h := s.hold
@@ -390,19 +498,41 @@ func (s *Session) clearHold(reason appi18n.Key) {
 		s.holdMu.Unlock()
 		return
 	}
-	s.hold = nil
 	s.stopWaitLocked(h)
-	queue := h.queue
-	h.queue = nil
-	s.holdMu.Unlock()
+	queue := append([]heldCommand(nil), h.queue...)
+	moves := 0
 	for _, c := range queue {
-		c.batch.dropHeld(1)
+		if s.isMovementItem(c.item) {
+			moves++
+		}
 	}
-	if len(queue) > 0 {
+	disconnect := reason == appi18n.MapperDTHoldReasonDisconnect
+	if disconnect {
+		s.hold = nil
+		h.queue = nil
+	}
+	s.holdMu.Unlock()
+	count := moves
+	if disconnect {
+		count = len(queue)
+	}
+	for _, c := range queue {
+		if disconnect {
+			c.batch.cancel()
+			c.batch.discard(1)
+			c.batch.resolveHeld(1)
+		} else {
+			c.batch.dropMoves()
+		}
+	}
+	if count > 0 {
 		locale := s.appLocale()
 		s.appendLocalNotice(appi18n.Message(locale, appi18n.MapperDTHoldCleared, map[string]string{
-			"count":  strconv.Itoa(len(queue)),
+			"count":  strconv.Itoa(count),
 			"reason": appi18n.Message(locale, reason, nil),
 		}))
+	}
+	if !disconnect {
+		s.runHold(h)
 	}
 }
