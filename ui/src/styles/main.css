@@ -1396,6 +1396,33 @@ body {
   opacity: 0.45;
   cursor: not-allowed;
 }
+/* «Разрешить шаг в ловушку»: a compact skull toggle; the label is its
+   accessible name and tooltip. Armed, it turns red and keeps a ring so the
+   one-step permission cannot go unnoticed. */
+.map-pane__dt-allow {
+  background: #170d0d;
+  color: #f0caca;
+  border: 1px solid #5a2c2c;
+  border-radius: 5px;
+  width: 26px;
+  height: 26px;
+  box-sizing: border-box;
+  padding: 0;
+  font: inherit;
+  font-size: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.map-pane__dt-allow::before { content: "\2620"; font-size: 14px; }
+.map-pane__dt-allow:hover:not(:disabled) { background: #321414; border-color: #e85454; }
+.map-pane__dt-allow:focus-visible { outline: 2px solid #ff8a8a; outline-offset: 1px; }
+.map-pane__dt-allow.on {
+  background: #b32424;
+  border-color: #ff8a8a;
+  color: #fff;
+  box-shadow: 0 0 0 2px rgba(255, 93, 93, 0.45);
+}
+.map-pane__dt-allow:disabled { opacity: 0.45; cursor: not-allowed; }
 .map-pane__walk-progress {
   min-width: 0;
   max-width: 52px;

@@ -85,7 +85,14 @@ export function blockedFaceDirs(r: SlimRoom): string[] {
 export interface PaintRecord {
   walls: string[];
   overlaps: string[];
+  // Death-trap marks the last paint drew on the active floor, sorted: a marked
+  // room as "zone:x,y,l:room", a marked empty coordinate as "zone:x,y,l:empty".
+  deathTraps: string[];
 }
+
+// The death-trap red. A marked room is filled with it (like a native is_dt
+// room); a marked EMPTY coordinate gets a dashed square of it with a cross.
+const DT_RED = "rgba(255,93,93,.9)";
 
 interface DisplayOverlap {
   room: SlimRoom; // the first room drawn there: where the marker goes
@@ -241,7 +248,10 @@ export class MapRenderer {
   // fix for the "murk" band of stale pixels at the bottom of the map. Torn down
   // in destroy().
   private resizeObserver: ResizeObserver | null = null;
-  private record: PaintRecord = { walls: [], overlaps: [] };
+  private record: PaintRecord = { walls: [], overlaps: [], deathTraps: [] };
+  // Logical "x,y,l" keys of this zone's coordinates that carry a death-trap
+  // annotation, with or without a room (map pane: /death-traps).
+  private deathTraps = new Map<string, ZoneCoord>();
   // Display cells shown by more than one room, recomputed only when the room
   // list changes (a pan or zoom paint just filters them by floor).
   private overlaps: DisplayOverlap[] = [];
@@ -251,6 +261,10 @@ export class MapRenderer {
   // Click on the candidate (ghost) cell — there is no SlimRoom to pass because
   // the cell does not exist in the map yet.
   onGhostClick?: (ghost: GhostCell, clientX: number, clientY: number) => void;
+  // Click on an EMPTY cell of the active floor (no room shown and none stored
+  // there, not the candidate cell, not an edge). The pane decides whether that
+  // cell gets a menu (a neighbour of the player, or a marked death trap).
+  onEmptyCellClick?: (cell: ZoneCoord, clientX: number, clientY: number) => void;
   // Click on the BOUNDARY between `room` and its grid neighbour in `dir` — the
   // edge editor. `room`/`dir` identify the boundary canonically (see edgeAt).
   onEdgeClick?: (
@@ -328,6 +342,7 @@ export class MapRenderer {
     this.zoneName = "";
     this.rooms = [];
     this.coords.clear();
+    this.deathTraps = new Map();
     this.bounds = { minx: 0, miny: 0, maxx: 0, maxy: 0 };
     this.levels = [];
     this.overlaps = [];
@@ -520,14 +535,32 @@ export class MapRenderer {
 
   // The last paint's record (see PaintRecord).
   paintRecord(): PaintRecord {
-    return { walls: [...this.record.walls], overlaps: [...this.record.overlaps] };
+    return { walls: [...this.record.walls], overlaps: [...this.record.overlaps], deathTraps: [...this.record.deathTraps] };
+  }
+
+  // The zone's death-trap annotations (logical coordinates). A marked room is
+  // drawn like a native is_dt room; a marked coordinate with no room gets its
+  // own mark, so an unknown neighbour the player marked stays visible.
+  setDeathTraps(cells: ZoneCoord[]): void {
+    this.deathTraps = new Map(cells.map((c) => [this.key(c), { x: c.x, y: c.y, l: c.l }]));
+    this.render();
+  }
+
+  isDeathTrapMarked(cell: ZoneCoord): boolean {
+    return this.deathTraps.has(this.key(cell));
+  }
+
+  // Whether a room of the loaded zone stands at this LOGICAL coordinate.
+  hasRoomAt(cell: ZoneCoord): boolean {
+    return this.coords.has(this.key(cell));
   }
 
   private paint(): void {
-    this.record = { walls: [], overlaps: [] };
+    this.record = { walls: [], overlaps: [], deathTraps: [] };
     this.paintLayers();
     this.record.walls.sort();
     this.record.overlaps.sort();
+    this.record.deathTraps.sort();
     // Opt-in readout for the live E2E: the page defines the object before the
     // app loads; production never does, so this is one property read.
     const probe = (globalThis as { __rubymudMapProbe?: unknown }).__rubymudMapProbe;
@@ -563,6 +596,7 @@ export class MapRenderer {
     if (this.ghost && this.ghost.l === AL) {
       this.paintGhost(this.ghost, S, half);
     }
+    this.paintEmptyDeathTraps(S, half, AL);
     if (this.rooms.length === 0) {
       // Nothing to draw for rooms — but the player marker still must paint.
       this.paintScannedFrontier(S, half, AL);
@@ -699,7 +733,8 @@ export class MapRenderer {
         const hR = co.has(`${r.x},${r.y + 1},${r.l}`);
         const vU = co.has(`${r.x - 1},${r.y},${r.l}`);
         const vD = co.has(`${r.x + 1},${r.y},${r.l}`);
-        ctx.fillStyle = r.s ? "rgba(255,93,93,.7)" : "rgba(47,138,82,.6)";
+        const dt = this.roomIsDeathTrap(r);
+        ctx.fillStyle = dt ? "rgba(255,93,93,.7)" : "rgba(47,138,82,.6)";
         const thin = Math.max(2, 4 * S);
         const span = CELL * S;
         const axis = pipeAxis(r.ch, { hL, hR, vU, vD });
@@ -718,8 +753,8 @@ export class MapRenderer {
         // Named room square. A future room-thumbnail layer would draw here in
         // place of the flat fill; the seam is intentionally left open.
         const emo = r.i != null ? EMOJI[r.i] : undefined;
-        ctx.fillStyle = r.s
-          ? "rgba(255,93,93,.9)"
+        ctx.fillStyle = this.roomIsDeathTrap(r)
+          ? DT_RED
           : emo
             ? "rgba(47,138,82,.6)"
             : "rgba(47,138,82,.85)";
@@ -1026,6 +1061,50 @@ export class MapRenderer {
     ctx.fill();
   }
 
+  // A room is drawn as a death trap when the map data says so (`s`, is_dt) or
+  // the player marked its coordinate. Recorded for the paint record.
+  private roomIsDeathTrap(r: SlimRoom): boolean {
+    const dt = r.s || this.deathTraps.has(this.key(r));
+    if (dt) this.record.deathTraps.push(`${r.z}:${this.key(r)}:room`);
+    return dt;
+  }
+
+  // Marked coordinates of the active floor with no room: a dashed red square
+  // with a red cross, at the logical position (an empty cell has no display
+  // override). Drawn under the rooms, like the candidate cell.
+  private paintEmptyDeathTraps(S: number, half: number, AL: number): void {
+    if (this.deathTraps.size === 0) return;
+    const ctx = this.ctx;
+    for (const [key, { x, y, l }] of this.deathTraps) {
+      if (this.coords.has(key)) continue;
+      if (l !== AL) continue;
+      const cx = y * CELL * S + this.view.ox;
+      const cy = x * CELL * S + this.view.oy;
+      ctx.save();
+      ctx.fillStyle = "rgba(255,93,93,.18)";
+      this.roundRect(cx - half, cy - half, half * 2, half * 2, 3 * S);
+      ctx.fill();
+      ctx.setLineDash([Math.max(2, 3 * S), Math.max(2, 3 * S)]);
+      ctx.lineWidth = Math.max(1, 1.5 * S);
+      ctx.strokeStyle = DT_RED;
+      this.roundRect(cx - half, cy - half, half * 2, half * 2, 3 * S);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineWidth = Math.max(2, 2.5 * S);
+      const arm = half * 0.6;
+      ctx.beginPath();
+      ctx.moveTo(cx - arm, cy - arm);
+      ctx.lineTo(cx + arm, cy + arm);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx + arm, cy - arm);
+      ctx.lineTo(cx - arm, cy + arm);
+      ctx.stroke();
+      ctx.restore();
+      this.record.deathTraps.push(`${this.zoneName}:${key}:empty`);
+    }
+  }
+
   // Draw the candidate cell: dashed square in the confidence colour plus the
   // live room name underneath when the pane knows one. setLineDash is reset
   // afterwards so nothing else in the frame inherits the dash.
@@ -1276,6 +1355,21 @@ export class MapRenderer {
     return null;
   }
 
+  // Hit-test an EMPTY logical cell of the active floor: the cell whose click box
+  // (same size as a room's) holds the point and where no room is stored. Only
+  // called after rooms, the candidate cell and edges missed.
+  private emptyCellAt(px: number, py: number): ZoneCoord | null {
+    const step = CELL * this.view.s;
+    if (step <= 0) return null;
+    const y = Math.round((px - this.view.ox) / step);
+    const x = Math.round((py - this.view.oy) / step);
+    const half = this.hitHalf();
+    if (Math.abs(px - (y * step + this.view.ox)) > half || Math.abs(py - (x * step + this.view.oy)) > half) return null;
+    const cell = { x, y, l: this.level };
+    if (this.coords.has(this.key(cell))) return null;
+    return cell;
+  }
+
   private attach(): void {
     const cv = this.canvas;
     const signal = this.listeners.signal;
@@ -1335,7 +1429,12 @@ export class MapRenderer {
         return;
       }
       const edge = this.edgeAt(px, py);
-      if (edge) this.onEdgeClick?.(edge.room, edge.dir, e.clientX, e.clientY);
+      if (edge) {
+        this.onEdgeClick?.(edge.room, edge.dir, e.clientX, e.clientY);
+        return;
+      }
+      const empty = this.emptyCellAt(px, py);
+      if (empty) this.onEmptyCellClick?.(empty, e.clientX, e.clientY);
     };
     const finish = (e: MouseEvent | PointerEvent, cancelled = false) => {
       if (this.selecting) {

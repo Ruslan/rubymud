@@ -72,6 +72,8 @@ export interface ServerMessage {
   // property of the MUD on the other end, so the map pane must take it from here
   // rather than hold a constant — a constant would show "откр две" on a Diku.
   mapper_door_open?: string;
+  // map_dt_allow: the session's one-step permission to walk into a death trap.
+  map_dt_allow?: boolean;
   status?: string;
   history?: string[];
   hotkeys?: Hotkey[];

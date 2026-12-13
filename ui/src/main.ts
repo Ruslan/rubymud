@@ -716,6 +716,8 @@ function attachSocketHandlers(target: WebSocket) {
     if (message.type === "status") {
       updateConnectionStatus(message.status || "connected");
       if (message.status === "disconnected" || message.status === "no session") {
+        // The permission belongs to the closed connection (the server drops it).
+        renderer.handleDeathTrapAllow(false);
         renderer.handleMapWalk({
           active: false,
           current: 0,
@@ -891,6 +893,13 @@ function attachSocketHandlers(target: WebSocket) {
           text: `\u001b[31m[mapper] ${message.mapper_profile_error}\u001b[0m`,
         });
       }
+    }
+
+    if (message.type === "map_dt_allow") {
+      renderer.handleDeathTrapAllow(message.map_dt_allow === true);
+    }
+    if (message.type === "annotations_changed" && message.map_set_id != null) {
+      renderer.handleAnnotationsChanged(message.map_set_id, message.zone ?? "");
     }
 
     if (message.type === "map_walk") {

@@ -228,6 +228,16 @@ async function failedResponseMessage(res: Response): Promise<string> {
   return text || `HTTP ${res.status}`;
 }
 
+// A grid neighbour (N/S/E/W/U/D, same zone) of the player's valid position:
+// the cells a single step could enter, where marking an unknown cell matters.
+export function isNeighbourOfPlayer(
+  pos: PlayerPosition | null,
+  cell: { z: string; x: number; y: number; l: number },
+): boolean {
+  if (!pos?.valid || pos.zone !== cell.z) return false;
+  return Math.abs(pos.x - cell.x) + Math.abs(pos.y - cell.y) + Math.abs(pos.l - cell.l) === 1;
+}
+
 // Server reason code of a walk that reached its target. walk_reason itself is
 // localized, so completion must be recognised by code.
 const WALK_COMPLETED_CODE = "mapper.walk.completed";
@@ -314,6 +324,13 @@ export class MapPaneController {
   private attrWriteTail = new Map<string, Promise<void>>();
   private selectionToggle: HTMLButtonElement;
   private recordingToggle: HTMLButtonElement;
+  // «Разрешить шаг в ловушку»: the session's one-step permission (server state,
+  // map_dt_allow). Shows the armed state; pressing it again withdraws it.
+  private dtAllowButton: HTMLButtonElement;
+  private dtAllowArmed = false;
+  // Death-trap annotations per zone of the current set (logical coordinates,
+  // with or without a room), from /api/map-sets/{id}/death-traps.
+  private deathTrapCache = new Map<string, ZoneCoord[]>();
   private recordingState: MapRecordingState = { mode: "off", pending: 0, revision: 0 };
   private reconciliationDialog: HTMLDialogElement | null = null;
   private reconciliationOpener: HTMLElement | null = null;
@@ -373,6 +390,13 @@ export class MapPaneController {
     this.recordingToggle.setAttribute("aria-pressed", "false");
     this.recordingToggle.addEventListener("click", () => void this.toggleMapRecording());
     bar.appendChild(this.recordingToggle);
+
+    this.dtAllowButton = document.createElement("button");
+    this.dtAllowButton.type = "button";
+    this.dtAllowButton.className = "map-pane__dt-allow";
+    this.dtAllowButton.addEventListener("click", () => void this.toggleDeathTrapAllow());
+    bar.appendChild(this.dtAllowButton);
+    this.renderDeathTrapAllow();
 
     this.selectionToggle = document.createElement("button");
     this.selectionToggle.type = "button";
@@ -559,6 +583,15 @@ export class MapPaneController {
         clientX,
         clientY,
       );
+    // An empty cell gets a menu only where marking it makes sense: next to the
+    // player (the unknown neighbour a step would enter) or where a death-trap
+    // mark already is (to take it back). Elsewhere a click on empty map still
+    // does nothing.
+    this.renderer.onEmptyCellClick = (cell, clientX, clientY) => {
+      const target = { z: this.currentZone, x: cell.x, y: cell.y, l: cell.l };
+      if (!this.renderer.isDeathTrapMarked(cell) && !isNeighbourOfPlayer(this.lastPosition, target)) return;
+      this.openCellMenu(target, null, clientX, clientY, { empty: true });
+    };
     // Click on the boundary BETWEEN two cells opens the edge editor — a separate
     // surface from the cell menu, because an edge is two directed facts and a cell
     // menu can only speak about one cell.
@@ -650,6 +683,7 @@ export class MapPaneController {
     if (followText) followText.textContent = next.t('follow');
     this.confidenceBadge.title = next.t('trackerConfidence');
     this.recordingToggle.setAttribute('aria-label', next.t('recordingDiagnostic'));
+    this.renderDeathTrapAllow();
     this.walkResumeButton.textContent = next.t('continue');
     this.walkResumeButton.title = next.t('continueWalk');
     this.walkResumeButton.setAttribute('aria-label', next.t('continueWalk'));
@@ -700,6 +734,7 @@ export class MapPaneController {
     const preserveView = opts.preserveView === true;
     const preferredZone = preserveView ? this.currentZone : undefined;
     this.zoneCache.clear();
+    this.deathTrapCache.clear();
     await this.loadMapSet({
       preferredZone,
       preserveView: preferredZone !== undefined,
@@ -930,6 +965,8 @@ export class MapPaneController {
       if (this.zoneSelect.value !== zone) this.zoneSelect.value = zone;
       if (preserveTransform) this.renderer.replaceRooms(rooms);
       else this.renderer.setZone(zone, rooms);
+      this.renderer.setDeathTraps(this.deathTrapCache.get(zone) ?? []);
+      void this.loadDeathTraps(zone, mapSetID);
       this.buildFloorStack();
       // Re-place the marker if the player is in this zone.
       if (this.lastPosition?.valid && this.lastPosition.zone === zone) {
@@ -2013,9 +2050,12 @@ export class MapPaneController {
     room: SlimRoom | null,
     clientX: number,
     clientY: number,
+    opts: { empty?: boolean } = {},
   ): void {
     this.closeCellMenu();
     const pos = this.lastPosition;
+    const emptyCell = opts.empty === true && room === null;
+    const dtMarked = this.renderer.isDeathTrapMarked(cell);
 
     const menu = document.createElement("div");
     menu.className = "map-cell-menu";
@@ -2110,21 +2150,31 @@ export class MapPaneController {
         menu.appendChild(box);
       }
     }
-    const recordBtn = this.menuButton(
-      rec.label,
-      () => void this.recordRoom(cell),
-    );
-    recordBtn.classList.add("map-cell-menu__record");
-    if (!recEnabled) {
-      recordBtn.disabled = true;
-      recordBtn.title = recReason;
+    // An empty neighbour is not where the player stands: nothing to record.
+    if (!emptyCell) {
+      const recordBtn = this.menuButton(
+        rec.label,
+        () => void this.recordRoom(cell),
+      );
+      recordBtn.classList.add("map-cell-menu__record");
+      if (!recEnabled) {
+        recordBtn.disabled = true;
+        recordBtn.title = recReason;
+      }
+      menu.appendChild(recordBtn);
     }
-    menu.appendChild(recordBtn);
+
+    // Death-trap mark: on a room, on the candidate cell and on an empty cell.
+    this.appendDeathTrapItem(menu, cell, room, dtMarked);
 
     // 3) "Идти сюда" — insert into chat OR send to server. A candidate cell has
-    // no room in the map, so there is nothing to route to yet.
+    // no room in the map, so there is nothing to route to yet. A marked empty
+    // cell keeps the route items: the server refuses a death-trap target and
+    // the pane shows why, instead of the action silently missing.
     if (room) {
       this.appendRouteItems(menu, cell, room, pos);
+    } else if (emptyCell && dtMarked) {
+      this.appendRouteItems(menu, cell, { h: this.i18n.t('deathTrapCell') }, pos);
     }
 
     // 4) Hand-drawn VERTICAL marks (U/D). The boundary popup cannot reach these:
@@ -2217,6 +2267,117 @@ export class MapPaneController {
     });
     details.appendChild(save);
     menu.appendChild(details);
+  }
+
+  // «Пометить смертельной ловушкой» / «Снять пометку ловушки». A native is_dt
+  // room comes from the map data and has no annotation to take back.
+  private appendDeathTrapItem(
+    menu: HTMLElement,
+    cell: { z: string; x: number; y: number; l: number },
+    room: SlimRoom | null,
+    marked: boolean,
+  ): void {
+    if (!marked && room?.s) return;
+    const btn = this.menuButton(
+      this.i18n.t(marked ? 'unmarkDeathTrap' : 'markDeathTrap'),
+      () => void this.writeDeathTrapMark(cell, !marked),
+    );
+    btn.classList.add(marked ? "map-cell-menu__dt-unmark" : "map-cell-menu__dt-mark");
+    btn.title = this.i18n.t('markDeathTrapTitle');
+    if (this.config.sessionID == null) btn.disabled = true;
+    menu.appendChild(btn);
+  }
+
+  private async writeDeathTrapMark(cell: { z: string; x: number; y: number; l: number }, dt: boolean): Promise<void> {
+    if (this.config.sessionID == null) {
+      this.setStatus(this.i18n.t('noSessionUpdate'));
+      return;
+    }
+    try {
+      const res = await fetchWithToken(`/api/sessions/${this.config.sessionID}/map-cell-dt`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ zone: cell.z, x: cell.x, y: cell.y, l: cell.l, dt }),
+      });
+      if (!res.ok) throw new Error(await failedResponseMessage(res));
+      const data: { ok?: boolean; dt?: boolean; map_set_id?: number; reason?: string } = await res.json();
+      if (!data.ok) throw new Error(data.reason ?? "?");
+      // The write's own answer updates this pane at once; annotations_changed
+      // refreshes every other pane and tab.
+      if (data.map_set_id === this.mapSetID) {
+        const list = (this.deathTrapCache.get(cell.z) ?? []).filter((c) => !(c.x === cell.x && c.y === cell.y && c.l === cell.l));
+        if (data.dt) list.push({ x: cell.x, y: cell.y, l: cell.l });
+        this.deathTrapCache.set(cell.z, list);
+        if (cell.z === this.currentZone) this.renderer.setDeathTraps(list);
+      }
+      if (data.reason) this.setStatus(data.reason, { autoHide: true });
+    } catch (err) {
+      this.setStatus(this.i18n.t('deathTrapMarkFailed', { error: err instanceof Error ? err.message : String(err) }), { sticky: true });
+    }
+  }
+
+  // Fetch one zone's death-trap marks. Best-effort: without them the map still
+  // draws native is_dt rooms, and the server guard does not depend on them.
+  private async loadDeathTraps(zone: string, mapSetID: number | null): Promise<void> {
+    if (mapSetID == null || zone === "") return;
+    try {
+      const res = await fetchWithToken(`/api/map-sets/${mapSetID}/death-traps?zone=${encodeURIComponent(zone)}`);
+      if (!res.ok) return;
+      const data: unknown = await res.json();
+      if (!Array.isArray(data) || this.disposed || mapSetID !== this.mapSetID) return;
+      const cells: ZoneCoord[] = [];
+      for (const item of data) {
+        if (!item || typeof item !== "object") continue;
+        const { x, y, l } = item as { x?: unknown; y?: unknown; l?: unknown };
+        if (typeof x === "number" && typeof y === "number" && typeof l === "number") cells.push({ x, y, l });
+      }
+      this.deathTrapCache.set(zone, cells);
+      if (zone === this.currentZone) {
+        this.renderer.setDeathTraps(cells);
+        this.reconcileCellMenu();
+      }
+    } catch {
+      // keep the last known marks
+    }
+  }
+
+  // annotations_changed: a mark changed somewhere in this set.
+  onAnnotationsChanged(mapSetID: number, zone: string): void {
+    if (mapSetID !== this.mapSetID) return;
+    if (zone) this.deathTrapCache.delete(zone);
+    else this.deathTrapCache.clear();
+    if (!zone || zone === this.currentZone) void this.loadDeathTraps(this.currentZone, this.mapSetID);
+  }
+
+  // map_dt_allow from the server (any tab, the console, a reconnect).
+  onDeathTrapAllow(armed: boolean): void {
+    this.dtAllowArmed = armed;
+    this.renderDeathTrapAllow();
+  }
+
+  private renderDeathTrapAllow(): void {
+    const armed = this.dtAllowArmed;
+    this.dtAllowButton.textContent = this.i18n.t(armed ? 'dtAllowArmed' : 'dtAllow');
+    this.dtAllowButton.title = this.i18n.t(armed ? 'dtAllowArmedTitle' : 'dtAllowTitle');
+    this.dtAllowButton.setAttribute("aria-pressed", armed ? "true" : "false");
+    this.dtAllowButton.classList.toggle("on", armed);
+    this.dtAllowButton.disabled = this.config.sessionID == null;
+  }
+
+  private async toggleDeathTrapAllow(): Promise<void> {
+    if (this.config.sessionID == null) return;
+    try {
+      const res = await fetchWithToken(`/api/sessions/${this.config.sessionID}/map-dt-allow`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ armed: !this.dtAllowArmed }),
+      });
+      if (!res.ok) throw new Error(await failedResponseMessage(res));
+      const data: { armed?: boolean } = await res.json();
+      this.onDeathTrapAllow(data.armed === true);
+    } catch (err) {
+      this.setStatus(this.i18n.t('dtAllowFailed', { error: err instanceof Error ? err.message : String(err) }), { sticky: true });
+    }
   }
 
   private async deleteLeafRoom(room: SlimRoom): Promise<void> {
@@ -2639,7 +2800,7 @@ export class MapPaneController {
   private appendRouteItems(
     menu: HTMLElement,
     cell: { z: string; x: number; y: number; l: number },
-    room: SlimRoom,
+    room: { h: string },
     pos: PlayerPosition | null,
   ): void {
     const goHeader = document.createElement("div");
@@ -3441,7 +3602,7 @@ export class MapPaneController {
   // walk to `cell`. Soft edge cases are handled inline.
   private async routeToCell(
     cell: { z: string; x: number; y: number; l: number },
-    room: SlimRoom,
+    room: { h: string },
     action: "insert" | "send",
   ): Promise<void> {
     if (this.config.sessionID == null) {

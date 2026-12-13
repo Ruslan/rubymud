@@ -122,6 +122,7 @@ export function createRenderer({
   // broadcast (same reason lastMapPosition is cached).
   let lastLiveRoom: LiveRoom | null = null;
   let lastMapRecording: MapRecordingState | null = null;
+  let lastDTAllow = false;
   let lastRoomScan: RoomScan | null = null;
   // The session's room-format door-opening template (mapper.ProfileSpec.DoorOpen),
   // "" until the `mapper_profile` message says otherwise — which is also the right
@@ -553,6 +554,7 @@ export function createRenderer({
           });
         }
         controller.setDoorOpenTemplate(lastDoorOpen);
+        controller.onDeathTrapAllow(lastDTAllow);
         if (lastMapWalk) {
           controller.onMapWalk(lastMapWalk);
         }
@@ -2342,6 +2344,19 @@ export function createRenderer({
   // message) to every map pane. Cached like the two above so a pane mounted later
   // — or after a page reload, where the message arrives during restore — still knows
   // what a route will send for an unannotated door.
+  // The one-step death-trap permission is session state (map_dt_allow): every
+  // map pane shows it, and a pane mounted later starts from the last value.
+  function handleDeathTrapAllow(armed: boolean) {
+    lastDTAllow = armed;
+    mapControllers.forEach((c) => c.onDeathTrapAllow(armed));
+  }
+
+  // A death-trap mark (or another annotation) changed on a cell: map panes on
+  // that set refresh the zone's marks.
+  function handleAnnotationsChanged(mapSetID: number, zone: string) {
+    mapControllers.forEach((c) => c.onAnnotationsChanged(mapSetID, zone));
+  }
+
   function handleDoorOpenTemplate(tmpl: string) {
     lastDoorOpen = tmpl;
     mapControllers.forEach((c) => c.setDoorOpenTemplate(tmpl));
@@ -2458,6 +2473,8 @@ export function createRenderer({
     handleRoomKnowledgeChanged,
     handleMapKnowledgeChanged,
     handleDoorOpenTemplate,
+    handleDeathTrapAllow,
+    handleAnnotationsChanged,
     handleMapWalk,
     clearLiveRoom,
     reloadMapPanes,
