@@ -519,8 +519,12 @@ does not cancel the `e` after it:
   a confirmation within the walk's hop timeout (12 s), or when the position
   goes red, the held step and the other movement commands of its line are
   dropped with a notice that asks the player to look; the line's other commands
-  still run. A look answered with the cell the map holds clears steps the MUD
-  refused in words the format does not know. A death-trap mark change drops
+  still run. A look answered with the cell the map holds, well after the last
+  step (over 4 s), clears steps the MUD refused in words the format does not
+  know; a held step is then cancelled (the player repeats it), never sent on
+  the strength of that look. A second line sent while a step is held may run
+  its non-movement commands before the held step; to keep order, send both in
+  one line. A death-trap mark change drops
   every held movement command; a disconnect drops everything held. A step
   typed during a map walk stops the walk (or meets the route's barrier) as
   before; it is never held behind a walk.
