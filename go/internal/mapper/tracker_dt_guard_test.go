@@ -378,3 +378,24 @@ func TestStepTargetsByLikelihoodSplitsTheEndOfTheQueueFromTheRest(t *testing.T) 
 		t.Fatalf("after S: %+v", j)
 	}
 }
+
+// Steps the MUD refused in words the format does not know stay queued; a look
+// sent after them, answered with the cell we hold, clears them.
+func TestALookAnsweredInPlaceClearsStaleQueuedSteps(t *testing.T) {
+	rooms := []storage.Room{
+		mkRoom("Z", 0, 0, 0, 1, "Сырой погреб", "a", "S", 0),
+		mkRoom("Z", 1, 0, 0, 2, "Ржавая решётка", "b", "N S E", 0),
+	}
+	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil))
+	tr := NewTracker(idx)
+	tr.Anchor(Coord{"Z", 0, 0, 0})
+	cellar := RoomEvent{Hint: "Сырой погреб", Desc: "a", Exits: "S"}
+	tr.Reconcile(cellar)
+	tr.PushMove("S")
+	tr.PushMove("E")
+	tr.NoteLook()
+	pos, _ := tr.Reconcile(cellar)
+	if tr.PendingCount() != 0 || pos.Coord != (Coord{"Z", 0, 0, 0}) || pos.Confidence != Green {
+		t.Fatalf("after the look: pending=%v pos=%+v, want the queue cleared at the cellar", tr.Pending(), pos)
+	}
+}

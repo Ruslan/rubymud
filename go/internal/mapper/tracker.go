@@ -550,6 +550,19 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 		}
 	}
 
+	// 1b) A LOOK sent after the last queued move is answered with the very cell
+	//     we hold. Replies come in order, so every queued move was answered
+	//     before it — and no block consumed any of them: they were refused in
+	//     words the format does not list. The position stands and the queue is
+	//     cleared, so stale steps no longer shape how later ones are judged.
+	if t.answeringLook && t.pos.Valid && t.pos.Confidence != Red && len(t.pending) > 0 && matchFP != "" {
+		if current := t.idx.Room(t.pos.Coord); current != nil && matchesFingerprint(current, matchFP) {
+			t.pending = t.pending[:0]
+			t.pos = Position{Valid: true, Coord: current.Coord, Confidence: Green, EventDescribesCell: true}
+			return
+		}
+	}
+
 	// 2) Following / teleport with an empty queue: search neighbors (incl seams)
 	//    for a cell matching the event.
 	if t.pos.Valid && len(t.pending) == 0 {
