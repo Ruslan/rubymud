@@ -500,6 +500,11 @@ func (s *Session) MapWalkSnapshot() (MapWalkState, bool) {
 }
 
 func (s *Session) dispatchMapWalk(id uint64) (MapWalkState, bool) {
+	// While a MUD line is being read the hop waits for its end, so the line's
+	// triggers are in before the hop is judged (line_gate.go).
+	if s.deferWalkDispatch(id) {
+		return MapWalkState{}, false
+	}
 	s.mapWalkMu.Lock()
 	if s.mapWalk == nil || s.mapWalk.id != id || s.mapWalk.stopping || s.mapWalk.paused || s.mapWalk.opening || s.mapWalk.inFlight || s.mapWalk.dispatching || s.mapWalk.current >= len(s.mapWalk.steps) {
 		s.mapWalkMu.Unlock()
@@ -1004,7 +1009,9 @@ func (s *Session) ObserveMapWalkPosition(pos mapper.Position) {
 		s.mapWalk = nil
 		s.mapWalkMu.Unlock()
 		s.broadcastMapWalk(st)
-		if desired != nil {
+		// The replacement is planned once this line's triggers ran: they may
+		// change a death trap's safety condition (line_gate.go).
+		if desired != nil && !s.deferWalkStart(*desired, desiredRequest) {
 			s.startMapWalkRequest(*desired, desiredRequest)
 		}
 		return
@@ -1021,10 +1028,7 @@ func (s *Session) ObserveMapWalkPosition(pos mapper.Position) {
 	s.mapWalkMu.Unlock()
 	s.broadcastMapWalk(st)
 	// From a MUD line, the next hop goes once that line's triggers ran (they
-	// may change a death trap's safety condition): line_gate.go.
-	if s.deferWalkDispatch(job.id) {
-		return
-	}
+	// may change a death trap's safety condition): dispatchMapWalk defers it.
 	s.dispatchMapWalk(job.id)
 }
 

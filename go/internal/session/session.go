@@ -223,11 +223,11 @@ type Session struct {
 	// effects (line_gate.go): the read loop holds it for writing from the room
 	// parser to the end of the line; checkHold holds it for reading and skips
 	// while a line is in progress (that line checks once it is done).
-	// lineActive and lineWalkDispatch: the walk's next hop, confirmed by this
-	// line's room event, is dispatched when the line is done. Read loop only.
-	lineGate         sync.RWMutex
-	lineActive       atomic.Bool
-	lineWalkDispatch uint64
+	// lineDefer (under lineMu) holds the walk work the current line put off:
+	// a hop, or a replacement walk, goes out once the line is done.
+	lineGate  sync.RWMutex
+	lineMu    sync.Mutex
+	lineDefer lineDeferred
 	// mapDTAllowEpoch identifies this session object in map_dt_allow messages:
 	// sequence numbers restart with a new session, so a client orders by
 	// (epoch, seq). Set once at first use; guarded by mapMu.
