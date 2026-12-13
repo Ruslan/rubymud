@@ -251,6 +251,13 @@ describe("map pane one-step death-trap permission", () => {
     pane.onDeathTrapAllow(true, { seq: 7 });
     pane.onDeathTrapAllow(false); // the local reset on disconnect always applies
     expect(button().getAttribute("aria-pressed")).toBe("false");
+    // A new session (reconnect, restart) restarts its sequence under a newer
+    // epoch: it wins, and a late message of the old one does not.
+    pane.onDeathTrapAllow(false, { seq: 9, epoch: 100 });
+    pane.onDeathTrapAllow(true, { seq: 1, epoch: 200 });
+    expect(button().getAttribute("aria-pressed")).toBe("true");
+    pane.onDeathTrapAllow(false, { seq: 10, epoch: 100 });
+    expect(button().getAttribute("aria-pressed")).toBe("true");
   });
 
   it("counts the armed permission down", () => {

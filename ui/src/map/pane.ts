@@ -234,6 +234,16 @@ async function failedResponseMessage(res: Response): Promise<string> {
 
 // A grid neighbour (N/S/E/W/U/D, same zone) of the player's valid position:
 // the cells a single step could enter, where marking an unknown cell matters.
+// dtAllowNewer orders map_dt_allow changes: by the session epoch first (a newer
+// session — after a reconnect or a restart — wins whatever its sequence), then
+// by the per-session sequence.
+export function dtAllowNewer(next: { seq?: number; epoch?: number }, last: { seq?: number; epoch?: number }): boolean {
+  const nextEpoch = next.epoch ?? 0;
+  const lastEpoch = last.epoch ?? 0;
+  if (nextEpoch !== lastEpoch) return nextEpoch > lastEpoch;
+  return (next.seq ?? 0) > (last.seq ?? 0);
+}
+
 export function isNeighbourOfPlayer(
   pos: PlayerPosition | null,
   cell: { z: string; x: number; y: number; l: number },
@@ -335,6 +345,7 @@ export class MapPaneController {
   // The last applied permission change (server sequence), the armed deadline
   // and the once-a-second countdown while armed.
   private dtAllowSeq = 0;
+  private dtAllowEpoch = 0;
   private dtAllowDeadline = 0;
   private dtAllowTicker: number | null = null;
   // Only the latest death-trap marks request may land.
@@ -2367,10 +2378,11 @@ export class MapPaneController {
   // map_dt_allow from the server (any tab, the console, a reconnect).
   // A change older than the last one applied (seq) arrived late and is dropped;
   // one without a sequence (a local reset) always applies.
-  onDeathTrapAllow(armed: boolean, opts: { seq?: number; leftMS?: number } = {}): void {
+  onDeathTrapAllow(armed: boolean, opts: { seq?: number; epoch?: number; leftMS?: number } = {}): void {
     if (opts.seq != null && opts.seq > 0) {
-      if (opts.seq <= this.dtAllowSeq) return;
+      if (!dtAllowNewer(opts, { seq: this.dtAllowSeq, epoch: this.dtAllowEpoch })) return;
       this.dtAllowSeq = opts.seq;
+      this.dtAllowEpoch = opts.epoch ?? 0;
     }
     this.dtAllowArmed = armed;
     this.dtAllowDeadline = armed && opts.leftMS ? Date.now() + opts.leftMS : 0;
@@ -2406,8 +2418,8 @@ export class MapPaneController {
         body: JSON.stringify({ armed: !this.dtAllowArmed }),
       });
       if (!res.ok) throw new Error(await failedResponseMessage(res));
-      const data: { armed?: boolean; seq?: number; left_ms?: number } = await res.json();
-      this.onDeathTrapAllow(data.armed === true, { seq: data.seq, leftMS: data.left_ms });
+      const data: { armed?: boolean; seq?: number; epoch?: number; left_ms?: number } = await res.json();
+      this.onDeathTrapAllow(data.armed === true, { seq: data.seq, epoch: data.epoch, leftMS: data.left_ms });
     } catch (err) {
       this.setStatus(this.i18n.t('dtAllowFailed', { error: err instanceof Error ? err.message : String(err) }), { sticky: true });
     }

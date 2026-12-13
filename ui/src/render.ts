@@ -10,7 +10,7 @@ import type {
   ButtonOverlay,
 } from "./types";
 import { fetchWithToken } from "./dom";
-import { MapPaneController, MAP_BUFFER, type MapWalkState } from "./map/pane";
+import { MapPaneController, MAP_BUFFER, dtAllowNewer, type MapWalkState } from "./map/pane";
 import type { LiveRoom, MapRecordingState, PlayerPosition, RoomScan } from "./map/types";
 import { createMapperI18n } from './map/i18n';
 import { readBootLocale, supportedLocale, type Locale } from './i18n';
@@ -122,7 +122,7 @@ export function createRenderer({
   // broadcast (same reason lastMapPosition is cached).
   let lastLiveRoom: LiveRoom | null = null;
   let lastMapRecording: MapRecordingState | null = null;
-  let lastDTAllow: { armed: boolean; seq?: number; leftMS?: number; at: number } = { armed: false, at: 0 };
+  let lastDTAllow: { armed: boolean; seq?: number; epoch?: number; leftMS?: number; at: number } = { armed: false, at: 0 };
   let lastRoomScan: RoomScan | null = null;
   // The session's room-format door-opening template (mapper.ProfileSpec.DoorOpen),
   // "" until the `mapper_profile` message says otherwise — which is also the right
@@ -556,6 +556,7 @@ export function createRenderer({
         controller.setDoorOpenTemplate(lastDoorOpen);
         controller.onDeathTrapAllow(lastDTAllow.armed, {
           seq: lastDTAllow.seq,
+          epoch: lastDTAllow.epoch,
           leftMS: lastDTAllow.leftMS != null ? Math.max(1, lastDTAllow.leftMS - (Date.now() - lastDTAllow.at)) : undefined,
         });
         if (lastMapWalk) {
@@ -2349,12 +2350,13 @@ export function createRenderer({
   // what a route will send for an unannotated door.
   // The one-step death-trap permission is session state (map_dt_allow): every
   // map pane shows it, and a pane mounted later starts from the last value.
-  // A change carries a sequence number: one older than the last applied arrived
-  // late and is dropped. A local reset (disconnect) has none and always applies.
-  function handleDeathTrapAllow(armed: boolean, seq?: number, leftMS?: number) {
-    if (seq != null && lastDTAllow.seq != null && seq <= lastDTAllow.seq) return;
-    lastDTAllow = { armed, seq: seq ?? lastDTAllow.seq, leftMS, at: Date.now() };
-    mapControllers.forEach((c) => c.onDeathTrapAllow(armed, { seq, leftMS }));
+  // A change carries (epoch, sequence): one not newer than the last applied
+  // arrived late and is dropped. A local reset (disconnect) has none and always
+  // applies.
+  function handleDeathTrapAllow(armed: boolean, seq?: number, leftMS?: number, epoch?: number) {
+    if (seq != null && !dtAllowNewer({ seq, epoch }, lastDTAllow)) return;
+    lastDTAllow = { armed, seq: seq ?? lastDTAllow.seq, epoch: seq != null ? epoch : lastDTAllow.epoch, leftMS, at: Date.now() };
+    mapControllers.forEach((c) => c.onDeathTrapAllow(armed, { seq, epoch, leftMS }));
   }
 
   // A death-trap mark (or another annotation) changed on a cell: map panes on

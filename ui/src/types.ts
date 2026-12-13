@@ -76,6 +76,9 @@ export interface ServerMessage {
   map_dt_allow?: boolean;
   // Orders permission changes; an older one arriving late is ignored.
   map_dt_allow_seq?: number;
+  // The session object the sequence belongs to; a newer epoch orders after any
+  // sequence of an older one (a reconnect, a restart).
+  map_dt_allow_epoch?: number;
   // Time an armed permission has left, in ms.
   map_dt_allow_left_ms?: number;
   status?: string;
