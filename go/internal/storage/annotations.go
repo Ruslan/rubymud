@@ -90,8 +90,15 @@ type AnnotationFields struct {
 	DTCond *DTConditionPatch
 }
 
-// applyDTCondition applies the condition rules to a row being written.
-func applyDTCondition(row *RoomAnnotation, f AnnotationFields) {
+// applyDTCondition applies the condition rules to a row being written; wasDT
+// is the row's mark before this write. Clearing the mark clears the
+// condition, and so does a new mark that brings none: a condition left on a
+// row without a mark (over a native is_dt room) is not inherited by a later
+// mark the player set without one.
+func applyDTCondition(row *RoomAnnotation, wasDT bool, f AnnotationFields) {
+	if f.DTCond == nil && f.DT != nil && *f.DT && !wasDT {
+		row.DTSafeVar, row.DTSafeValue = nil, nil
+	}
 	if f.DTCond != nil {
 		if f.DTCond.Clear {
 			row.DTSafeVar, row.DTSafeValue = nil, nil
@@ -141,6 +148,7 @@ func (s *Store) UpsertRoomAnnotation(mapSetID int64, zone string, x, y, l int, f
 		switch err {
 		case nil:
 			// Edit-in-place: patch only provided fields, always bump updated_at.
+			wasDT := existing.DT
 			if f.DT != nil {
 				existing.DT = *f.DT
 			}
@@ -156,7 +164,7 @@ func (s *Store) UpsertRoomAnnotation(mapSetID int64, zone string, x, y, l int, f
 			if f.Author != nil {
 				existing.Author = *f.Author
 			}
-			applyDTCondition(&existing, f)
+			applyDTCondition(&existing, wasDT, f)
 			existing.UpdatedAt = nowSQLiteTimePtr()
 			if err := tx.Save(&existing).Error; err != nil {
 				return err
@@ -187,7 +195,7 @@ func (s *Store) UpsertRoomAnnotation(mapSetID int64, zone string, x, y, l int, f
 			if f.Author != nil {
 				row.Author = *f.Author
 			}
-			applyDTCondition(&row, f)
+			applyDTCondition(&row, false, f)
 			if err := tx.Create(&row).Error; err != nil {
 				return err
 			}

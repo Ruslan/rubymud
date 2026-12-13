@@ -66,6 +66,23 @@ func TestDTSafetyConditionUpsertRules(t *testing.T) {
 		t.Fatalf("clear = %s err %v", cond(got), err)
 	}
 
+	// A condition left without a mark (over a native trap) is not inherited by a
+	// later mark that brings none; re-marking a marked cell keeps its own.
+	if _, err := store.UpsertRoomAnnotation(id, "Alpha", 6, 6, 0, AnnotationFields{DTCond: &DTConditionPatch{Var: "fly", Value: "1"}}); err != nil {
+		t.Fatalf("condition without mark: %v", err)
+	}
+	got, err = store.UpsertRoomAnnotation(id, "Alpha", 6, 6, 0, AnnotationFields{DT: bPtr(true)})
+	if err != nil || !got.DT || cond(got) != "-" {
+		t.Fatalf("a new mark without a condition = dt %v cond %s err %v, want no inherited condition", got.DT, cond(got), err)
+	}
+	if _, err := store.UpsertRoomAnnotation(id, "Alpha", 6, 6, 0, AnnotationFields{DTCond: &DTConditionPatch{Var: "swim", Value: "да"}}); err != nil {
+		t.Fatalf("condition on the mark: %v", err)
+	}
+	got, err = store.UpsertRoomAnnotation(id, "Alpha", 6, 6, 0, AnnotationFields{DT: bPtr(true)})
+	if err != nil || cond(got) != "swim=да" {
+		t.Fatalf("re-marking a marked cell = cond %s err %v, want its condition kept", cond(got), err)
+	}
+
 	for name, f := range map[string]AnnotationFields{
 		"empty name":      {DT: bPtr(true), DTCond: &DTConditionPatch{Var: "  ", Value: "1"}},
 		"dollar name":     {DT: bPtr(true), DTCond: &DTConditionPatch{Var: "$fly", Value: "1"}},
