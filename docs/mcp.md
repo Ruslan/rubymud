@@ -298,7 +298,9 @@ represented by the most recent 200 plus a notice. Command responses are capped
 at 200 lines. A `buffer` filters this response but does not route the command.
 A movement step into a death trap is refused before it is sent while the map
 position is green or yellow (see "Death traps" below); `#dtallow` is refused
-from MCP. After each complete successful transport write, the canonical expanded command
+from MCP, and so is a `#var`, `#unvar`, `#math` or `#strop` (aliases included)
+that would change the variable of a death trap's safety condition — the answer
+then says `variable(s) NOT changed: $name`. After each complete successful transport write, the canonical expanded command
 is also shown live in every browser attached to that MUD session and persists
 across reload. A failed write is neither broadcast nor persisted as a sent
 command. This compatibility presentation needs an existing visible output line
@@ -314,7 +316,9 @@ profile layers, showing the effective value or marking it as `(default)` or
 
 Arguments: required `key` and `value`; optional `session_id`. Sets that
 session's variable override and returns a confirmation. Values participate in
-alias and command `$name` substitution.
+alias and command `$name` substitution. A variable that a death trap's safety
+condition on the session's active map set reads is refused with an error: only
+the player may change it.
 
 ### `mud_get_aliases`
 
@@ -484,9 +488,12 @@ in place, and never fork.
 ### `mud_room_annotate`
 
 Arguments: required `zone`, `x`, `y`, `l`; optional `session_id` and any of
-`dt`, `dt_safe_var`, `dt_safe_value`, `hazard`, `note`, `battle_log`, `author`.
-Partial overlay update: omitted fields stay unchanged; `false` clears `dt`, and
-an empty supplied string clears a text field. Text is capped at 2048
+`dt`, `hazard`, `note`, `battle_log`, `author`. Partial overlay update: omitted
+fields stay unchanged, and an empty supplied string clears a text field. An
+agent may only make a death trap stricter: `dt:true` marks a cell, but
+`dt:false` (taking a mark off) is refused with an error, as is any
+`dt_safe_var`/`dt_safe_value` (setting, changing or removing a safety
+condition) — only the player does that, from the map's cell menu. Text is capped at 2048
 characters with a returned truncation note. Returns the saved annotation. It
 may intentionally create a dangling annotation for an unmapped logical cell; no
 active set is a soft error. A `dt` mark on such an empty coordinate counts as a
@@ -494,15 +501,16 @@ death trap for routes and for the step guard, exactly like a mark on a room,
 and it applies at once to every live session on the active set; open map panes
 get `annotations_changed`.
 
-`dt_safe_var` with `dt_safe_value` gives a death trap a safety condition: the
-cell is not deadly while that session variable equals the value (an exact
-string compare; a missing variable fails). It needs a death trap: `dt=true` in
-the same call, an existing mark, or a native `is_dt` room; otherwise it is a
-soft error. An empty `dt_safe_var` clears the condition, and `dt=false` clears
-it with the mark. The condition is judged at decision time with the session's
-current variables — the step guard, a held step's re-judge, map walks and
-`mud_path` — so a trigger such as `#action {You float} {#var {fly} {1}}` makes
-the cell passable at once. `mud_room_annotations` prints it as a
+A death trap the player gave a safety condition is not deadly while that
+session variable equals the value (an exact string compare; a missing variable
+fails). The condition is judged at decision time with the session's current
+variables — the step guard, a held step's re-judge, map walks and `mud_path` —
+so a trigger such as `#action {You float} {#var {fly} {1}}` makes the cell
+passable at once. An agent cannot change a variable that a safety condition of
+the active map set reads: `mud_set_variable` refuses it, and so do `#var`,
+`#unvar`, `#math` and `#strop` in a `mud_send_command` line (aliases included);
+the command answer says `variable(s) NOT changed: $fly`. Other variables are
+written as before. `mud_room_annotations` prints the condition as a
 `dt_safe_while: fly = "1"` line, and `mud_look_map` marks the room
 `** DEATH TRAP ** (safe while fly = "1" — deadly now)` or
 `(... — holds now: safe)` with the session's current value.
@@ -520,7 +528,11 @@ native `is_dt` room or a `dt` annotation on a room or an empty coordinate.
 A death trap with a safety condition (`dt_safe_var`/`dt_safe_value`) is one
 only while the condition fails: while it holds, the step is sent without the
 permission and does not spend an armed one. A held step is re-judged with the
-variable values at re-judge time.
+variable values at re-judge time. The MUD line that confirms a step runs its
+triggers first: only then is a held step re-judged and a map walk's next hop
+sent, so a trigger on that line that clears the variable stops them. A step is
+judged when it is sent, with the values known then: a status line the MUD
+prints after the room block, or a change the MUD applies later, is not seen.
 
 While earlier steps are still unconfirmed, a step is judged from where they
 all lead (the most likely position) and from every cell some of them failing
