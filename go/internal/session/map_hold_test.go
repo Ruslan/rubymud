@@ -2,12 +2,14 @@ package session
 
 import (
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	appi18n "rubymud/go/internal/i18n"
 	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/storage"
+	"rubymud/go/internal/vm"
 )
 
 // The death-trap guard's hold (map_hold.go), on the dtGuardHarness geometry:
@@ -146,23 +148,23 @@ func (d *lookingDetector) IsLookCommand(command string) bool {
 }
 
 // After a timeout the unanswered s stays queued and would hold every later
-// step again. A look the player types goes out at once (it is not movement),
-// is answered with the cellar, and clears the stale step: e is then judged
-// from the cellar alone and refused at once, not held for another timeout.
+// step again. A look the player types well after it goes out at once (it is
+// not movement), is answered with the cellar, and clears the stale step: e is
+// then judged from the cellar alone and refused at once, not held for another
+// timeout.
 func TestDTHoldALookClearsTheStaleStepAfterATimeout(t *testing.T) {
 	h := newHoldHarness(t)
 	h.s.dtHoldTimeout = 300 * time.Millisecond
+	clock := h.trackerClock()
 	h.s.mapMu.Lock()
 	h.s.mapDetector = &lookingDetector{}
 	h.s.mapMu.Unlock()
 	h.send(t, "s;e", "input")
 	h.s.processLine("Решётка не поддаётся.")
 	waitForWithin(t, 3*time.Second, func() bool { return h.holdNotices(t, "not confirmed in time") == 1 })
+	clock.advance(10 * time.Second)
 	h.send(t, "смотреть", "input")
-	h.s.mapMu.Lock()
-	h.s.mapDetector = &lookingDetector{queuedWalkDetector{events: []mapper.RoomEvent{cellarBlock}}}
-	h.s.mapMu.Unlock()
-	h.s.processLine("—")
+	h.mudAnswersWithLooks(cellarBlock)
 	h.s.mapMu.Lock()
 	pending := h.s.mapTracker.PendingCount()
 	h.s.mapMu.Unlock()
@@ -175,6 +177,131 @@ func TestDTHoldALookClearsTheStaleStepAfterATimeout(t *testing.T) {
 	}
 	if n := h.notices(t); len(n) != 1 || !strings.Contains(n[0], "east") {
 		t.Fatalf("notices %q, want e refused at once", n)
+	}
+}
+
+// A look that clears the queue a held step waits for does not release it: the
+// look proves the earlier steps were refused, not confirmed. The held step is
+// cancelled with a notice; the player repeats it.
+func TestDTHoldIsNotReleasedByALookThatClearsTheQueue(t *testing.T) {
+	h := newHoldHarness(t)
+	clock := h.trackerClock()
+	h.s.mapMu.Lock()
+	h.s.mapDetector = &lookingDetector{}
+	h.s.mapMu.Unlock()
+	h.send(t, "s;e", "input")
+	clock.advance(10 * time.Second)
+	h.send(t, "смотреть", "input")
+	h.mudAnswersWithLooks(cellarBlock)
+	if got := h.conn.String(); got != "s\nсмотреть\n" {
+		t.Fatalf("sent %q", got)
+	}
+	if h.holdNotices(t, "confirmed by a look") != 1 {
+		t.Fatal("the held step must be cancelled with the look notice")
+	}
+	if n := h.notices(t); len(n) != 0 {
+		t.Fatalf("the held step must not be released and judged: %q", n)
+	}
+}
+
+// A look sent while the first queued move is still in flight never takes that
+// move's own block — into a neighbour printing the same text — for its answer:
+// the held step stays held instead of going out from the wrong cell.
+func TestDTHoldIsNotReleasedByAMovesOwnBlockAfterALook(t *testing.T) {
+	for _, bMapped := range []bool{true, false} {
+		h := newCellHarness(t, bMapped)
+		h.s.mapMu.Lock()
+		h.s.mapDetector = &lookingDetector{}
+		h.s.mapMu.Unlock()
+		h.send(t, "n;n", "input")
+		h.send(t, "e", "input")
+		h.send(t, "смотреть", "input")
+		// The first n lands in B, whose door east is closed: it prints A's text.
+		h.mudAnswersWithLooks(mapper.RoomEvent{Hint: "Келья", Desc: "d", Exits: "N S"})
+		if got := h.conn.String(); got != "n\nn\nсмотреть\n" {
+			t.Fatalf("B mapped=%v: sent %q, e must stay held", bMapped, got)
+		}
+	}
+}
+
+// newCellHarness: cells of a monastery. A (2,0) and B (1,0) print the same
+// text when B's door east is closed; C (0,0) is a hall; the trap lies east of
+// B, at (1,1). The player stands in A.
+func newCellHarness(t *testing.T, bMapped bool) dtGuardHarness {
+	t.Helper()
+	store := newProfileTestStore(t)
+	rec, err := store.CreateSession("t", "127.0.0.1", 4000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureSessionProfiles(rec.ID, "t"); err != nil {
+		t.Fatal(err)
+	}
+	rooms := []storage.Room{
+		{Zone: "Z", X: 2, Y: 0, L: 0, Tag: intPtr(1), Hint: "Келья", Desc: "d", Exits: "N S", EDirs: `["N","S"]`, Doors: "[]"},
+		{Zone: "Z", X: 0, Y: 0, L: 0, Tag: intPtr(3), Hint: "Зал", Desc: "z", Exits: "S", EDirs: `["S"]`, Doors: "[]"},
+		{Zone: "Z", X: 3, Y: 0, L: 0, Tag: intPtr(4), Hint: "Двор", Desc: "y", Exits: "N", EDirs: `["N"]`, Doors: "[]"},
+	}
+	if bMapped {
+		rooms = append(rooms, storage.Room{Zone: "Z", X: 1, Y: 0, L: 0, Tag: intPtr(2), Hint: "Келья", Desc: "d", Exits: "N S E", EDirs: `["N","S","E"]`, Doors: "[]", MutableExits: `["E"]`})
+	}
+	setID, err := store.CreateMapSet(storage.MapSetInput{Name: "cells", RoomCount: len(rooms), ZoneCount: 1, Rooms: rooms})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetActiveMapSetID(rec.ID, setID); err != nil {
+		t.Fatal(err)
+	}
+	conn := &recordingConn{}
+	v := vm.New(store, rec.ID)
+	if err := v.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{sessionID: rec.ID, store: store, conn: conn, vm: v, clients: map[int]clientSink{}}
+	s.mapTracker = mapper.NewTracker(s.buildActiveIndex())
+	var mu sync.Mutex
+	var msgs []ServerMsg
+	s.AttachClient("test", func(msg ServerMsg) error { mu.Lock(); msgs = append(msgs, msg); mu.Unlock(); return nil })
+	h := dtGuardHarness{s: s, conn: conn, store: store, setID: setID, mu: &mu, msgs: &msgs}
+	h.markDT(t, 1, 1, true)
+	h.anchor(2, 0)
+	conn.Reset()
+	return h
+}
+
+// testClock is a tracker clock a test moves by hand.
+type testClock struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+func (c *testClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.at
+}
+
+func (c *testClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.at = c.at.Add(d)
+	c.mu.Unlock()
+}
+
+func (h dtGuardHarness) trackerClock() *testClock {
+	c := &testClock{at: time.Now()}
+	h.s.mapMu.Lock()
+	h.s.mapTracker.SetClock(c.now)
+	h.s.mapMu.Unlock()
+	return c
+}
+
+// mudAnswersWithLooks is mudAnswers with a detector that knows смотреть.
+func (h dtGuardHarness) mudAnswersWithLooks(events ...mapper.RoomEvent) {
+	h.s.mapMu.Lock()
+	h.s.mapDetector = &lookingDetector{queuedWalkDetector{events: events}}
+	h.s.mapMu.Unlock()
+	for range events {
+		h.s.processLine("—")
 	}
 }
 
@@ -477,5 +604,19 @@ func TestDTHoldDisconnectedLineSendsNothingMore(t *testing.T) {
 	b.finishPass(h.s)
 	if got := h.conn.String(); got != "s\n" {
 		t.Fatalf("sent %q, the cancelled line must send nothing more", got)
+	}
+}
+
+// A map without death traps pays nothing for the guard: judging a step with a
+// long queue does not even list where the queue may lead.
+func TestDTGuardCostsNothingOnAMapWithoutTraps(t *testing.T) {
+	h := newDTGuardHarness(t) // no marks
+	h.s.mapMu.Lock()
+	defer h.s.mapMu.Unlock()
+	for i := 0; i < 64; i++ {
+		h.s.mapTracker.PushMove([]string{"N", "S", "E", "W"}[i%4])
+	}
+	if allocs := testing.AllocsPerRun(10, func() { h.s.stepRiskLocked("E") }); allocs != 0 {
+		t.Fatalf("stepRiskLocked allocated %.0f times on a map without traps", allocs)
 	}
 }

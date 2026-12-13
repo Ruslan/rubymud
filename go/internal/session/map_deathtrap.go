@@ -102,7 +102,8 @@ func (s *Session) riskLocked(j mapper.StepJudgement) trapRisk {
 // stepRiskLocked: could the step in dir enter a death trap, and is it allowed?
 // Caller holds mapMu.
 func (s *Session) stepRiskLocked(dir string) (trapRisk, bool) {
-	if s.mapTracker != nil {
+	// A map without death traps pays nothing for the guard.
+	if s.mapTracker != nil && s.mapTracker.Index().HasDeathTraps() {
 		if j, ok := s.mapTracker.StepTargetsByLikelihood(dir); ok {
 			return s.riskLocked(j), s.mapDTAllow
 		}
@@ -128,6 +129,11 @@ func (s *Session) mayBePassage(cmd string) bool {
 func (s *Session) passageRiskLocked(cmd string) (bool, trapRisk, bool) {
 	if s.mapTracker == nil {
 		return false, trapNone, s.mapDTAllow
+	}
+	if !s.mapTracker.Index().HasDeathTraps() {
+		// Nothing to judge: the command is one of the map's passage commands
+		// (mayBePassage), and takes the hop slot like one.
+		return true, trapNone, s.mapDTAllow
 	}
 	j, ok := s.mapTracker.CommandTargetsByLikelihood(cmd)
 	if !ok || (len(j.Likely)+len(j.Hypothetical) == 0 && !j.Truncated) {

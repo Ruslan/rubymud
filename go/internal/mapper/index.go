@@ -115,6 +115,9 @@ type Index struct {
 	// DTMarkSeq is the session's death-trap mark counter when the build began
 	// reading storage (set by the session; see catchUpDTMarksLocked).
 	DTMarkSeq uint64
+	// hasDTRoom: some room is a native is_dt room (HasDeathTraps, once).
+	dtRoomOnce sync.Once
+	hasDTRoom  bool
 	// passageCommands is PassageCommands' set, built once.
 	passageOnce     sync.Once
 	passageCommands map[string]struct{}
@@ -496,12 +499,17 @@ func (idx *Index) HasDeathTraps() bool {
 	if len(idx.dtAnno) > 0 {
 		return true
 	}
-	for _, r := range idx.rooms {
-		if r.IsDT {
-			return true
+	// is_dt is a room's own column and never changes after the build; dt
+	// annotations live in dtAnno, whose length is the live answer for them.
+	idx.dtRoomOnce.Do(func() {
+		for _, r := range idx.rooms {
+			if r.IsDT {
+				idx.hasDTRoom = true
+				return
+			}
 		}
-	}
-	return false
+	})
+	return idx.hasDTRoom
 }
 
 // decodeDirs decodes a JSON string array column into a slice; "" / bad => nil.

@@ -226,8 +226,9 @@ type heldCommand struct {
 type dtHold struct {
 	queue       []heldCommand
 	waiting     bool
-	running     bool // a runHold is releasing the queue; there is never a second
-	queuedNoted bool // the "queued behind the hold" notice was written
+	running     bool   // a runHold is releasing the queue; there is never a second
+	queuedNoted bool   // the "queued behind the hold" notice was written
+	lookClears  uint64 // the tracker's LookClears when the wait began
 	gen         uint64
 	deadline    time.Time
 	timer       *time.Timer
@@ -278,6 +279,7 @@ func (s *Session) queueBehindHold(b *dtLineBatch, item outgoing) bool {
 
 // holdOutgoing holds item at the head of the hold and starts the wait.
 func (s *Session) holdOutgoing(b *dtLineBatch, item outgoing) {
+	lookClears := s.trackerLookClears()
 	s.holdMu.Lock()
 	h := s.hold
 	if h == nil {
@@ -287,6 +289,7 @@ func (s *Session) holdOutgoing(b *dtLineBatch, item outgoing) {
 	h.queue = append([]heldCommand{{batch: b, item: item}}, h.queue...)
 	b.enterHold()
 	h.deadline = time.Now().Add(s.holdTimeout())
+	h.lookClears = lookClears
 	s.startWaitLocked(h)
 	s.holdMu.Unlock()
 	s.appendLocalNotice(appi18n.Message(s.appLocale(), appi18n.MapperDTHoldWaiting, map[string]string{"command": item.text}))
@@ -342,33 +345,48 @@ func (s *Session) pokeHold() {
 }
 
 // checkHold: a drained queue releases the held step, a lost position drops its
-// line's movement.
+// line's movement. So does a queue a look cleared (Tracker.LookClears): that
+// look proves the steps before the held one were refused, which is not the
+// confirmation the held step waited for — the player repeats it.
 func (s *Session) checkHold() {
 	s.holdMu.Lock()
 	h := s.hold
 	waiting := h != nil && h.waiting
-	gen := uint64(0)
+	gen, lookClears := uint64(0), uint64(0)
 	if waiting {
-		gen = h.gen
+		gen, lookClears = h.gen, h.lookClears
 	}
 	s.holdMu.Unlock()
 	if !waiting {
 		return
 	}
 	s.mapMu.Lock()
-	lost, drained := true, false
+	lost, drained, lookCleared := true, false, false
 	if s.mapTracker != nil {
 		pos := s.mapTracker.Position()
 		lost = !pos.Valid || pos.Confidence == mapper.Red
 		drained = s.mapTracker.PendingCount() == 0
+		lookCleared = s.mapTracker.LookClears() != lookClears
 	}
 	s.mapMu.Unlock()
 	switch {
 	case lost:
 		s.dropHeldLine(appi18n.MapperDTHoldLost, gen)
+	case drained && lookCleared:
+		s.dropHeldLine(appi18n.MapperDTHoldLookCleared, gen)
 	case drained:
 		s.resumeHold(gen)
 	}
+}
+
+// trackerLookClears is the tracker's LookClears (0 without a tracker).
+func (s *Session) trackerLookClears() uint64 {
+	s.mapMu.Lock()
+	defer s.mapMu.Unlock()
+	if s.mapTracker == nil {
+		return 0
+	}
+	return s.mapTracker.LookClears()
 }
 
 // resumeHold releases the wait gen.
@@ -431,9 +449,11 @@ func (s *Session) runHold(h *dtHold) {
 			// A map walk's hop is in flight (the attempt asked it to stop): the
 			// step keeps its place and the wait goes on, against the same
 			// deadline, until the hop is answered.
+			lookClears := s.trackerLookClears()
 			s.holdMu.Lock()
 			if s.hold == h {
 				h.queue = append([]heldCommand{next}, h.queue...)
+				h.lookClears = lookClears
 				s.startWaitLocked(h)
 			}
 			h.running = false

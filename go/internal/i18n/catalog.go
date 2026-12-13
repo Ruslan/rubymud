@@ -168,6 +168,7 @@ const (
 	MapperDTHoldQueued                 Key = "mapper.dt_hold.queued"
 	MapperDTHoldTimedOut               Key = "mapper.dt_hold.timed_out"
 	MapperDTHoldLost                   Key = "mapper.dt_hold.lost"
+	MapperDTHoldLookCleared            Key = "mapper.dt_hold.look_cleared"
 	MapperDTHoldCleared                Key = "mapper.dt_hold.cleared"
 	MapperDTHoldReasonDisconnect       Key = "mapper.dt_hold.reason_disconnect"
 	MapperDTHoldReasonWalk             Key = "mapper.dt_hold.reason_walk"
@@ -331,6 +332,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperDTHoldQueued:                 "Waiting for the previous step to be confirmed: «{command}» is queued.",
 		MapperDTHoldTimedOut:               "The previous step was not confirmed in time: «{command}» and the other steps of its line were not sent. Type „look“ to confirm the position.",
 		MapperDTHoldLost:                   "The map position is lost: «{command}» and the other steps of its line were not sent.",
+		MapperDTHoldLookCleared:            "The position was confirmed by a look: the held step «{command}» is cancelled — repeat it.",
 		MapperDTHoldCleared:                "Steps waiting for a step to be confirmed were not sent ({count}): {reason}.",
 		MapperDTHoldReasonDisconnect:       "the connection closed",
 		MapperDTHoldReasonWalk:             "a map walk started",
@@ -491,6 +493,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperDTHoldQueued:                 "Ожидаю подтверждения хода: «{command}» в очереди.",
 		MapperDTHoldTimedOut:               "Позиция не подтверждена: «{command}» и остальные шаги строки не отправлены — наберите „смотреть“.",
 		MapperDTHoldLost:                   "Позиция на карте потеряна: «{command}» и остальные шаги строки не отправлены.",
+		MapperDTHoldLookCleared:            "Позиция подтверждена осмотром — отложенный шаг «{command}» отменён, повторите его.",
 		MapperDTHoldCleared:                "Шаги, ждавшие подтверждения хода, не отправлены ({count}): {reason}.",
 		MapperDTHoldReasonDisconnect:       "соединение закрыто",
 		MapperDTHoldReasonWalk:             "запущен маршрут по карте",
