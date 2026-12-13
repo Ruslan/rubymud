@@ -112,6 +112,9 @@ func TestMigration040AddsEmptyDTConditionToExistingMarks(t *testing.T) {
 	if err := MigrateForTest(db); err != nil {
 		t.Fatalf("migrate 040: %v", err)
 	}
+	if err := db.Raw(`SELECT count(*) FROM pragma_table_info('room_annotations') WHERE name IN ('dt_safe_var','dt_safe_value') AND "notnull" = 0`).Scan(&cols).Error; err != nil || cols != 2 {
+		t.Fatalf("after 040: %d nullable condition columns, err %v", cols, err)
+	}
 	var rows []RoomAnnotation
 	if err := db.Find(&rows).Error; err != nil {
 		t.Fatalf("read after 040: %v", err)
