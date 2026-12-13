@@ -280,8 +280,11 @@ func inputEchoResults(lines []string, depth int) []Result {
 	}
 	return results
 }
+// isCodeBearingCommand reports a command whose arguments keep their $vars:
+// code run later, or a pattern template (stored as typed and resolved when the
+// matcher is compiled), and the un-commands that name a stored pattern.
 func isCodeBearingCommand(stmt string) bool {
-	cmds := []string{"#if", "#alias", "#ali", "#action", "#act", "#hotkey", "#hot", "#tickat", "#delay", "#ticker", "#sub", "#substitute", "#gag", "#unsub"}
+	cmds := []string{"#if", "#alias", "#ali", "#action", "#act", "#unaction", "#unact", "#hotkey", "#hot", "#tickat", "#delay", "#ticker", "#sub", "#substitute", "#gag", "#unsub", "#highlight", "#high", "#unhighlight", "#unhigh"}
 	for _, c := range cmds {
 		if stmt == c || strings.HasPrefix(stmt, c+" ") || strings.HasPrefix(stmt, c+"\t") || strings.HasPrefix(stmt, c+"{") {
 			return true

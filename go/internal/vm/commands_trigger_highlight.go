@@ -100,9 +100,12 @@ func (v *VM) cmdHighlight(rest string, depth int) []Result {
 		return echoResults(lines, depth)
 	}
 
+	// The pattern keeps its $vars (a template); the color and group do not.
 	colorSpec, afterColor := splitBraceArg(rest)
+	colorSpec = v.substituteVars(colorSpec)
 	pattern, afterPattern := splitBraceArg(strings.TrimSpace(afterColor))
 	group, _ := splitBraceArg(strings.TrimSpace(afterPattern))
+	group = v.substituteVars(group)
 
 	if pattern == "" {
 		return echoResults([]string{"#highlight: usage: #highlight {color} {pattern} [group]"}, depth)
