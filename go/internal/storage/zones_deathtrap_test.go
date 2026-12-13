@@ -100,3 +100,35 @@ func TestZoneMoveCountsAMarkAtTheDestinationAsACollision(t *testing.T) {
 		t.Fatalf("collisions = %d, want the mark already at (0,0,0) in B", p.CollisionCount)
 	}
 }
+
+// A mark carried from an empty cell would land on a room the target zone
+// already has at that coordinate: a collision, and the move is refused.
+func TestZoneMoveCountsAMarkLandingOnATargetRoomAsACollision(t *testing.T) {
+	store := newMapperTestStore(t)
+	id, err := store.CreateMapSet(MapSetInput{Name: "m", Rooms: []Room{
+		{Zone: "A", X: 0, Y: 0, L: 0, Hint: "moved", EDirs: `["N"]`, Doors: "[]"},
+		{Zone: "B", X: -1, Y: 0, L: 0, Hint: "B room north", EDirs: `["S"]`, Doors: "[]"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dt := true
+	if _, err := store.UpsertRoomAnnotation(id, "A", -1, 0, 0, AnnotationFields{DT: &dt}); err != nil {
+		t.Fatal(err)
+	}
+	in := ZoneMoveInput{SourceZone: "A", TargetZone: "B", Rooms: []ZoneCoord{{0, 0, 0}}}
+	p, err := store.PreviewZoneMove(id, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.CollisionCount != 1 {
+		t.Fatalf("collisions = %d, want the mark landing on B's room", p.CollisionCount)
+	}
+	in.ExpectedRevision = p.Revision
+	if _, _, _, err := store.ApplyZoneMove(id, in); err == nil {
+		t.Fatal("the move must be refused")
+	}
+	if _, ok, _ := store.GetRoomAnnotation(id, "B", -1, 0, 0); ok {
+		t.Fatal("B's room got the carried mark")
+	}
+}

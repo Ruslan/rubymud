@@ -515,8 +515,19 @@ func zoneMovePreviewTx(tx *gorm.DB, mapSetID int64, in ZoneMoveInput) (ZoneMoveP
 		for _, a := range occupied {
 			taken[zoneCoordKey("", a.X, a.Y, a.L)] = true
 		}
+		// A mark carried from an empty cell must not land on a room the target
+		// zone already has there either: it would silently become that room's
+		// annotation.
+		targetRoom := make(map[string]bool)
+		for _, r := range allRooms {
+			if r.Zone == in.TargetZone {
+				targetRoom[zoneCoordKey("", r.X, r.Y, r.L)] = true
+			}
+		}
 		for _, a := range annos {
-			if taken[zoneCoordKey("", a.X, a.Y, a.L)] {
+			key := zoneCoordKey("", a.X, a.Y, a.L)
+			movedRoom := selected[zoneCoordKey(in.SourceZone, a.X, a.Y, a.L)]
+			if taken[key] || (!movedRoom && targetRoom[key]) {
 				addCollision(a.X, a.Y, a.L)
 			}
 		}
