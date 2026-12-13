@@ -34,6 +34,8 @@ const alphaRooms: SlimRoom[] = [
 const betaRooms: SlimRoom[] = [
   { ...source, z: "Beta", h: "Reed Bank", x: 5, y: 5 },
   { ...source, z: "Beta", h: "Salt Steps", x: 6, y: 6 },
+  // Same coordinates as a room in Alpha.
+  { ...source, z: "Beta", h: "Hollow Oak", x: 4, y: 4 },
 ];
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
@@ -194,6 +196,30 @@ describe("map pane portal editor", () => {
       e.save.click();
       await vi.waitFor(() => expect(writes()).toHaveLength(1));
       expect(lastWriteBody().target).toEqual({ zone: "Beta", x: 6, y: 6, l: 0 });
+    });
+
+    it("does not retarget to a room at the same coordinates in another zone", async () => {
+      const e = await openNewPortal();
+      choose(e.target, "4,4,0");
+      choose(e.zone, "Beta");
+      await vi.waitFor(() => expect(e.target.textContent).toContain("Hollow Oak"));
+      expect(e.target.value).toBe("");
+      e.command.value = "enter";
+      e.save.click();
+      await settle();
+      expect(writes()).toHaveLength(0);
+      expect(status()).toBe("Choose the target room in the list");
+
+      choose(e.zone, "Alpha");
+      await vi.waitFor(() => expect(e.target.value).toBe("4,4,0"));
+      choose(e.zone, "Beta");
+      await vi.waitFor(() => expect(e.target.textContent).toContain("Hollow Oak"));
+      // Typing the coordinates in the new zone is an explicit choice.
+      setCoord(e.x, "4");
+      expect(e.target.value).toBe("4,4,0");
+      e.save.click();
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      expect(lastWriteBody().target).toEqual({ zone: "Beta", x: 4, y: 4, l: 0 });
     });
 
     it("follows coordinates typed by hand", async () => {

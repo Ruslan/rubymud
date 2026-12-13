@@ -2430,10 +2430,17 @@ export class MapPaneController {
     targetRoom.className = "map-edge-menu__input";
     const x = document.createElement("input"), y = document.createElement("input"), l = document.createElement("input");
     for (const input of [x, y, l]) { input.type = "number"; input.className = "map-edge-menu__input"; }
+    // The zone the x/y/l inputs refer to: the zone shown when they were set.
+    // After a zone switch they name a room only once the user picks or types
+    // one there, so a room at the same coordinates elsewhere is never chosen
+    // by the switch itself.
+    let targetZone: string | null = null;
     if (seam == null) {
       x.value = String(room.x); y.value = String(room.y); l.value = String(room.l);
+      targetZone = room.z;
     } else if (seam.to) {
       x.value = String(seam.to.x); y.value = String(seam.to.y); l.value = String(seam.to.l);
+      targetZone = seam.to.zone;
     }
     let targetRequest = 0;
     let targetAbort: AbortController | null = null;
@@ -2453,11 +2460,12 @@ export class MapPaneController {
     retryTargets.hidden = true;
     // The saved target is always the room the picker shows. The x/y/l inputs
     // name it; the list shows it selected only while it is one of the listed
-    // rooms. A search that hides it, a zone switch, or coordinates that name no
-    // room leave the list on a disabled placeholder instead of letting the
-    // browser fall back to the first option, and Save refuses until a room is
-    // chosen. Searching and switching zones therefore never change the target
-    // by themselves; choosing a room or typing its coordinates does.
+    // rooms of the zone they were set in. A search that hides it, a zone
+    // switch, or coordinates that name no room leave the list on a disabled
+    // placeholder instead of letting the browser fall back to the first
+    // option, and Save refuses until a room is chosen. Searching and switching
+    // zones therefore never change the target by themselves; choosing a room
+    // or typing its coordinates does.
     const noTarget = document.createElement("option");
     noTarget.value = "";
     noTarget.disabled = true;
@@ -2471,7 +2479,7 @@ export class MapPaneController {
       return values.every(Number.isSafeInteger) ? values.join(",") : null;
     };
     const syncTargetSelection = (): void => {
-      const key = coordKey();
+      const key = targetZone === zone.value ? coordKey() : null;
       const match = key == null ? undefined : [...targetRoom.options].find((option) => option !== noTarget && option.value === key);
       if (match) {
         noTarget.remove();
@@ -2530,9 +2538,10 @@ export class MapPaneController {
       if (targetRoom.value === "") return;
       const [tx, ty, tl] = targetRoom.value.split(",");
       x.value = tx!; y.value = ty!; l.value = tl!;
+      targetZone = zone.value;
       syncTargetSelection();
     });
-    for (const input of [x, y, l]) input.addEventListener("input", syncTargetSelection);
+    for (const input of [x, y, l]) input.addEventListener("input", () => { targetZone = zone.value; syncTargetSelection(); });
     zone.addEventListener("change", () => void populateTargets());
     details.append(targetRoom, retryTargets, x, y, l);
     void populateTargets();
