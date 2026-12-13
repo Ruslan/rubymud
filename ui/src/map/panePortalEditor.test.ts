@@ -36,8 +36,15 @@ const betaRooms: SlimRoom[] = [
   { ...source, z: "Beta", h: "Salt Steps", x: 6, y: 6 },
 ];
 
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 type Internal = {
   mapSetID: number;
+  loadGeneration: number;
   zoneNames: string[];
   zoneCache: Map<string, SlimRoom[]>;
   reconcileCellMenu(): void;
@@ -47,13 +54,16 @@ type Internal = {
 describe("map pane portal editor", () => {
   let pane: MapPaneController;
   let anchorReply: unknown;
+  // Queued replies for the next Alpha room-list requests; empty means the list.
+  let alphaReplies: Array<() => Promise<Response>>;
 
   beforeEach(() => {
     stubCanvas();
     fetchMock.mockReset();
     anchorReply = { ok: true, exact: true };
+    alphaReplies = [];
     fetchMock.mockImplementation((url: string) => {
-      if (url.includes("zone=Alpha")) return Promise.resolve(jsonRes(alphaRooms));
+      if (url.includes("zone=Alpha")) return alphaReplies.shift()?.() ?? Promise.resolve(jsonRes(alphaRooms));
       if (url.includes("zone=Beta")) return Promise.resolve(jsonRes(betaRooms));
       if (url.includes("map-anchor")) return Promise.resolve(jsonRes(anchorReply));
       if (url.includes("map-portals") || url.includes("map-edge-attrs")) return Promise.resolve(jsonRes({ ok: true }));
@@ -101,7 +111,8 @@ describe("map pane portal editor", () => {
       zone: selects[0]!, target: selects[1]!, x: x!, y: y!, l: l!,
       search: details.querySelector<HTMLInputElement>('input[type="search"]')!,
       command: details.querySelector<HTMLInputElement>('input[type="text"]')!,
-      save: [...details.querySelectorAll<HTMLButtonElement>("button")].find((b) => !b.classList.contains("map-edge-menu__delete"))!,
+      save: [...details.querySelectorAll<HTMLButtonElement>("button")]
+        .find((b) => !b.classList.contains("map-edge-menu__delete") && !b.classList.contains("map-edge-menu__targets-retry"))!,
     };
   }
 
@@ -215,6 +226,46 @@ describe("map pane portal editor", () => {
       await settle();
       expect(writes()).toHaveLength(0);
       expect(status()).toBe("Choose the target room in the list");
+    });
+  });
+
+  describe("target list loading", () => {
+    const exact = { o: 3, k: "seam", r: "manual", p: true, tz: "Alpha", c: "enter", z: "Alpha", x: 4, y: 4, l: 0 } as const;
+
+    it("reloads the list when a map refresh dropped its response", async () => {
+      const first = deferred<Response>();
+      alphaReplies.push(() => first.promise);
+      const value: SlimRoom = { ...source, se: [exact] };
+      clickRoom(value);
+      pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!.click();
+      const e = editor();
+      // A rooms_changed refresh starts while the list request is in flight.
+      internal().loadGeneration++;
+      first.resolve(jsonRes(alphaRooms));
+      await settle();
+      expect(roomOptions(e.target)).toEqual([]);
+      // The refresh lands and reconciles the open editor.
+      internal().zoneCache.set("Alpha", [value, ...alphaRooms.slice(1)]);
+      internal().reconcileCellMenu();
+      await vi.waitFor(() => expect(e.target.value).toBe("4,4,0"));
+      e.save.click();
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      expect(lastWriteBody().target).toEqual({ zone: "Alpha", x: 4, y: 4, l: 0 });
+    });
+
+    it("offers a retry when the list fails to load", async () => {
+      alphaReplies.push(() => Promise.resolve({ ok: false, status: 503, text: async () => "busy" } as unknown as Response));
+      clickRoom(source);
+      pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__portal-add")!.click();
+      const e = editor();
+      await vi.waitFor(() => expect(status()).toBe("Failed to load target zone: busy"));
+      const retry = pane.root.querySelector<HTMLButtonElement>(".map-edge-menu__targets-retry")!;
+      expect(retry.hidden).toBe(false);
+      expect(retry.textContent).toBe("Load the rooms again");
+      retry.click();
+      await vi.waitFor(() => expect(e.target.value).toBe("0,0,0"));
+      expect(retry.hidden).toBe(true);
+      expect(roomOptions(e.target)).toEqual(["0,0,0", "4,4,0", "7,1,0"]);
     });
   });
 

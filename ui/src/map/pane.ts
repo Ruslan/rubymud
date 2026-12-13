@@ -2429,6 +2429,19 @@ export class MapPaneController {
     let targetRequest = 0;
     let targetAbort: AbortController | null = null;
     let targetCandidates: SlimRoom[] = [];
+    // Whether the list holds the rooms of the selected zone. A load can be
+    // dropped (a map refresh superseded its generation, so its possibly stale
+    // reply must not be used) or fail; the editor must never be left without a
+    // way to show, and so save, its target. A dropped load is repeated when the
+    // refresh reconciles the editor; both offer the retry button meanwhile.
+    let targetsLoaded = false;
+    let targetsInFlight = false;
+    let targetGeneration = this.loadGeneration;
+    const retryTargets = document.createElement("button");
+    retryTargets.type = "button";
+    retryTargets.className = "map-cell-menu__item map-edge-menu__targets-retry";
+    retryTargets.textContent = this.i18n.t('retryTargetRooms');
+    retryTargets.hidden = true;
     // The saved target is always the room the picker shows. The x/y/l inputs
     // name it; the list shows it selected only while it is one of the listed
     // rooms. A search that hides it, a zone switch, or coordinates that name no
@@ -2479,17 +2492,30 @@ export class MapPaneController {
       const controller = new AbortController();
       targetAbort = controller;
       targetCandidates = [];
+      targetsLoaded = false;
+      targetsInFlight = true;
+      targetGeneration = this.loadGeneration;
+      retryTargets.hidden = true;
       renderTargets();
       try {
-        const rooms = await this.fetchZone(requestedZone, this.loadGeneration, this.mapSetID, controller.signal);
-        if (rooms == null || request !== targetRequest || zone.value !== requestedZone || this.cellMenu !== menu) return;
+        const rooms = await this.fetchZone(requestedZone, targetGeneration, this.mapSetID, controller.signal);
+        if (request !== targetRequest || zone.value !== requestedZone || this.cellMenu !== menu) return;
+        targetsInFlight = false;
+        if (rooms == null) {
+          if (!controller.signal.aborted) retryTargets.hidden = false;
+          return;
+        }
         targetCandidates = rooms;
+        targetsLoaded = true;
         renderTargets();
       } catch (err) {
         if (controller.signal.aborted || request !== targetRequest || this.cellMenu !== menu) return;
+        targetsInFlight = false;
+        retryTargets.hidden = false;
         this.setStatus(this.i18n.t('failedLoadTarget', { error: err instanceof Error ? err.message : String(err) }), { sticky: true });
       }
     };
+    retryTargets.addEventListener("click", () => void populateTargets());
     targetSearch.addEventListener("input", renderTargets);
     targetRoom.addEventListener("change", () => {
       if (targetRoom.value === "") return;
@@ -2499,7 +2525,7 @@ export class MapPaneController {
     });
     for (const input of [x, y, l]) input.addEventListener("input", syncTargetSelection);
     zone.addEventListener("change", () => void populateTargets());
-    details.append(targetRoom, x, y, l);
+    details.append(targetRoom, retryTargets, x, y, l);
     void populateTargets();
 
     // Validated here rather than by the server so the refusal is localized and
@@ -2543,13 +2569,16 @@ export class MapPaneController {
     // portal, whose zone/tag selector no longer exists) the editor closes rather
     // than write to the wrong portal or fail on every write.
     this.cellMenuValid = () => {
-      if (seam == null) return true;
-      const current = this.zoneCache.get(room.z)?.find(
-        (candidate) => candidate.x === room.x && candidate.y === room.y && candidate.l === room.l,
-      );
-      const now = current && seamsOf(current).find((candidate) => candidate.order === seam.order);
-      if (!current || !now || !sameSeamIdentity(now, seam)) return false;
-      if (!attrsWithSave) attrs.sync(seamAttrs(current, seam));
+      if (seam != null) {
+        const current = this.zoneCache.get(room.z)?.find(
+          (candidate) => candidate.x === room.x && candidate.y === room.y && candidate.l === room.l,
+        );
+        const now = current && seamsOf(current).find((candidate) => candidate.order === seam.order);
+        if (!current || !now || !sameSeamIdentity(now, seam)) return false;
+        if (!attrsWithSave) attrs.sync(seamAttrs(current, seam));
+      }
+      // Repeat a dropped load, or one whose reply the refresh has made stale.
+      if (!targetsLoaded && (!targetsInFlight || targetGeneration !== this.loadGeneration)) void populateTargets();
       return true;
     };
     setTimeout(() => {
