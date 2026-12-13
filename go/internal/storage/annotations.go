@@ -98,13 +98,14 @@ func (s *Store) DTConditionUsesVar(mapSetID int64, name string) (bool, error) {
 	return n > 0, err
 }
 
-// applyDTCondition applies the condition rules to a row being written; wasDT
-// is the row's mark before this write. Clearing the mark clears the
-// condition, and so does a new mark that brings none: a condition left on a
-// row without a mark (over a native is_dt room) is not inherited by a later
-// mark the player set without one.
-func applyDTCondition(row *RoomAnnotation, wasDT bool, f AnnotationFields) {
-	if f.DTCond == nil && f.DT != nil && *f.DT && !wasDT {
+// applyDTCondition applies the condition rules to a row being written;
+// wasTrap says whether the cell was a death trap before this write (the row's
+// mark, or a native is_dt room under it). Clearing the mark clears the
+// condition, and so does a new mark that brings none on a cell that was no
+// trap: a leftover condition is not inherited. Over a native trap the
+// condition is the player's for that trap and a new mark keeps it.
+func applyDTCondition(row *RoomAnnotation, wasTrap bool, f AnnotationFields) {
+	if f.DTCond == nil && f.DT != nil && *f.DT && !wasTrap {
 		row.DTSafeVar, row.DTSafeValue = nil, nil
 	}
 	if f.DTCond != nil {
@@ -156,7 +157,14 @@ func (s *Store) UpsertRoomAnnotation(mapSetID int64, zone string, x, y, l int, f
 		switch err {
 		case nil:
 			// Edit-in-place: patch only provided fields, always bump updated_at.
-			wasDT := existing.DT
+			wasTrap := existing.DT
+			if !wasTrap && f.DTCond == nil && f.DT != nil && *f.DT {
+				var native int64
+				if err := tx.Model(&Room{}).Where("map_set_id = ? AND zone = ? AND x = ? AND y = ? AND l = ? AND is_dt = ?", mapSetID, zone, x, y, l, true).Count(&native).Error; err != nil {
+					return err
+				}
+				wasTrap = native > 0
+			}
 			if f.DT != nil {
 				existing.DT = *f.DT
 			}
@@ -172,7 +180,7 @@ func (s *Store) UpsertRoomAnnotation(mapSetID int64, zone string, x, y, l int, f
 			if f.Author != nil {
 				existing.Author = *f.Author
 			}
-			applyDTCondition(&existing, wasDT, f)
+			applyDTCondition(&existing, wasTrap, f)
 			existing.UpdatedAt = nowSQLiteTimePtr()
 			if err := tx.Save(&existing).Error; err != nil {
 				return err

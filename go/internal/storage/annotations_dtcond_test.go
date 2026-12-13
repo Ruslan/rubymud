@@ -83,6 +83,22 @@ func TestDTSafetyConditionUpsertRules(t *testing.T) {
 		t.Fatalf("re-marking a marked cell = cond %s err %v, want its condition kept", cond(got), err)
 	}
 
+	// Over a native is_dt room the condition row has no mark of its own; a mark
+	// set later (by an agent, say) keeps the player's condition for that trap.
+	nativeSet, err := store.CreateMapSet(MapSetInput{Name: "native", ZoneCount: 1, RoomCount: 1, Rooms: []Room{
+		{Zone: "Alpha", X: 7, Y: 7, L: 0, Hint: "Обрыв", Desc: "Обрыв", Exits: "", EDirs: "[]", Doors: "[]", IsDT: true},
+	}})
+	if err != nil {
+		t.Fatalf("CreateMapSet native: %v", err)
+	}
+	if _, err := store.UpsertRoomAnnotation(nativeSet, "Alpha", 7, 7, 0, AnnotationFields{DTCond: &DTConditionPatch{Var: "fly", Value: "1"}}); err != nil {
+		t.Fatalf("condition over the native trap: %v", err)
+	}
+	got, err = store.UpsertRoomAnnotation(nativeSet, "Alpha", 7, 7, 0, AnnotationFields{DT: bPtr(true)})
+	if err != nil || !got.DT || cond(got) != "fly=1" {
+		t.Fatalf("a mark over a native trap = dt %v cond %s err %v, want the player's condition kept", got.DT, cond(got), err)
+	}
+
 	for name, f := range map[string]AnnotationFields{
 		"empty name":      {DT: bPtr(true), DTCond: &DTConditionPatch{Var: "  ", Value: "1"}},
 		"dollar name":     {DT: bPtr(true), DTCond: &DTConditionPatch{Var: "$fly", Value: "1"}},
