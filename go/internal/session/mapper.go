@@ -6,6 +6,7 @@ import (
 	"log"
 	"runtime/debug"
 
+	appi18n "rubymud/go/internal/i18n"
 	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/storage"
 )
@@ -1071,6 +1072,8 @@ func (s *Session) BroadcastMapPosition() {
 // hot path.
 func (s *Session) ApplyAnnotationDT(zone string, x, y, l int, annoDT bool) bool {
 	s.invalidateMapWalk("map topology changed")
+	// A held step was judged against the old marks.
+	s.clearHold(appi18n.MapperDTHoldReasonMark)
 	s.mapMu.Lock()
 	defer s.mapMu.Unlock()
 	if s.mapTracker == nil {

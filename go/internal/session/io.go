@@ -145,6 +145,11 @@ func (s *Session) processLine(line string) {
 	// runs before any regex, and reconciliation/broadcast only fire on a completed
 	// room block.
 	s.observeIncomingLine(plainText, processed)
+	// A step held by the death-trap guard waits for the queue of unconfirmed
+	// steps to drain; this line may have answered the last of them.
+	if s.holdWaiting.Load() {
+		s.checkHold()
+	}
 
 	var effects []vm.Effect
 	var routing vm.RoutingInfo
@@ -203,12 +208,12 @@ func (s *Session) processLine(line string) {
 	phaseStartedAt = time.Now()
 	// One line's trigger actions are one batch for the death-trap guard: after a
 	// refused step the rest of their movement commands are dropped too.
-	batch := &dtLineBatch{}
+	batch := newTriggerBatch()
 	sendTrigger := func(cmd string, entryID int64, buffer string) error {
 		return s.sendTriggerCommandInBatch(batch, cmd, entryID, buffer)
 	}
 	buttons, variablesChanged := s.vm.ApplyEffects(effects, id, routing.TargetBuffer, sendTrigger, s.BroadcastResult)
-	batch.finish(s)
+	batch.finishPass(s)
 	if variablesChanged {
 		s.BroadcastVariables()
 	}

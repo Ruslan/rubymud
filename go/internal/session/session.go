@@ -16,6 +16,7 @@ import (
 
 	"gorm.io/gorm"
 
+	appi18n "rubymud/go/internal/i18n"
 	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/storage"
 	"rubymud/go/internal/vm"
@@ -205,6 +206,14 @@ type Session struct {
 	// strings (mapper.Index.PassageCommands): the guard takes mapMu for a
 	// non-direction command only when it is one of them.
 	passageCommands atomic.Pointer[map[string]struct{}]
+	// The death-trap guard's hold (map_hold.go): the held step and what waits
+	// behind it, guarded by holdMu (taken before, never inside, mapMu).
+	// holdWaiting lets the read loop skip checkHold without the lock.
+	holdMu        sync.Mutex
+	hold          *dtHold
+	holdGen       uint64
+	holdWaiting   atomic.Bool
+	dtHoldTimeout time.Duration // tests; 0 = holdTimeout's default
 	// mapDTAllowEpoch identifies this session object in map_dt_allow messages:
 	// sequence numbers restart with a new session, so a client orders by
 	// (epoch, seq). Set once at first use; guarded by mapMu.
@@ -1155,6 +1164,8 @@ func (s *Session) Close() error {
 	// A closed transport can never confirm its outstanding hop. Stop the timer
 	// before notifying clients so reconnect/restore cannot replay a stale route.
 	s.invalidateMapWalk("session disconnected")
+	// Commands held by the death-trap guard can never be confirmed now.
+	s.clearHold(appi18n.MapperDTHoldReasonDisconnect)
 	// The one-step death-trap permission belongs to this connection only.
 	s.mapMu.Lock()
 	s.mapDTAllow = false

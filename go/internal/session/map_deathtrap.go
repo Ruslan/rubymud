@@ -25,11 +25,15 @@ import (
 // so it never comes here; the one-step permission never lets a walk into a trap.
 //
 // The guard asks the tracker which cells the step could enter
-// (Tracker.StepTargets / CommandTargets: from every cell the queued steps could
-// have left the player in) and refuses it when any of them is an effective death
-// trap (Index.DeathTrapAt). With a 🔴 or unknown position it cannot know, and lets
-// the command through. A refusal drops the rest of the movement commands of the
-// same input line or trigger action; its other commands still run.
+// (Tracker.StepTargetsByLikelihood / CommandTargetsByLikelihood): from the end
+// of the queue of unconfirmed steps (where the player stands if they all
+// succeed) and from each shorter prefix of it (where a failed one would leave
+// them). A trap from the end of the queue refuses the step: the notice is
+// written and the rest of the movement commands of the same input line or
+// trigger action are dropped; its other commands still run. A trap only from a
+// shorter prefix holds the step and everything after it (map_hold.go) until the
+// queue is answered, then judges it again from the known position. With a 🔴
+// or unknown position the guard cannot know, and lets the command through.
 //
 // mapDTAllow is the one-step permission («Разрешить шаг в ловушку», #dtallow).
 // Only the player arms it, from an interactive source (the input line, a hotkey,
@@ -67,15 +71,36 @@ func (s *Session) anyDeathTrapLocked(cells []mapper.Coord) bool {
 	return false
 }
 
-// stepIntoTrapLocked: may the step in dir enter a death trap, and is it allowed?
+// trapRisk is how a movement could end in a death trap.
+type trapRisk int
+
+const (
+	trapNone         trapRisk = iota // safe from every cell the player may stand in
+	trapLikely                       // into a trap from the end of the queue: refused
+	trapHypothetical                 // only if an earlier unconfirmed step failed: held
+)
+
+// riskLocked classifies the cells a movement enters (Tracker.*ByLikelihood).
 // Caller holds mapMu.
-func (s *Session) stepIntoTrapLocked(dir string) (intoTrap, allowed bool) {
+func (s *Session) riskLocked(likely, hypothetical []mapper.Coord) trapRisk {
+	if s.anyDeathTrapLocked(likely) {
+		return trapLikely
+	}
+	if s.anyDeathTrapLocked(hypothetical) {
+		return trapHypothetical
+	}
+	return trapNone
+}
+
+// stepRiskLocked: could the step in dir enter a death trap, and is it allowed?
+// Caller holds mapMu.
+func (s *Session) stepRiskLocked(dir string) (trapRisk, bool) {
 	if s.mapTracker != nil {
-		if cells, ok := s.mapTracker.StepTargets(dir); ok {
-			intoTrap = s.anyDeathTrapLocked(cells)
+		if likely, hypothetical, ok := s.mapTracker.StepTargetsByLikelihood(dir); ok {
+			return s.riskLocked(likely, hypothetical), s.mapDTAllow
 		}
 	}
-	return intoTrap, s.mapDTAllow
+	return trapNone, s.mapDTAllow
 }
 
 // mayBePassage is the lock-free pre-filter for a command that is not a direction
@@ -91,17 +116,17 @@ func (s *Session) mayBePassage(cmd string) bool {
 	return ok
 }
 
-// passageIntoTrapLocked: does cmd take a recorded passage from where the player
-// may stand, could that enter a trap, and is it allowed? Caller holds mapMu.
-func (s *Session) passageIntoTrapLocked(cmd string) (passage, intoTrap, allowed bool) {
+// passageRiskLocked: does cmd take a recorded passage from where the player may
+// stand, could that enter a trap, and is it allowed? Caller holds mapMu.
+func (s *Session) passageRiskLocked(cmd string) (bool, trapRisk, bool) {
 	if s.mapTracker == nil {
-		return false, false, s.mapDTAllow
+		return false, trapNone, s.mapDTAllow
 	}
-	cells, ok := s.mapTracker.CommandTargets(cmd)
-	if !ok || len(cells) == 0 {
-		return false, false, s.mapDTAllow
+	likely, hypothetical, ok := s.mapTracker.CommandTargetsByLikelihood(cmd)
+	if !ok || len(likely)+len(hypothetical) == 0 {
+		return false, trapNone, s.mapDTAllow
 	}
-	return true, s.anyDeathTrapLocked(cells), s.mapDTAllow
+	return true, s.riskLocked(likely, hypothetical), s.mapDTAllow
 }
 
 // dtAllowEpochs hands every session object its own map_dt_allow epoch: the

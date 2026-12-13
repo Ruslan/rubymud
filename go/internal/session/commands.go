@@ -20,49 +20,77 @@ func IsMapWalkManualBarrier(err error) bool {
 	return errors.Is(err, errMapWalkManualBarrier)
 }
 
-// dtLineBatch is one input line's (or one incoming line's trigger actions')
-// commands as the death-trap guard sees them: after a refused step, the rest of
-// the batch's movement commands are dropped as well, and one notice says so.
-type dtLineBatch struct {
-	refused int
-	dropped int
-}
-
-func (b *dtLineBatch) finish(s *Session) {
-	if b.dropped > 0 {
-		s.noticeRestDropped(b.dropped)
-	}
-}
-
 func (s *Session) sendTriggerCommand(cmd string, entryID int64, buffer string) error {
-	batch := &dtLineBatch{}
+	batch := newTriggerBatch()
 	err := s.sendTriggerCommandInBatch(batch, cmd, entryID, buffer)
-	batch.finish(s)
+	batch.finishPass(s)
 	return err
 }
 
 func (s *Session) sendTriggerCommandInBatch(batch *dtLineBatch, cmd string, entryID int64, buffer string) error {
-	dir, manualMove := s.moveDir(cmd)
-	passage := !manualMove && s.mayBePassage(cmd)
-	if (manualMove || passage) && batch.refused > 0 {
-		batch.dropped++
+	return s.dispatchOutgoing(batch, outgoing{text: cmd, entryID: entryID, buffer: buffer}, false)
+}
+
+// dispatchOutgoing sends one command of a line — or, while a held step waits
+// (map_hold.go), queues it behind that step so the line keeps its order. The
+// hold's own resume passes resuming=true.
+func (s *Session) dispatchOutgoing(b *dtLineBatch, item outgoing, resuming bool) error {
+	if !resuming && s.queueBehindHold(b, item) {
 		return nil
 	}
-	log.Printf("trigger sending command: %q (entry=%d, buffer=%s)", cmd, entryID, buffer)
-	if manualMove || passage {
-		// A step into a known death trap is not written (map_deathtrap.go).
-		verdict, err := s.reserveMove(dir, cmd)
-		if err != nil {
-			return err
-		}
-		switch verdict {
-		case moveRefused:
-			batch.refused++
-			return nil
-		case moveNotPassage:
-			passage = false
-		}
+	if item.dtAllow {
+		s.runDTAllowResult(item.text, b.source, b.publishMCP)
+		return nil
 	}
+	if b.trigger {
+		return s.sendTriggerItem(b, item)
+	}
+	return s.sendInputItem(b, item)
+}
+
+// guardMovement runs the death-trap guard for a movement command (a direction
+// word or a known passage command) before anything else happens to it.
+// proceed=false means it is not to be written now: refused, dropped after an
+// earlier refusal of its line, or held until the steps before it are
+// confirmed. passage is false for a command that turned out to take no
+// passage from here.
+func (s *Session) guardMovement(b *dtLineBatch, item outgoing) (dir string, manualMove, passage, proceed bool, err error) {
+	cmd := strings.TrimSpace(item.text)
+	dir, manualMove = s.moveDir(cmd)
+	passage = !manualMove && s.mayBePassage(cmd)
+	if !manualMove && !passage {
+		return dir, false, false, true, nil
+	}
+	// After a refused step the rest of the line's movement commands are dropped
+	// too (one notice at the end); its other commands still run.
+	if b.isRefused() {
+		b.drop(1)
+		return dir, manualMove, passage, false, nil
+	}
+	verdict, err := s.reserveMove(dir, cmd)
+	if err != nil {
+		return dir, manualMove, passage, false, err
+	}
+	switch verdict {
+	case moveRefused:
+		b.refuse()
+		return dir, manualMove, passage, false, nil
+	case moveHeld:
+		s.holdOutgoing(b, item)
+		return dir, manualMove, passage, false, nil
+	case moveNotPassage:
+		passage = false
+	}
+	return dir, manualMove, passage, true, nil
+}
+
+func (s *Session) sendTriggerItem(b *dtLineBatch, item outgoing) error {
+	cmd, entryID, buffer := item.text, item.entryID, item.buffer
+	dir, manualMove, passage, proceed, err := s.guardMovement(b, item)
+	if err != nil || !proceed {
+		return err
+	}
+	log.Printf("trigger sending command: %q (entry=%d, buffer=%s)", cmd, entryID, buffer)
 	if err := s.store.AppendHistoryEntry(s.sessionID, "trigger", cmd); err != nil {
 		log.Printf("append history entry failed: %v", err)
 	}
@@ -74,7 +102,11 @@ func (s *Session) sendTriggerCommandInBatch(batch *dtLineBatch, cmd string, entr
 	s.broadcastCommandHint(cmd, entryID, buffer)
 
 	if manualMove {
-		return s.commitManualMapMove(cmd, dir, "trigger")
+		if err := s.commitManualMapMove(cmd, dir, "trigger"); err != nil {
+			return err
+		}
+		b.noteSent(cmd)
+		return nil
 	}
 	payload := []byte(cmd + "\n")
 	n, err := s.writeCommandPayload(payload)
@@ -90,6 +122,7 @@ func (s *Session) sendTriggerCommandInBatch(batch *dtLineBatch, cmd string, entr
 		// alias/VM-expanded). Queuing before a failed write would leave an unsent
 		// direction in the FIFO and mis-reconcile the next room event.
 		s.observeOutgoingMove(cmd, "trigger")
+		b.noteSent(cmd)
 	}
 	return err
 }
@@ -115,26 +148,39 @@ func (s *Session) SendMCPCommand(command string) error {
 // MCPSendReport says what of an MCP command line reached the MUD.
 type MCPSendReport struct {
 	Sent []string
-	// Refused counts the movement commands the death-trap guard did not send:
-	// the refused one and the rest of the line's.
+	// Refused counts the commands the death-trap guard did not send: a refused
+	// step, the rest of its line's movement commands, and a held line dropped
+	// when its wait ended without a confirmation.
 	Refused int
+	// Held counts the commands still waiting behind a held step when the report
+	// was made (the wait for them is bounded by the hold timeout).
+	Held int
 }
 
 // SendMCPCommandReport is SendMCPCommand with the outcome, so the agent is not
-// told "sent" about a step the death-trap guard refused.
+// told "sent" about a step the death-trap guard refused or holds. A line with a
+// held step is waited for until it resolves, at most the hold timeout and a
+// little more.
 func (s *Session) SendMCPCommandReport(command string) (MCPSendReport, error) {
-	sent, refused, err := s.sendCommandWithTrace(command, "mcp", true)
-	return MCPSendReport{Sent: sent, Refused: refused}, err
+	batch := newInputBatch("mcp", true)
+	_, err := s.sendCommandLine(command, "mcp", true, batch)
+	batch.finishPass(s)
+	if err == nil {
+		select {
+		case <-batch.done:
+		case <-time.After(s.holdTimeout() + 2*time.Second):
+		}
+	}
+	sent, refused, held := batch.report()
+	return MCPSendReport{Sent: sent, Refused: refused, Held: held}, err
 }
 
 func (s *Session) sendCommandWithTrace(command string, source string, publishMCP bool) (sent []string, refused int, err error) {
-	batch := &dtLineBatch{}
-	defer func() {
-		refused = batch.refused + batch.dropped
-		batch.finish(s)
-	}()
+	batch := newInputBatch(source, publishMCP)
+	defer batch.finishPass(s)
 	sent, err = s.sendCommandLine(command, source, publishMCP, batch)
-	return sent, 0, err
+	_, refused, _ = batch.report()
+	return sent, refused, err
 }
 
 func (s *Session) sendCommandLine(command string, source string, publishMCP bool, batch *dtLineBatch) ([]string, error) {
@@ -164,15 +210,12 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 		TargetBuffer string
 	}
 	echoMessages := make([]echoMsg, 0)
-	// outgoing keeps the order of MUD commands and #dtallow requests: the
+	// commands keeps the order of MUD commands and #dtallow requests: the
 	// permission applies to the next STEP after it, so "#dtallow;n" arms before
 	// the n and "n;#dtallow;n" arms only for the second one.
-	type outgoing struct {
-		text    string
-		dtAllow bool
-	}
 	commands := make([]outgoing, 0)
-	canonicalCommands := make([]string, 0)
+	batch.originalCommand = originalCommand
+	batch.directManualMove = directManualMove
 	for _, r := range results {
 		if r.IsInternal && (source != "input" || (r.Depth > 0 && !r.ShowOnInput)) {
 			continue
@@ -207,154 +250,140 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 	}
 
 	for _, item := range commands {
-		if item.dtAllow {
-			s.runDTAllowResult(item.text, source, publishMCP)
+		if strings.TrimSpace(item.text) == "" && !item.dtAllow {
 			continue
 		}
-		cmd := strings.TrimSpace(item.text)
-		if cmd == "" {
-			continue
+		if err := s.dispatchOutgoing(batch, item, false); err != nil {
+			return batch.sentSnapshot(), err
 		}
+	}
 
-		dir, manualMove := s.moveDir(cmd)
-		passage := !manualMove && s.mayBePassage(cmd)
-		// After a refused step the rest of the line's movement commands are
-		// dropped too (one notice at the end); its other commands still run.
-		if (manualMove || passage) && batch.refused > 0 {
-			batch.dropped++
-			continue
-		}
-		if manualMove || passage {
-			// A step into a known death trap is refused with a local notice and
-			// nothing reaches the MUD (map_deathtrap.go).
-			verdict, err := s.reserveMove(dir, cmd)
-			if err != nil {
-				return canonicalCommands, err
-			}
-			switch verdict {
-			case moveRefused:
-				batch.refused++
-				continue
-			case moveNotPassage:
-				passage = false
-			}
-		}
+	if shouldBroadcastVariables {
+		s.BroadcastVariables()
+	}
+	return batch.sentSnapshot(), nil
+}
 
-		historyKind := source
-		if source == "input" {
-			historyKind = "expanded"
-		}
+// sendInputItem writes one command of an input (or scheduler, key, MCP) line.
+func (s *Session) sendInputItem(b *dtLineBatch, item outgoing) error {
+	cmd := strings.TrimSpace(item.text)
 
-		log.Printf("sending command to MUD: %q (source=%s)", cmd, source)
-		if directManualMove {
-			if err := s.store.AppendHistoryEntry(s.sessionID, "input", originalCommand); err != nil {
-				log.Printf("append history entry failed: %v", err)
-			}
-			directManualMove = false
-		}
-		if err := s.store.AppendHistoryEntry(s.sessionID, historyKind, cmd); err != nil {
+	dir, manualMove, passage, proceed, err := s.guardMovement(b, item)
+	if err != nil || !proceed {
+		return err
+	}
+	source, publishMCP := b.source, b.publishMCP
+
+	historyKind := source
+	if source == "input" {
+		historyKind = "expanded"
+	}
+
+	log.Printf("sending command to MUD: %q (source=%s)", cmd, source)
+	if b.directManualMove {
+		if err := s.store.AppendHistoryEntry(s.sessionID, "input", b.originalCommand); err != nil {
 			log.Printf("append history entry failed: %v", err)
 		}
-		var hintEntryID int64
-		var hintBuffer string
-		// Skip command_hint overlays for connect-sourced (session-init/auto-login)
-		// commands so auto-login credentials stay out of command_hint overlays —
-		// and therefore out of the colored-HTML log export, which reads those
-		// overlays (see docs/dev/planned/html-log-export.md security note).
-		if source != "connect" {
-			if publishMCP {
-				if anchor, err := s.store.LatestCommandHintAnchor(s.sessionID); err != nil {
-					log.Printf("capture MCP command hint anchor failed: %v", err)
-				} else {
-					hintEntryID, hintBuffer = anchor.EntryID, anchor.Buffer
-				}
+		b.directManualMove = false
+	}
+	if err := s.store.AppendHistoryEntry(s.sessionID, historyKind, cmd); err != nil {
+		log.Printf("append history entry failed: %v", err)
+	}
+	var hintEntryID int64
+	var hintBuffer string
+	// Skip command_hint overlays for connect-sourced (session-init/auto-login)
+	// commands so auto-login credentials stay out of command_hint overlays —
+	// and therefore out of the colored-HTML log export, which reads those
+	// overlays (see docs/dev/planned/html-log-export.md security note).
+	if source != "connect" {
+		if publishMCP {
+			if anchor, err := s.store.LatestCommandHintAnchor(s.sessionID); err != nil {
+				log.Printf("capture MCP command hint anchor failed: %v", err)
 			} else {
-				if entryID, buffer, err := s.store.AppendCommandHintToLatestLogEntryWithAnchor(s.sessionID, cmd); err != nil {
-					log.Printf("append command hint failed: %v", err)
-				} else {
-					hintEntryID, hintBuffer = entryID, buffer
-				}
+				hintEntryID, hintBuffer = anchor.EntryID, anchor.Buffer
+			}
+		} else {
+			if entryID, buffer, err := s.store.AppendCommandHintToLatestLogEntryWithAnchor(s.sessionID, cmd); err != nil {
+				log.Printf("append command hint failed: %v", err)
+			} else {
+				hintEntryID, hintBuffer = entryID, buffer
 			}
 		}
-		publishMCPHint := func() {
-			// Browser input has its origin-only optimistic trace. MCP has no
-			// browser origin, so persist and publish its canonical command to
-			// every observer only after the transport accepted the frame.
-			if !publishMCP || hintEntryID <= 0 {
-				return
-			}
-			anchor := storage.CommandHintAnchor{EntryID: hintEntryID, Buffer: hintBuffer}
-			written, err := s.store.AppendCommandHintAtAnchor(anchor, cmd)
-			if err != nil {
-				log.Printf("append successful MCP command hint failed: %v", err)
-				return
-			}
-			if written {
-				s.broadcastCommandHint(cmd, hintEntryID, hintBuffer)
-			}
+	}
+	publishMCPHint := func() {
+		// Browser input has its origin-only optimistic trace. MCP has no
+		// browser origin, so persist and publish its canonical command to
+		// every observer only after the transport accepted the frame.
+		if !publishMCP || hintEntryID <= 0 {
+			return
 		}
-		if manualMove {
-			if err := s.commitManualMapMove(cmd, dir, source); err != nil {
-				return canonicalCommands, err
-			}
-			canonicalCommands = append(canonicalCommands, cmd)
-			publishMCPHint()
-			continue
+		anchor := storage.CommandHintAnchor{EntryID: hintEntryID, Buffer: hintBuffer}
+		written, err := s.store.AppendCommandHintAtAnchor(anchor, cmd)
+		if err != nil {
+			log.Printf("append successful MCP command hint failed: %v", err)
+			return
 		}
-		if passage {
-			if s.testBeforePassageWrite != nil {
-				s.testBeforePassageWrite()
-			}
-			payload := []byte(cmd + "\n")
-			n, err := s.writeCommandPayload(payload)
-			if err == nil && n != len(payload) {
-				err = io.ErrShortWrite
-			}
-			s.finishPassageMove(err == nil)
-			if err != nil {
-				return canonicalCommands, err
-			}
-			canonicalCommands = append(canonicalCommands, cmd)
-			publishMCPHint()
-			s.mu.Lock()
-			s.lastCommandAt = time.Now()
-			s.mu.Unlock()
-			continue
+		if written {
+			s.broadcastCommandHint(cmd, hintEntryID, hintBuffer)
 		}
-		if handled, err := s.writeManualMapScan(cmd); handled {
-			if err != nil {
-				return canonicalCommands, err
-			}
-			canonicalCommands = append(canonicalCommands, cmd)
-			publishMCPHint()
-			s.mu.Lock()
-			s.lastCommandAt = time.Now()
-			s.mu.Unlock()
-			continue
+	}
+	if manualMove {
+		if err := s.commitManualMapMove(cmd, dir, source); err != nil {
+			return err
+		}
+		b.noteSent(cmd)
+		publishMCPHint()
+		return nil
+	}
+	if passage {
+		if s.testBeforePassageWrite != nil {
+			s.testBeforePassageWrite()
 		}
 		payload := []byte(cmd + "\n")
 		n, err := s.writeCommandPayload(payload)
 		if err == nil && n != len(payload) {
 			err = io.ErrShortWrite
 		}
+		s.finishPassageMove(err == nil)
 		if err != nil {
-			return canonicalCommands, err
+			return err
 		}
-		// Mapper: detect a movement direction after a SUCCESSFUL write (after
-		// alias/VM expansion). Pushing before the write would leave an unsent
-		// direction in the FIFO on a mid-speedwalk write error.
-		s.observeOutgoingMove(cmd, source)
-		canonicalCommands = append(canonicalCommands, cmd)
+		b.noteSent(cmd)
 		publishMCPHint()
 		s.mu.Lock()
 		s.lastCommandAt = time.Now()
 		s.mu.Unlock()
+		return nil
 	}
-
-	if shouldBroadcastVariables {
-		s.BroadcastVariables()
+	if handled, err := s.writeManualMapScan(cmd); handled {
+		if err != nil {
+			return err
+		}
+		b.noteSent(cmd)
+		publishMCPHint()
+		s.mu.Lock()
+		s.lastCommandAt = time.Now()
+		s.mu.Unlock()
+		return nil
 	}
-	return canonicalCommands, nil
+	payload := []byte(cmd + "\n")
+	n, err := s.writeCommandPayload(payload)
+	if err == nil && n != len(payload) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		return err
+	}
+	// Mapper: detect a movement direction after a SUCCESSFUL write (after
+	// alias/VM expansion). Pushing before the write would leave an unsent
+	// direction in the FIFO on a mid-speedwalk write error.
+	s.observeOutgoingMove(cmd, source)
+	b.noteSent(cmd)
+	publishMCPHint()
+	s.mu.Lock()
+	s.lastCommandAt = time.Now()
+	s.mu.Unlock()
+	return nil
 }
 
 // writeCommandPayload serializes every ordinary game command with mapper-owned
@@ -415,6 +444,7 @@ const (
 	moveReserved   moveVerdict = iota // admitted; commit/finish releases the slot
 	moveRefused                       // into a death trap without the permission; notice written
 	moveNotPassage                    // cmd takes no passage from here: an ordinary command, no slot
+	moveHeld                          // into a trap only if an earlier unconfirmed step failed: wait for the queue
 )
 
 // reserveManualMapMove admits the manual step in dir to the one physical-hop
@@ -451,12 +481,13 @@ func (s *Session) reserveMove(dir, cmd string) (moveVerdict, error) {
 		return moveReserved, errMapWalkManualBarrier
 	}
 	s.mapMu.Lock()
-	var intoTrap, allowed bool
+	var risk trapRisk
+	var allowed bool
 	if dir != "" {
-		intoTrap, allowed = s.stepIntoTrapLocked(dir)
+		risk, allowed = s.stepRiskLocked(dir)
 	} else {
 		var passage bool
-		passage, intoTrap, allowed = s.passageIntoTrapLocked(cmd)
+		passage, risk, allowed = s.passageRiskLocked(cmd)
 		if !passage {
 			s.mapMu.Unlock()
 			s.mapWalkMu.Unlock()
@@ -464,7 +495,11 @@ func (s *Session) reserveMove(dir, cmd string) (moveVerdict, error) {
 		}
 	}
 	s.mapMu.Unlock()
-	if intoTrap && !allowed {
+	if risk == trapHypothetical && !allowed {
+		s.mapWalkMu.Unlock()
+		return moveHeld, nil
+	}
+	if risk == trapLikely && !allowed {
 		s.mapWalkMu.Unlock()
 		if dir != "" {
 			s.noticeStepRefused(dir)

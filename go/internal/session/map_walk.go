@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	appi18n "rubymud/go/internal/i18n"
 	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/storage"
 	"rubymud/go/internal/vm"
@@ -283,6 +284,7 @@ func (s *Session) planMapWalk(id uint64, to mapper.Coord) MapWalkState {
 	// A walk never enters a trap; the one-step permission is for a manual step
 	// and does not outlive the start of a walk.
 	s.endDeathTrapStep()
+	s.clearHold(appi18n.MapperDTHoldReasonWalk)
 	s.broadcastMapWalk(st)
 	if terminal, failed := s.dispatchMapWalk(st.JobID); failed {
 		return terminal

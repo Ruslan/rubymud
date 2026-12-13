@@ -164,6 +164,14 @@ const (
 	MapperDTAllowExpired               Key = "mapper.dt_allow.expired"
 	MapperDTGuardBlockedPassage        Key = "mapper.dt_guard.blocked_passage"
 	MapperDTGuardRestDropped           Key = "mapper.dt_guard.rest_dropped"
+	MapperDTHoldWaiting                Key = "mapper.dt_hold.waiting"
+	MapperDTHoldQueued                 Key = "mapper.dt_hold.queued"
+	MapperDTHoldTimedOut               Key = "mapper.dt_hold.timed_out"
+	MapperDTHoldLost                   Key = "mapper.dt_hold.lost"
+	MapperDTHoldCleared                Key = "mapper.dt_hold.cleared"
+	MapperDTHoldReasonDisconnect       Key = "mapper.dt_hold.reason_disconnect"
+	MapperDTHoldReasonWalk             Key = "mapper.dt_hold.reason_walk"
+	MapperDTHoldReasonMark             Key = "mapper.dt_hold.reason_mark"
 	MapperDTCellMarked                 Key = "mapper.dt_cell.marked"
 	MapperDTCellUnmarked               Key = "mapper.dt_cell.unmarked"
 
@@ -319,6 +327,14 @@ var catalogs = map[Locale]map[Key]string{
 		MapperDTAllowExpired:               "The permission to step into a death trap expired.",
 		MapperDTGuardBlockedPassage:        "Death trap behind \"{command}\" — command not sent. To go there anyway, press \"Allow step into trap\" on the map pane or type #dtallow.",
 		MapperDTGuardRestDropped:           "The other steps of the same line were not sent either ({count}).",
+		MapperDTHoldWaiting:                "Waiting for the previous step to be confirmed: «{command}» and the rest of the line will follow it.",
+		MapperDTHoldQueued:                 "Waiting for the previous step to be confirmed: «{command}» is queued.",
+		MapperDTHoldTimedOut:               "The previous step was not confirmed in time: «{command}» and the rest of its line were not sent ({count}).",
+		MapperDTHoldLost:                   "The map position is lost: «{command}» and the rest of its line were not sent ({count}).",
+		MapperDTHoldCleared:                "Commands waiting for a step to be confirmed were not sent ({count}): {reason}.",
+		MapperDTHoldReasonDisconnect:       "the connection closed",
+		MapperDTHoldReasonWalk:             "a map walk started",
+		MapperDTHoldReasonMark:             "a death-trap mark changed",
 		MapperDTCellMarked:                 "cell marked as a death trap",
 		MapperDTCellUnmarked:               "death-trap mark removed",
 		WebAuthDesktopLocalOnly:            "Web Access is not available here: the desktop app is local-only. Use the mudhost server build for network access.",
@@ -471,6 +487,14 @@ var catalogs = map[Locale]map[Key]string{
 		MapperDTAllowExpired:               "Разрешение на шаг в смертельную ловушку истекло.",
 		MapperDTGuardBlockedPassage:        "За «{command}» смертельная ловушка — команда не отправлена. Чтобы пройти, нажмите «Разрешить шаг в ловушку» на панели карты или введите #dtallow.",
 		MapperDTGuardRestDropped:           "Остальные шаги той же строки тоже не отправлены ({count}).",
+		MapperDTHoldWaiting:                "Ожидаю подтверждения хода: «{command}» и остальное из строки уйдут после него.",
+		MapperDTHoldQueued:                 "Ожидаю подтверждения хода: «{command}» в очереди.",
+		MapperDTHoldTimedOut:               "Ход не подтвердился вовремя: «{command}» и остальное из строки не отправлены ({count}).",
+		MapperDTHoldLost:                   "Позиция на карте потеряна: «{command}» и остальное из строки не отправлены ({count}).",
+		MapperDTHoldCleared:                "Команды, ждавшие подтверждения хода, не отправлены ({count}): {reason}.",
+		MapperDTHoldReasonDisconnect:       "соединение закрыто",
+		MapperDTHoldReasonWalk:             "запущен маршрут по карте",
+		MapperDTHoldReasonMark:             "изменилась пометка ловушки",
 		MapperDTCellMarked:                 "клетка помечена как смертельная ловушка",
 		MapperDTCellUnmarked:               "пометка смертельной ловушки снята",
 		WebAuthDesktopLocalOnly:            "Веб-доступ здесь недоступен: настольное приложение работает только локально. Для доступа по сети используйте серверную сборку mudhost.",
