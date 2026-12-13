@@ -145,6 +145,34 @@ type Index struct {
 	// the cell menu) count as a death trap for the move guard and the route
 	// target check. Mutated in place under mapMu, like IsDT (SetAnnotationDT).
 	dtAnno map[Coord]bool
+	// dtCond holds the safety conditions of death traps: the cell is not deadly
+	// while the session variable equals the value. Keyed by coordinate like
+	// dtAnno; a condition on a cell that is not a trap means nothing. The index
+	// only stores it: the session judges it with its live variables at decision
+	// time (DeadlyAt, FindPathWith), so a variable change never rebuilds the
+	// index. Mutated in place under mapMu (SetDTCondition).
+	dtCond map[Coord]DTCondition
+}
+
+// DTCondition is a death trap's safety condition: the trap is not deadly while
+// the session variable Var equals Value. Variables are strings and compare
+// exactly; an unset variable never matches.
+type DTCondition struct {
+	Var   string
+	Value string
+}
+
+// VarLookup reads the current value of a session variable.
+type VarLookup func(name string) (string, bool)
+
+// Holds reports whether the condition holds under vars. With no variables
+// (nil) a condition never holds: the trap is deadly.
+func (c DTCondition) Holds(vars VarLookup) bool {
+	if vars == nil || c.Var == "" {
+		return false
+	}
+	v, ok := vars(c.Var)
+	return ok && v == c.Value
 }
 
 // SetMoves points the index at the session's movement vocabulary. The owning
@@ -475,6 +503,69 @@ func (idx *Index) SetAnnotationDT(c Coord, annoDT bool) {
 	}
 }
 
+// ApplyDTConditions installs the safety conditions read from room_annotations at
+// build time. Call once after BuildIndex, like ApplyAnnotationDT.
+func (idx *Index) ApplyDTConditions(conds map[Coord]DTCondition) {
+	if idx == nil {
+		return
+	}
+	for c, cond := range conds {
+		idx.SetDTCondition(c, &cond)
+	}
+}
+
+// SetDTCondition sets (cond != nil) or clears one coordinate's safety condition
+// in place. The owning session must hold mapMu.
+func (idx *Index) SetDTCondition(c Coord, cond *DTCondition) {
+	if idx == nil {
+		return
+	}
+	if cond == nil || cond.Var == "" {
+		delete(idx.dtCond, c)
+		return
+	}
+	if idx.dtCond == nil {
+		idx.dtCond = make(map[Coord]DTCondition)
+	}
+	idx.dtCond[c] = *cond
+}
+
+// DTConditionAt returns the safety condition of the death trap at c. A cell
+// that is not a death trap has none, whatever is stored for it.
+func (idx *Index) DTConditionAt(c Coord) (DTCondition, bool) {
+	if idx == nil || !idx.DeathTrapAt(c) {
+		return DTCondition{}, false
+	}
+	cond, ok := idx.dtCond[c]
+	return cond, ok
+}
+
+// DeadlyAt is the conditional DeathTrapAt: a death trap whose safety condition
+// does not hold under vars right now. The move guard, routing and the walk ask
+// this with the session's live variables.
+func (idx *Index) DeadlyAt(c Coord, vars VarLookup) bool {
+	if !idx.DeathTrapAt(c) {
+		return false
+	}
+	cond, ok := idx.dtCond[c]
+	return !ok || !cond.Holds(vars)
+}
+
+// SafeTrapAt reports a death trap whose safety condition holds under vars right
+// now: not deadly at this moment, but deadly again once the condition fails.
+func (idx *Index) SafeTrapAt(c Coord, vars VarLookup) bool {
+	return idx.DeathTrapAt(c) && !idx.DeadlyAt(c, vars)
+}
+
+// roomDeadly is DeadlyAt for a room already looked up.
+func (idx *Index) roomDeadly(r *IndexRoom, vars VarLookup) bool {
+	if r == nil || !r.IsDT {
+		return false
+	}
+	cond, ok := idx.dtCond[r.Coord]
+	return !ok || !cond.Holds(vars)
+}
+
 // DeathTrapAt reports the EFFECTIVE death-trap state of one coordinate: the
 // room's own is_dt, or a dt annotation on it — including an annotation on a
 // coordinate with no room (an unknown cell the player marked). The move guard
@@ -491,7 +582,8 @@ func (idx *Index) DeathTrapAt(c Coord) bool {
 }
 
 // HasDeathTraps reports whether any cell of the index is an effective death
-// trap: a native is_dt room or a dt annotation.
+// trap: a native is_dt room or a dt annotation. A conditional trap counts,
+// whether or not its condition holds right now: the guard must ask.
 func (idx *Index) HasDeathTraps() bool {
 	if idx == nil {
 		return false

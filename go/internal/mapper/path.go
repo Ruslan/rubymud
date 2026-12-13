@@ -53,6 +53,10 @@ type PathStep struct {
 	Hint         string   // target room hint (may be empty)
 	IsDT         bool     // target is a death trap (should never be true; DTs excluded)
 	Cells        int      // number of map cells this one command traverses (>=1)
+	// CondTraps are the conditional death traps this hop enters (its landing
+	// cell, or a cell of its pipe run) whose safety condition held when the
+	// route was planned. The walk checks them again just before it sends the hop.
+	CondTraps []Coord
 
 	// Phrase is the hand-drawn command that TAKES this passage instead of the
 	// direction ("двигать ящик"). When set it IS the move — Command carries it too,
@@ -97,6 +101,16 @@ type PathResult struct {
 	// TotalWeight is the uncollapsed sum of directed edge weights selected by the
 	// router. Pipe collapse changes commands, never the cost of the route.
 	TotalWeight float64 `json:"total_weight"`
+}
+
+// ConditionalTraps lists the conditional death traps the route enters, in
+// walking order (see PathStep.CondTraps).
+func (r PathResult) ConditionalTraps() []Coord {
+	var out []Coord
+	for _, st := range r.Steps {
+		out = append(out, st.CondTraps...)
+	}
+	return out
 }
 
 type pathQueueItem struct {
@@ -224,6 +238,10 @@ type routeRules struct {
 	// rooms whose grid edges point into it — the deadly cell is usually the one
 	// cell nobody could record).
 	throughTraps bool
+	// vars are the session's variables, read when a conditional death trap is
+	// met: one whose safety condition holds is an ordinary room for the route.
+	// nil: every condition fails, every trap is deadly.
+	vars VarLookup
 }
 
 // routeNeighbors is worldNeighbors under explicit rules. Besides the vetoed
@@ -249,7 +267,10 @@ func (idx *Index) routeNeighbors(c Coord, rules routeRules) (out []worldNeighbor
 				d := dirDelta[dir]
 				nc := Coord{Zone: c.Zone, X: c.X + d.DX, Y: c.Y + d.DY, L: c.L + d.DL}
 				if idx.Room(nc) == nil && idx.dtAnno[nc] {
-					trapsTo = append(trapsTo, nc)
+					// An empty cell is never routed into; a safe one is just unknown.
+					if idx.DeadlyAt(nc, rules.vars) {
+						trapsTo = append(trapsTo, nc)
+					}
 					if rules.throughTraps {
 						out = append(out, worldNeighbor{to: nc, command: idx.stepCommand(dir), dir: dir, toZone: nc.Zone, weight: e.EffectiveWeight()})
 					}
@@ -275,14 +296,16 @@ func (idx *Index) routeNeighbors(c Coord, rules routeRules) (out []worldNeighbor
 		nb := idx.Room(nc)
 		if nb == nil {
 			if idx.dtAnno[nc] {
-				trapsTo = append(trapsTo, nc)
+				if idx.DeadlyAt(nc, rules.vars) {
+					trapsTo = append(trapsTo, nc)
+				}
 				if rules.throughTraps {
 					out = append(out, worldNeighbor{to: nc, command: idx.stepCommand(dir), dir: dir, toZone: nc.Zone, weight: e.EffectiveWeight()})
 				}
 			}
 			continue
 		}
-		if nb.IsDT {
+		if idx.roomDeadly(nb, rules.vars) {
 			trapsTo = append(trapsTo, nc)
 			if !rules.throughTraps {
 				continue
@@ -325,7 +348,7 @@ func (idx *Index) routeNeighbors(c Coord, rules routeRules) (out []worldNeighbor
 		if tr == nil {
 			continue
 		}
-		if tr.IsDT {
+		if idx.roomDeadly(tr, rules.vars) {
 			trapsTo = append(trapsTo, tr.Coord)
 			if !rules.throughTraps {
 				continue
@@ -473,11 +496,19 @@ func doorOnHop(a, b *IndexRoom, dir, tmpl string) (kind DoorKind, openAction str
 // A failed search explores its whole component, so this pass runs on every
 // failure whose component borders a trap: rare, and only ever on a failure.
 func (idx *Index) FindPath(start Coord, goal func(*IndexRoom) bool) PathResult {
-	res, trapCut := idx.findPathVetoAware(start, goal)
+	return idx.FindPathWith(start, goal, nil)
+}
+
+// FindPathWith is FindPath with the session's variables: a conditional death
+// trap whose safety condition holds under vars right now is routed through like
+// any room (its hop lists it in CondTraps); one whose condition fails is a
+// death trap. FindPath (vars nil) treats every conditional trap as deadly.
+func (idx *Index) FindPathWith(start Coord, goal func(*IndexRoom) bool, vars VarLookup) PathResult {
+	res, trapCut := idx.findPathVetoAware(start, goal, vars)
 	if res.Reachable || res.DTTarget || res.VetoedOnly || !trapCut {
 		return res
 	}
-	if alt, _, _ := idx.search(start, goal, routeRules{throughTraps: true}); alt.Reachable {
+	if alt, _, _ := idx.search(start, goal, routeRules{throughTraps: true, vars: vars}); alt.Reachable {
 		res.TrapOnly = true
 		res.Reason = "the only known route to the target goes through a death trap"
 	}
@@ -486,8 +517,8 @@ func (idx *Index) FindPath(start Coord, goal func(*IndexRoom) bool) PathResult {
 
 // findPathVetoAware is the routing search plus the veto diagnosis below; it also
 // passes on the search's trap signal.
-func (idx *Index) findPathVetoAware(start Coord, goal func(*IndexRoom) bool) (PathResult, bool) {
-	res, vetoCutSomethingOff, trapCut := idx.search(start, goal, routeRules{})
+func (idx *Index) findPathVetoAware(start Coord, goal func(*IndexRoom) bool, vars VarLookup) (PathResult, bool) {
+	res, vetoCutSomethingOff, trapCut := idx.search(start, goal, routeRules{vars: vars})
 	if res.Reachable || res.DTTarget || idx == nil {
 		return res, trapCut
 	}
@@ -506,7 +537,7 @@ func (idx *Index) findPathVetoAware(start Coord, goal func(*IndexRoom) bool) (Pa
 	if !vetoCutSomethingOff {
 		return res, trapCut
 	}
-	if alt, _, _ := idx.search(start, goal, routeRules{ignoreVetoes: true}); alt.Reachable {
+	if alt, _, _ := idx.search(start, goal, routeRules{ignoreVetoes: true, vars: vars}); alt.Reachable {
 		res.VetoedOnly = true
 		res.Reason = "a route exists only through edges marked \"avoid in routes\" — " +
 			"clear the mark in the edge editor if the passage is usable"
@@ -531,7 +562,7 @@ func (idx *Index) search(start Coord, goal func(*IndexRoom) bool, rules routeRul
 	}
 	// Refuse a DT target up front (check the full index incl. DTs).
 	for _, r := range idx.rooms {
-		if r.IsDT && goal(r) {
+		if r.IsDT && goal(r) && idx.roomDeadly(r, rules.vars) {
 			return PathResult{DTTarget: true, Reason: "target is a death trap"}, false, false
 		}
 	}
@@ -539,7 +570,7 @@ func (idx *Index) search(start Coord, goal func(*IndexRoom) bool, rules routeRul
 	if startRoom == nil {
 		return PathResult{Reason: "start room not in the active set"}, false, false
 	}
-	if startRoom.IsDT {
+	if idx.roomDeadly(startRoom, rules.vars) {
 		return PathResult{Reason: "start room is a death trap"}, false, false
 	}
 	trapCut := false
@@ -599,6 +630,11 @@ func (idx *Index) search(start Coord, goal func(*IndexRoom) bool, rules routeRul
 			if target != nil {
 				rs.hint = target.Hint
 				rs.isDT = target.IsDT
+				if target.IsDT && !idx.roomDeadly(target, rules.vars) {
+					// A conditional trap that is safe right now.
+					rs.isDT = false
+					rs.condTrap = true
+				}
 			}
 			prev[nb.to] = &prevEdge{from: n, step: rs}
 			dist[nb.to] = nextCost
@@ -652,6 +688,7 @@ type rawStep struct {
 	toZone       string
 	hint         string
 	isDT         bool
+	condTrap     bool // lands on a conditional death trap that is safe right now
 	phrase       string
 	openAction   string
 	openDelayMS  int
@@ -704,6 +741,9 @@ func collapsePipeRuns(raw []rawStep) []PathStep {
 			last.ToZone = rs.toZone
 			last.Hint = rs.hint
 			last.IsDT = last.IsDT || rs.isDT
+			if rs.condTrap {
+				last.CondTraps = append(last.CondTraps, rs.to)
+			}
 			last.DoorKind = strongerDoor(last.DoorKind, rs.doorKind)
 			last.Door = last.DoorKind != DoorNone
 			continue
@@ -734,6 +774,9 @@ func collapsePipeRuns(raw []rawStep) []PathStep {
 			OpenDelayMS:  rs.openDelayMS,
 			Locked:       rs.locked,
 		})
+		if rs.condTrap {
+			out[len(out)-1].CondTraps = []Coord{rs.to}
+		}
 	}
 	return out
 }
