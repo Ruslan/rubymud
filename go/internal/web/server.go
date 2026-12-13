@@ -466,6 +466,8 @@ func newServer(listener WebListenerConfig, manager *session.Manager, store *stor
 				r.Post("/map-walk/cancel", s.cancelMapWalk)
 				r.Post("/map-walk/resume", s.resumeMapWalk)
 				r.Post("/map-cell-patch", s.mapCellPatch)
+				r.Post("/map-cell-dt", s.mapCellDT)
+				r.Post("/map-dt-allow", s.mapDTAllow)
 				r.Post("/map-room-delete-leaf", s.mapDeleteLeafRoom)
 				r.Get("/map-live-room", s.mapLiveRoom)
 				r.Post("/map-record-room", s.mapRecordRoom)
@@ -577,6 +579,7 @@ func newServer(listener WebListenerConfig, manager *session.Manager, store *stor
 			r.Post("/import", s.importMapSet)
 			r.Get("/{id}/zones", s.listMapSetZones)
 			r.Get("/{id}/rooms/search", s.searchMapRooms)
+			r.Get("/{id}/death-traps", s.listMapDeathTraps)
 			r.Get("/{id}/inhabitants", s.listRoomInhabitants)
 			r.Get("/{id}/inhabitants/catalog", s.listInhabitantCatalog)
 			r.Post("/{id}/inhabitants", s.createRoomInhabitant)
@@ -3284,6 +3287,11 @@ func (s *Server) sendRestoreState(sess *session.Session, writeJSON func(session.
 		if err := writeJSONMeasured(scan); err != nil {
 			return err
 		}
+	}
+	// The one-step death-trap permission is session state; a reloaded or new
+	// tab must show the same armed/disarmed state as the others.
+	if err := writeJSONMeasured(sess.DeathTrapStepMsg()); err != nil {
+		return err
 	}
 	recording := sess.MapRecordingState()
 	if err := writeJSONMeasured(session.ServerMsg{Type: "map_recording_state", MapRecording: &recording}); err != nil {

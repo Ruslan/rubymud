@@ -10,20 +10,6 @@ import (
 	"rubymud/go/internal/storage"
 )
 
-// annotationsChangedMsg builds the light change-notification broadcast for an
-// annotation write. It carries the map set id and the touched cell so a
-// future UI can re-render just that cell; no annotation body is included (the UI
-// re-reads). Reuses ServerMsg's existing map coordinate fields.
-func annotationsChangedMsg(mapSetID int64, c mcpCoordArg) session.ServerMsg {
-	return session.ServerMsg{
-		Type:  "annotations_changed",
-		Zone:  c.Zone,
-		RoomX: c.X,
-		RoomY: c.Y,
-		RoomL: c.L,
-	}
-}
-
 // This file implements the mapper MCP tools: thin read-only wrappers over
 // the same backend tracker state the UI consumes, plus the gated
 // mud_set_active_map_set write. Each positional tool surfaces the confidence enum
@@ -713,12 +699,10 @@ func (s *Server) mcpRoomAnnotate(sid int64, c mcpCoordArg, f storage.AnnotationF
 	// the ONE cell's effective is_dt in place — no rebuild — so the tracker's
 	// position/confidence and pending queue are untouched. Non-DT annotates need
 	// no index change. Always broadcast the change for any UI.
-	if sess, sok := s.manager.GetSession(sid); sok {
-		if f.DT != nil {
-			sess.ApplyAnnotationDT(c.Zone, c.X, c.Y, c.L, *f.DT)
-		}
-		sess.BroadcastServerMsg(annotationsChangedMsg(setID, c))
-	}
+	// Every live session on this set (not only the caller's) picks the mark up:
+	// its move guard and routes read the same index overlay. The stored zone is
+	// the normalized one the index is keyed by.
+	s.manager.ApplyAnnotationDTShared(setID, anno.Zone, anno.X, anno.Y, anno.L, f.DT)
 
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Annotated cell {%s %d,%d,%d} on map set %d.\n", c.Zone, c.X, c.Y, c.L, setID))

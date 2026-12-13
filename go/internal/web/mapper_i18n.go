@@ -283,6 +283,8 @@ func mapperWalkReason(reason string) (appi18n.Key, map[string]any, string) {
 		return appi18n.MapperPositionLost, nil, ""
 	case "already here":
 		return appi18n.MapperAlreadyHere, nil, ""
+	case "target is a death trap":
+		return appi18n.MapperTargetDeathTrap, nil, ""
 	case "cancelled by user":
 		return appi18n.MapperWalkCancelled, nil, ""
 	case "no paused route to continue":

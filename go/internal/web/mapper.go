@@ -663,6 +663,12 @@ func (s *Server) mapPath(w http.ResponseWriter, r *http.Request) {
 			resp["summary_code"] = string(appi18n.MapperAlreadyHere)
 			return
 		}
+		// A death-trap target is refused up front, also when it is an empty
+		// coordinate the player marked (FindPath's own check sees only rooms).
+		if idx.DeathTrapAt(to) {
+			resp = pathResultJSONLocale(mapper.PathResult{DTTarget: true, Reason: "target is a death trap"}, locale)
+			return
+		}
 		res := idx.FindPath(pos.Coord, func(rm *mapper.IndexRoom) bool {
 			return rm.Zone == to.Zone && rm.X == to.X && rm.Y == to.Y && rm.L == to.L
 		})
