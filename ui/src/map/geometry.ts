@@ -78,6 +78,25 @@ export function seamsOf(room: SlimRoom): SeamTarget[] {
   }));
 }
 
+// Whether two seams at the same source order are the same transition. The order
+// alone is not an identity: a new portal reuses the order of a deleted one, and
+// converting a legacy tagged seam into an exact portal drops the (zone, tag)
+// selector its editor writes through.
+export function sameSeamIdentity(a: SeamTarget, b: SeamTarget): boolean {
+  return a.order === b.order && a.tag === b.tag && a.command === b.command && a.zone === b.zone
+    && a.to?.zone === b.to?.zone && a.to?.x === b.to?.x && a.to?.y === b.to?.y && a.to?.l === b.to?.l;
+}
+
+// What a portal write expects to find at the seam's order (see PortalSelector).
+export function portalExpectation(seam: SeamTarget): {
+  expect_command: string;
+  expect_target?: { zone: string; x: number; y: number; l: number };
+} {
+  return seam.to
+    ? { expect_command: seam.command, expect_target: { zone: seam.to.zone, x: seam.to.x, y: seam.to.y, l: seam.to.l } }
+    : { expect_command: seam.command };
+}
+
 // Resolve a seam target to a concrete room in the target zone's room list, by
 // matching Tag. Mirrors the backend's (zone, tag) seam resolution. `targetRooms`
 // is the destination zone's slim rooms (already fetched). Returns null when the

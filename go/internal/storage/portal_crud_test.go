@@ -336,3 +336,62 @@ func TestIncomingExactPortalLookupUsesEndpointIndex(t *testing.T) {
 		t.Fatalf("incoming portal lookup scans the edge set:\n%s", joined)
 	}
 }
+
+// A new portal takes MAX(order)+1, so deleting the highest-order portal and
+// creating another reuses its order. A writer that names what it last saw at
+// that order (an open editor in another tab, an MCP client) must not edit or
+// delete the newcomer.
+func TestPortalSelectorExpectationRefusesAReusedOrder(t *testing.T) {
+	store := newMapperTestStore(t)
+	id, _ := store.CreateMapSet(sampleInput())
+	from := EdgeCell{Zone: "Alpha", X: 0, Y: 0, L: 0}
+	first := PortalTarget{Zone: "Beta", X: 0, Y: 0, L: 1}
+	second := PortalTarget{Zone: "Alpha", X: 0, Y: 0, L: 0}
+	create := func(command string, to PortalTarget) int {
+		t.Helper()
+		var res PortalWriteResult
+		if _, found, err := store.ApplyTopologyOp(id, TopologyOp{Kind: TopoCreatePortal, Zone: from.Zone, X: from.X, Y: from.Y, L: from.L,
+			Portal: &to, PortalCommand: command, PortalResult: &res}); err != nil || !found {
+			t.Fatalf("create %s: found=%v err=%v", command, found, err)
+		}
+		return res.Selector.Order
+	}
+	order := create("wade", first)
+	if _, found, err := store.ApplyTopologyOp(id, TopologyOp{Kind: TopoDeletePortal, Zone: from.Zone, X: from.X, Y: from.Y, L: from.L,
+		PortalSelector: &PortalSelector{Order: order}}); err != nil || !found {
+		t.Fatalf("delete: found=%v err=%v", found, err)
+	}
+	if again := create("climb", second); again != order {
+		t.Fatalf("order not reused (%d != %d): the scenario needs MAX+1 orders", again, order)
+	}
+
+	for name, sel := range map[string]PortalSelector{
+		"command and target": {Order: order, Command: strPtr("wade"), Target: &first},
+		"target":             {Order: order, Command: strPtr("climb"), Target: &first},
+		"command":            {Order: order, Command: strPtr("wade")},
+	} {
+		sel := sel
+		if _, found, err := store.ApplyTopologyOp(id, TopologyOp{Kind: TopoUpdatePortal, Zone: from.Zone, X: from.X, Y: from.Y, L: from.L,
+			PortalSelector: &sel, PortalPatch: PortalPatch{Attrs: EdgeAttrPatch{Weight: floatPtr(4)}}}); err != nil || found {
+			t.Fatalf("update with stale %s: found=%v err=%v", name, found, err)
+		}
+		if _, found, err := store.ApplyTopologyOp(id, TopologyOp{Kind: TopoDeletePortal, Zone: from.Zone, X: from.X, Y: from.Y, L: from.L,
+			PortalSelector: &sel}); err != nil || found {
+			t.Fatalf("delete with stale %s: found=%v err=%v", name, found, err)
+		}
+	}
+	edge, _ := portalAtOrderTx(store.db, id, from, PortalSelector{Order: order})
+	if edge == nil || edge.Command != "climb" || edge.Weight != 1 {
+		t.Fatalf("stale writes touched the new portal: %+v", edge)
+	}
+
+	current := PortalSelector{Order: order, Command: strPtr("climb"), Target: &second}
+	if _, found, err := store.ApplyTopologyOp(id, TopologyOp{Kind: TopoUpdatePortal, Zone: from.Zone, X: from.X, Y: from.Y, L: from.L,
+		PortalSelector: &current, PortalPatch: PortalPatch{Attrs: EdgeAttrPatch{Weight: floatPtr(4)}}}); err != nil || !found {
+		t.Fatalf("update with current expectation: found=%v err=%v", found, err)
+	}
+	if _, found, err := store.ApplyTopologyOp(id, TopologyOp{Kind: TopoDeletePortal, Zone: from.Zone, X: from.X, Y: from.Y, L: from.L,
+		PortalSelector: &current}); err != nil || !found {
+		t.Fatalf("delete with current expectation: found=%v err=%v", found, err)
+	}
+}

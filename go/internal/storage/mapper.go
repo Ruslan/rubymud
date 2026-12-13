@@ -2004,6 +2004,14 @@ func portalAtOrderTx(tx *gorm.DB, mapSetID int64, from EdgeCell, sel PortalSelec
 	if err != nil {
 		return nil, err
 	}
+	if sel.Command != nil && edge.Command != *sel.Command {
+		return nil, nil
+	}
+	if sel.Target != nil {
+		if to, ok := edge.To(); !ok || to != sel.Target.Cell() {
+			return nil, nil
+		}
+	}
 	return &edge, nil
 }
 

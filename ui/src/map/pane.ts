@@ -39,7 +39,9 @@ import {
 import {
   findZoneName,
   parseZoneList,
+  portalExpectation,
   resolveSeamTarget,
+  sameSeamIdentity,
   seamDirection,
   seamsOf,
 } from "./geometry";
@@ -2525,15 +2527,20 @@ export class MapPaneController {
     menu.appendChild(box);
 
     this.placeCellMenu(menu, clientX, clientY);
+    // The editor writes through the seam it was opened for. Once the seam at its
+    // order is another transition (another command or target, a portal that
+    // reused the order of a deleted one, or a legacy seam converted into an exact
+    // portal, whose zone/tag selector no longer exists) the editor closes rather
+    // than write to the wrong portal or fail on every write.
     this.cellMenuValid = () => {
+      if (seam == null) return true;
       const current = this.zoneCache.get(room.z)?.find(
         (candidate) => candidate.x === room.x && candidate.y === room.y && candidate.l === room.l,
       );
-      const present = seam != null && current != null && seamsOf(current).some(
-        (candidate) => candidate.order === seam.order,
-      );
-      if (present && current && seam) attrs.sync(seamAttrs(current, seam));
-      return seam == null || present;
+      const now = current && seamsOf(current).find((candidate) => candidate.order === seam.order);
+      if (!current || !now || !sameSeamIdentity(now, seam)) return false;
+      attrs.sync(seamAttrs(current, seam));
+      return true;
     };
     setTimeout(() => {
       if (this.disposed || this.cellMenu !== menu) return;
@@ -3110,7 +3117,7 @@ export class MapPaneController {
     try {
       const res = await fetchWithToken(`/api/sessions/${this.config.sessionID}/map-portals`, {
         method: seam ? "PATCH" : "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ zone: room.z, x: room.x, y: room.y, l: room.l, ...(seam ? { order: seam.order } : {}), command: value.command, target: value.target }),
+        body: JSON.stringify({ zone: room.z, x: room.x, y: room.y, l: room.l, ...(seam ? { order: seam.order, ...portalExpectation(seam) } : {}), command: value.command, target: value.target }),
       });
       if (!res.ok) throw new Error(await res.text());
       const data: { ok?: boolean; reason?: string; forked_to?: number } = await res.json();
@@ -3131,7 +3138,7 @@ export class MapPaneController {
     try {
       const res = await fetchWithToken(`/api/sessions/${this.config.sessionID}/map-portals`, {
         method: "DELETE", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ zone: room.z, x: room.x, y: room.y, l: room.l, order: seam.order }),
+        body: JSON.stringify({ zone: room.z, x: room.x, y: room.y, l: room.l, order: seam.order, ...portalExpectation(seam) }),
       });
       if (!res.ok) throw new Error(await res.text());
       const data: { ok?: boolean; reason?: string } = await res.json();
@@ -3157,7 +3164,7 @@ export class MapPaneController {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            zone: room.z, x: room.x, y: room.y, l: room.l, order: seam.order, ...patch,
+            zone: room.z, x: room.x, y: room.y, l: room.l, order: seam.order, ...portalExpectation(seam), ...patch,
           }),
         });
         if (!res.ok) throw new Error(await res.text());

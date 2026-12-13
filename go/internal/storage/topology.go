@@ -140,6 +140,13 @@ type SeamSelector struct {
 // on legacy target_zone/tag/command semantics, so it can retarget dead imports.
 type PortalSelector struct {
 	Order int `json:"order"`
+	// Command and Target, when set, are what the caller last saw at Order. A new
+	// portal takes MAX(order)+1, so deleting the highest-order portal and creating
+	// another reuses its order; a portal that no longer matches them is reported
+	// as not found, so a stale editor or MCP client cannot change the newcomer.
+	// Target is compared with the stored endpoint and fails on a dead seam.
+	Command *string       `json:"command,omitempty"`
+	Target  *PortalTarget `json:"target,omitempty"`
 }
 
 // PortalTarget is an exact, authoritative endpoint. Zone/tag remain optional

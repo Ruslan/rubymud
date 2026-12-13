@@ -1389,6 +1389,10 @@ func (s *Server) mapPortal(w http.ResponseWriter, r *http.Request) {
 		OpenCmd     *string  `json:"open_cmd"`
 		OpenDelayMS *int     `json:"open_delay_ms"`
 		NoRoute     *bool    `json:"no_route"`
+		// What the caller last saw at Order (PATCH and DELETE only): a portal
+		// that no longer has this command or target is refused as not found.
+		ExpectCommand *string `json:"expect_command"`
+		ExpectTarget  *coord  `json:"expect_target"`
 	}
 	var b body
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
@@ -1431,10 +1435,27 @@ func (s *Server) mapPortal(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, mapperReasonBody(locale, false, appi18n.MapperEdgeMovementCommand, args))
 		return
 	}
+	selector := func() (*storage.PortalSelector, bool) {
+		sel := &storage.PortalSelector{Order: *b.Order, Command: b.ExpectCommand}
+		if b.ExpectTarget != nil {
+			t := b.ExpectTarget
+			if t.Zone == nil || t.X == nil || t.Y == nil || t.L == nil {
+				writeJSON(w, mapperReasonBody(locale, false, appi18n.MapperPortalTargetRequired, nil))
+				return nil, false
+			}
+			zone, zerr := storage.NormalizeZoneName(*t.Zone)
+			if zerr != nil {
+				http.Error(w, zerr.Error(), http.StatusBadRequest)
+				return nil, false
+			}
+			sel.Target = &storage.PortalTarget{Zone: zone, X: *t.X, Y: *t.Y, L: *t.L}
+		}
+		return sel, true
+	}
 	var op storage.TopologyOp
 	switch r.Method {
 	case http.MethodPost:
-		if b.Order != nil {
+		if b.Order != nil || b.ExpectCommand != nil || b.ExpectTarget != nil {
 			writeJSON(w, mapperReasonBody(locale, false, appi18n.MapperPortalOrderCreateForbidden, nil))
 			return
 		}
@@ -1467,7 +1488,11 @@ func (s *Server) mapPortal(w http.ResponseWriter, r *http.Request) {
 			}
 			patch.Target = &storage.PortalTarget{Zone: targetZone, X: *b.Target.X, Y: *b.Target.Y, L: *b.Target.L}
 		}
-		op = storage.TopologyOp{Kind: storage.TopoUpdatePortal, Zone: from.Zone, X: from.X, Y: from.Y, L: from.L, PortalSelector: &storage.PortalSelector{Order: *b.Order}, PortalPatch: patch}
+		sel, ok := selector()
+		if !ok {
+			return
+		}
+		op = storage.TopologyOp{Kind: storage.TopoUpdatePortal, Zone: from.Zone, X: from.X, Y: from.Y, L: from.L, PortalSelector: sel, PortalPatch: patch}
 	case http.MethodDelete:
 		if b.Order == nil || *b.Order < 0 {
 			writeJSON(w, mapperReasonBody(locale, false, appi18n.MapperPortalOrderRequired, nil))
@@ -1477,7 +1502,11 @@ func (s *Server) mapPortal(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, mapperReasonBody(locale, false, appi18n.MapperPortalDeleteFieldsForbidden, nil))
 			return
 		}
-		op = storage.TopologyOp{Kind: storage.TopoDeletePortal, Zone: from.Zone, X: from.X, Y: from.Y, L: from.L, PortalSelector: &storage.PortalSelector{Order: *b.Order}}
+		sel, ok := selector()
+		if !ok {
+			return
+		}
+		op = storage.TopologyOp{Kind: storage.TopoDeletePortal, Zone: from.Zone, X: from.X, Y: from.Y, L: from.L, PortalSelector: sel}
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return

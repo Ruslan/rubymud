@@ -249,6 +249,72 @@ describe("map pane portal editor", () => {
   });
 
 
+  describe("stale selector", () => {
+    const exact = { o: 3, k: "seam", r: "manual", p: true, tz: "Beta", c: "enter", z: "Beta", x: 5, y: 5, l: 0 } as const;
+
+    function refresh(room: SlimRoom): void {
+      internal().zoneCache.set("Alpha", [room]);
+      internal().reconcileCellMenu();
+    }
+
+    it("guards attribute writes with the portal it showed", async () => {
+      clickRoom({ ...source, se: [exact] });
+      pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!.click();
+      const weight = pane.root.querySelector<HTMLInputElement>('[data-map-edge-attr="weight"]')!;
+      weight.value = "4";
+      weight.dispatchEvent(new FocusEvent("blur"));
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      expect(writes()[0]![0]).toBe("/api/sessions/7/map-portals");
+      expect(lastWriteBody()).toEqual({
+        zone: "Alpha", x: 0, y: 0, l: 0, order: 3, weight: 4,
+        expect_command: "enter", expect_target: { zone: "Beta", x: 5, y: 5, l: 0 },
+      });
+    });
+
+    it("closes a legacy seam editor once the seam became an exact portal", () => {
+      const legacy: SlimRoom = { ...source, se: [{ ...exact, r: "parsed", tt: 5 }] };
+      internal().zoneCache.set("Alpha", [legacy]);
+      clickRoom(legacy);
+      pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!.click();
+      refresh({ ...source, se: [{ ...exact, r: "parsed", tt: 5, weight: 2 }] });
+      expect(pane.root.querySelector(".map-edge-menu")).not.toBeNull();
+      // Its (zone, tag) selector no longer names anything: further writes would fail.
+      refresh({ ...source, se: [exact] });
+      expect(pane.root.querySelector(".map-edge-menu")).toBeNull();
+    });
+
+    it.each([
+      ["its command changed", { ...exact, c: "climb" }],
+      ["its target cell changed", { ...exact, x: 6, y: 6 }],
+      ["its target zone changed", { ...exact, tz: "Alpha", z: "Alpha", x: 4, y: 4 }],
+      ["another portal took its order", { ...exact, c: "climb", z: "Alpha", tz: "Alpha", x: 7, y: 1 }],
+    ] as const)("closes the editor when %s", (_name, next) => {
+      const before: SlimRoom = { ...source, se: [exact] };
+      internal().zoneCache.set("Alpha", [before]);
+      clickRoom(before);
+      pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!.click();
+      refresh({ ...source, se: [{ ...exact, weight: 2 }] });
+      expect(pane.root.querySelector(".map-edge-menu")).not.toBeNull();
+      refresh({ ...source, se: [next] });
+      expect(pane.root.querySelector(".map-edge-menu")).toBeNull();
+    });
+
+    it("guards deletes with the portal it showed", async () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      clickRoom({ ...source, se: [exact] });
+      pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!.click();
+      pane.root.querySelector<HTMLButtonElement>(".map-edge-menu__delete")!.click();
+      expect(confirm).toHaveBeenCalled();
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      expect(writes()[0]![1].method).toBe("DELETE");
+      expect(lastWriteBody()).toEqual({
+        zone: "Alpha", x: 0, y: 0, l: 0, order: 3,
+        expect_command: "enter", expect_target: { zone: "Beta", x: 5, y: 5, l: 0 },
+      });
+    });
+  });
+
+
   describe("navigation and anchoring", () => {
     it("names an exact portal's target cell in the navigation tooltip", () => {
       clickRoom({ ...source, se: [{ o: 3, k: "seam", r: "manual", p: true, tz: "Beta", c: "enter", z: "Beta", x: 4, y: 5, l: 0 }] });

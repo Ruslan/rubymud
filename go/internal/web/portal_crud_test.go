@@ -271,3 +271,57 @@ func TestTopologyWriterThatWaitedOnSourceReacquiresForkLock(t *testing.T) {
 		t.Fatal("writer did not finish after fork lock was released")
 	}
 }
+
+// PATCH and DELETE may name the command and target the caller last saw at the
+// order. Deleting the highest-order portal and creating another reuses its
+// order, and a stale editor must then be refused instead of editing the new one.
+func TestRESTPortalExpectationRefusesAReusedOrder(t *testing.T) {
+	s, sess := setupMcpTestServer(t)
+	ts := httptest.NewServer(s.httpServer.Handler)
+	defer ts.Close()
+	portalTestSet(t, s, sess.SessionID())
+	sess.LoadActiveMapSet()
+	call := func(method, body string) map[string]any {
+		t.Helper()
+		resp, out := portalRequest(t, ts, s.apiToken, sess.SessionID(), method, body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s %s: status %d %#v", method, body, resp.StatusCode, out)
+		}
+		return out
+	}
+	if out := call(http.MethodPost, `{"zone":"A","x":0,"y":0,"l":0,"target":{"zone":"B","x":0,"y":0,"l":0},"command":"wade"}`); out["ok"] != true || out["order"] != float64(0) {
+		t.Fatalf("create wade: %#v", out)
+	}
+	if out := call(http.MethodDelete, `{"zone":"A","x":0,"y":0,"l":0,"order":0}`); out["ok"] != true {
+		t.Fatalf("delete wade: %#v", out)
+	}
+	if out := call(http.MethodPost, `{"zone":"A","x":0,"y":0,"l":0,"target":{"zone":"A","x":0,"y":0,"l":0},"command":"climb"}`); out["ok"] != true || out["order"] != float64(0) {
+		t.Fatalf("create climb at the reused order: %#v", out)
+	}
+
+	for _, req := range []struct{ method, body string }{
+		{http.MethodPatch, `{"zone":"A","x":0,"y":0,"l":0,"order":0,"weight":4,"expect_command":"wade"}`},
+		{http.MethodPatch, `{"zone":"A","x":0,"y":0,"l":0,"order":0,"weight":4,"expect_command":"climb","expect_target":{"zone":"B","x":0,"y":0,"l":0}}`},
+		{http.MethodDelete, `{"zone":"A","x":0,"y":0,"l":0,"order":0,"expect_command":"wade","expect_target":{"zone":"B","x":0,"y":0,"l":0}}`},
+	} {
+		if out := call(req.method, req.body); out["ok"] != false || out["reason_code"] != "mapper.portal.not_found" {
+			t.Fatalf("stale %s %s was not refused: %#v", req.method, req.body, out)
+		}
+	}
+	if out := call(http.MethodPatch, `{"zone":"A","x":0,"y":0,"l":0,"order":0,"weight":4,"expect_command":"climb","expect_target":{"zone":"A","x":0}}`); out["ok"] != false || out["reason_code"] != "mapper.portal.target_required" {
+		t.Fatalf("incomplete expect_target was not refused: %#v", out)
+	}
+	if out := call(http.MethodPost, `{"zone":"A","x":0,"y":0,"l":0,"target":{"zone":"B","x":0,"y":0,"l":0},"command":"wade","expect_command":"wade"}`); out["ok"] != false || out["reason_code"] != "mapper.portal.order_create_forbidden" {
+		t.Fatalf("create accepted an expectation: %#v", out)
+	}
+	out := call(http.MethodPatch, `{"zone":"A","x":0,"y":0,"l":0,"order":0,"weight":4,"expect_command":"climb","expect_target":{"zone":"A","x":0,"y":0,"l":0}}`)
+	if out["ok"] != true {
+		t.Fatalf("current expectation was refused: %#v", out)
+	}
+	if portal := out["portal"].(map[string]any); portal["command"] != "climb" {
+		t.Fatalf("updated the wrong portal: %#v", portal)
+	}
+	if out := call(http.MethodDelete, `{"zone":"A","x":0,"y":0,"l":0,"order":0,"expect_command":"climb","expect_target":{"zone":"A","x":0,"y":0,"l":0}}`); out["ok"] != true {
+		t.Fatalf("delete with current expectation: %#v", out)
+	}
+}

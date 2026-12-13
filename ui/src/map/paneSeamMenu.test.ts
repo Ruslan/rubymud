@@ -403,6 +403,7 @@ describe("map pane seam chooser", () => {
     expect(init.method).toBe("PATCH");
     expect(JSON.parse(String(init.body))).toEqual({
       zone: "Город", x: 0, y: 0, l: 0, order: 7, weight: 3,
+      expect_command: "enter", expect_target: { zone: "Другая зона", x: 4, y: 5, l: 0 },
     });
   });
 
