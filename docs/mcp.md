@@ -498,22 +498,32 @@ or a passage's traversal phrase is guarded the same way. A death trap is a
 native `is_dt` room or a `dt` annotation on a room or an empty coordinate.
 
 While earlier steps are still unconfirmed, a step is judged from where they
-all lead (the most likely position) and from where each of them would leave
-the character if it failed:
+all lead (the most likely position) and from every cell some of them failing
+leaves the character in — each step is answered on its own, so a refused `n`
+does not cancel the `e` after it:
 
 - a trap from the most likely position (or, with nothing unconfirmed, from the
   confirmed one) **refuses** the step: the rest of the movement commands of the
   same line are dropped too (non-movement commands still run), and localized
   notices (for example `Death trap to the north — step not sent. ...`) appear
   in the game output;
-- a trap only if an earlier step failed **holds** the step, with everything
-  after it — the rest of the line and anything sent meanwhile — in order, until
-  the earlier steps are confirmed. Then it is judged again from the known
+- a trap only if some earlier steps failed **holds** the step until they are
+  confirmed. Behind it wait the rest of its own line and every movement command
+  (a direction, a known passage, `#dtallow`) sent meanwhile from any source;
+  other commands — a trigger's heal, a timer, a typed look, chat, a bare Enter —
+  go out at once: only the order of movement is kept across sources. When the
+  earlier steps are confirmed the held step is judged again from the known
   position: sent if safe, refused if not, and the commands behind it follow.
-  Without a confirmation within the walk's hop timeout (12 s), or when the
-  position goes red, the held step and the rest of its line are dropped with a
-  notice, never sent blind. A disconnect, the start of a map walk or a
-  death-trap mark change drops everything held.
+  When there are too many combinations to list (over 1024 cells), a step on a
+  map with death traps is held rather than judged from a partial list. Without
+  a confirmation within the walk's hop timeout (12 s), or when the position
+  goes red, the held step and the other movement commands of its line are
+  dropped with a notice that asks the player to look; the line's other commands
+  still run. A look answered with the cell the map holds clears steps the MUD
+  refused in words the format does not know. A death-trap mark change drops
+  every held movement command; a disconnect drops everything held. A step
+  typed during a map walk stops the walk (or meets the route's barrier) as
+  before; it is never held behind a walk.
 
 `mud_send_command` waits for a held line to resolve (at most the hold timeout
 and a little more) and then reports `sent`, or `NOT sent` / `partly sent` with
