@@ -242,14 +242,20 @@ func EvalMath(expression string, variables map[string]string, captures []string)
 	if len(expression) > maxMathExpressionLength {
 		return "", fmt.Errorf("expression is longer than %d characters", maxMathExpressionLength)
 	}
-	result, err := EvalExpression(expression, variables, captures)
+	result, err := evalExpression(expression, variables, captures, evalOptions{emptyVarsAreZero: true})
 	if err != nil {
 		return "", err
 	}
 	switch r := result.(type) {
 	case int:
+		if err := checkIntOverflow(expression, variables, captures, float64(r)); err != nil {
+			return "", err
+		}
 		return strconv.Itoa(r), nil
 	case int64:
+		if err := checkIntOverflow(expression, variables, captures, float64(r)); err != nil {
+			return "", err
+		}
 		return strconv.FormatInt(r, 10), nil
 	case float64:
 		return formatMathFloat(r)
@@ -264,17 +270,54 @@ func EvalMath(expression string, variables map[string]string, captures []string)
 	return "", fmt.Errorf("expression gave %T, not a number or text", result)
 }
 
+// checkIntOverflow catches integer arithmetic that wrapped around: Go integers
+// overflow silently, so the expression is evaluated again with every number a
+// float. An integer result grossly off the float one has wrapped (directly or
+// through min, max or abs); small differences are only float rounding of huge
+// numbers. An expression the float pass cannot evaluate (% on fractions) is
+// not checked.
+func checkIntOverflow(expression string, variables map[string]string, captures []string, got float64) error {
+	res, err := evalExpression(expression, variables, captures, evalOptions{emptyVarsAreZero: true, floats: true})
+	if err != nil {
+		return nil
+	}
+	var f float64
+	switch r := res.(type) {
+	case float64:
+		f = r
+	case int:
+		f = float64(r)
+	case int64:
+		f = float64(r)
+	default:
+		return nil
+	}
+	// + - * wrap modulo 2^64, so a wrapped result is about 2^64 away from
+	// the true one; float rounding of in-range values is tiny next to 2^62.
+	const tolerance = 1 << 62
+	if math.IsInf(f, 0) || math.Abs(f-got) > tolerance {
+		return fmt.Errorf("integer overflow: the result does not fit in a 64-bit integer")
+	}
+	return nil
+}
+
+// formatMathFloat writes a float result readably: 12 significant digits, so
+// 0.1 + 0.2 stores 0.3, and a whole number without a fraction.
 func formatMathFloat(f float64) (string, error) {
 	if math.IsNaN(f) || math.IsInf(f, 0) {
 		return "", fmt.Errorf("result is not a finite number (division by zero?)")
 	}
-	if f == math.Trunc(f) && math.Abs(f) < 1e15 {
-		return strconv.FormatInt(int64(f), 10), nil
+	rounded, err := strconv.ParseFloat(strconv.FormatFloat(f, 'g', 12, 64), 64)
+	if err != nil {
+		return "", err
 	}
-	if a := math.Abs(f); a >= 1e-4 && a < 1e15 {
-		return strconv.FormatFloat(f, 'f', -1, 64), nil
+	if rounded == math.Trunc(rounded) && math.Abs(rounded) < 1e15 {
+		return strconv.FormatInt(int64(rounded), 10), nil
 	}
-	return strconv.FormatFloat(f, 'g', -1, 64), nil
+	if a := math.Abs(rounded); a >= 1e-4 && a < 1e15 {
+		return strconv.FormatFloat(rounded, 'f', -1, 64), nil
+	}
+	return strconv.FormatFloat(rounded, 'g', -1, 64), nil
 }
 
 // cmdStrop stores the result of a string operation in a variable, after

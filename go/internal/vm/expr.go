@@ -12,6 +12,11 @@ import (
 
 type capturePatcher struct {
 	env map[string]any
+	// emptyVars are the $variable ids that are unset or empty; with
+	// emptyVarsAreZero (#math) they count as 0 in arithmetic, like an empty
+	// capture does.
+	emptyVars        map[string]bool
+	emptyVarsAreZero bool
 }
 
 func isNumeric(val any) bool {
@@ -40,6 +45,11 @@ func numericCaptureNode(val any) (ast.Node, bool) {
 }
 
 func (p *capturePatcher) numericCaptureReplacement(id string, op string, other ast.Node) (ast.Node, bool) {
+	if p.emptyVarsAreZero && p.emptyVars[id] && p.isNumericContext(op, other) {
+		if _, text := other.(*ast.StringNode); !text {
+			return &ast.IntegerNode{Value: 0}, true
+		}
+	}
 	if !strings.HasPrefix(id, "__cap_") || !p.isNumericContext(op, other) {
 		return nil, false
 	}
@@ -95,16 +105,42 @@ func (p *capturePatcher) Visit(node *ast.Node) {
 
 // EvalExpression evaluates a RubyMUD expression using expr-lang/expr.
 func EvalExpression(expression string, variables map[string]string, captures []string) (any, error) {
+	return evalExpression(expression, variables, captures, evalOptions{})
+}
+
+type evalOptions struct {
+	// emptyVarsAreZero makes an unset or empty $variable 0 in arithmetic
+	// (#math {n} {$n + 1} starts a counter). #if keeps it "", so a missing
+	// $hp never quietly passes $hp < 50.
+	emptyVarsAreZero bool
+	// floats evaluates every integer as a float64, for the overflow check.
+	floats bool
+}
+
+// floatPatcher turns integer literals into floats.
+type floatPatcher struct{}
+
+func (floatPatcher) Visit(node *ast.Node) {
+	if n, ok := (*node).(*ast.IntegerNode); ok {
+		ast.Patch(node, &ast.FloatNode{Value: float64(n.Value)})
+	}
+}
+
+func evalExpression(expression string, variables map[string]string, captures []string, opts evalOptions) (any, error) {
 	processedExpr, varMap, capMap, err := preprocessAndValidate(expression)
 	if err != nil {
 		return nil, err
 	}
 
 	env := make(map[string]any)
+	emptyVars := map[string]bool{}
 	for originalName, safeID := range varMap {
 		val, ok := variables[originalName]
 		if !ok {
 			val, ok = builtinVar(originalName)
+		}
+		if !ok || val == "" {
+			emptyVars[safeID] = true
 		}
 
 		if ok {
@@ -128,7 +164,16 @@ func EvalExpression(expression string, variables map[string]string, captures []s
 		}
 	}
 
-	program, err := expr.Compile(processedExpr, expr.Env(env), expr.Patch(&capturePatcher{env: env}))
+	compileOpts := []expr.Option{expr.Env(env), expr.Patch(&capturePatcher{env: env, emptyVars: emptyVars, emptyVarsAreZero: opts.emptyVarsAreZero})}
+	if opts.floats {
+		for id, val := range env {
+			if i, ok := val.(int64); ok {
+				env[id] = float64(i)
+			}
+		}
+		compileOpts = append(compileOpts, expr.Patch(floatPatcher{}))
+	}
+	program, err := expr.Compile(processedExpr, compileOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("compile error: %w", err)
 	}
