@@ -178,16 +178,20 @@ test("console patterns follow variables, captures, buttons and un-commands", asy
   await typeLine(page, "#unaction {^$foe blocks the way\\.$}");
   await typeLine(page, "#unhighlight {$foe}");
   await typeLine(page, "#unsub {^(\\w+) arrives from the (\\w+)\\.$}");
-  await typeLine(page, "#unvar {foe}");
-  await pushAndShow(page, "troll blocks the way twice.", "Bram arrives from the south.");
+  // $foe is still troll: this exact line fired the trigger and was
+  // highlighted above, so only the removals keep it quiet and plain now.
+  await expect(outputLine(page, "troll blocks the way.")).toHaveCount(1);
+  await pushAndShow(page, "troll blocks the way.", "Bram arrives from the south.");
   await typeLine(page, "sentinel removed");
   await expectSent("sentinel removed");
-  await expect(outputLine(page, "troll blocks the way twice.").locator(".output-text span")).toHaveCount(0);
+  await expect(outputLine(page, "troll blocks the way.")).toHaveCount(2);
+  await expect(outputLine(page, "troll blocks the way.").last().locator(".output-text span")).toHaveCount(0);
   await expect(lineWithText(page, "Bram arrives from the south.")).toHaveCount(1);
   expect(live.query(`SELECT pattern FROM trigger_rules`)).toEqual([{ pattern: "^A coin glints\\.$" }]);
   expect(live.query(`SELECT pattern FROM highlight_rules`)).toEqual([]);
   expect(live.query(`SELECT pattern FROM substitute_rules`)).toEqual([]);
-  expect(sessionVariable("foe")).toBeUndefined();
+  await typeLine(page, "#unvar {foe}");
+  await expect.poll(() => sessionVariable("foe")).toBeUndefined();
 });
 
 test("rules created by clicking in Settings script the game and persist", async ({ page }) => {
