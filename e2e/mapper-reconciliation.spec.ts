@@ -676,6 +676,22 @@ test("marks an unknown cell as a death trap, refuses steps and routes into it, a
   await expectNoStepSince(page, beforeRetry);
   expect(traceHasMove("север", 2, 3, true)).toBe(false);
 
+  // 5b. Typed fast in one line next to the trap: «юг;север». North from the
+  // yard is safe, and deadly only if the step south failed: it is held until
+  // the MUD shows the yard, then sent. Nothing is refused.
+  const holdNotice = lineWithText(page, "Ожидаю подтверждения хода: «север»");
+  const beforeLine = traceRowCount();
+  await sendCommand(page, "юг;север");
+  await expect(holdNotice).toHaveCount(1);
+  await expect.poll(() => traceRows().slice(beforeLine)
+    .filter((row) => row.command !== "scan")
+    .map((row) => `${row.command}:${row.from}->${row.to}`))
+    .toEqual(["юг:2->1", "север:1->2"]);
+  await expect.poll(async () => (await (await page.request.get(`${stack.baseURL}/api/sessions/${session}/map-live-room`, { headers })).json()).hint)
+    .toBe(ledge);
+  await expect(badge).toHaveText("🟢");
+  await expect(notices).toHaveCount(4);
+
   // 6. The deliberate step: the permission armed from the console this time.
   await sendCommand(page, "#dtallow");
   await expect(allow).toHaveAttribute("aria-pressed", "true");
