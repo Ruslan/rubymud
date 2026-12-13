@@ -27,13 +27,15 @@ import (
 // The guard asks the tracker which cells the step could enter
 // (Tracker.StepTargetsByLikelihood / CommandTargetsByLikelihood): from the end
 // of the queue of unconfirmed steps (where the player stands if they all
-// succeed) and from each shorter prefix of it (where a failed one would leave
-// them). A trap from the end of the queue refuses the step: the notice is
-// written and the rest of the movement commands of the same input line or
-// trigger action are dropped; its other commands still run. A trap only from a
-// shorter prefix holds the step and everything after it (map_hold.go) until the
-// queue is answered, then judges it again from the known position. With a 🔴
-// or unknown position the guard cannot know, and lets the command through.
+// succeed) and from every cell some of them failing leaves the player in (each
+// is answered on its own: a refused n does not cancel the e after it). A trap
+// from the end of the queue refuses the step: the notice is written and the
+// rest of the movement commands of the same input line or trigger action are
+// dropped; its other commands still run. A trap only from another combination
+// — or too many combinations to list, on a map with traps — holds the step
+// (map_hold.go) until the queue is answered, then judges it again from the
+// known position. With a 🔴 or unknown position the guard cannot know, and
+// lets the command through.
 //
 // mapDTAllow is the one-step permission («Разрешить шаг в ловушку», #dtallow).
 // Only the player arms it, from an interactive source (the input line, a hotkey,
