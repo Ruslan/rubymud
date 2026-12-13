@@ -510,7 +510,10 @@ passable at once. An agent cannot change a variable that a safety condition of
 the active map set reads: `mud_set_variable` refuses it, and so do `#var`,
 `#unvar`, `#math` and `#strop` in a `mud_send_command` line (aliases included);
 the command answer says `variable(s) NOT changed: $fly`. Other variables are
-written as before. `mud_room_annotations` prints the condition as a
+written as before. Known limit: an agent can still create a trigger, alias,
+`#delay`, `#ticker` or `#hotkey` (through `mud_send_command`) whose body writes
+such a variable later; that write comes from a trigger, a timer or the player's
+key, not from the agent, and is not refused. `mud_room_annotations` prints the condition as a
 `dt_safe_while: fly = "1"` line, and `mud_look_map` marks the room
 `** DEATH TRAP ** (safe while fly = "1" — deadly now)` or
 `(... — holds now: safe)` with the session's current value.
@@ -609,7 +612,9 @@ text) or `edirs` (canonical direction list) rewrites exits, directions, and
 connectivity together; `exits` wins if both are supplied. The fingerprint is
 recomputed. Returns confirmation and optional fork/truncation notes.
 The `hint`, `desc`, and `note` fields are each truncated to 2048 Unicode
-characters with a returned note.
+characters with a returned note. `is_dt:false` on a death-trap cell (a native
+`is_dt` room or a `dt` annotation) is refused: only the player removes a death
+trap.
 
 ### `mud_room_link` And `mud_room_unlink`
 
@@ -696,4 +701,5 @@ Arguments: required `zone`, `x`, `y`, `l`; optional `session_id`. Deletes the
 room and returns confirmation, possibly with `forked_to`. Logical-coordinate
 annotations and images can remain dangling by design. `mud_map_undo` restores
 the room's fields, exits, and fingerprint. No active set or missing room is a
-soft error.
+soft error. A death-trap room (native `is_dt` or a `dt` annotation) is not
+deleted: only the player removes a death trap.
