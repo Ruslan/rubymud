@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -548,6 +549,141 @@ test("records a room behind a door via OBS and auto-walks through the door, open
   await expect(page.locator(".map-pane__confidence")).toHaveAttribute("title", /Confidence: green/);
 });
 
+// The death-trap guard, as a player meets it: an unexplored ledge, the MUD's
+// warning, the mark from the map's cell menu, the refused route and steps, the
+// one-step permission and, at last, the step taken on purpose. The UI and the
+// guard's notice are in Russian (app language), and every step is real input.
+test("marks an unknown cell as a death trap, refuses steps and routes into it, and allows exactly one step on purpose", async ({ page }) => {
+  stack = await startStack({
+    deathTrap: true,
+    roomBoundary: true,
+    beforeMudhost: ({ dbPath }) => {
+      execFileSync("sqlite3", [dbPath, "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('language', 'ru');"], { encoding: "utf8", timeout: 10_000 });
+    },
+  });
+  const consolePath = join(stack.artifactsDir, "browser.log");
+  page.on("console", (message) => appendFileSync(consolePath, `[console:${message.type()}] ${message.text()}\n`));
+  page.on("pageerror", (error) => appendFileSync(consolePath, `[pageerror] ${error.stack ?? error.message}\n`));
+  await installMapLayout(page);
+  await installMapProbe(page);
+  await page.goto(`${stack.baseURL}/?session_id=${stack.seed.session_id}`);
+  const session = stack.seed.session_id;
+  const yard = "Двор с медным флюгером";
+  const ledge = "Карниз над расселиной";
+  const trapZone = "Death Trap Test";
+  const notice = "На севере смертельная ловушка — шаг не отправлен. Чтобы пройти, нажмите «Разрешить шаг в ловушку» на панели карты или введите #dtallow.";
+
+  // 1. Unexplored start: only the yard is on the map. A hotkey for north on
+  // Home, made from the console; the reload loads it like any profile key.
+  // (Playwright's Numpad8 arrives as ArrowUp with NumLock off, which the input
+  // line takes for history, so the suite uses Home.)
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "disconnected");
+  await page.locator("#connection-status").click();
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "connected");
+  await sendCommand(page, "#hotkey {home} {север}");
+  await page.reload();
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "connected");
+  const token = await page.evaluate(() => (window as Window & { API_TOKEN?: string }).API_TOKEN ?? "");
+  const headers = { "X-Session-Token": token };
+  await expect.poll(async () => {
+    const body = await (await page.request.get(`${stack.baseURL}/api/sessions/${session}/map-live-room`, { headers })).json();
+    return body.seen ? body.hint : "";
+  }).toBe(yard);
+  const anchor = await page.request.post(`${stack.baseURL}/api/sessions/${session}/map-anchor`, { data: stack.seed.rooms["1"], headers });
+  expect((await anchor.json()).exact).toBe(true);
+  const badge = page.locator(".map-pane__confidence");
+  await expect(badge).toContainText("🟢");
+  const obs = page.getByRole("button", { name: "НАБЛ записывает по одной исследованной комнате; перед следующим шагом дождитесь зелёной клетки" });
+  await obs.click();
+  await expect(obs).toHaveText("СТОП НАБЛ");
+  expect(stack.query<{ n: number }>(`SELECT count(*) AS n FROM rooms WHERE map_set_id=${stack.seed.map_set_id}`)).toEqual([{ n: 1 }]);
+
+  // The player walks north to the ledge; OBS records it. The cell beyond is
+  // nowhere on the map.
+  await sendAndExpectRoom(page, "север", ledge);
+  await expect.poll(() => stack.query<{ n: number }>(`SELECT count(*) AS n FROM rooms WHERE map_set_id=${stack.seed.map_set_id}`)).toEqual([{ n: 2 }]);
+  await expect(badge).toHaveText("🟢");
+  expect(stack.query(`SELECT count(*) AS n FROM rooms WHERE map_set_id=${stack.seed.map_set_id} AND x=-2`)).toEqual([{ n: 0 }]);
+
+  // 2. The MUD warns: the player's own scan, typed in the input line (after
+  // OBS's own probe of the new ledge, so the count names the typed one).
+  await expect.poll(() => traceCommandCount("scan", 2)).toBe(1);
+  await sendCommand(page, "scan");
+  await expect.poll(() => traceCommandCount("scan", 2)).toBe(2);
+  await expect(lineWithText(page, "На севере вас ожидает смертельная ловушка.").last()).toBeVisible();
+
+  // 3. Mark the unknown neighbour from its cell menu; it is drawn as a trap.
+  const canvas = page.locator(".map-pane__canvas");
+  const trapCell = { x: -2, y: 0 };
+  await canvas.click({ position: await cellPoint(page, trapCell) });
+  const menu = page.locator(".map-cell-menu");
+  await expect(menu).toBeVisible();
+  await menu.getByRole("button", { name: "Пометить смертельной ловушкой" }).click();
+  await expect.poll(() => stack.query(`SELECT zone, x, y, l, dt FROM room_annotations WHERE map_set_id=${stack.seed.map_set_id}`))
+    .toEqual([{ zone: trapZone, x: -2, y: 0, l: 0, dt: 1 }]);
+  await expect.poll(async () => (await mapProbe(page)).deathTraps ?? []).toContain(`${trapZone}:-2,0,0:empty`);
+  await saveMapShot(page, "death-trap-marked.png");
+  const commandsAfterMark = traceLines();
+
+  // The map refuses a route into it and says why; the MUD gets nothing.
+  const tryRoute = async () => {
+    await canvas.click({ position: await cellPoint(page, trapCell) });
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("button", { name: "Снять пометку ловушки" })).toBeVisible();
+    await menu.getByRole("button", { name: "Начать маршрут" }).click();
+    await expect(page.locator(".map-pane__status")).toContainText("цель — смертельная ловушка: маршрут туда не прокладывается");
+  };
+  await tryRoute();
+
+  // 4. Steps north by typing (two spellings) and by the hotkey are not
+  // sent; each shows the guard's notice in the game output.
+  const notices = lineWithText(page, notice);
+  await sendCommand(page, "север");
+  await expect(notices).toHaveCount(1);
+  await sendCommand(page, "с");
+  await expect(notices).toHaveCount(2);
+  // The hotkey, pressed while the input line holds an unsent message.
+  await page.locator("#input").fill("группа: держимся вместе");
+  await page.locator("#input").press("Home");
+  await expect(notices).toHaveCount(3);
+  expect(traceLines()).toBe(commandsAfterMark);
+  await expect(badge).toHaveText("🟢");
+
+  // 5. «Разрешить шаг в ловушку», then an unrelated step: it is sent and
+  // spends the permission. A route is still refused while it is armed — the
+  // permission is for a manual step only — and does not spend it.
+  const allow = page.locator(".map-pane__bar .map-pane__dt-allow");
+  await expect(allow).toHaveAttribute("aria-pressed", "false");
+  await allow.click();
+  await expect(allow).toHaveAttribute("aria-pressed", "true");
+  await expect(allow).toHaveText("Шаг в ловушку разрешён");
+  await tryRoute();
+  expect(traceLines()).toBe(commandsAfterMark);
+  await expect(allow).toHaveAttribute("aria-pressed", "true");
+  await sendAndExpectRoom(page, "юг", yard);
+  expect(traceHasMove("юг", 2, 1, true)).toBe(true);
+  await expect(allow).toHaveAttribute("aria-pressed", "false");
+  await expect(allow).toHaveText("Разрешить шаг в ловушку");
+  await expect(badge).toHaveText("🟢");
+  // Back on the ledge, north is blocked again.
+  await sendAndExpectRoom(page, "север", ledge);
+  await expect(badge).toHaveText("🟢");
+  const beforeRetry = traceLines();
+  await sendCommand(page, "север");
+  await expect(notices).toHaveCount(4);
+  expect(traceLines()).toBe(beforeRetry);
+  expect(traceHasMove("север", 2, 3, true)).toBe(false);
+
+  // 6. The deliberate step: the permission armed from the console this time.
+  await sendCommand(page, "#dtallow");
+  await expect(allow).toHaveAttribute("aria-pressed", "true");
+  await sendCommand(page, "север");
+  await expect.poll(() => traceHasMove("север", 2, 3, true)).toBe(true);
+  await expect(lineWithText(page, "Вы погибли. Игра окончена.")).toHaveCount(1);
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "disconnected");
+  await expect(allow).toHaveAttribute("aria-pressed", "false");
+});
+
 // Open the edge popup on the boundary `dx` CSS px east of the followed player.
 // The pane refreshes its rooms after a write, so a fresh popup is retried until
 // it describes the expected face state.
@@ -675,6 +811,7 @@ type MapProbe = {
   cell?: number;
   walls?: string[];
   overlaps?: string[];
+  deathTraps?: string[];
 };
 
 // The renderer copies what each paint drew into this object when the page
@@ -877,6 +1014,19 @@ async function startStack(options: LiveStackOptions = {}): Promise<LiveStack> {
 
 async function installMapLayout(page: Page): Promise<void> {
   await page.context().addInitScript(mapLayoutInit);
+}
+
+// Every command line the fake MUD has received so far, except OBS's own scan
+// probes (they come and go with the recorder's timing).
+function traceLines(): number {
+  const raw = readFileSync(stack.tracePath, "utf8").trim();
+  if (!raw) return 0;
+  return raw.split("\n").filter((line) => (JSON.parse(line) as { command: string }).command !== "scan").length;
+}
+
+// Game output text containing `text` anywhere.
+function lineWithText(page: Page, text: string) {
+  return page.locator(".pane-output .output-line .output-text").filter({ hasText: text });
 }
 
 function traceCommandCount(command: string, from?: number): number {
