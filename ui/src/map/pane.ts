@@ -2294,7 +2294,11 @@ export class MapPaneController {
       props.textContent = "⚙";
       props.setAttribute("aria-label", this.i18n.t('transitionPropsAria', { command: seam.command || this.i18n.t('transition'), zone: seam.zone }));
       props.title = this.i18n.t('transitionProps');
-      props.disabled = seam.tag == null || seam.zone === "";
+      // An exact portal (a manual one, or a repaired legacy transition) is
+      // addressed by its target cell and has no tag. Only a transition with
+      // neither an exact target nor a complete (zone, tag) selector cannot be
+      // edited in place and needs its target repaired.
+      props.disabled = seam.tag == null ? seam.to == null : seam.zone === "";
       if (props.disabled) props.title = this.i18n.t('legacyIncomplete');
       props.addEventListener("click", (event) => {
         const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();

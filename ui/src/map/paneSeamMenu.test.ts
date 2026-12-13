@@ -384,7 +384,11 @@ describe("map pane seam chooser", () => {
       }],
     };
     clickRoom(value);
-    pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__portal-repair")!.click();
+    const props = pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!;
+    expect(props.disabled).toBe(false);
+    expect(props.title).toBe("Transition properties");
+    expect(pane.root.querySelector(".map-cell-menu__portal-repair")).toBeNull();
+    props.click();
 
     const weight = pane.root.querySelector<HTMLInputElement>('[data-map-edge-attr="weight"]')!;
     weight.value = "3";
@@ -715,6 +719,10 @@ describe("map pane seam chooser", () => {
     expect(nav[1]!.disabled).toBe(false);
     expect(props[0]!.disabled).toBe(true);
     expect(props[1]!.disabled).toBe(false);
+    // Only the dead one offers a repair.
+    const repairs = pane.root.querySelectorAll(".map-cell-menu__portal-repair");
+    expect(repairs).toHaveLength(1);
+    expect(repairs[0]!.parentElement!.contains(nav[0]!)).toBe(true);
   });
 
   it("keeps a blocked resolved seam visible and editable but not navigable", () => {
