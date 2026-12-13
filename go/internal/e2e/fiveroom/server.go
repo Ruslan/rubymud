@@ -59,6 +59,9 @@ type Options struct {
 	HiddenHatch  bool
 	DoorCorridor bool
 	DeathTrap    bool
+	// MoveReplyDelay holds back the room block answering a step, as a lagging
+	// MUD does, so a client sees the step unconfirmed for that long.
+	MoveReplyDelay time.Duration
 }
 
 func Listen(addr, tracePath string) (*Server, error) {
@@ -212,6 +215,9 @@ func (s *Server) handleConnection(conn net.Conn, connectionID uint64) {
 			// The character is gone: the death message, then the server hangs up.
 			_ = writeLinesBlock(conn, DeathTrapFallLine, DeathTrapDeathLine)
 			return
+		}
+		if s.options.MoveReplyDelay > 0 {
+			time.Sleep(s.options.MoveReplyDelay)
 		}
 		if err := s.writeObservedRoom(conn, room, lit); err != nil {
 			return

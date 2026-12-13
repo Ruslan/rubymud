@@ -26,6 +26,8 @@ export type LiveStackOptions = {
   // A ledge whose north is a deadly room: the MUD kills the character there and
   // hangs up (fiveroom.WorldOptions.DeathTrap). Only the yard is seeded.
   deathTrap?: boolean;
+  // Hold back each step's room block this long (ms), as a lagging MUD.
+  moveReplyDelayMs?: number;
   // With deathTrap: the ledge and the target beyond the deadly cell are on the
   // map too, and the deadly cell is marked; the detour is not.
   deathTrapTarget?: boolean;
@@ -115,6 +117,7 @@ export class LiveStack {
         ...(options.hiddenHatch ? ["--hidden-hatch"] : []),
         ...(options.doorCorridor ? ["--door-corridor"] : []),
         ...(options.deathTrap ? ["--death-trap"] : []),
+        ...(options.moveReplyDelayMs ? ["--move-reply-delay-ms", String(options.moveReplyDelayMs)] : []),
       ], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] });
     emulator.stderr!.pipe(createWriteStream(join(artifactsDir, "emulator.log")));
     const ready = await readJSONLine(emulator, 10_000) as { ready: boolean; host: string; port: number; control_port?: number };

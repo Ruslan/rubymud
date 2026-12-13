@@ -557,6 +557,8 @@ test("marks an unknown cell as a death trap, refuses steps and routes into it, a
   stack = await startStack({
     deathTrap: true,
     roomBoundary: true,
+    // A lagging MUD: each step stays unconfirmed for a moment (step 5b).
+    moveReplyDelayMs: 400,
     beforeMudhost: ({ dbPath }) => {
       execFileSync("sqlite3", [dbPath, "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('language', 'ru');"], { encoding: "utf8", timeout: 10_000 });
     },
@@ -678,7 +680,7 @@ test("marks an unknown cell as a death trap, refuses steps and routes into it, a
 
   // 5b. Typed fast in one line next to the trap: «юг;север». North from the
   // yard is safe, and deadly only if the step south failed: it is held until
-  // the MUD shows the yard, then sent. Nothing is refused.
+  // the (lagging) MUD shows the yard, then sent. Nothing is refused.
   const holdNotice = lineWithText(page, "Ожидаю подтверждения хода: «север»");
   const beforeLine = traceRowCount();
   await sendCommand(page, "юг;север");

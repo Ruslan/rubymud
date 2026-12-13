@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"rubymud/go/internal/e2e/fiveroom"
 )
@@ -25,6 +26,7 @@ func main() {
 	hiddenHatch := flag.Bool("hidden-hatch", false, "replay concealed W/E plus delayed lever/button hatch")
 	doorCorridor := flag.Bool("door-corridor", false, "two rooms joined by one closed door marked in both exits")
 	deathTrap := flag.Bool("death-trap", false, "a ledge whose north is a deadly room that ends the game")
+	moveReplyDelayMS := flag.Int("move-reply-delay-ms", 0, "hold back each step's room block this long, as a lagging MUD")
 	flag.Parse()
 	if *trace == "" {
 		fatal(fmt.Errorf("--trace is required"))
@@ -36,6 +38,7 @@ func main() {
 	server, err := fiveroom.ListenWithOptions(*listen, *trace, fiveroom.Options{
 		DarkRoom: *darkRoom, RoomBoundary: *roomBoundary, OneWayRavine: *oneWayRavine, DynamicCrate: *dynamicCrate, HiddenHatch: *hiddenHatch,
 		DoorCorridor: *doorCorridor, DeathTrap: *deathTrap,
+		MoveReplyDelay: time.Duration(*moveReplyDelayMS) * time.Millisecond,
 	})
 	if err != nil {
 		fatal(err)
