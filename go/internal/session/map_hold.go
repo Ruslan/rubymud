@@ -72,6 +72,7 @@ type dtLineBatch struct {
 	movesDropped bool // its held step's wait ended: the rest of its movement is dropped
 	cancelled    bool // the connection closed while it was held: nothing more is sent
 	sent         []string
+	protected    []string // variables an agent's line was refused to change
 	passDone     bool
 	doneOnce     sync.Once
 	done         chan struct{} // closed when the first pass ended and nothing of the batch is held
@@ -147,6 +148,22 @@ func (b *dtLineBatch) report() (sent []string, refused, held int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return append([]string{}, b.sent...), b.refused + b.droppedTotal, b.held
+}
+
+// noteProtectedVars records the variables the line was refused to change.
+func (b *dtLineBatch) noteProtectedVars(names []string) {
+	if len(names) == 0 {
+		return
+	}
+	b.mu.Lock()
+	b.protected = append(b.protected, names...)
+	b.mu.Unlock()
+}
+
+func (b *dtLineBatch) protectedVarsReport() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.protected...)
 }
 
 // enterHold counts one more command of the batch in the hold and reports

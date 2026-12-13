@@ -673,22 +673,20 @@ func (s *Server) mcpListTools() any {
 			},
 			map[string]any{
 				"name":        "mud_room_annotate",
-				"description": "Annotate a room cell of the session's ACTIVE map set — a crowdsourced/LLM overlay stored separately from the map topology (works on frozen/imported sets; never forks). Keyed by the logical cell {zone,x,y,l}. Edit-in-place, partial update: only the fields you pass change; omitted fields are preserved. Fields: dt (mark the cell a DEATH TRAP — augments the map's is_dt so mud_path refuses routing INTO it and mud_look_map shows it DT), dt_safe_var + dt_safe_value (the death trap's SAFETY CONDITION: not deadly while the session variable dt_safe_var equals dt_safe_value exactly, e.g. a no-fly trap with fly = 1; judged live by the move guard, mud_path and mud_map_walk; needs dt:true in the same call or a trap already there, native is_dt included), hazard, note, battle_log, author. To CLEAR a text field pass an empty string; to clear dt pass false (that also clears the condition); to clear only the condition pass dt_safe_var ''. Soft-fails (isError) when the session has no active map set. An omitted session_id defaults to the first session.",
+				"description": "Annotate a room cell of the session's ACTIVE map set — a crowdsourced/LLM overlay stored separately from the map topology (works on frozen/imported sets; never forks). Keyed by the logical cell {zone,x,y,l}. Edit-in-place, partial update: only the fields you pass change; omitted fields are preserved. Fields: dt (dt:true marks the cell a DEATH TRAP — augments the map's is_dt so mud_path refuses routing INTO it and mud_look_map shows it DT), hazard, note, battle_log, author. To CLEAR a text field pass an empty string. An agent may only make a trap stricter: dt:false (removing a mark) and dt_safe_var/dt_safe_value (a trap's safety condition, set, changed or removed) are refused — only the player does that, from the map's cell menu; mud_room_annotations shows an existing condition as dt_safe_while. Soft-fails (isError) when the session has no active map set. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"session_id":    sessionIDProp,
-						"zone":          map[string]any{"type": "string"},
-						"x":             map[string]any{"type": "integer"},
-						"y":             map[string]any{"type": "integer"},
-						"l":             map[string]any{"type": "integer"},
-						"dt":            map[string]any{"type": "boolean", "description": "Mark/unmark the cell as a death trap. Augments the map's is_dt for mud_path/mud_look_map."},
-						"dt_safe_var":   map[string]any{"type": "string", "description": "Safety condition: the session variable whose value makes this death trap safe (e.g. 'fly'). Pass '' to remove the condition."},
-						"dt_safe_value": map[string]any{"type": "string", "description": "Safety condition: the trap is safe while dt_safe_var equals this string exactly (e.g. '1'). Default ''."},
-						"hazard":        map[string]any{"type": "string", "description": "Short hazard note (e.g. 'aggressive mob', 'no-recall'). Pass '' to clear."},
-						"note":          map[string]any{"type": "string", "description": "Free-form note. Pass '' to clear."},
-						"battle_log":    map[string]any{"type": "string", "description": "Battle/observation log for the cell. Pass '' to clear."},
-						"author":        map[string]any{"type": "string", "description": "Who wrote this annotation. Pass '' to clear."},
+						"session_id": sessionIDProp,
+						"zone":       map[string]any{"type": "string"},
+						"x":          map[string]any{"type": "integer"},
+						"y":          map[string]any{"type": "integer"},
+						"l":          map[string]any{"type": "integer"},
+						"dt":         map[string]any{"type": "boolean", "description": "true marks the cell a death trap (augments the map's is_dt for mud_path/mud_look_map). false is refused: only the player removes a mark."},
+						"hazard":     map[string]any{"type": "string", "description": "Short hazard note (e.g. 'aggressive mob', 'no-recall'). Pass '' to clear."},
+						"note":       map[string]any{"type": "string", "description": "Free-form note. Pass '' to clear."},
+						"battle_log": map[string]any{"type": "string", "description": "Battle/observation log for the cell. Pass '' to clear."},
+						"author":     map[string]any{"type": "string", "description": "Who wrote this annotation. Pass '' to clear."},
 					},
 					"required": []string{"zone", "x", "y", "l"},
 				},
@@ -1243,6 +1241,17 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			content = err.Error()
 			isError = true
 			break
+		}
+		// A death trap's safety condition reads the variable: only the player
+		// may change it, or the agent could make the trap passable.
+		if setID, ok, err := s.store.GetActiveMapSetID(sid); err == nil && ok {
+			if used, err := s.store.DTConditionUsesVar(setID, *args.Key); err != nil {
+				content, isError = err.Error(), true
+				break
+			} else if used {
+				content, isError = fmt.Sprintf("$%s not changed: a death trap's safety condition reads this variable, and only the player may change it.", *args.Key), true
+				break
+			}
 		}
 		if err := s.store.SetVariable(sid, *args.Key, *args.Value); err != nil {
 			content, isError = err.Error(), true
@@ -2373,6 +2382,14 @@ func formatMcpSearch(groups [][]storage.LogEntry, query string, totalGroups, max
 // death-trap guard may have refused steps, dropped a held line whose wait ended,
 // or still hold commands until the steps before them are confirmed.
 func mcpSendVerb(report session.MCPSendReport) string {
+	verb := mcpSendVerbOfCommands(report)
+	if len(report.Protected) > 0 {
+		verb += fmt.Sprintf(" (variable(s) NOT changed: $%s — a death trap's safety condition reads them, and only the player may change them)", strings.Join(report.Protected, ", $"))
+	}
+	return verb
+}
+
+func mcpSendVerbOfCommands(report session.MCPSendReport) string {
 	if report.Refused == 0 && report.Held == 0 {
 		return "sent"
 	}

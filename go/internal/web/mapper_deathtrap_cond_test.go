@@ -200,41 +200,93 @@ func TestMapCellDTConditionOnANativeDeathTrap(t *testing.T) {
 	}
 }
 
-func TestMCPAnnotateSetsShowsAndClearsADTCondition(t *testing.T) {
+// The player sets the condition from the map; MCP shows it, but an agent can
+// never weaken a trap: no dt:false, no condition set, changed or removed, and
+// no change to a variable a condition reads — by mud_set_variable or by
+// #var/#unvar/#math/#strop (directly or from an alias) through
+// mud_send_command. Other variables stay writable.
+func TestMCPShowsADTConditionButCannotWeakenTheTrap(t *testing.T) {
 	s, sess := setupMcpTestServer(t)
+	ts := httptest.NewServer(s.httpServer.Handler)
+	defer ts.Close()
 	sid := sess.SessionID()
-	seedNoFlySet(t, s, sid, false)
+	setID := seedNoFlySet(t, s, sid, false)
 	sess.LoadActiveMapSet()
 	call := func(name, args string) (string, bool) {
 		res := callTool(t, s, name, fmt.Sprintf(`{"session_id":%d%s}`, sid, args))
 		return toolText(t, res), res["isError"] == true
 	}
-	if text, isErr := call("mud_room_annotate", `,"zone":"Z","x":2,"y":0,"l":0,"dt_safe_var":"fly","dt_safe_value":"1"`); !isErr || !strings.Contains(text, "not a death trap") {
-		t.Fatalf("condition on no trap = %q %v", text, isErr)
+	cell := `,"zone":"Z","x":2,"y":0,"l":0`
+	// An agent may mark a trap, but not with a condition.
+	if text, isErr := call("mud_room_annotate", cell+`,"dt":true,"dt_safe_var":"fly","dt_safe_value":"1"`); !isErr || !strings.Contains(text, "safety condition") {
+		t.Fatalf("agent's condition = %q %v, want refused", text, isErr)
 	}
-	if text, isErr := call("mud_room_annotate", `,"zone":"Z","x":2,"y":0,"l":0,"dt":true,"dt_safe_var":"  ","dt_safe_value":"1"`); !isErr || !strings.Contains(text, "variable name is empty") {
-		t.Fatalf("blank variable = %q %v", text, isErr)
+	if anno, ok, _ := s.store.GetRoomAnnotation(setID, "Z", 2, 0, 0); ok {
+		t.Fatalf("a refused annotate wrote %+v", anno)
 	}
-	if text, isErr := call("mud_room_annotate", `,"zone":"Z","x":2,"y":0,"l":0,"dt":true,"dt_safe_value":"1"`); !isErr {
-		t.Fatalf("value without variable = %q", text)
+	if text, isErr := call("mud_room_annotate", cell+`,"dt":true`); isErr {
+		t.Fatalf("agent's mark = %q", text)
 	}
-	text, isErr := call("mud_room_annotate", `,"zone":"Z","x":2,"y":0,"l":0,"dt":true,"dt_safe_var":"fly","dt_safe_value":"1"`)
-	if isErr || !strings.Contains(text, `dt_safe_while: fly = "1"`) {
-		t.Fatalf("annotate = %q %v", text, isErr)
+	// The player gives it the condition from the map.
+	if status, out := postStatus(t, ts, s.apiToken, sid, "map-cell-dt", `{"zone":"Z","x":2,"y":0,"l":0,"condition":{"var":"fly","value":"1"}}`); status != http.StatusOK {
+		t.Fatalf("player's condition = %d %#v", status, out)
 	}
 	if text, _ := call("mud_room_annotations", `,"zone":"Z"`); !strings.Contains(text, `dt_safe_while: fly = "1"`) {
 		t.Fatalf("annotations = %q", text)
 	}
-	call("mud_anchor_here", `,"zone":"Z","x":2,"y":0,"l":0`)
+	call("mud_anchor_here", cell)
 	if text, _ := call("mud_look_map", ``); !strings.Contains(text, `** DEATH TRAP ** (safe while fly = "1" — deadly now)`) {
 		t.Fatalf("look_map with fly unset = %q", text)
 	}
-	setVar(t, sess, "1")
-	if text, _ := call("mud_look_map", ``); !strings.Contains(text, `(safe while fly = "1" — holds now: safe)`) {
-		t.Fatalf("look_map with fly=1 = %q", text)
+	call("mud_anchor_here", `,"zone":"Z","x":0,"y":0,"l":0`)
+
+	for name, args := range map[string]string{
+		"unmark":           `,"dt":false`,
+		"change condition": `,"dt_safe_var":"fly","dt_safe_value":"0"`,
+		"other variable":   `,"dt_safe_var":"swim","dt_safe_value":"1"`,
+		"clear condition":  `,"dt_safe_var":""`,
+	} {
+		if text, isErr := call("mud_room_annotate", cell+args); !isErr || !strings.Contains(text, "only the player") {
+			t.Fatalf("%s = %q %v, want refused", name, text, isErr)
+		}
 	}
-	if text, isErr := call("mud_room_annotate", `,"zone":"Z","x":2,"y":0,"l":0,"dt_safe_var":""`); isErr || strings.Contains(text, "dt_safe_while") || !strings.Contains(text, "dt: true") {
-		t.Fatalf("clear = %q %v", text, isErr)
+	if anno, ok, _ := s.store.GetRoomAnnotation(setID, "Z", 2, 0, 0); !ok || !anno.DT || anno.DTSafeVar == nil || *anno.DTSafeVar != "fly" || *anno.DTSafeValue != "1" {
+		t.Fatalf("after the refused writes the mark is %+v", anno)
+	}
+
+	// The variable the condition reads: refused from every MCP path.
+	if text, isErr := call("mud_set_variable", `,"key":"fly","value":"1"`); !isErr || !strings.Contains(text, "only the player") {
+		t.Fatalf("mud_set_variable fly = %q %v, want refused", text, isErr)
+	}
+	setVar(t, sess, "0") // the player's own value
+	if err := sess.SendCommand("#alias {взлёт} {#var {fly} {1}}", "input"); err != nil {
+		t.Fatalf("alias: %v", err)
+	}
+	for _, line := range []string{"#var {fly} {1}", "#unvar {fly}", "#math {fly} {1}", "#strop {fly} {1} {trim}", "взлёт", "#var {mood} {бодрое};#var {fly} {1}"} {
+		report, err := sess.SendMCPCommandReport(line)
+		if err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+		if len(report.Protected) != 1 || report.Protected[0] != "fly" {
+			t.Fatalf("%s: report %+v, want fly refused", line, report)
+		}
+		if v, ok := sess.TrapVars()("fly"); !ok || v != "0" {
+			t.Fatalf("%s from an agent changed fly to %q (set %v)", line, v, ok)
+		}
+	}
+	if v, _ := sess.TrapVars()("mood"); v != "бодрое" {
+		t.Fatalf("a variable no condition reads stays writable: mood = %q", v)
+	}
+	if text, isErr := call("mud_set_variable", `,"key":"mood","value":"хмурое"`); isErr {
+		t.Fatalf("mud_set_variable mood = %q", text)
+	}
+	// The agent sees why in mud_send_command's answer.
+	if text, _ := call("mud_send_command", `,"command":"#var {fly} {1}","sync":0`); !strings.Contains(text, "NOT changed: $fly") {
+		t.Fatalf("mud_send_command = %q", text)
+	}
+	// The trap is still deadly: mud_path goes round it.
+	if text, _ := call("mud_path", `,"to":{"zone":"Z","x":3,"y":0,"l":0}`); strings.Contains(text, "Commands: s; s; s") {
+		t.Fatalf("mud_path through the trap after the refused writes: %q", text)
 	}
 }
 

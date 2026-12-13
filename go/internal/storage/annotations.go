@@ -90,6 +90,14 @@ type AnnotationFields struct {
 	DTCond *DTConditionPatch
 }
 
+// DTConditionUsesVar reports whether a death-trap safety condition of the map
+// set reads the variable name.
+func (s *Store) DTConditionUsesVar(mapSetID int64, name string) (bool, error) {
+	var n int64
+	err := s.db.Model(&RoomAnnotation{}).Where("map_set_id = ? AND dt_safe_var = ?", mapSetID, name).Count(&n).Error
+	return n > 0, err
+}
+
 // applyDTCondition applies the condition rules to a row being written; wasDT
 // is the row's mark before this write. Clearing the mark clears the
 // condition, and so does a new mark that brings none: a condition left on a

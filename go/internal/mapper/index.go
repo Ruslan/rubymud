@@ -540,6 +540,19 @@ func (idx *Index) DTConditionAt(c Coord) (DTCondition, bool) {
 	return cond, ok
 }
 
+// DTConditionVars returns the names of the variables the stored safety
+// conditions read (nil when there are none).
+func (idx *Index) DTConditionVars() map[string]struct{} {
+	if idx == nil || len(idx.dtCond) == 0 {
+		return nil
+	}
+	out := make(map[string]struct{}, len(idx.dtCond))
+	for _, cond := range idx.dtCond {
+		out[cond.Var] = struct{}{}
+	}
+	return out
+}
+
 // StoredDTCondition returns the condition stored for c, whether or not c is a
 // death trap right now.
 func (idx *Index) StoredDTCondition(c Coord) (DTCondition, bool) {

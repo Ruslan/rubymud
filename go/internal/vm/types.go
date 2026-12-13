@@ -101,7 +101,11 @@ type VM struct {
 	// varSnap is a copy of variables published after every change, so code that
 	// must not take mu (the death-trap guard and routing, under the session's
 	// map lock) reads the current values (Variable).
-	varSnap             atomic.Pointer[map[string]string]
+	varSnap atomic.Pointer[map[string]string]
+	// protectedVar, during ProcessInputDetailedProtected, names the variables
+	// this line may not change; refusedVars collects the ones it tried to.
+	protectedVar        func(string) bool
+	refusedVars         []string
 	varPattern          *regexp.Regexp
 	loc                 atomic.Pointer[time.Location]
 	ttsFn               func(string)

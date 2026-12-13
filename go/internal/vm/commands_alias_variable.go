@@ -122,6 +122,9 @@ func (v *VM) cmdVariable(rest string, depth int) []Result {
 	if err := storage.ValidateVariableName(normalizedName); err != nil {
 		return echoResults([]string{"#variable: invalid name; use {kast2} and reference it as $kast2"}, depth)
 	}
+	if refused, ok := v.refuseProtectedVar("variable", normalizedName, depth); ok {
+		return refused
+	}
 
 	if v.store != nil {
 		if err := v.store.SetVariable(v.sessionID, normalizedName, value); err != nil {
@@ -143,6 +146,9 @@ func (v *VM) cmdUnvariable(rest string, depth int) []Result {
 	name := strings.TrimSpace(unArgument(rest))
 	if name == "" {
 		return echoResults([]string{"#unvariable: usage: #unvariable {name}"}, depth)
+	}
+	if refused, ok := v.refuseProtectedVar("unvariable", name, depth); ok {
+		return refused
 	}
 	if v.store != nil {
 		if err := v.store.DeleteVariable(v.sessionID, name); err != nil {

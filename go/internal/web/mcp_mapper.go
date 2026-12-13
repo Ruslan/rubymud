@@ -691,17 +691,14 @@ func capField(p *string, label string) string {
 // written (dangling annotations are intentional) but flagged with a soft note.
 // Soft-fails (isError) when the session has no valid active map set.
 func (s *Server) mcpRoomAnnotate(sid int64, c mcpCoordArg, f storage.AnnotationFields) (string, bool) {
-	if f.DTCond != nil && !f.DTCond.Clear {
-		if f.DT != nil && !*f.DT {
-			return "dt_safe_var needs a death trap: it cannot be combined with dt:false.", true
-		}
-		name, err := storage.ValidateDTConditionVar(f.DTCond.Var)
-		if err != nil {
-			return err.Error() + ".", true
-		}
-		patch := *f.DTCond
-		patch.Var = name
-		f.DTCond = &patch
+	// An agent may mark a death trap but never weaken one: taking a mark off,
+	// or giving a trap a safety condition (or changing or removing one), is the
+	// player's call, from the map's cell menu.
+	if f.DT != nil && !*f.DT {
+		return "dt:false refused: an agent cannot remove a death-trap mark — only the player can, from the map's cell menu.", true
+	}
+	if f.DTCond != nil {
+		return "dt_safe_var/dt_safe_value refused: an agent cannot set, change or remove a death trap's safety condition — only the player can, from the map's cell menu.", true
 	}
 	setID, ok, err := s.store.GetActiveMapSetID(sid)
 	if err != nil {
@@ -730,14 +727,6 @@ func (s *Server) mcpRoomAnnotate(sid int64, c mcpCoordArg, f storage.AnnotationF
 		}
 	}
 
-	if f.DTCond != nil && !f.DTCond.Clear && f.DT == nil {
-		// A condition alone needs a trap there already: a dt mark or native is_dt.
-		_, nativeDT, _ := s.store.RoomIsDTInSet(setID, c.Zone, c.X, c.Y, c.L)
-		existing, ok, _ := s.store.GetRoomAnnotation(setID, c.Zone, c.X, c.Y, c.L)
-		if !nativeDT && !(ok && existing.DT) {
-			return "the cell is not a death trap: pass dt:true with dt_safe_var, or mark it first.", true
-		}
-	}
 	anno, err := s.store.UpsertRoomAnnotation(setID, c.Zone, c.X, c.Y, c.L, f)
 	if err != nil {
 		return "failed to write annotation: " + err.Error(), true
@@ -757,7 +746,7 @@ func (s *Server) mcpRoomAnnotate(sid int64, c mcpCoordArg, f storage.AnnotationF
 	// Every live session on this set (not only the caller's) picks the mark up:
 	// its move guard and routes read the same index overlay. The stored zone is
 	// the normalized one the index is keyed by.
-	s.manager.ApplyAnnotationDTShared(setID, anno, f.DT != nil || f.DTCond != nil)
+	s.manager.ApplyAnnotationDTShared(setID, anno, f.DT != nil)
 
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Annotated cell {%s %d,%d,%d} on map set %d.\n", c.Zone, c.X, c.Y, c.L, setID))

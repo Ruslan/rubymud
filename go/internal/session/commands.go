@@ -169,6 +169,9 @@ type MCPSendReport struct {
 	// Held counts the commands still waiting behind a held step when the report
 	// was made (the wait for them is bounded by the hold timeout).
 	Held int
+	// Protected names the variables the line tried to change and was refused:
+	// a death trap's safety condition reads them.
+	Protected []string
 }
 
 // SendMCPCommandReport is SendMCPCommand with the outcome, so the agent is not
@@ -186,7 +189,7 @@ func (s *Session) SendMCPCommandReport(command string) (MCPSendReport, error) {
 		}
 	}
 	sent, refused, held := batch.report()
-	return MCPSendReport{Sent: sent, Refused: refused, Held: held}, err
+	return MCPSendReport{Sent: sent, Refused: refused, Held: held, Protected: batch.protectedVarsReport()}, err
 }
 
 func (s *Session) sendCommandWithTrace(command string, source string, publishMCP bool) (sent []string, refused int, err error) {
@@ -217,7 +220,16 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 		}
 	}
 
-	results := s.vm.ProcessInputDetailed(command)
+	var results []vm.Result
+	if source == "mcp" {
+		// An agent may not change the variable of a death trap's safety
+		// condition: that would make the trap passable on its say-so.
+		var refusedVars []string
+		results, refusedVars = s.vm.ProcessInputDetailedProtected(command, s.dtConditionVarGuard())
+		batch.noteProtectedVars(refusedVars)
+	} else {
+		results = s.vm.ProcessInputDetailed(command)
+	}
 	shouldBroadcastVariables := hasVariableChange(results)
 	type echoMsg struct {
 		Text         string

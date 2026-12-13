@@ -82,6 +82,25 @@ func (s *Session) trapVars() mapper.VarLookup {
 // which judges conditional death traps under the session's map lock.
 func (s *Session) TrapVars() mapper.VarLookup { return s.trapVars() }
 
+// dtConditionVarGuard reports the variables a death-trap safety condition of
+// the active map set reads, for a line from an agent (nil: none). It takes
+// mapMu, so the caller holds no VM or map lock.
+func (s *Session) dtConditionVarGuard() func(string) bool {
+	s.mapMu.Lock()
+	var vars map[string]struct{}
+	if s.mapTracker != nil {
+		vars = s.mapTracker.Index().DTConditionVars()
+	}
+	s.mapMu.Unlock()
+	if len(vars) == 0 {
+		return nil
+	}
+	return func(name string) bool {
+		_, ok := vars[name]
+		return ok
+	}
+}
+
 // anyDeathTrapLocked reports whether any of cells is a death trap that is
 // deadly now (a conditional one whose condition fails). Caller holds mapMu.
 func (s *Session) anyDeathTrapLocked(cells []mapper.Coord) bool {

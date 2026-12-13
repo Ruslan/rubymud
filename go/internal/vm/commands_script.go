@@ -232,6 +232,9 @@ func (v *VM) dispatchMath(input string, depth int, captures []string) []Result {
 	if err != nil {
 		return errorResults([]string{fmt.Sprintf("#math {%s}: %v", name, err)}, depth)
 	}
+	if refused, ok := v.refuseProtectedVar("math", name, depth); ok {
+		return refused
+	}
 	if err := v.storeVariable(name, value); err != nil {
 		return errorResults([]string{fmt.Sprintf("#math: save error: %v", err)}, depth)
 	}
@@ -423,6 +426,9 @@ func (v *VM) cmdStrop(rest string, depth int) []Result {
 	}
 	if (op == "upper" || op == "lower" || op == "trim") && !want(0) {
 		return errorResults([]string{fmt.Sprintf("#strop: %s takes no arguments", op)}, depth)
+	}
+	if refused, ok := v.refuseProtectedVar("strop", name, depth); ok {
+		return refused
 	}
 	if err := v.storeVariable(name, value); err != nil {
 		return errorResults([]string{fmt.Sprintf("#strop: save error: %v", err)}, depth)

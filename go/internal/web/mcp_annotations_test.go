@@ -2,6 +2,8 @@ package web
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -158,13 +160,20 @@ func TestMCPAnnotationDTReachesPath(t *testing.T) {
 		t.Errorf("mud_look_map should show DEATH TRAP exactly once, got %d: %q", n, lookTxt)
 	}
 
-	// Clearing the DT annotation (dt=false) recomputes the cell's effective is_dt
-	// to native (false) in place — routing succeeds again, still no position reset.
+	// An agent cannot take the mark off (dt:false is refused, the trap stays);
+	// the player can, and that recomputes the cell's effective is_dt to native
+	// (false) in place — routing succeeds again, still no position reset.
 	res = callTool(t, s, "mud_room_annotate",
 		fmt.Sprintf(`{"session_id":%d,"zone":"Z","x":0,"y":2,"l":0,"dt":false}`, sess.SessionID()))
-	if res["isError"] == true {
-		t.Fatalf("clear dt errored: %q", toolText(t, res))
+	if res["isError"] != true || !strings.Contains(toolText(t, res), "only the player") {
+		t.Fatalf("agent's dt:false = %q, want refused", toolText(t, res))
 	}
+	res = callTool(t, s, "mud_path",
+		fmt.Sprintf(`{"session_id":%d,"from":{"zone":"Z","x":0,"y":0,"l":0},"to":{"zone":"Z","x":0,"y":2,"l":0}}`, sess.SessionID()))
+	if res["isError"] != true {
+		t.Fatalf("the refused dt:false still let a route into the trap: %q", toolText(t, res))
+	}
+	playerUnmark(t, s, sess.SessionID(), 0, 2)
 	callTool(t, s, "mud_anchor_here",
 		fmt.Sprintf(`{"session_id":%d,"zone":"Z","x":0,"y":0,"l":0}`, sess.SessionID()))
 	res = callTool(t, s, "mud_path",
@@ -227,9 +236,8 @@ func TestMCPAnnotateCurrentRoomDTPreservesPosition(t *testing.T) {
 		t.Errorf("mud_path should refuse the annotation-DT current cell: %q", toolText(t, res))
 	}
 
-	// dt:false drops the DT in place; position still preserved.
-	callTool(t, s, "mud_room_annotate",
-		fmt.Sprintf(`{"session_id":%d,"zone":"Z","x":0,"y":1,"l":0,"dt":false}`, sess.SessionID()))
+	// The player's unmark drops the DT in place; position still preserved.
+	playerUnmark(t, s, sess.SessionID(), 0, 1)
 	res = callTool(t, s, "mud_where", fmt.Sprintf(`{"session_id":%d}`, sess.SessionID()))
 	if !strings.Contains(toolText(t, res), "green") || !strings.Contains(toolText(t, res), "x=0 y=1 l=0") {
 		t.Errorf("dt:false should preserve position/confidence: %q", toolText(t, res))
@@ -366,5 +374,17 @@ func TestMCPRoomAnnotationsReader(t *testing.T) {
 	}
 	if !strings.Contains(txt, "annotations (all zones): 2") {
 		t.Errorf("reader count/header off: %q", txt)
+	}
+}
+
+// playerUnmark takes a death-trap mark off as the map's cell menu does (an
+// agent may not).
+func playerUnmark(t *testing.T, s *Server, sessionID int64, x, y int) {
+	t.Helper()
+	ts := httptest.NewServer(s.httpServer.Handler)
+	defer ts.Close()
+	status, out := postStatus(t, ts, s.apiToken, sessionID, "map-cell-dt", fmt.Sprintf(`{"zone":"Z","x":%d,"y":%d,"l":0,"dt":false}`, x, y))
+	if status != http.StatusOK || out["dt"] != false {
+		t.Fatalf("player's unmark = %d %#v", status, out)
 	}
 }
