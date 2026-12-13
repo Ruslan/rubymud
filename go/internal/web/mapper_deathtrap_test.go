@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 
+	appi18n "rubymud/go/internal/i18n"
+	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/session"
 )
 
@@ -201,5 +203,24 @@ func TestMapDTAllowArmsTheSessionAndTellsEveryTab(t *testing.T) {
 	defer mu.Unlock()
 	if len(states) != 2 || !states[0] || !states[1] {
 		t.Fatalf("both tabs must hear the armed state: %v", states)
+	}
+}
+
+// The trap-only diagnosis reaches the player in their language, from both route
+// actions: «Вставить путь» (map-path) and «Начать маршрут» (the walk's reason).
+func TestTrapOnlyRouteReasonIsLocalized(t *testing.T) {
+	const reason = "the only known route to the target goes through a death trap"
+	path := pathResultJSONLocale(mapper.PathResult{TrapOnly: true, Reason: reason}, appi18n.Russian)
+	if path["reachable"] != false || path["trap_only"] != true ||
+		path["reason_code"] != string(appi18n.MapperRouteOnlyThroughDeathTrap) ||
+		path["reason"] != "маршрута нет: единственный известный путь проходит через смертельную ловушку" {
+		t.Fatalf("map-path trap-only = %#v", path)
+	}
+	if _, leaked := path["reason_detail"]; leaked {
+		t.Fatalf("the authored copy replaces the raw reason: %#v", path)
+	}
+	walk := localizeMapWalkState(appi18n.English, session.MapWalkState{Reason: reason})
+	if walk.ReasonCode != string(appi18n.MapperRouteOnlyThroughDeathTrap) || walk.Reason != "no route: the only known way goes through a death trap" {
+		t.Fatalf("walk trap-only = %+v", walk)
 	}
 }

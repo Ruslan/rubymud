@@ -111,3 +111,76 @@ func TestFindPathNeverRoutesIntoAMarkedEmptyCoordinate(t *testing.T) {
 		t.Fatalf("the room next to the mark must stay reachable: %+v", res)
 	}
 }
+
+// A target behind a death trap: «Сухой колодец» (3,0) is reached from the start
+// (0,0) only through the trap at (2,0) — a recorded room with a mark, or the
+// empty marked cell nobody could record. The router refuses and says why; once a
+// detour is on the map it takes the detour and never the trap.
+func TestFindPathSaysWhenTheOnlyRouteGoesThroughADeathTrap(t *testing.T) {
+	start, trap, target := Coord{"Z", 0, 0, 0}, Coord{"Z", 2, 0, 0}, Coord{"Z", 3, 0, 0}
+	toTarget := func(r *IndexRoom) bool { return r.Coord == target }
+	line := func(withTrapRoom bool, startExits, targetExits string) []storage.Room {
+		rooms := []storage.Room{
+			mkRoom("Z", 0, 0, 0, 1, "Глиняный спуск", "a", startExits, 0),
+			mkRoom("Z", 1, 0, 0, 2, "Осыпь", "b", "N S", 0),
+			mkRoom("Z", 3, 0, 0, 4, "Сухой колодец", "d", targetExits, 0),
+		}
+		if withTrapRoom {
+			rooms = append(rooms, mkRoom("Z", 2, 0, 0, 3, "Провал", "c", "N S", 0))
+		}
+		return rooms
+	}
+	for _, tc := range []struct {
+		name     string
+		trapRoom bool
+	}{{"recorded trap room", true}, {"empty marked cell", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			rooms := line(tc.trapRoom, "S", "N")
+			idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil))
+			if tc.trapRoom {
+				if res := idx.FindPath(start, toTarget); !res.Reachable {
+					t.Fatalf("precondition: unmarked, the straight way is a route: %+v", res)
+				}
+			}
+			idx.ApplyAnnotationDT([]Coord{trap})
+			res := idx.FindPath(start, toTarget)
+			if res.Reachable || !res.TrapOnly || res.Reason != "the only known route to the target goes through a death trap" {
+				t.Fatalf("want a trap-only refusal, got %+v", res)
+			}
+
+			// The detour, east and around: the route takes it, never the trap.
+			rooms = append(line(tc.trapRoom, "S E", "N E"),
+				mkRoom("Z", 0, 1, 0, 5, "Ивняк", "e", "W S", 0),
+				mkRoom("Z", 1, 1, 0, 6, "Брод", "f", "N S", 0),
+				mkRoom("Z", 2, 1, 0, 7, "Галечник", "g", "N S", 0),
+				mkRoom("Z", 3, 1, 0, 8, "Плёс", "h", "N W", 0),
+			)
+			idx = BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil))
+			idx.ApplyAnnotationDT([]Coord{trap})
+			res = idx.FindPath(start, toTarget)
+			if !res.Reachable || res.TrapOnly || len(res.Steps) != 5 {
+				t.Fatalf("want the 5-step detour, got %+v", res)
+			}
+			for _, st := range res.Steps {
+				if st.To == trap {
+					t.Fatalf("the detour route enters the trap: %+v", res.Steps)
+				}
+			}
+		})
+	}
+}
+
+func TestFindPathKeepsPlainNoRouteWhenATrapIsNotTheCause(t *testing.T) {
+	rooms := []storage.Room{
+		mkRoom("Z", 0, 0, 0, 1, "Глиняный спуск", "a", "S", 0),
+		mkRoom("Z", 1, 0, 0, 2, "Осыпь", "b", "N S", 0),
+		mkRoom("Z", 2, 0, 0, 3, "Провал", "c", "N", 0), // a dead end
+		mkRoom("Z", 5, 5, 0, 4, "Сухой колодец", "d", "N", 0),
+	}
+	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil))
+	idx.ApplyAnnotationDT([]Coord{{"Z", 2, 0, 0}})
+	res := idx.FindPath(Coord{"Z", 0, 0, 0}, func(r *IndexRoom) bool { return r.Coord == (Coord{"Z", 5, 5, 0}) })
+	if res.Reachable || res.TrapOnly || res.Reason != "no route to target in the active set" {
+		t.Fatalf("a trap the route could not use anyway must not be blamed: %+v", res)
+	}
+}

@@ -1894,19 +1894,29 @@ func pathResultJSONLocale(res mapper.PathResult, locale appi18n.Locale) map[stri
 	}
 	if !res.Reachable {
 		key := appi18n.MapperRouteNotFound
+		// Both diagnoses carry their own authored copy instead of the raw reason.
+		diagnosed := res.VetoedOnly || res.TrapOnly
 		if res.VetoedOnly {
 			key = appi18n.MapperRouteVetoedOnly
 		}
+		if res.TrapOnly {
+			key = appi18n.MapperRouteOnlyThroughDeathTrap
+		}
 		var args map[string]any
-		if res.Reason != "" && !res.VetoedOnly {
+		if res.Reason != "" && !diagnosed {
 			args = map[string]any{"detail": res.Reason}
 		}
 		out := addMapperReason(map[string]any{"reachable": false}, locale, key, args)
 		// Preserve the established English reason byte-for-byte. Non-English
 		// callers get authored catalog copy and the raw diagnostic separately;
 		// system details are never machine-translated.
-		if locale != appi18n.English && res.Reason != "" && !res.VetoedOnly {
+		if locale != appi18n.English && res.Reason != "" && !diagnosed {
 			out["reason_detail"] = res.Reason
+		}
+		if res.TrapOnly {
+			// The map is connected, but only through a death trap: the player has
+			// to explore another way. Routes never enter a trap, not even then.
+			out["trap_only"] = true
 		}
 		if res.VetoedOnly {
 			// The map is NOT disconnected: the only ways through carry the player's own

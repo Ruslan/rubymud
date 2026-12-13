@@ -27,6 +27,7 @@ const (
 	MapperTargetDeathTrap              Key = "mapper.target_death_trap"
 	MapperRouteNotFound                Key = "mapper.route_not_found"
 	MapperRouteVetoedOnly              Key = "mapper.route_vetoed_only"
+	MapperRouteOnlyThroughDeathTrap    Key = "mapper.route_only_through_death_trap"
 	MapperRouteSummary                 Key = "mapper.route_summary"
 	MapperRouteSummarySeams            Key = "mapper.route_summary.seams"
 	MapperRouteSummaryDoors            Key = "mapper.route_summary.doors"
@@ -178,6 +179,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperTargetDeathTrap:              "target is a death trap",
 		MapperRouteNotFound:                "no route to target in the active set",
 		MapperRouteVetoedOnly:              "a route exists only through edges marked \"avoid in routes\"",
+		MapperRouteOnlyThroughDeathTrap:    "no route: the only known way goes through a death trap",
 		MapperRouteSummary:                 "{count} {step_word}",
 		MapperRouteSummarySeams:            "seams: {count}",
 		MapperRouteSummaryDoors:            "doors: {count} (opening included in route)",
@@ -326,6 +328,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperTargetDeathTrap:              "цель — смертельная ловушка: маршрут туда не прокладывается",
 		MapperRouteNotFound:                "нет маршрута к цели в активном наборе карт",
 		MapperRouteVetoedOnly:              "маршрут есть, но только через грани с пометкой «не водить сюда» — снимите пометку в редакторе ребра, если туда всё-таки можно",
+		MapperRouteOnlyThroughDeathTrap:    "маршрута нет: единственный известный путь проходит через смертельную ловушку",
 		MapperRouteSummary:                 "{count} {step_word}",
 		MapperRouteSummarySeams:            "швов: {count}",
 		MapperRouteSummaryDoors:            "дверей: {count} (открытие включено в путь)",

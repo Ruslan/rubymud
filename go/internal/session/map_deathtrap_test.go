@@ -393,3 +393,19 @@ func TestMapWalkRefusesAMarkedEmptyTargetEvenWithThePermissionArmed(t *testing.T
 		t.Fatal("a refused walk must not spend the player's permission")
 	}
 }
+
+// The walk to a room whose only known way goes through a death trap is refused
+// with that reason, and nothing is sent: the niche (1,1) is reached from the
+// cellar (0,0) only through the grate (1,0), marked here.
+func TestMapWalkSaysWhenTheOnlyWayGoesThroughADeathTrap(t *testing.T) {
+	h := newDTGuardHarness(t)
+	h.anchor(0, 0)
+	h.markDT(t, 1, 0, true)
+	st := h.s.StartMapWalk(mapper.Coord{Zone: "Z", X: 1, Y: 1, L: 0})
+	if st.Active || st.Reason != "the only known route to the target goes through a death trap" {
+		t.Fatalf("walk behind a trap = %+v", st)
+	}
+	if got := h.conn.String(); got != "" {
+		t.Fatalf("the walk sent %q", got)
+	}
+}

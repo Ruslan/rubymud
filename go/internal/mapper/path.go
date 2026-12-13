@@ -89,6 +89,11 @@ type PathResult struct {
 	// Without saying so, a veto is indistinguishable from a hole in the map and the
 	// player goes looking for the hole. See FindPath.
 	VetoedOnly bool
+	// TrapOnly is set when the target is unreachable ONLY because routes never
+	// enter a death trap: letting them in makes a route appear. "No route" would
+	// send the player looking for a hole in the map; the honest answer is that
+	// the one known way is deadly and another has to be explored. See FindPath.
+	TrapOnly bool
 	// TotalWeight is the uncollapsed sum of directed edge weights selected by the
 	// router. Pipe collapse changes commands, never the cost of the route.
 	TotalWeight float64 `json:"total_weight"`
@@ -205,13 +210,51 @@ type worldNeighbor struct {
 // off" instead of the blunt "does a veto exist". Normally nil: nothing is allocated
 // unless a veto is met.
 func (idx *Index) worldNeighbors(c Coord, ignoreVetoes bool) (out []worldNeighbor, vetoedTo []Coord) {
+	out, vetoedTo, _ = idx.routeNeighbors(c, routeRules{ignoreVetoes: ignoreVetoes})
+	return out, vetoedTo
+}
+
+// routeRules names the router refusals one search lifts. Routing lifts none;
+// FindPath's diagnostic second passes lift one each, only to tell the player why
+// a route is missing, and their steps are never walked.
+type routeRules struct {
+	ignoreVetoes bool
+	// throughTraps lets the search enter death traps: a room with IsDT, and an
+	// empty coordinate the player marked (crossed straight through, between the
+	// rooms whose grid edges point into it — the deadly cell is usually the one
+	// cell nobody could record).
+	throughTraps bool
+}
+
+// routeNeighbors is worldNeighbors under explicit rules. Besides the vetoed
+// destinations it returns the death traps it declined (trapsTo): FindPath's
+// signal that a route through a trap could exist.
+func (idx *Index) routeNeighbors(c Coord, rules routeRules) (out []worldNeighbor, vetoedTo, trapsTo []Coord) {
 	r := idx.Room(c)
 	if r == nil {
-		return nil, nil
+		if rules.throughTraps && idx.dtAnno[c] {
+			return idx.markedCellNeighbors(c), nil, nil
+		}
+		return nil, nil, nil
 	}
 	for i, dir := range dirOrder {
 		e := r.grid[i]
-		if e == nil || e.To == nil {
+		if e == nil {
+			continue
+		}
+		if e.To == nil {
+			// A dangling exit leads to a cell with no room. When that cell is a marked
+			// death trap, the exit is a way through it for the diagnostic search.
+			if e.Passable && !e.NoRoute {
+				d := dirDelta[dir]
+				nc := Coord{Zone: c.Zone, X: c.X + d.DX, Y: c.Y + d.DY, L: c.L + d.DL}
+				if idx.Room(nc) == nil && idx.dtAnno[nc] {
+					trapsTo = append(trapsTo, nc)
+					if rules.throughTraps {
+						out = append(out, worldNeighbor{to: nc, command: idx.stepCommand(dir), dir: dir, toZone: nc.Zone, weight: e.EffectiveWeight()})
+					}
+				}
+			}
 			continue
 		}
 		// A hand-drawn NEGATION ("no way here, whatever the exits line says") is a
@@ -224,14 +267,26 @@ func (idx *Index) worldNeighbors(c Coord, ignoreVetoes bool) (out []worldNeighbo
 		// The routing VETO — a different statement from the negation above. The
 		// passage exists and the tracker walks it normally (nothing in tracker.go reads
 		// this); the router is simply told not to choose it.
-		if e.NoRoute && !ignoreVetoes {
+		if e.NoRoute && !rules.ignoreVetoes {
 			vetoedTo = append(vetoedTo, *e.To)
 			continue
 		}
 		nc := *e.To
 		nb := idx.Room(nc)
-		if nb == nil || nb.IsDT {
+		if nb == nil {
+			if idx.dtAnno[nc] {
+				trapsTo = append(trapsTo, nc)
+				if rules.throughTraps {
+					out = append(out, worldNeighbor{to: nc, command: idx.stepCommand(dir), dir: dir, toZone: nc.Zone, weight: e.EffectiveWeight()})
+				}
+			}
 			continue
+		}
+		if nb.IsDT {
+			trapsTo = append(trapsTo, nc)
+			if !rules.throughTraps {
+				continue
+			}
 		}
 		door, openAct, openDelay, locked := doorOnHop(r, nb, dir, idx.doorOpen)
 		cmd := idx.stepCommand(dir)
@@ -262,13 +317,19 @@ func (idx *Index) worldNeighbors(c Coord, ignoreVetoes bool) (out []worldNeighbo
 		if !e.Passable {
 			continue // hand-drawn negation, same as the grid case above
 		}
-		if e.NoRoute && !ignoreVetoes {
+		if e.NoRoute && !rules.ignoreVetoes {
 			vetoedTo = append(vetoedTo, *e.To)
 			continue
 		}
 		tr := idx.Room(*e.To)
-		if tr == nil || tr.IsDT {
+		if tr == nil {
 			continue
+		}
+		if tr.IsDT {
+			trapsTo = append(trapsTo, tr.Coord)
+			if !rules.throughTraps {
+				continue
+			}
 		}
 		// A seam's raw .mm2 command ("на восток") must NOT be emitted — the client
 		// parses "на <X>" as "надеть" (wear) and the route derails. Emit the
@@ -315,7 +376,29 @@ func (idx *Index) worldNeighbors(c Coord, ignoreVetoes bool) (out []worldNeighbo
 			weight:       e.EffectiveWeight(),
 		})
 	}
-	return out, vetoedTo
+	return out, vetoedTo, trapsTo
+}
+
+// markedCellNeighbors leads out of an empty marked coordinate: to every room
+// beside it whose passable grid edge points back into it. Only the
+// through-traps diagnostic search ever stands on such a cell.
+func (idx *Index) markedCellNeighbors(c Coord) []worldNeighbor {
+	var out []worldNeighbor
+	for _, dir := range dirOrder {
+		d := dirDelta[dir]
+		nc := Coord{Zone: c.Zone, X: c.X + d.DX, Y: c.Y + d.DY, L: c.L + d.DL}
+		nb := idx.Room(nc)
+		if nb == nil {
+			continue
+		}
+		back := nb.grid[chBitOrder[oppositeDir[dir]]]
+		// Its exit into c: dangling (c has no room), or resolved to c.
+		if back == nil || !back.Passable || back.NoRoute || (back.To != nil && *back.To != c) {
+			continue
+		}
+		out = append(out, worldNeighbor{to: nc, command: idx.stepCommand(dir), dir: dir, toZone: nc.Zone, toPipe: nb.Pipe, weight: back.EffectiveWeight()})
+	}
+	return out
 }
 
 // doorGrade classifies the door on a hop from room a to neighbor b in direction
@@ -382,10 +465,31 @@ func doorOnHop(a, b *IndexRoom, dir, tmpl string) (kind DoorKind, openAction str
 // unreachable result is re-run with the vetoes ignored, and if THAT finds a route
 // the failure is reported as what it is. The extra search only ever runs on a
 // failure, and only when the set carries at least one veto.
+//
+// THE SAME FOR DEATH TRAPS, which routes never enter. If the failed search declined
+// a trap, one more search lets traps in; if that one arrives, the target is
+// reachable only through a trap and the result says so (TrapOnly) instead of "no
+// route" — the player must explore another way, not hunt for a hole in the map.
+// A failed search explores its whole component, so this pass runs on every
+// failure whose component borders a trap: rare, and only ever on a failure.
 func (idx *Index) FindPath(start Coord, goal func(*IndexRoom) bool) PathResult {
-	res, vetoCutSomethingOff := idx.findPath(start, goal, false)
-	if res.Reachable || res.DTTarget || idx == nil {
+	res, trapCut := idx.findPathVetoAware(start, goal)
+	if res.Reachable || res.DTTarget || res.VetoedOnly || !trapCut {
 		return res
+	}
+	if alt, _, _ := idx.search(start, goal, routeRules{throughTraps: true}); alt.Reachable {
+		res.TrapOnly = true
+		res.Reason = "the only known route to the target goes through a death trap"
+	}
+	return res
+}
+
+// findPathVetoAware is the routing search plus the veto diagnosis below; it also
+// passes on the search's trap signal.
+func (idx *Index) findPathVetoAware(start Coord, goal func(*IndexRoom) bool) (PathResult, bool) {
+	res, vetoCutSomethingOff, trapCut := idx.search(start, goal, routeRules{})
+	if res.Reachable || res.DTTarget || idx == nil {
+		return res, trapCut
 	}
 	// THE SECOND SEARCH RUNS ONLY IF A VETO ACTUALLY CUT SOMETHING OFF — i.e. the
 	// first search declined an edge into a cell it then never reached by any other
@@ -400,36 +504,45 @@ func (idx *Index) FindPath(start Coord, goal func(*IndexRoom) bool) PathResult {
 	// answer, produced under the session's mapMu — which the incoming-line path
 	// contends for — so the question has to be the precise one.
 	if !vetoCutSomethingOff {
-		return res
+		return res, trapCut
 	}
-	if alt, _ := idx.findPath(start, goal, true); alt.Reachable {
+	if alt, _, _ := idx.search(start, goal, routeRules{ignoreVetoes: true}); alt.Reachable {
 		res.VetoedOnly = true
 		res.Reason = "a route exists only through edges marked \"avoid in routes\" — " +
 			"clear the mark in the edge editor if the passage is usable"
 	}
-	return res
+	return res, trapCut
 }
 
 // findPath is one Dijkstra pass. `sawVeto` reports whether it DECLINED an edge because
 // of a routing veto — the cheap, exact signal FindPath uses to decide whether the
 // veto-ignoring second pass could possibly help.
 func (idx *Index) findPath(start Coord, goal func(*IndexRoom) bool, ignoreVetoes bool) (PathResult, bool) {
+	res, cut, _ := idx.search(start, goal, routeRules{ignoreVetoes: ignoreVetoes})
+	return res, cut
+}
+
+// search is one Dijkstra pass under rules. Besides findPath's veto signal it
+// reports trapCut: the search declined a death trap, so a route through one could
+// exist (a declined trap is never entered, so it is always cut off).
+func (idx *Index) search(start Coord, goal func(*IndexRoom) bool, rules routeRules) (PathResult, bool, bool) {
 	if idx == nil {
-		return PathResult{Reason: "no active map set"}, false
+		return PathResult{Reason: "no active map set"}, false, false
 	}
 	// Refuse a DT target up front (check the full index incl. DTs).
 	for _, r := range idx.rooms {
 		if r.IsDT && goal(r) {
-			return PathResult{DTTarget: true, Reason: "target is a death trap"}, false
+			return PathResult{DTTarget: true, Reason: "target is a death trap"}, false, false
 		}
 	}
 	startRoom := idx.Room(start)
 	if startRoom == nil {
-		return PathResult{Reason: "start room not in the active set"}, false
+		return PathResult{Reason: "start room not in the active set"}, false, false
 	}
 	if startRoom.IsDT {
-		return PathResult{Reason: "start room is a death trap"}, false
+		return PathResult{Reason: "start room is a death trap"}, false, false
 	}
+	trapCut := false
 
 	type prevEdge struct {
 		from Coord
@@ -456,8 +569,11 @@ func (idx *Index) findPath(start Coord, goal func(*IndexRoom) bool, ignoreVetoes
 			goalCoord = &c
 			break
 		}
-		nbs, vetoed := idx.worldNeighbors(n, ignoreVetoes)
+		nbs, vetoed, traps := idx.routeNeighbors(n, rules)
 		declined = append(declined, vetoed...)
+		if len(traps) > 0 && !rules.throughTraps {
+			trapCut = true
+		}
 		for _, nb := range nbs {
 			nextCost := item.cost + nb.weight
 			if old, seen := dist[nb.to]; seen && old <= nextCost {
@@ -505,7 +621,7 @@ func (idx *Index) findPath(start Coord, goal func(*IndexRoom) bool, ignoreVetoes
 				break
 			}
 		}
-		return PathResult{Reachable: false, Reason: "no route to target in the active set"}, cut
+		return PathResult{Reachable: false, Reason: "no route to target in the active set"}, cut, trapCut
 	}
 
 	// Reconstruct the per-cell raw steps (one per map cell traversed).
@@ -520,7 +636,7 @@ func (idx *Index) findPath(start Coord, goal func(*IndexRoom) bool, ignoreVetoes
 		raw[l], raw[r] = raw[r], raw[l]
 	}
 
-	return PathResult{Steps: collapsePipeRuns(raw), Reachable: true, TotalWeight: dist[*goalCoord]}, false
+	return PathResult{Steps: collapsePipeRuns(raw), Reachable: true, TotalWeight: dist[*goalCoord]}, false, false
 }
 
 // rawStep is one per-cell routing edge before pipe-run collapse.

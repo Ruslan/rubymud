@@ -285,6 +285,8 @@ func mapperWalkReason(reason string) (appi18n.Key, map[string]any, string) {
 		return appi18n.MapperAlreadyHere, nil, ""
 	case "target is a death trap":
 		return appi18n.MapperTargetDeathTrap, nil, ""
+	case "the only known route to the target goes through a death trap":
+		return appi18n.MapperRouteOnlyThroughDeathTrap, nil, ""
 	case "cancelled by user":
 		return appi18n.MapperWalkCancelled, nil, ""
 	case "no paused route to continue":
