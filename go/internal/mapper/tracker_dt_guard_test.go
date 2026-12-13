@@ -280,3 +280,64 @@ func containsCoord(cells []Coord, c Coord) bool {
 	}
 	return false
 }
+
+// The prefix model: a step is judged from the position and from the end of each
+// prefix of the queue, never from a combination that skips an earlier step
+// (replies come in order). From the field (0,0) with S then E queued, the cells
+// are (0,0), (1,0) and (1,1): a trap at (-1,1) — reachable only had E happened
+// without S — must not refuse a step N, while (0,1), north of (1,1), is judged.
+func TestStepTargetsJudgesFromEachPrefixOfTheQueue(t *testing.T) {
+	rooms := []storage.Room{mkRoom("Z", 0, 0, 0, 1, "Поле", "a", "N S E W", 0)}
+	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil))
+	tr := NewTracker(idx)
+	tr.Anchor(Coord{"Z", 0, 0, 0})
+	tr.PushMove("S")
+	tr.PushMove("E")
+	got, ok := tr.StepTargets("N")
+	if !ok || len(got) != 3 {
+		t.Fatalf("N after S,E = %v,%v, want one cell per prefix", got, ok)
+	}
+	for _, want := range []Coord{{"Z", -1, 0, 0}, {"Z", 0, 0, 0}, {"Z", 0, 1, 0}} {
+		if !containsCoord(got, want) {
+			t.Fatalf("N after S,E = %v, missing %v", got, want)
+		}
+	}
+	if containsCoord(got, Coord{"Z", -1, 1, 0}) {
+		t.Fatalf("N after S,E = %v judged from E-without-S", got)
+	}
+}
+
+// A long queue: the cell the whole queue leads to is still judged.
+func TestStepTargetsJudgesTheEndOfALongQueue(t *testing.T) {
+	rooms := []storage.Room{mkRoom("Z", 0, 0, 0, 1, "Поле", "a", "N S E W", 0)}
+	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil))
+	tr := NewTracker(idx)
+	tr.Anchor(Coord{"Z", 0, 0, 0})
+	for i := 0; i < 16; i++ {
+		tr.PushMove("N")
+	}
+	for i := 0; i < 16; i++ {
+		tr.PushMove("E")
+	}
+	trap := Coord{"Z", -16, 17, 0}
+	idx.ApplyAnnotationDT([]Coord{trap})
+	got, ok := tr.StepTargets("E")
+	if !ok || !containsCoord(got, trap) || len(got) != 33 {
+		t.Fatalf("E after 16N 16E: ok=%v cells=%d trapSeen=%v", ok, len(got), containsCoord(got, trap))
+	}
+}
+
+func TestPassageCommandsListsPortalsPhrasesAndCorridors(t *testing.T) {
+	rooms := []storage.Room{
+		mkRoom("A", 0, 0, 0, 1, "Берег у переправы", "shore", "E", 4),
+		mkRoom("B", 9, 9, 0, 50, "Омут", "pool", "N", 0),
+	}
+	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, []storage.LegacySeamDraft{seamDraft(rooms[0], "B|Прыгнуть в омут|50")}))
+	set := idx.PassageCommands()
+	if _, ok := set["прыгнуть в омут"]; !ok {
+		t.Fatalf("passage commands = %v, want the portal command", set)
+	}
+	if _, ok := set["смотреть"]; ok {
+		t.Fatal("a command that is no passage is not in the set")
+	}
+}

@@ -115,10 +115,13 @@ type Index struct {
 	// DTMarkSeq is the session's death-trap mark counter when the build began
 	// reading storage (set by the session; see catchUpDTMarksLocked).
 	DTMarkSeq uint64
-	byCoord   map[Coord]*IndexRoom
-	byFP      map[string][]*IndexRoom         // fingerprint -> rooms (may collide)
-	byTag     map[string]map[int][]*IndexRoom // zone -> tag -> rooms
-	rooms     []*IndexRoom
+	// passageCommands is PassageCommands' set, built once.
+	passageOnce     sync.Once
+	passageCommands map[string]struct{}
+	byCoord         map[Coord]*IndexRoom
+	byFP            map[string][]*IndexRoom         // fingerprint -> rooms (may collide)
+	byTag           map[string]map[int][]*IndexRoom // zone -> tag -> rooms
+	rooms           []*IndexRoom
 	// doorOpen is the SESSION's room-format profile template for opening a door the
 	// map has no per-edge command for (ProfileSpec.DoorOpen). It sits on the index
 	// because that is what the route reads, and it is set by the session — the same
@@ -507,6 +510,56 @@ func (idx *Index) RoomCount() int {
 
 // Rooms returns all rooms (read-only).
 func (idx *Index) Rooms() []*IndexRoom { return idx.rooms }
+
+// PassageCommands is every command string, lower-cased and trimmed, that names
+// a passage in this index without being a direction word: a seam's command, a
+// corridor's exact command and any edge's traversal phrase. The session keeps
+// it as a lock-free pre-filter, so the death-trap guard asks the tracker
+// (CommandTargets, under the map lock) only about a command that can be one.
+// Built once per index; the index's edges never change after build.
+func (idx *Index) PassageCommands() map[string]struct{} {
+	idx.passageOnce.Do(func() {
+		set := map[string]struct{}{}
+		add := func(text string) {
+			if text = strings.ToLower(strings.TrimSpace(text)); text != "" {
+				set[text] = struct{}{}
+			}
+		}
+		for _, r := range idx.rooms {
+			for _, e := range r.seams {
+				if e != nil {
+					add(e.Command)
+					add(e.Phrase)
+				}
+			}
+			for _, e := range r.grid {
+				if e == nil {
+					continue
+				}
+				add(e.Phrase)
+				if e.Kind == storage.EdgeKindCorridor {
+					add(e.Command)
+				}
+			}
+		}
+		idx.passageCommands = set
+	})
+	return idx.passageCommands
+}
+
+// HasZone reports whether any room of the index is in zone.
+func (idx *Index) HasZone(zone string) bool {
+	_, ok := idx.byTag[zone]
+	if ok {
+		return true
+	}
+	for _, r := range idx.rooms {
+		if r.Zone == zone {
+			return true
+		}
+	}
+	return false
+}
 
 // OutgoingTopology returns a stable, copy-only snapshot of every outgoing grid
 // and seam edge. Grid edges are N,S,E,W,U,D; seams follow persisted source order.

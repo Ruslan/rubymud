@@ -1065,10 +1065,11 @@ func (t *Tracker) PredictReportedLanding(c Coord, dir string) (Coord, bool) {
 // death-trap guard's question, so it errs towards "could": a false refusal costs
 // the player a #dtallow, a missed trap costs the character.
 //
-// The step is judged from EVERY cell the queued steps could have left the player
-// in (positionsAfterQueue): a queued step the MUD refused with a reply the format
-// does not list stays in the queue, and judging from where the queue says the
-// player is would let the step into the trap next to where they really stand.
+// The step is judged from the confirmed position and from the cell after each
+// prefix of the queue (positionsAfterQueue): the queued steps are answered in
+// order, so if the MUD refuses one with a reply the format does not list, the
+// player stands where the queue up to it led. Judging only from the end of the
+// queue would let the step into the trap next to where they really stand.
 // From each such cell the step follows the same seam/portal, recorded grid or
 // corridor face, or coordinate delta Reconcile uses (predict), then through a
 // pipe run as far as skipPipeRun would land — including a room-less cell where
@@ -1167,34 +1168,29 @@ func (t *Tracker) CommandTargets(cmd string) ([]Coord, bool) {
 	return cells, true
 }
 
-// positionsAfterQueue is every cell the player can be in once the queued steps
-// are answered: starting from the position, each queued step either landed where
-// Reconcile would predict or did not happen at all (refused, possibly with a
-// reply the format does not list), so both outcomes stay in the set. A queued
-// step across a face marked "no passage" therefore just keeps its starting cell.
+// positionsAfterQueue is the confirmed position followed by the cell after each
+// prefix of the queue: after the first queued step succeeded, after the first
+// two, ..., after all of them. Replies arrive in order, so when one step is
+// refused (possibly with a reply the format does not list) the player stands at
+// the end of the prefix before it; a later step cannot have happened without
+// the earlier ones. That is at most len(pending)+1 cells, bounded by the
+// tracker's queue cap. A queued step across a face marked "no passage" does not
+// advance the prefix.
 func (t *Tracker) positionsAfterQueue() ([]Coord, bool) {
 	if t.idx == nil || !t.pos.Valid || t.pos.Confidence == Red {
 		return nil, false
 	}
-	set := []Coord{t.pos.Coord}
-	seen := map[Coord]bool{t.pos.Coord: true}
+	cur := t.pos.Coord
+	out := make([]Coord, 0, len(t.pending)+1)
+	out = append(out, cur)
 	for _, queued := range t.pending {
-		for _, at := range append([]Coord(nil), set...) {
-			if len(set) >= maxQueuedPositions {
-				break
-			}
-			next, ok := t.PredictReportedLanding(at, queued)
-			if ok && !seen[next] {
-				seen[next] = true
-				set = append(set, next)
-			}
+		if next, ok := t.PredictReportedLanding(cur, queued); ok {
+			cur = next
+			out = append(out, cur)
 		}
 	}
-	return set, true
+	return out, true
 }
-
-// maxQueuedPositions bounds positionsAfterQueue on a long queue of mashed keys.
-const maxQueuedPositions = 256
 
 // maxPipeSkip caps how many consecutive pipe cells the dead-reckoning skip will
 // step over, to guard against an unbounded loop on malformed pipe data.
