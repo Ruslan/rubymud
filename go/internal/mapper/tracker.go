@@ -1061,6 +1061,57 @@ func (t *Tracker) PredictReportedLanding(c Coord, dir string) (Coord, bool) {
 	return pred, true
 }
 
+// StepTargets predicts the cells one MORE step in dir would enter, after every
+// step already queued: the same seam/portal, recorded grid or corridor face, or
+// coordinate-delta prediction Reconcile uses (predict), followed through a pipe
+// run exactly as far as skipPipeRun would land. The first cell is the one the
+// step enters; the rest are the pipe cells it crosses and the landing.
+//
+// ok=false means the tracker cannot know where the step leads: no index, no
+// valid position, a 🔴 position, or a queued step (or this one) whose face is
+// a hand-drawn negation. The move guard lets such a step through rather than
+// pretend to know.
+func (t *Tracker) StepTargets(dir string) ([]Coord, bool) {
+	if t.idx == nil || !t.pos.Valid || t.pos.Confidence == Red {
+		return nil, false
+	}
+	if _, ok := dirDelta[dir]; !ok {
+		return nil, false
+	}
+	cur := t.pos.Coord
+	for _, queued := range t.pending {
+		next, ok := t.PredictReportedLanding(cur, queued)
+		if !ok {
+			return nil, false
+		}
+		cur = next
+	}
+	first, ok := t.predict(cur, dir)
+	if !ok {
+		return nil, false
+	}
+	cells := []Coord{first}
+	if room := t.idx.Room(first); room != nil && room.Pipe {
+		at := first
+		for i := 0; i < maxPipeSkip; i++ {
+			next, ok := t.predictGrid(at, dir)
+			if !ok {
+				break
+			}
+			nr := t.idx.Room(next)
+			if nr == nil {
+				break
+			}
+			cells = append(cells, next)
+			at = next
+			if !nr.Pipe {
+				break
+			}
+		}
+	}
+	return cells, true
+}
+
 // maxPipeSkip caps how many consecutive pipe cells the dead-reckoning skip will
 // step over, to guard against an unbounded loop on malformed pipe data.
 const maxPipeSkip = 32

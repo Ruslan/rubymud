@@ -130,6 +130,12 @@ type Index struct {
 	// route sends its StepCommand for each hop. Set like doorOpen, for the same
 	// reason; nil reads as the default vocabulary.
 	moves *MoveTable
+	// dtAnno holds every coordinate whose room_annotations row carries dt, WITH
+	// OR WITHOUT a room there. A room's own IsDT already folds it in; this set is
+	// what lets an EMPTY coordinate (an unknown neighbour the player marked from
+	// the cell menu) count as a death trap for the move guard and the route
+	// target check. Mutated in place under mapMu, like IsDT (SetAnnotationDT).
+	dtAnno map[Coord]bool
 }
 
 // SetMoves points the index at the session's movement vocabulary. The owning
@@ -417,14 +423,19 @@ func seamIdentityOf(e storage.MapEdge) (seamIdentity, bool) {
 // consumers — mud_path's DT-refusal (FindPath/worldNeighbors read IndexRoom.IsDT)
 // and mud_look_map's DT display — pick it up automatically, with no separate DT
 // lookup path. Annotation DT can only ADD a death trap (true), never clear a
-// native one; a coord with no matching room is ignored (an annotation on a
-// non-existent cell has no routing effect). Call once after BuildIndex on the
-// full DT-coord set.
+// native one. A coord with no matching room has no room to flag, but it is
+// remembered (DeathTrapAt): the move guard refuses a step into it and a route
+// may not target it. Routing never enters a cell without a room anyway. Call
+// once after BuildIndex on the full DT-coord set.
 func (idx *Index) ApplyAnnotationDT(dtCoords []Coord) {
 	if idx == nil {
 		return
 	}
 	for _, c := range dtCoords {
+		if idx.dtAnno == nil {
+			idx.dtAnno = make(map[Coord]bool)
+		}
+		idx.dtAnno[c] = true
 		if r := idx.byCoord[c]; r != nil {
 			r.IsDT = true // native || true; every coord here carries annotation dt
 		}
@@ -435,16 +446,39 @@ func (idx *Index) ApplyAnnotationDT(dtCoords []Coord) {
 // is_dt OR'd with the given annotation DT flag — no rebuild. This is the seam for
 // a single DT-touching annotate: it handles both dt:true (add the trap) and
 // dt:false (drop back to the native value) without disturbing the tracker's
-// position, confidence, or pending queue. A coord with no matching room is a
-// no-op (dangling annotation — no routing effect). The owning session must hold
+// position, confidence, or pending queue. A coord with no matching room only
+// updates the DeathTrapAt set (a marked unknown cell). The owning session must hold
 // mapMu while calling this (the index is otherwise read-only after build).
 func (idx *Index) SetAnnotationDT(c Coord, annoDT bool) {
 	if idx == nil {
 		return
 	}
+	if annoDT {
+		if idx.dtAnno == nil {
+			idx.dtAnno = make(map[Coord]bool)
+		}
+		idx.dtAnno[c] = true
+	} else {
+		delete(idx.dtAnno, c)
+	}
 	if r := idx.byCoord[c]; r != nil {
 		r.IsDT = r.nativeIsDT || annoDT
 	}
+}
+
+// DeathTrapAt reports the EFFECTIVE death-trap state of one coordinate: the
+// room's own is_dt, or a dt annotation on it — including an annotation on a
+// coordinate with no room (an unknown cell the player marked). The move guard
+// and the route target check ask this; routing itself never enters a cell
+// without a room, so an empty marked cell needs no further routing rule.
+func (idx *Index) DeathTrapAt(c Coord) bool {
+	if idx == nil {
+		return false
+	}
+	if r := idx.byCoord[c]; r != nil && r.IsDT {
+		return true
+	}
+	return idx.dtAnno[c]
 }
 
 // decodeDirs decodes a JSON string array column into a slice; "" / bad => nil.
