@@ -4,6 +4,8 @@
 package fiveroom
 
 import (
+	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -300,23 +302,96 @@ const (
 	DeathTrapFallLine   = "Вы шагнули в темноту и сорвались в бездонную расселину."
 	DeathTrapDeathLine  = "Вы погибли. Игра окончена."
 	DeathTrapDeadlyRoom = 3
+	// The target lies just north of the deadly cell; the only other way to it is
+	// the detour, DeathTrapDetourLen rooms east, north, west and south around.
+	DeathTrapYardExits   = "N E"
+	DeathTrapTargetRoom  = 4
+	DeathTrapTargetHint  = "Сторожка за расселиной"
+	DeathTrapTargetDesc  = "Заброшенная сторожка стоит по ту сторону расселины, дверь сорвана с петель."
+	DeathTrapTargetExits = "N S"
+	DeathTrapDetourLen   = 20
 )
 
+// Map coordinates (N = x-1, E = y+1): yard (0,0), ledge (-1,0), deadly cell
+// (-2,0), target (-3,0). The detour leaves the yard east: six rooms east along
+// row 0, six north up column 6, six west along row -6 and two south down column
+// 0, whose last room (-4,0) opens south onto the target.
+var deathTrapDetourMoves = []string{
+	"E", "E", "E", "E", "E", "E",
+	"N", "N", "N", "N", "N", "N",
+	"W", "W", "W", "W", "W", "W",
+	"S", "S", "S",
+}
+
 var deathTrapRooms = map[int]Room{
-	1: {ID: 1, Hint: DeathTrapYardHint, Desc: DeathTrapYardDesc, Exits: "N"},
+	1: {ID: 1, Hint: DeathTrapYardHint, Desc: DeathTrapYardDesc, Exits: DeathTrapYardExits},
 	2: {ID: 2, Hint: DeathTrapLedgeHint, Desc: DeathTrapLedgeDesc, Exits: "N S"},
 	3: {ID: 3, Hint: "Дно расселины", Desc: "Здесь не выживает никто.", Exits: ""},
+	4: {ID: 4, Hint: DeathTrapTargetHint, Desc: DeathTrapTargetDesc, Exits: DeathTrapTargetExits},
 }
 
 var deathTrapTransitions = map[int]map[string]int{
 	1: {"N": 2},
 	2: {"N": 3, "S": 1},
 	3: {},
+	4: {"S": 3},
+}
+
+// DeathTrapDetourRoom is the n-th detour room (1-based): its id, text and the
+// map coordinate the yard's walk reaches it at.
+type DeathTrapDetourRoom struct {
+	Room
+	X, Y int
+}
+
+// DeathTrapDetour lists the detour rooms in walking order from the yard.
+func DeathTrapDetour() []DeathTrapDetourRoom {
+	out := make([]DeathTrapDetourRoom, 0, DeathTrapDetourLen)
+	x, y := 0, 0
+	for i, move := range deathTrapDetourMoves[:DeathTrapDetourLen] {
+		x, y = x+detourDelta[move][0], y+detourDelta[move][1]
+		out = append(out, DeathTrapDetourRoom{Room: deathTrapRooms[5+i], X: x, Y: y})
+	}
+	return out
+}
+
+// DeathTrapDetourMoves is the yard-to-target walk round the detour.
+func DeathTrapDetourMoves() []string { return append([]string(nil), deathTrapDetourMoves...) }
+
+var detourDelta = map[string][2]int{"N": {-1, 0}, "S": {1, 0}, "E": {0, 1}, "W": {0, -1}}
+
+var detourBack = map[string]string{"N": "S", "S": "N", "E": "W", "W": "E"}
+
+func init() {
+	// Rooms 5..24 in walking order; room k's exits lead back to the previous
+	// room and on to the next (the yard before the first, the target after the
+	// last).
+	prev := 1
+	for i := 0; i < DeathTrapDetourLen; i++ {
+		id := 5 + i
+		in, out := deathTrapDetourMoves[i], deathTrapDetourMoves[i+1]
+		exits := []string{detourBack[in], out}
+		sort.Strings(exits)
+		deathTrapRooms[id] = Room{
+			ID:    id,
+			Hint:  fmt.Sprintf("Обходная тропа, поворот %d", i+1),
+			Desc:  fmt.Sprintf("Тропа петляет между валунами; на плоском камне выбита метка %d.", i+1),
+			Exits: strings.Join(exits, " "),
+		}
+		deathTrapTransitions[prev][in] = id
+		deathTrapTransitions[id] = map[string]int{detourBack[in]: prev}
+		prev = id
+	}
+	last := deathTrapDetourMoves[DeathTrapDetourLen]
+	deathTrapTransitions[prev][last] = DeathTrapTargetRoom
+	deathTrapTransitions[DeathTrapTargetRoom][detourBack[last]] = prev
 }
 
 var deathTrapWords = map[string]string{
 	"NORTH": "N", "С": "N", "СЕВЕР": "N",
 	"SOUTH": "S", "Ю": "S", "ЮГ": "S",
+	"EAST": "E", "В": "E", "ВОСТОК": "E",
+	"WEST": "W", "З": "W", "ЗАПАД": "W",
 }
 
 var deathTrapScan = map[int][]string{

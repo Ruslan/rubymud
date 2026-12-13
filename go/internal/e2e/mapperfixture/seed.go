@@ -31,6 +31,10 @@ type Options struct {
 	// DeathTrap seeds only the death-trap world's yard; OBS records the ledge,
 	// and the deadly cell north of it is never on the map.
 	DeathTrap bool
+	// DeathTrapTarget (with DeathTrap) also seeds the ledge and the target beyond
+	// the deadly cell, and marks that empty cell a death trap: the only known way
+	// to the target goes through it until OBS records the detour.
+	DeathTrapTarget bool
 	// NoMapSet seeds the session without any map set and writes the synthetic
 	// ImportArchiveName ZIP into the run directory for the import E2E.
 	NoMapSet bool
@@ -148,8 +152,15 @@ func Seed(opts Options) (Result, error) {
 		rooms = doorRooms()
 		archive = "e2e-door-corridor-unseeded-target"
 	} else if opts.DeathTrap {
-		rooms = []storage.Room{roomInZone(fiveroom.DeathTrapZone, 1, 0, 0, fiveroom.DeathTrapYardHint, fiveroom.DeathTrapYardDesc, "N", []string{"N"}, 1<<0)}
+		rooms = []storage.Room{roomInZone(fiveroom.DeathTrapZone, 1, 0, 0, fiveroom.DeathTrapYardHint, fiveroom.DeathTrapYardDesc, fiveroom.DeathTrapYardExits, []string{"N", "E"}, (1<<0)|(1<<2))}
 		archive = "e2e-death-trap-unseeded-ledge"
+		if opts.DeathTrapTarget {
+			rooms = append(rooms,
+				roomInZone(fiveroom.DeathTrapZone, 2, -1, 0, fiveroom.DeathTrapLedgeHint, fiveroom.DeathTrapLedgeDesc, "N S", []string{"N", "S"}, (1<<0)|(1<<1)),
+				roomInZone(fiveroom.DeathTrapZone, 4, -3, 0, fiveroom.DeathTrapTargetHint, fiveroom.DeathTrapTargetDesc, fiveroom.DeathTrapTargetExits, []string{"N", "S"}, (1<<0)|(1<<1)),
+			)
+			archive = "e2e-death-trap-target-beyond-trap"
+		}
 	} else if opts.MapDebts {
 		rooms = append(append([]storage.Room(nil), allRooms...),
 			roomAt(Zone, 6, AnnexCell.X, AnnexCell.Y, AnnexCell.L, "Loop Annex", "A cramped annex stores spare compass needles.", "S", []string{"S"}, 1<<1),
@@ -201,6 +212,13 @@ func Seed(opts Options) (Result, error) {
 		}
 	}
 
+	if opts.DeathTrap && opts.DeathTrapTarget {
+		dt := true
+		if _, err := store.UpsertRoomAnnotation(mapSetID, fiveroom.DeathTrapZone, -2, 0, 0, storage.AnnotationFields{DT: &dt}); err != nil {
+			return Result{}, fmt.Errorf("mark the deadly cell: %w", err)
+		}
+	}
+
 	if opts.MapDebts {
 		if err := seedMapDebts(store, mapSetID); err != nil {
 			return Result{}, err
@@ -241,6 +259,7 @@ func Seed(opts Options) (Result, error) {
 			1: {Zone: fiveroom.DeathTrapZone, X: 0, Y: 0, L: 0},
 			2: {Zone: fiveroom.DeathTrapZone, X: -1, Y: 0, L: 0},
 			3: {Zone: fiveroom.DeathTrapZone, X: -2, Y: 0, L: 0},
+			4: {Zone: fiveroom.DeathTrapZone, X: -3, Y: 0, L: 0},
 		}
 	}
 	if opts.HiddenHatch {

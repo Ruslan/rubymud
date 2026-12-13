@@ -42,6 +42,36 @@ func TestDeathTrapWorldWarnsOnScanAndKillsNorthOfTheLedge(t *testing.T) {
 	}
 }
 
+func TestDeathTrapDetourLeadsRoundToTheTargetBeyondTheTrap(t *testing.T) {
+	w := NewWorldWithOptions(WorldOptions{DeathTrap: true})
+	detour := DeathTrapDetour()
+	if len(detour) != DeathTrapDetourLen {
+		t.Fatalf("detour has %d rooms, want %d", len(detour), DeathTrapDetourLen)
+	}
+	hints := map[string]bool{DeathTrapYardHint: true, DeathTrapLedgeHint: true, DeathTrapTargetHint: true}
+	for i, move := range DeathTrapDetourMoves() {
+		room, moved := w.Apply(move)
+		if !moved || w.Dead() {
+			t.Fatalf("detour step %d %s: moved=%v dead=%v", i, move, moved, w.Dead())
+		}
+		if i < len(detour) {
+			if room.ID != detour[i].ID || hints[room.Hint] {
+				t.Fatalf("detour step %d reached %+v, want a new room %+v", i, room, detour[i])
+			}
+			hints[room.Hint] = true
+			if want := [2]int{detour[i].X, detour[i].Y}; i == len(detour)-1 && want != [2]int{-4, 0} {
+				t.Fatalf("the last detour room is at %v, want (-4,0) above the target", want)
+			}
+		}
+	}
+	if w.Current().ID != DeathTrapTargetRoom {
+		t.Fatalf("the detour ends in %+v, want the target", w.Current())
+	}
+	if _, moved := w.Apply("ю"); !moved || !w.Dead() {
+		t.Fatal("south of the target is the deadly cell")
+	}
+}
+
 func TestRoomsExposeDistinctRMUDBlocks(t *testing.T) {
 	seen := map[string]bool{}
 	for id := 1; id <= 5; id++ {
