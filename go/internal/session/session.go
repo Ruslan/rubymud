@@ -189,10 +189,10 @@ type Session struct {
 	manualMoveReserved bool
 	// mapDTAllow is the armed one-step permission to walk into a death trap
 	// (map_deathtrap.go). Guarded by mapMu.
-	mapDTAllow bool
-	nextWalk           uint64
-	nextWalkRequest    uint64
-	mapWalkEpoch       int64
+	mapDTAllow      bool
+	nextWalk        uint64
+	nextWalkRequest uint64
+	mapWalkEpoch    int64
 	// Test-only interleaving hook. Nil in production.
 	mapWalkBeforeTimeoutInvalidate func()
 	// Test-only hook after a manual FIFO has been published but before its stale
