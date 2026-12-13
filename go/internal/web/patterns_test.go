@@ -47,7 +47,7 @@ func TestTriggersAPIKeepsPatternSyntaxAndPriority(t *testing.T) {
 		t.Fatalf("POST legacy trigger = %d", resp.StatusCode)
 	}
 	if resp := ruleJSON(t, s, ts, http.MethodPost, "/api/profiles/1/triggers", map[string]any{
-		"pattern": "%1 bows.", "pattern_syntax": "pattern", "priority": 0, "command": "bow %1", "enabled": true,
+		"pattern": "%1 bows.", "pattern_syntax": "pattern", "priority": 2, "command": "bow %1", "enabled": true,
 	}); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("POST pattern trigger = %d", resp.StatusCode)
 	}
@@ -66,8 +66,8 @@ func TestTriggersAPIKeepsPatternSyntaxAndPriority(t *testing.T) {
 	if len(triggers) != 2 {
 		t.Fatalf("triggers = %+v", triggers)
 	}
-	// Listed in the order they are checked: priority 0 first.
-	if triggers[0].Pattern != "%1 bows." || triggers[0].PatternSyntax != rulepattern.Pattern || triggers[0].Priority != 0 {
+	// Listed in the order they are checked: priority 2 first.
+	if triggers[0].Pattern != "%1 bows." || triggers[0].PatternSyntax != rulepattern.Pattern || triggers[0].Priority != 2 {
 		t.Fatalf("pattern trigger = %+v", triggers[0])
 	}
 	if triggers[1].PatternSyntax != rulepattern.Regex || triggers[1].Priority != storage.DefaultTriggerPriority {
@@ -81,7 +81,7 @@ func TestTriggersAPIKeepsPatternSyntaxAndPriority(t *testing.T) {
 		t.Fatalf("PUT = %d", resp.StatusCode)
 	}
 	updated, _ := s.store.GetTrigger(triggers[0].ID)
-	if updated.Pattern != "%1 bows low." || updated.PatternSyntax != rulepattern.Pattern || updated.Priority != 0 {
+	if updated.Pattern != "%1 bows low." || updated.PatternSyntax != rulepattern.Pattern || updated.Priority != 2 {
 		t.Fatalf("updated = %+v", updated)
 	}
 	// Switching the syntax is explicit.
