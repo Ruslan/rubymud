@@ -106,7 +106,7 @@ func TestMapCellDTMarksAnUnknownNeighbourOnAFrozenSetAndTheGuardHoldsIt(t *testi
 	if res["isError"] == true {
 		t.Fatalf("mud_send_command errored: %q", toolText(t, res))
 	}
-	if text := toolText(t, res); !strings.Contains(text, "Command 'e' NOT sent: 1 movement command(s) refused by the death-trap guard") {
+	if text := toolText(t, res); !strings.Contains(text, "Command 'e' NOT sent: 1 command(s) refused or dropped by the death-trap guard") {
 		t.Fatalf("mud_send_command must not report a refused step as sent: %q", text)
 	}
 	if got := conn.buf.String(); got != "" {
@@ -238,5 +238,21 @@ func TestMCPPathSaysWhenTheOnlyWayIsADeathTrap(t *testing.T) {
 	text, isErr := formatPath("cell {Z 3,0,0}", mapper.PathResult{TrapOnly: true, Reason: "the only known route to the target goes through a death trap"})
 	if !isErr || !strings.Contains(text, "the only known way goes through a DEATH TRAP") {
 		t.Fatalf("mud_path trap-only = %q", text)
+	}
+}
+
+func TestMCPSendVerbSaysWhatIsHeld(t *testing.T) {
+	cases := []struct {
+		report session.MCPSendReport
+		want   string
+	}{
+		{session.MCPSendReport{Sent: []string{"s"}}, "sent"},
+		{session.MCPSendReport{Sent: []string{"s"}, Held: 2}, "partly sent: 2 command(s) HELD by the death-trap guard until the earlier steps are confirmed"},
+		{session.MCPSendReport{Refused: 1, Held: 1}, "NOT sent: 1 command(s) refused or dropped by the death-trap guard; 1 command(s) HELD by the death-trap guard until the earlier steps are confirmed"},
+	}
+	for _, tc := range cases {
+		if got := mcpSendVerb(tc.report); got != tc.want {
+			t.Errorf("mcpSendVerb(%+v) = %q, want %q", tc.report, got, tc.want)
+		}
 	}
 }

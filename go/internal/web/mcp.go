@@ -18,6 +18,7 @@ import (
 
 	"rubymud/go/internal/buildinfo"
 	"rubymud/go/internal/rulepattern"
+	"rubymud/go/internal/session"
 	"rubymud/go/internal/storage"
 )
 
@@ -1158,15 +1159,7 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			break
 		}
 		continuity := formatMcpContinuity(unseen, unseenCount)
-		// The death-trap guard may have kept steps back: say so instead of "sent".
-		verb := "sent"
-		if report.Refused > 0 {
-			if len(report.Sent) == 0 {
-				verb = fmt.Sprintf("NOT sent: %d movement command(s) refused by the death-trap guard", report.Refused)
-			} else {
-				verb = fmt.Sprintf("partly sent: %d movement command(s) refused by the death-trap guard", report.Refused)
-			}
-		}
+		verb := mcpSendVerb(report)
 		if syncSecs <= 0 {
 			content = continuity + fmt.Sprintf("Command '%s' %s to session %d", command, verb, sid)
 			s.mcpRememberCursor(mcpSessionID, sid, buffer, mcpMaxEntryID(unseen))
@@ -2352,4 +2345,24 @@ func formatMcpSearch(groups [][]storage.LogEntry, query string, totalGroups, max
 		sb.WriteString(formatMcpGroup(group, query))
 	}
 	return sb.String()
+}
+
+// mcpSendVerb says what of a mud_send_command line reached the MUD: the
+// death-trap guard may have refused steps, dropped a held line whose wait ended,
+// or still hold commands until the steps before them are confirmed.
+func mcpSendVerb(report session.MCPSendReport) string {
+	if report.Refused == 0 && report.Held == 0 {
+		return "sent"
+	}
+	var why []string
+	if report.Refused > 0 {
+		why = append(why, fmt.Sprintf("%d command(s) refused or dropped by the death-trap guard", report.Refused))
+	}
+	if report.Held > 0 {
+		why = append(why, fmt.Sprintf("%d command(s) HELD by the death-trap guard until the earlier steps are confirmed", report.Held))
+	}
+	if len(report.Sent) == 0 {
+		return "NOT sent: " + strings.Join(why, "; ")
+	}
+	return "partly sent: " + strings.Join(why, "; ")
 }
