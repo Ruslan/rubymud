@@ -3,6 +3,7 @@ package vm
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"rubymud/go/internal/colorreg"
 	"rubymud/go/internal/storage"
@@ -47,7 +48,7 @@ func formatColorSpec(h storage.HighlightRule) string {
 
 func parseColorSpec(spec string) storage.HighlightRule {
 	var h storage.HighlightRule
-	tokens := strings.Fields(spec)
+	tokens := colorSpecTokens(spec)
 	for i := 0; i < len(tokens); i++ {
 		t := tokens[i]
 		switch t {
@@ -95,4 +96,21 @@ func parseColorSpec(spec string) storage.HighlightRule {
 		}
 	}
 	return h
+}
+
+// colorSpecTokens splits a color spec on spaces and commas: both
+// `bold 256:196` and the documented `bold,256:196` work. An `rgbR,G,B` color
+// keeps its own two commas.
+func colorSpecTokens(spec string) []string {
+	parts := strings.FieldsFunc(spec, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+	tokens := make([]string, 0, len(parts))
+	for i := 0; i < len(parts); i++ {
+		t := parts[i]
+		if strings.HasPrefix(strings.ToLower(t), "rgb") && i+2 < len(parts) {
+			t = strings.Join(parts[i:i+3], ",")
+			i += 2
+		}
+		tokens = append(tokens, t)
+	}
+	return tokens
 }
