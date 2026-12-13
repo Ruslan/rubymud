@@ -197,6 +197,9 @@ interface MapPathResponse {
   open_delay_ms?: number;
   // The target is unreachable ONLY because of hand-drawn "не водить сюда" marks.
   vetoed_only?: boolean;
+  // The target is unreachable ONLY through a death trap; the reason says so in
+  // full ("no route: ..."), so it is shown as it is.
+  trap_only?: boolean;
   here?: boolean;
 }
 
@@ -3654,6 +3657,10 @@ export class MapPaneController {
           this.setStatus(this.i18n.t('noRouteColon', { room: room.h, reason }), {
             sticky: true,
           });
+          return;
+        }
+        if (data.trap_only) {
+          this.setStatus(reason, { sticky: true });
           return;
         }
         this.setStatus(this.i18n.t('noRouteDash', { room: room.h, reason }));

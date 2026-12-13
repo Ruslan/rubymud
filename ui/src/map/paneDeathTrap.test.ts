@@ -64,6 +64,9 @@ describe("map pane death-trap marks", () => {
           return Promise.resolve(jsonRes({ ok: true, dt: body.dt, map_set_id: 1, reason: body.dt ? "cell marked as a death trap" : "death-trap mark removed" }));
         }
         if (url.includes("map-dt-allow")) return Promise.resolve(jsonRes({ armed: body.armed }));
+        if (url.includes("map-path")) {
+          return Promise.resolve(jsonRes({ reachable: false, trap_only: true, reason: "no route: the only known way goes through a death trap", reason_code: "mapper.route_only_through_death_trap" }));
+        }
         if (url.includes("map-walk")) {
           return Promise.resolve(jsonRes({ active: false, current: 0, total: 0, state: "stopped", reason: "target is a death trap", reason_code: "mapper.target_death_trap" }));
         }
@@ -125,6 +128,13 @@ describe("map pane death-trap marks", () => {
     item("Remove death-trap mark")!.click();
     await vi.waitFor(() => expect(internals().renderer.isDeathTrapMarked(north)).toBe(false));
     expect(writes.filter((w) => w.url.includes("map-cell-dt")).at(-1)?.body).toEqual({ zone: "Пустошь", x: -1, y: 0, l: 0, dt: false });
+  });
+
+  it("shows a trap-only refusal of the path as it is, and inserts nothing", async () => {
+    await ready();
+    internals().openCellMenu({ z: "Пустошь", x: 0, y: 1, l: 0 }, path(), 20, 20);
+    item("Insert route into chat")!.click();
+    await vi.waitFor(() => expect(pane.root.querySelector(".map-pane__status-text")?.textContent).toBe("no route: the only known way goes through a death trap"));
   });
 
   it("opens no menu on an empty cell that is neither next to the player nor marked", async () => {
