@@ -379,7 +379,14 @@ func (s *Server) mcpPath(sid int64, args mcpPathArgs) (string, bool) {
 			out, isErr = gerr, true
 			return
 		}
-		res := idx.FindPath(start, goal)
+		// An exact target that is a marked empty coordinate has no room for
+		// FindPath's own death-trap check to see; refuse it the same way.
+		var res mapper.PathResult
+		if args.To != nil && idx.DeathTrapAt(mapper.Coord{Zone: args.To.Zone, X: args.To.X, Y: args.To.Y, L: args.To.L}) {
+			res = mapper.PathResult{DTTarget: true, Reason: "target is a death trap"}
+		} else {
+			res = idx.FindPath(start, goal)
+		}
 		out, isErr = formatPath(desc, res)
 	})
 	if !found {
@@ -423,6 +430,10 @@ func formatPath(targetDesc string, res mapper.PathResult) (string, bool) {
 		reason := res.Reason
 		if reason == "" {
 			reason = "unreachable"
+		}
+		if res.TrapOnly {
+			return fmt.Sprintf("No route to %s: the only known way goes through a DEATH TRAP — routes never enter one; "+
+				"explore another way.", targetDesc), true
 		}
 		if res.VetoedOnly {
 			return fmt.Sprintf("No route to %s: %s "+

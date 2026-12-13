@@ -1151,14 +1151,24 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 				return nil, err
 			}
 		}
-		if err := sess.SendMCPCommand(command); err != nil {
+		report, err := sess.SendMCPCommandReport(command)
+		if err != nil {
 			content = fmt.Sprintf("Error sending command: %v", err)
 			isError = true
 			break
 		}
 		continuity := formatMcpContinuity(unseen, unseenCount)
+		// The death-trap guard may have kept steps back: say so instead of "sent".
+		verb := "sent"
+		if report.Refused > 0 {
+			if len(report.Sent) == 0 {
+				verb = fmt.Sprintf("NOT sent: %d movement command(s) refused by the death-trap guard", report.Refused)
+			} else {
+				verb = fmt.Sprintf("partly sent: %d movement command(s) refused by the death-trap guard", report.Refused)
+			}
+		}
 		if syncSecs <= 0 {
-			content = continuity + fmt.Sprintf("Command '%s' sent to session %d", command, sid)
+			content = continuity + fmt.Sprintf("Command '%s' %s to session %d", command, verb, sid)
 			s.mcpRememberCursor(mcpSessionID, sid, buffer, mcpMaxEntryID(unseen))
 			break
 		}
@@ -1182,9 +1192,9 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			return nil, err
 		}
 		if len(entries) == 0 {
-			content = continuity + fmt.Sprintf("Command '%s' sent. No output received in %.1fs.", command, syncSecs)
+			content = continuity + fmt.Sprintf("Command '%s' %s. No output received in %.1fs.", command, verb, syncSecs)
 		} else {
-			content = continuity + fmt.Sprintf("Command '%s' sent. Response (%.1fs window):\n\n", command, syncSecs) +
+			content = continuity + fmt.Sprintf("Command '%s' %s. Response (%.1fs window):\n\n", command, verb, syncSecs) +
 				formatMcpGroup(entries, "")
 		}
 		s.mcpRememberCursor(mcpSessionID, sid, buffer, maxInt64(mcpMaxEntryID(unseen), mcpMaxEntryID(entries)))

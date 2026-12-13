@@ -106,8 +106,14 @@ func TestMapCellDTMarksAnUnknownNeighbourOnAFrozenSetAndTheGuardHoldsIt(t *testi
 	if res["isError"] == true {
 		t.Fatalf("mud_send_command errored: %q", toolText(t, res))
 	}
+	if text := toolText(t, res); !strings.Contains(text, "Command 'e' NOT sent: 1 movement command(s) refused by the death-trap guard") {
+		t.Fatalf("mud_send_command must not report a refused step as sent: %q", text)
+	}
 	if got := conn.buf.String(); got != "" {
 		t.Fatalf("a step into the marked cell reached the MUD: %q", got)
+	}
+	if text := toolText(t, callTool(t, s, "mud_path", fmt.Sprintf(`{"session_id":%d,"to":{"zone":"Z","x":0,"y":3,"l":0}}`, sid))); !strings.Contains(text, "DEATH TRAP") {
+		t.Fatalf("mud_path into the marked empty cell = %q, want the death-trap refusal", text)
 	}
 
 	// Map path and map walk refuse it as a death trap, not as "no route".
@@ -222,5 +228,12 @@ func TestTrapOnlyRouteReasonIsLocalized(t *testing.T) {
 	walk := localizeMapWalkState(appi18n.English, session.MapWalkState{Reason: reason})
 	if walk.ReasonCode != string(appi18n.MapperRouteOnlyThroughDeathTrap) || walk.Reason != "no route: the only known way goes through a death trap" {
 		t.Fatalf("walk trap-only = %+v", walk)
+	}
+}
+
+func TestMCPPathSaysWhenTheOnlyWayIsADeathTrap(t *testing.T) {
+	text, isErr := formatPath("cell {Z 3,0,0}", mapper.PathResult{TrapOnly: true, Reason: "the only known route to the target goes through a death trap"})
+	if !isErr || !strings.Contains(text, "the only known way goes through a DEATH TRAP") {
+		t.Fatalf("mud_path trap-only = %q", text)
 	}
 }
