@@ -405,6 +405,11 @@ func TestMathErrorsAreLocalAndQuick(t *testing.T) {
 	if vars, _ := store.LoadVariables(1); vars["x"] != "1" {
 		t.Fatalf("a failed #math changed $x to %q", vars["x"])
 	}
+	// The rest of the line still runs after a failed #math.
+	results := v.ProcessInputDetailed("#math {x} {1 / 0};say x is $x")
+	if cmds := commandTexts(results); len(cmds) != 1 || cmds[0] != "say x is 1" {
+		t.Fatalf("after a failed #math the line sent %q, want [say x is 1]", cmds)
+	}
 }
 
 func TestStropStringOperations(t *testing.T) {
