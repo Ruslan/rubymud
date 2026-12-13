@@ -28,6 +28,7 @@ import { markWebKitEngine } from './engine';
 import { readBootLocale } from './i18n';
 import { applyUiLocale, bindUiText, connectionStatusLabel, setUiLocale, uiI18n } from './uiI18n';
 import { createFirstConnectCoach } from './firstConnectCoach';
+import { createVariablesSync } from './variablesSync';
 import { mountFirstRunWizard, wizardLocale } from './firstRunWizard';
 import { createUpdateNotice, dismissUpdateRequest, parseUpdateRelease } from './updateNotice';
 
@@ -404,12 +405,15 @@ function requestVariables() {
     renderer.renderVariables([]);
     return;
   }
-  // /resolved is the canonical source: declared vars + defaults + session overrides
-  fetchWithToken(`/api/sessions/${sessionID}/variables/resolved`)
-    .then((res) => res.json())
-    .then((data) => renderer.renderVariables(data))
-    .catch((err) => console.error("Failed to sync variables:", err));
+  void syncVariables();
 }
+
+// /resolved is the canonical source: declared vars + defaults + session
+// overrides. Only the latest request's answer is rendered.
+const syncVariables = createVariablesSync(
+  () => fetchWithToken(`/api/sessions/${sessionID}/variables/resolved`),
+  (data) => renderer.renderVariables(data),
+);
 
 function requestHotkeys() {
   if (!sessionID) {
