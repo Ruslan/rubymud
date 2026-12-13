@@ -183,7 +183,26 @@ type Tracker struct {
 
 	// now is the tracker's clock: time.Now unless a test injects one.
 	now func() time.Time
+
+	// pushedAt is when the newest queued move was pushed (staleStepAge).
+	pushedAt time.Time
+	// lookClears counts the queues a look cleared (reconcile step 5d).
+	lookClears uint64
 }
+
+// staleStepAge is how old the newest queued move must be before a look
+// answered in place may clear the queue (reconcile step 5d): a move's own
+// block comes right after it, a look sent after a refused move well after.
+const staleStepAge = lookReplyWindow + time.Second
+
+// LookClears counts the times a look answered in place cleared queued moves
+// the MUD had refused in words the format does not know. A death-trap hold
+// waiting for those moves must not be released by that: the session compares
+// this count across the wait.
+func (t *Tracker) LookClears() uint64 { return t.lookClears }
+
+// SetClock replaces the tracker's clock (tests, replays).
+func (t *Tracker) SetClock(now func() time.Time) { t.now = now }
 
 func (t *Tracker) clock() time.Time {
 	if t.now != nil {
@@ -329,6 +348,7 @@ func (t *Tracker) PushMove(dir string) {
 		return
 	}
 	t.pending = append(t.pending, dir)
+	t.pushedAt = t.clock()
 	// Replies come in order: whatever was sent before this move is answered
 	// before the move's own block, so it can no longer be what a later block
 	// answers. A look typed after the move ("e;см") is noted after this.
@@ -550,19 +570,6 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 		}
 	}
 
-	// 1b) A LOOK sent after the last queued move is answered with the very cell
-	//     we hold. Replies come in order, so every queued move was answered
-	//     before it — and no block consumed any of them: they were refused in
-	//     words the format does not list. The position stands and the queue is
-	//     cleared, so stale steps no longer shape how later ones are judged.
-	if t.answeringLook && t.pos.Valid && t.pos.Confidence != Red && len(t.pending) > 0 && matchFP != "" {
-		if current := t.idx.Room(t.pos.Coord); current != nil && matchesFingerprint(current, matchFP) {
-			t.pending = t.pending[:0]
-			t.pos = Position{Valid: true, Coord: current.Coord, Confidence: Green, EventDescribesCell: true}
-			return
-		}
-	}
-
 	// 2) Following / teleport with an empty queue: search neighbors (incl seams)
 	//    for a cell matching the event.
 	if t.pos.Valid && len(t.pending) == 0 {
@@ -685,35 +692,16 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 		}
 		assumedRoom := t.idx.Room(assumed)
 
-		// (c) The predicted neighbor / edge is NOT in the map (unmapped edge or
-		//     off-map cell): we walked a direction the map doesn't record (e.g.
-		//     ascent through a U exit the stale map lacks). Do NOT fall through to
-		//     whole-zone auto-resync (that would text-select a far unique-hint twin
-		//     and false-🟢). Hold 🟡 at the dead-reckoning coord with an
-		//     "edge not in map" reason; wait for a legit resync from a cleared
-		//     state or a manual re-anchor.
-		if assumedRoom == nil {
-			t.pos = Position{
-				Valid:      true,
-				Coord:      assumed,
-				Confidence: Yellow,
-				Reason:     "assumed " + coordStr(assumed) + " by " + dir + " — edge/cell not in map (map may be outdated)",
-				// The event describes the room we just walked into, which IS this
-				// dead-reckoned coord — this is the "draw a new room" case.
-				EventDescribesCell: true,
+		if assumedRoom != nil {
+			if added, removed, ok := assumedRoom.MutableExitVariant(ev); ok {
+				t.pos = Position{Valid: true, Coord: assumed, Confidence: Green,
+					ExitsAddedLive: added, ExitsRemovedMap: removed, EventDescribesCell: true}
+				t.pending = t.pending[1:]
+				return
 			}
-			t.pending = t.pending[1:]
-			return
 		}
 
-		if added, removed, ok := assumedRoom.MutableExitVariant(ev); ok {
-			t.pos = Position{Valid: true, Coord: assumed, Confidence: Green,
-				ExitsAddedLive: added, ExitsRemovedMap: removed, EventDescribesCell: true}
-			t.pending = t.pending[1:]
-			return
-		}
-
-		hintAgrees := ev.Hint != "" &&
+		hintAgrees := assumedRoom != nil && ev.Hint != "" &&
 			mapimport.NormText(assumedRoom.Hint) == mapimport.NormText(ev.Hint)
 
 		if hintAgrees {
@@ -731,6 +719,50 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 				ExitsAddedLive:  added,
 				ExitsRemovedMap: removed,
 				// The hint matched the assumed cell, so the event describes it.
+				EventDescribesCell: true,
+			}
+			t.pending = t.pending[1:]
+			return
+		}
+
+		// (d) A LOOK sent after the last queued move is answered with the very
+		//     cell we hold, and that move is old. Replies come in order, so every
+		//     queued move was answered before the look — and no block consumed
+		//     any of them: they were refused in words the format does not list.
+		//     The position stands and the queue is cleared, so stale steps no
+		//     longer shape how later ones are judged (Tracker.LookClears counts
+		//     it: a step held behind them must not go on the strength of this).
+		//
+		//     The age gate is what tells this from the first queued move's OWN
+		//     block landing in a neighbour that prints the same text (identical
+		//     cells, a door that hides an exit, stale exits): that block comes
+		//     right after the move, a refused move's look well after it. The
+		//     checks above, which let a move's block into its predicted cell,
+		//     run first.
+		if t.answeringLook && t.pos.Confidence != Red && matchFP != "" && now.Sub(t.pushedAt) > staleStepAge {
+			if current := t.idx.Room(t.pos.Coord); current != nil && matchesFingerprint(current, matchFP) {
+				t.pending = t.pending[:0]
+				t.pos = Position{Valid: true, Coord: current.Coord, Confidence: Green, EventDescribesCell: true}
+				t.lookClears++
+				return
+			}
+		}
+
+		// (c) The predicted neighbor / edge is NOT in the map (unmapped edge or
+		//     off-map cell): we walked a direction the map doesn't record (e.g.
+		//     ascent through a U exit the stale map lacks). Do NOT fall through to
+		//     whole-zone auto-resync (that would text-select a far unique-hint twin
+		//     and false-🟢). Hold 🟡 at the dead-reckoning coord with an
+		//     "edge not in map" reason; wait for a legit resync from a cleared
+		//     state or a manual re-anchor.
+		if assumedRoom == nil {
+			t.pos = Position{
+				Valid:      true,
+				Coord:      assumed,
+				Confidence: Yellow,
+				Reason:     "assumed " + coordStr(assumed) + " by " + dir + " — edge/cell not in map (map may be outdated)",
+				// The event describes the room we just walked into, which IS this
+				// dead-reckoned coord — this is the "draw a new room" case.
 				EventDescribesCell: true,
 			}
 			t.pending = t.pending[1:]

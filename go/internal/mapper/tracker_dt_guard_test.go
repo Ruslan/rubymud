@@ -2,6 +2,7 @@ package mapper
 
 import (
 	"testing"
+	"time"
 
 	"rubymud/go/internal/storage"
 )
@@ -380,7 +381,8 @@ func TestStepTargetsByLikelihoodSplitsTheEndOfTheQueueFromTheRest(t *testing.T) 
 }
 
 // Steps the MUD refused in words the format does not know stay queued; a look
-// sent after them, answered with the cell we hold, clears them.
+// sent after them well after the newest one, answered with the cell we hold,
+// clears them (the phantom step: a "u" typed at a menu, a look much later).
 func TestALookAnsweredInPlaceClearsStaleQueuedSteps(t *testing.T) {
 	rooms := []storage.Room{
 		mkRoom("Z", 0, 0, 0, 1, "Сырой погреб", "a", "S", 0),
@@ -388,14 +390,82 @@ func TestALookAnsweredInPlaceClearsStaleQueuedSteps(t *testing.T) {
 	}
 	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil))
 	tr := NewTracker(idx)
+	clock := withFakeClock(tr)
 	tr.Anchor(Coord{"Z", 0, 0, 0})
 	cellar := RoomEvent{Hint: "Сырой погреб", Desc: "a", Exits: "S"}
 	tr.Reconcile(cellar)
 	tr.PushMove("S")
 	tr.PushMove("E")
+	clock.advance(10 * time.Second)
 	tr.NoteLook()
 	pos, _ := tr.Reconcile(cellar)
-	if tr.PendingCount() != 0 || pos.Coord != (Coord{"Z", 0, 0, 0}) || pos.Confidence != Green {
-		t.Fatalf("after the look: pending=%v pos=%+v, want the queue cleared at the cellar", tr.Pending(), pos)
+	if tr.PendingCount() != 0 || pos.Coord != (Coord{"Z", 0, 0, 0}) || pos.Confidence != Green || tr.LookClears() != 1 {
+		t.Fatalf("after the look: pending=%v pos=%+v clears=%d, want the queue cleared at the cellar", tr.Pending(), pos, tr.LookClears())
+	}
+}
+
+// The first queued move's OWN block, right after the move, into a neighbour
+// that prints the very text of the cell we hold, is that move's — whatever
+// look was sent after it. Each case ends as it would without the look rule.
+func TestALookNeverClaimsAFreshMovesOwnBlock(t *testing.T) {
+	cell := RoomEvent{Hint: "Келья", Desc: "d", Exits: "N S"}
+	t.Run("unmapped neighbour", func(t *testing.T) {
+		rooms := []storage.Room{mkRoom("Z", 1, 0, 0, 1, "Келья", "d", "N S", 0), mkRoom("Z", 2, 0, 0, 2, "Двор", "y", "N", 0)}
+		tr := NewTracker(BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil)))
+		tr.Anchor(Coord{"Z", 1, 0, 0})
+		tr.Reconcile(cell)
+		tr.PushMove("N")
+		tr.NoteLook()
+		pos, _ := tr.Reconcile(cell)
+		if pos.Coord != (Coord{"Z", 0, 0, 0}) || pos.Confidence != Yellow || tr.PendingCount() != 0 || tr.LookClears() != 0 {
+			t.Fatalf("pos=%+v pending=%v, want the step taken into the unmapped cell", pos, tr.Pending())
+		}
+	})
+	t.Run("door that hides an exit", func(t *testing.T) {
+		b := mkRoom("Z", 1, 0, 0, 2, "Келья", "d", "N S E", 0)
+		b.MutableExits = `["E"]`
+		rooms := []storage.Room{mkRoom("Z", 2, 0, 0, 1, "Келья", "d", "N S", 0), b, mkRoom("Z", 0, 0, 0, 3, "Зал", "z", "S", 0)}
+		tr := NewTracker(BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil)))
+		tr.Anchor(Coord{"Z", 2, 0, 0})
+		tr.PushMove("N")
+		tr.PushMove("N")
+		tr.NoteLook()
+		pos, _ := tr.Reconcile(cell)
+		if pos.Coord != (Coord{"Z", 1, 0, 0}) || len(tr.Pending()) != 1 || tr.LookClears() != 0 {
+			t.Fatalf("pos=%+v pending=%v, want the first step into the door cell and the second still queued", pos, tr.Pending())
+		}
+	})
+	t.Run("stale exits", func(t *testing.T) {
+		rooms := []storage.Room{mkRoom("Z", 1, 0, 0, 1, "Келья", "d", "N S", 0), mkRoom("Z", 0, 0, 0, 2, "Келья", "d", "S E", 0)}
+		tr := NewTracker(BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil)))
+		tr.Anchor(Coord{"Z", 1, 0, 0})
+		tr.Reconcile(cell)
+		tr.PushMove("N")
+		tr.NoteLook()
+		pos, _ := tr.Reconcile(cell)
+		if pos.Coord != (Coord{"Z", 0, 0, 0}) || pos.Confidence != Yellow || tr.PendingCount() != 0 || tr.LookClears() != 0 {
+			t.Fatalf("pos=%+v pending=%v, want the step taken into the neighbour with stale exits", pos, tr.Pending())
+		}
+	})
+}
+
+func TestHasDeathTrapsFollowsTheMarks(t *testing.T) {
+	trap := mkRoom("Z", 1, 0, 0, 2, "Яма", "p", "N", 0, withDT())
+	rooms := []storage.Room{mkRoom("Z", 0, 0, 0, 1, "Поле", "a", "S", 0)}
+	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil))
+	if idx.HasDeathTraps() {
+		t.Fatal("no traps yet")
+	}
+	idx.SetAnnotationDT(Coord{"Z", 5, 5, 0}, true)
+	if !idx.HasDeathTraps() {
+		t.Fatal("a dt mark is a trap")
+	}
+	idx.SetAnnotationDT(Coord{"Z", 5, 5, 0}, false)
+	if idx.HasDeathTraps() {
+		t.Fatal("the mark was removed")
+	}
+	withRoom := append(rooms, trap)
+	if !BuildIndexWithEdges(1, withRoom, deriveFixtureEdges(1, withRoom, nil)).HasDeathTraps() {
+		t.Fatal("a native is_dt room is a trap")
 	}
 }
