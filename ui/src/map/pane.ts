@@ -47,6 +47,7 @@ import {
   seamsOf,
 } from "./geometry";
 import { MapRenderer } from "./renderer";
+import { LatestRequest } from "./latestRequest";
 import { RoomKnowledgeDialog, type KnowledgeRoom } from "./inhabitants";
 import {
   canonicalZoneName,
@@ -331,6 +332,13 @@ export class MapPaneController {
   // map_dt_allow). Shows the armed state; pressing it again withdraws it.
   private dtAllowButton: HTMLButtonElement;
   private dtAllowArmed = false;
+  // The last applied permission change (server sequence), the armed deadline
+  // and the once-a-second countdown while armed.
+  private dtAllowSeq = 0;
+  private dtAllowDeadline = 0;
+  private dtAllowTicker: number | null = null;
+  // Only the latest death-trap marks request may land.
+  private readonly deathTrapRequest = new LatestRequest();
   // Death-trap annotations per zone of the current set (logical coordinates,
   // with or without a room), from /api/map-sets/{id}/death-traps.
   private deathTrapCache = new Map<string, ZoneCoord[]>();
@@ -706,6 +714,8 @@ export class MapPaneController {
 
   dispose(): void {
     this.disposed = true;
+    if (this.dtAllowTicker != null) window.clearInterval(this.dtAllowTicker);
+    this.dtAllowTicker = null;
     this.loadGeneration++;
     this.positionEpoch++;
     this.positionRequest?.abort();
@@ -2323,10 +2333,12 @@ export class MapPaneController {
   // draws native is_dt rooms, and the server guard does not depend on them.
   private async loadDeathTraps(zone: string, mapSetID: number | null): Promise<void> {
     if (mapSetID == null || zone === "") return;
+    const request = this.deathTrapRequest.begin();
     try {
       const res = await fetchWithToken(`/api/map-sets/${mapSetID}/death-traps?zone=${encodeURIComponent(zone)}`);
-      if (!res.ok) return;
+      if (!res.ok || !this.deathTrapRequest.isCurrent(request)) return;
       const data: unknown = await res.json();
+      if (!this.deathTrapRequest.isCurrent(request)) return;
       if (!Array.isArray(data) || this.disposed || mapSetID !== this.mapSetID) return;
       const cells: ZoneCoord[] = [];
       for (const item of data) {
@@ -2353,14 +2365,32 @@ export class MapPaneController {
   }
 
   // map_dt_allow from the server (any tab, the console, a reconnect).
-  onDeathTrapAllow(armed: boolean): void {
+  // A change older than the last one applied (seq) arrived late and is dropped;
+  // one without a sequence (a local reset) always applies.
+  onDeathTrapAllow(armed: boolean, opts: { seq?: number; leftMS?: number } = {}): void {
+    if (opts.seq != null && opts.seq > 0) {
+      if (opts.seq <= this.dtAllowSeq) return;
+      this.dtAllowSeq = opts.seq;
+    }
     this.dtAllowArmed = armed;
+    this.dtAllowDeadline = armed && opts.leftMS ? Date.now() + opts.leftMS : 0;
+    if (this.dtAllowArmed && this.dtAllowDeadline > 0) {
+      if (this.dtAllowTicker == null) this.dtAllowTicker = window.setInterval(() => this.renderDeathTrapAllow(), 1000);
+    } else if (this.dtAllowTicker != null) {
+      window.clearInterval(this.dtAllowTicker);
+      this.dtAllowTicker = null;
+    }
     this.renderDeathTrapAllow();
   }
 
   private renderDeathTrapAllow(): void {
     const armed = this.dtAllowArmed;
-    this.dtAllowButton.textContent = this.i18n.t(armed ? 'dtAllowArmed' : 'dtAllow');
+    const left = armed && this.dtAllowDeadline > 0 ? Math.max(0, Math.ceil((this.dtAllowDeadline - Date.now()) / 1000)) : null;
+    this.dtAllowButton.textContent = armed
+      ? (left != null ? this.i18n.t('dtAllowArmedLeft', { seconds: left }) : this.i18n.t('dtAllowArmed'))
+      : this.i18n.t('dtAllow');
+    if (left != null) this.dtAllowButton.dataset.left = String(left);
+    else delete this.dtAllowButton.dataset.left;
     this.dtAllowButton.title = this.i18n.t(armed ? 'dtAllowArmedTitle' : 'dtAllowTitle');
     this.dtAllowButton.setAttribute("aria-pressed", armed ? "true" : "false");
     this.dtAllowButton.classList.toggle("on", armed);
@@ -2376,8 +2406,8 @@ export class MapPaneController {
         body: JSON.stringify({ armed: !this.dtAllowArmed }),
       });
       if (!res.ok) throw new Error(await failedResponseMessage(res));
-      const data: { armed?: boolean } = await res.json();
-      this.onDeathTrapAllow(data.armed === true);
+      const data: { armed?: boolean; seq?: number; left_ms?: number } = await res.json();
+      this.onDeathTrapAllow(data.armed === true, { seq: data.seq, leftMS: data.left_ms });
     } catch (err) {
       this.setStatus(this.i18n.t('dtAllowFailed', { error: err instanceof Error ? err.message : String(err) }), { sticky: true });
     }

@@ -165,6 +165,30 @@ describe("map pane death-trap marks", () => {
     pane.onAnnotationsChanged(2, "Пустошь"); // another set: ignored
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/map-sets/2/"))).toEqual([]);
   });
+
+  it("lets only the latest marks request land", async () => {
+    await ready();
+    const base = fetchMock.getMockImplementation()!;
+    let releaseStale: (() => void) | null = null;
+    let calls = 0;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (!url.includes("/death-traps")) return base(url, init);
+      calls++;
+      if (calls === 1) {
+        // The first answer is slow and stale: it still has the old mark.
+        return new Promise<Response>((resolve) => { releaseStale = () => resolve(jsonRes([{ x: -1, y: 0, l: 0 }])); });
+      }
+      return Promise.resolve(jsonRes([]));
+    });
+    pane.onAnnotationsChanged(1, "Пустошь");
+    pane.onAnnotationsChanged(1, "Пустошь");
+    await vi.waitFor(() => expect(calls).toBe(2));
+    await new Promise((r) => setTimeout(r, 0));
+    releaseStale!();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(internals().renderer.isDeathTrapMarked(north)).toBe(false);
+  });
 });
 
 describe("map pane one-step death-trap permission", () => {
@@ -216,6 +240,33 @@ describe("map pane one-step death-trap permission", () => {
     expect(button().textContent).toBe("Шаг в ловушку разрешён");
     pane.onDeathTrapAllow(false);
     expect(button().textContent).toBe("Разрешить шаг в ловушку");
+  });
+
+  it("drops a permission change older than the last one applied", () => {
+    pane.onDeathTrapAllow(true, { seq: 5 });
+    pane.onDeathTrapAllow(false, { seq: 4 }); // a broadcast that lost the race
+    expect(button().getAttribute("aria-pressed")).toBe("true");
+    pane.onDeathTrapAllow(false, { seq: 6 });
+    expect(button().getAttribute("aria-pressed")).toBe("false");
+    pane.onDeathTrapAllow(true, { seq: 7 });
+    pane.onDeathTrapAllow(false); // the local reset on disconnect always applies
+    expect(button().getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("counts the armed permission down", () => {
+    vi.useFakeTimers();
+    try {
+      pane.onDeathTrapAllow(true, { seq: 1, leftMS: 60_000 });
+      expect(button().textContent).toBe("Trap step allowed · 60 s");
+      expect(button().dataset.left).toBe("60");
+      vi.advanceTimersByTime(3_000);
+      expect(button().textContent).toBe("Trap step allowed · 57 s");
+      pane.onDeathTrapAllow(false, { seq: 2 });
+      expect(button().dataset.left).toBeUndefined();
+      expect(button().textContent).toBe("Allow step into trap");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

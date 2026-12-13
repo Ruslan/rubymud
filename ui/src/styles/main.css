@@ -1423,6 +1423,9 @@ body {
   box-shadow: 0 0 0 2px rgba(255, 93, 93, 0.45);
 }
 .map-pane__dt-allow:disabled { opacity: 0.45; cursor: not-allowed; }
+/* Armed with a deadline: the seconds left beside the skull. */
+.map-pane__dt-allow.on[data-left] { width: auto; padding: 0 5px; }
+.map-pane__dt-allow.on[data-left]::after { content: attr(data-left); font-size: 11px; margin-left: 3px; }
 .map-pane__walk-progress {
   min-width: 0;
   max-width: 52px;

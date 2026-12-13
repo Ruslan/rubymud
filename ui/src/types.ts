@@ -74,6 +74,10 @@ export interface ServerMessage {
   mapper_door_open?: string;
   // map_dt_allow: the session's one-step permission to walk into a death trap.
   map_dt_allow?: boolean;
+  // Orders permission changes; an older one arriving late is ignored.
+  map_dt_allow_seq?: number;
+  // Time an armed permission has left, in ms.
+  map_dt_allow_left_ms?: number;
   status?: string;
   history?: string[];
   hotkeys?: Hotkey[];

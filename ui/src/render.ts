@@ -122,7 +122,7 @@ export function createRenderer({
   // broadcast (same reason lastMapPosition is cached).
   let lastLiveRoom: LiveRoom | null = null;
   let lastMapRecording: MapRecordingState | null = null;
-  let lastDTAllow = false;
+  let lastDTAllow: { armed: boolean; seq?: number; leftMS?: number; at: number } = { armed: false, at: 0 };
   let lastRoomScan: RoomScan | null = null;
   // The session's room-format door-opening template (mapper.ProfileSpec.DoorOpen),
   // "" until the `mapper_profile` message says otherwise — which is also the right
@@ -554,7 +554,10 @@ export function createRenderer({
           });
         }
         controller.setDoorOpenTemplate(lastDoorOpen);
-        controller.onDeathTrapAllow(lastDTAllow);
+        controller.onDeathTrapAllow(lastDTAllow.armed, {
+          seq: lastDTAllow.seq,
+          leftMS: lastDTAllow.leftMS != null ? Math.max(1, lastDTAllow.leftMS - (Date.now() - lastDTAllow.at)) : undefined,
+        });
         if (lastMapWalk) {
           controller.onMapWalk(lastMapWalk);
         }
@@ -2346,9 +2349,12 @@ export function createRenderer({
   // what a route will send for an unannotated door.
   // The one-step death-trap permission is session state (map_dt_allow): every
   // map pane shows it, and a pane mounted later starts from the last value.
-  function handleDeathTrapAllow(armed: boolean) {
-    lastDTAllow = armed;
-    mapControllers.forEach((c) => c.onDeathTrapAllow(armed));
+  // A change carries a sequence number: one older than the last applied arrived
+  // late and is dropped. A local reset (disconnect) has none and always applies.
+  function handleDeathTrapAllow(armed: boolean, seq?: number, leftMS?: number) {
+    if (seq != null && lastDTAllow.seq != null && seq <= lastDTAllow.seq) return;
+    lastDTAllow = { armed, seq: seq ?? lastDTAllow.seq, leftMS, at: Date.now() };
+    mapControllers.forEach((c) => c.onDeathTrapAllow(armed, { seq, leftMS }));
   }
 
   // A death-trap mark (or another annotation) changed on a cell: map panes on

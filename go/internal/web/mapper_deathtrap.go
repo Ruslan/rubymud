@@ -139,5 +139,9 @@ func (s *Server) mapDTAllow(w http.ResponseWriter, r *http.Request) {
 		writeMapperTextError(w, http.StatusConflict, locale, appi18n.MapperSessionNotConnected, nil)
 		return
 	}
-	writeJSON(w, map[string]any{"armed": sess.SetDeathTrapStepAllowed(*body.Armed)})
+	sess.SetDeathTrapStepAllowed(*body.Armed)
+	// The same snapshot every tab gets over the WS, with its sequence number, so
+	// the caller can order this answer against a broadcast that overtakes it.
+	msg := sess.DeathTrapStepMsg()
+	writeJSON(w, map[string]any{"armed": msg.MapDTAllow != nil && *msg.MapDTAllow, "seq": msg.MapDTAllowSeq, "left_ms": msg.MapDTAllowLeftMS})
 }
