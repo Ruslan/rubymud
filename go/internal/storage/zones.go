@@ -500,12 +500,29 @@ func zoneMovePreviewTx(tx *gorm.DB, mapSetID int64, in ZoneMoveInput) (ZoneMoveP
 		}
 	}
 	p.Disconnected = p.Components > 1
-	var annos []RoomAnnotation
-	where, args = zoneTupleWhere("", rooms, []any{mapSetID, in.SourceZone})
-	if err := tx.Where("map_set_id=? AND zone=? AND "+where, args...).Find(&annos).Error; err != nil {
+	annos, err := zoneMoveAnnotationsTx(tx, mapSetID, in, allRooms, selected)
+	if err != nil {
 		return ZoneMovePreview{}, nil, nil, nil, nil, err
 	}
+	// An annotation already at a destination coordinate would collide with the
+	// one arriving there (one annotation per coordinate).
+	if len(annos) > 0 {
+		var occupied []RoomAnnotation
+		if err := tx.Where("map_set_id=? AND zone=?", mapSetID, in.TargetZone).Find(&occupied).Error; err != nil {
+			return ZoneMovePreview{}, nil, nil, nil, nil, err
+		}
+		taken := make(map[string]bool, len(occupied))
+		for _, a := range occupied {
+			taken[zoneCoordKey("", a.X, a.Y, a.L)] = true
+		}
+		for _, a := range annos {
+			if taken[zoneCoordKey("", a.X, a.Y, a.L)] {
+				addCollision(a.X, a.Y, a.L)
+			}
+		}
+	}
 	p.AnnotationsMoved = len(annos)
+	where, args = zoneTupleWhere("", rooms, []any{mapSetID, in.SourceZone})
 	var inhabitants []RoomInhabitant
 	if err := tx.Where("map_set_id=? AND zone=? AND "+where, args...).Find(&inhabitants).Error; err != nil {
 		return ZoneMovePreview{}, nil, nil, nil, nil, err
@@ -535,6 +552,56 @@ func zoneMovePreviewTx(tx *gorm.DB, mapSetID int64, in ZoneMoveInput) (ZoneMoveP
 	}
 	p.SourceEmpties = int64(len(rooms)) == sourceCount
 	return p, rooms, affected, annos, inhabitants, nil
+}
+
+// zoneMoveAnnotationsTx is the annotations a zone move carries along. Those at
+// a selected room's coordinate always. A rename (AllSource) carries every
+// annotation of the zone, on empty coordinates too. A move of part of a zone
+// carries an annotation on an EMPTY coordinate — typically a death trap marked
+// on a cell nobody could record — when it borders the selection and nothing
+// else: at least one of its six grid neighbours is a selected room and none is a
+// source-zone room left behind. Such a mark describes the selection's edge;
+// one between a moved room and a staying one belongs to both and stays, as does
+// one with no room beside it.
+func zoneMoveAnnotationsTx(tx *gorm.DB, mapSetID int64, in ZoneMoveInput, allRooms []Room, selected map[string]bool) ([]RoomAnnotation, error) {
+	var all []RoomAnnotation
+	if err := tx.Where("map_set_id=? AND zone=?", mapSetID, in.SourceZone).Order("id").Find(&all).Error; err != nil {
+		return nil, err
+	}
+	if in.AllSource {
+		return all, nil
+	}
+	sourceRoom := make(map[string]bool)
+	for _, r := range allRooms {
+		if r.Zone == in.SourceZone {
+			sourceRoom[zoneCoordKey(in.SourceZone, r.X, r.Y, r.L)] = true
+		}
+	}
+	deltas := [][3]int{{-1, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}
+	var out []RoomAnnotation
+	for _, a := range all {
+		key := zoneCoordKey(in.SourceZone, a.X, a.Y, a.L)
+		if selected[key] {
+			out = append(out, a)
+			continue
+		}
+		if sourceRoom[key] {
+			continue // an annotation on a room that stays
+		}
+		bordersSelection, bordersRest := false, false
+		for _, d := range deltas {
+			n := zoneCoordKey(in.SourceZone, a.X+d[0], a.Y+d[1], a.L+d[2])
+			if selected[n] {
+				bordersSelection = true
+			} else if sourceRoom[n] {
+				bordersRest = true
+			}
+		}
+		if bordersSelection && !bordersRest {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 
 // PreviewZoneMove is read-only; it deliberately does not fork frozen sets.
@@ -702,11 +769,15 @@ func applyZoneMoveTx(tx *gorm.DB, mapSetID int64, in ZoneMoveInput) (before Topo
 			return err
 		}
 		if len(annos) > 0 {
-			if err := tx.Exec(`UPDATE room_annotations SET zone=?
-				WHERE map_set_id=? AND zone=? AND EXISTS (
-					SELECT 1 FROM zone_move_selected s
-					WHERE s.x=room_annotations.x AND s.y=room_annotations.y AND s.l=room_annotations.l
-				)`, in.TargetZone, mapSetID, in.SourceZone).Error; err != nil {
+			// By id: the set includes marks on empty coordinates that go with the
+			// selection (zoneMoveAnnotationsTx), which the room selection misses.
+			ids := make([]int64, len(annos))
+			for i := range annos {
+				ids[i] = annos[i].ID
+			}
+			if err := tx.Model(&RoomAnnotation{}).
+				Where("map_set_id=? AND zone=? AND id IN ?", mapSetID, in.SourceZone, ids).
+				Update("zone", in.TargetZone).Error; err != nil {
 				return err
 			}
 		}
@@ -833,6 +904,25 @@ func (s *Store) restoreZoneMoveBeforeUnfenced(mapSetID int64, b ZoneMoveBefore) 
 					WHERE s.x=room_annotations.x AND s.y=room_annotations.y AND s.l=room_annotations.l
 				)`, b.Input.SourceZone, mapSetID, b.Input.TargetZone).Error; err != nil {
 				return err
+			}
+			// The marks on empty coordinates that went with the move come back by
+			// id; the room selection does not cover them.
+			atRoom := make(map[string]bool, len(b.Rooms))
+			for _, r := range b.Rooms {
+				atRoom[zoneCoordKey("", r.X, r.Y, r.L)] = true
+			}
+			var emptyIDs []int64
+			for _, a := range b.Annotations {
+				if !atRoom[zoneCoordKey("", a.X, a.Y, a.L)] {
+					emptyIDs = append(emptyIDs, a.ID)
+				}
+			}
+			if len(emptyIDs) > 0 {
+				if err := tx.Model(&RoomAnnotation{}).
+					Where("map_set_id=? AND zone=? AND id IN ?", mapSetID, b.Input.TargetZone, emptyIDs).
+					Update("zone", b.Input.SourceZone).Error; err != nil {
+					return err
+				}
 			}
 		}
 		if len(b.Layouts) > 0 {
