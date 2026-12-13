@@ -322,7 +322,10 @@ profiles, including their templates and expansion conventions.
 ### `mud_get_triggers`
 
 Arguments: optional `session_id`. Returns active triggers resolved across active
-profiles, including pattern, command, and flags.
+profiles in the order they are checked (priority, then profile layer, then
+position), including pattern, command, priority and flags. A pattern is shown
+as typed in the console: a simple pattern bare (`%1 bows.`), a regexp as
+`/re/` (`/^(\w+) waves\.$/`).
 
 ## Maps And Position
 

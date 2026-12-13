@@ -1,5 +1,40 @@
 # Regex-First Pattern Editor
 
+## Status: implemented (scripting package A, 2026-12)
+
+Implemented in `go/internal/rulepattern`, `vm/pattern_matcher.go`, migrations
+`038`/`039`, `POST /api/patterns/preview` and `ui/src/settings/PatternInput.svelte`.
+User-facing description: `docs/engine-commands.md` ("Шаблоны в trigger'ах,
+подсветке и заменах"). The product rules below (explicit, persisted mode; never
+infer or silently convert) hold. Deviations from this proposal:
+
+1. **Storage keeps the source, not the compiled regex.** `pattern` holds the
+   text exactly as written and `pattern_syntax` is `regex` or `pattern` (not
+   `simple`); there is no `pattern_source` column. The simple pattern is
+   translated to a regexp when the VM compiles its matchers. One column means
+   the source and the regexp can never disagree, and improving the translator
+   fixes stored rules too. Existing rows are `regex`.
+2. **No anchors by default** (TinTin++/JMC behaviour), not `^...$`: `^` at the
+   very start and `$` at the very end anchor only when written. A `%N` is lazy
+   `(.*?)` in the middle and greedy `(.*)` at the end (as Tortilla).
+3. **Captures need not be sequential.** `%2 ударил %1` is valid: capture groups
+   are remapped to their `%N` (`rulepattern.Compiled.Groups`). Only a repeated
+   number and `%10`+ are errors. `%0` may be used and then rebinds `%0`.
+4. **`%d` and `%w` are in V1.** `%d` = `([0-9]+)`, `%w` = `([\p{L}\p{N}_]+)`
+   (Cyrillic words). They take the next `%N` after the highest one to their
+   left that no explicit `%N` uses. `{л|ла}` and `%!{...}` are not implemented.
+5. **No regex-to-simple projection.** Switching the mode in Settings keeps the
+   text and reinterprets it; the preview shows what the text means in the new
+   mode. `RegexToSimplePattern` was not built.
+6. **Console:** bare `{text}` is a simple pattern, `{/re/flags}` a regexp
+   (flags `imsU`), the JMC form. `.tt` export is version 2 and writes regexps as
+   `/re/`; version-1 files import bare patterns as regexps.
+7. **Preview runs on the server** through the live matcher
+   (`vm.PreviewSubstitution`), so the browser's `RegExp` is no longer used for
+   the substitution preview and there is no mirrored TypeScript translator.
+
+The rest of this document is the original proposal.
+
 ## Problem
 
 Users want to write common trigger patterns in a simpler MUD-client style:

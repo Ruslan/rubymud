@@ -13,7 +13,7 @@
 Поддержать rich substitutions вида:
 
 ```text
-#sub {вы взяли (.+) из трупа (.+)} {вы взяли <fg red>%1</fg> из трупа <fg green>%2</fg>}
+#sub {вы взяли %1 из трупа %2} {вы взяли <fg red>%1</fg> из трупа <fg green>%2</fg>}
 ```
 
 Ожидаемый результат:
@@ -96,7 +96,7 @@ Rich `#sub` лучше для:
 
 ## Tests
 
-- `#sub {вы взяли (.+) из трупа (.+)} {вы взяли <fg red>%1</fg> из трупа <fg green>%2</fg>}` создаёт overlay с ANSI в `replacement_raw` и plain без ANSI.
+- `#sub {вы взяли %1 из трупа %2} {вы взяли <fg red>%1</fg> из трупа <fg green>%2</fg>}` создаёт overlay с ANSI в `replacement_raw` и plain без ANSI.
 - Capture group `<red>orc</red>` отображается как literal text, а не как markup.
 - `$target1` в replacement раскрывается и может быть внутри markup: `<fg red>$target1</fg>`.
 - `%1` внутри nested tags корректно наследует styles: `<red><u>%1</u></red>`.

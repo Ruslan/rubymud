@@ -18,30 +18,60 @@ The engine aims for **TinTin++ compatibility** at the syntax level. This allows 
 7. **Overlay Layering**: Final set of `log_overlays` is sent to the UI.
 
 ### Input (User to MUD)
-1. **Prefix Check**: If starts with `#`, it's a system command.
-2. **Separator Split**: Split by `;` (respecting `{}` nesting).
-3. **Variable Substitution**: `$varname` -> `value`.
+1. **Separator Split**: Split by `;` (respecting `{}` nesting and quotes).
+2. **Variable Substitution**: `$varname` -> `value`, per statement, right before it runs
+   (code-bearing commands `#if` and `#math` get variables as values instead).
+3. **Prefix Check**: A statement starting with `#` is a system command
+   (`dispatchCommand` in `commands.go`). An unknown `#name` is a visible local
+   error (`unknownCommandResults`) and is **never** sent to the MUD; `#send {text}`
+   is the way to send a line that starts with `#`.
 4. **Alias Expansion**: `name %1 %2` -> `template`.
-5. **Command Execution**: Send to MUD or execute locally.
+5. **Speedwalk**, then **send** to the MUD.
 
-## Pattern Matching
+Errors meant for the user (`errorResults` in `results.go`) stay visible even when
+the command ran inside an alias or trigger; plain echoes from scripts are internal.
 
-- **Wildcards**: `%0`-%`9` (capture), `%%` (no-capture), `^` (start of line).
-- **Regex**: Support for PCRE-style regex via `/pattern/` (JMC style) or `$pattern` (Tortilla style).
+## Pattern Syntax
+
+Pattern rules (`#action`, `#sub`, `#gag`, `#highlight`) store the pattern text
+exactly as written plus `pattern_syntax` (`regex` or `pattern`, migration `038`;
+rows from before it are `regex`). Translation lives in
+`go/internal/rulepattern`:
+
+- `pattern` (simple): `%0`-`%9` any text (lazy in the middle, greedy at the end),
+  `%d` digits, `%w` a word, `%%` a literal `%`, `^`/`$` anchor only at the very
+  start/end, everything else literal (`regexp.QuoteMeta`), `$name` kept as a
+  variable token. `rulepattern.Compile` returns the regexp plus `Groups`, the
+  `%N` each capture group binds (out-of-order `%2 ... %1`, `%d`/`%w` numbering).
+- `regex`: a Go regexp (RE2, no lookaround) template.
+- Console: `{text}` is `pattern`, `{/re/flags}` (flags from `imsU`) is `regex`
+  (`rulepattern.ParseConsole`; `FormatConsole` for listings and `.tt` export).
+  `#un*` commands accept both the raw stored text and the `/re/` form.
+- Triggers also have `priority` (migration `039`, default 5, lower first, JMC
+  semantics); the VM sorts by priority, then profile layer, then position
+  (`storage.SortTriggersByPriority`, stable).
+
+The JMC argument order `#action {p} {c} {priority} {group} {button}` is parsed by
+`storage.ActionArgs`: a 3rd argument of digits is the priority, otherwise it is
+the group (old scripts keep working).
 
 ## Pattern Template Matchers
 
-Pattern-based rules (`#action`, `#sub`, `#gag`, `#highlight`) must store the user-authored pattern template and use the shared compiled matcher layer.
+Pattern-based rules must store the user-authored pattern template and use the shared compiled matcher layer (`vm/pattern_matcher.go`).
 
 - Do not expand `$var` when saving pattern rules.
+- A simple pattern is translated to a regexp template when matchers are
+  compiled (`compileMatcherTemplate`), then its `$var` tokens are expanded like
+  a regex rule's; the stored text is never rewritten.
+- Capture lookups go through `CompiledMatcher.captures` / `captureIndices`,
+  which apply `Groups`; do not index regexp submatches directly.
 - Pattern variables are resolved during matcher compilation, not on every incoming line.
 - Variable values inside patterns must be treated as literals with `regexp.QuoteMeta`.
 - Undefined `$var` in pattern templates expands to an empty string.
 - Variable changes rebuild compiled matchers; do not add ad-hoc regex caches in individual consumers.
-- MUD-style editor patterns such as `%1 hits %2` should first be treated as a UI/editor projection to stored regex when possible.
 - Do not add a native non-regex matcher unless benchmarks show the compiled regex path is still a bottleneck.
-
-Keep the matcher abstraction minimal. Prefer `CompiledMatcher` with a regex field while storage and runtime remain regex-based.
+- `vm.PreviewSubstitution` and `POST /api/patterns/preview` run a rule through
+  this same matcher for the Settings editor; do not reimplement matching in the UI.
 
 ## Key Components
 
@@ -53,8 +83,14 @@ Keep the matcher abstraction minimal. Prefer `CompiledMatcher` with a regex fiel
 
 - **Variables**: Persistent by default in SQLite.
 - **Aliases**: Support for recursion (max depth 10) and positional arguments.
-- **Groups**: Rules can be grouped and enabled/disabled together via `#group`.
-- **Expressions**: `#if` supports a full stack-based evaluator for math and logic.
+- **Groups**: Rules can be grouped and enabled/disabled together via `#group {on|off} {name}`
+  (`storage.SetGroupEnabledForProfiles` over every profile of the session, then a
+  rule reload) or the Settings Groups tab.
+- **Expressions**: `#if` and `#math` share `EvalExpression` (`vm/expr.go`, expr-lang
+  behind a validator): variables and captures are values, numeric functions
+  `int float round floor ceil abs min max` are whitelisted, ranges `..` and pipes
+  `|` are rejected so an expression cannot allocate or loop. `#math` stores via
+  `storeVariable` (same as `#var`); `#strop` covers string operations by rune.
 
 ## Built-in Time Variables & Timezone
 
