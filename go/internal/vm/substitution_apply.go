@@ -92,7 +92,7 @@ func (v *VM) ApplySubsAndCollectOverlays(rawText, plainText string) (string, str
 			}
 
 			replacementTemplate := v.substituteVars(cs.rule.Replacement)
-			replacementRaw := expandSubstitutionCaptures(replacementTemplate, displayPlain, loc)
+			replacementRaw := expandSubstitutionCaptures(replacementTemplate, displayPlain, cs.matcher.captureIndices(loc))
 			replacementPlain := stripANSIFromVM(replacementRaw)
 			payload, _ := json.Marshal(substitutionPayload{
 				ReplacementRaw:   replacementRaw,

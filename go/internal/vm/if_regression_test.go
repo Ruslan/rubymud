@@ -35,7 +35,7 @@ func TestIfWithAliasCaptures(t *testing.T) {
 
 func TestIfWithTriggerCaptures(t *testing.T) {
 	v := New(nil, 1)
-	v.dispatchCommand("#action {^A (.*) attacks you!$} {#if {%1 == \"goblin\"} {flee} {kill %1}}", 0, nil)
+	v.dispatchCommand("#action {/^A (.*) attacks you!$/} {#if {%1 == \"goblin\"} {flee} {kill %1}}", 0, nil)
 
 	tests := []struct {
 		input    string
@@ -161,7 +161,7 @@ func TestIfModuloWithSpace(t *testing.T) {
 // in ApplyEffects (via ProcessInputWithCaptures), not at MatchTriggers time.
 func TestTriggerSendExpandsCapture(t *testing.T) {
 	v := New(nil, 1)
-	v.dispatchCommand("#action {^There were (\\d+) coins\\.$} {split %1}", 0, nil)
+	v.dispatchCommand("#action {/^There were (\\d+) coins\\.$/} {split %1}", 0, nil)
 
 	effects, _ := v.MatchTriggers("There were 42 coins.")
 	if len(effects) != 1 {
@@ -188,7 +188,7 @@ func TestTriggerSendExpandsCapture(t *testing.T) {
 // MatchTriggers time so it is clickable without a live capture context.
 func TestTriggerButtonExpandsCapture(t *testing.T) {
 	v := New(nil, 1)
-	v.dispatchCommand("#action {^(.+) R\\.I\\.P\\.$} {loot %1}", 0, nil)
+	v.dispatchCommand("#action {/^(.+) R\\.I\\.P\\.$/} {loot %1}", 0, nil)
 	// Mark the action as a button by patching triggers directly after compilation
 	v.ensureFresh()
 	if len(v.compiledTriggers) > 0 {

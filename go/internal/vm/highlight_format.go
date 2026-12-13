@@ -11,7 +11,7 @@ import (
 
 func formatHighlight(h storage.HighlightRule) string {
 	color := formatColorSpec(h)
-	return fmt.Sprintf("#highlight {%s} {%s} {%s}", color, h.Pattern, h.GroupName)
+	return fmt.Sprintf("#highlight {%s} {%s} {%s}", color, consolePatternText(h.Pattern, h.PatternSyntax), h.GroupName)
 }
 
 func formatColorSpec(h storage.HighlightRule) string {

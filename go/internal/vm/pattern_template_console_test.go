@@ -63,12 +63,12 @@ func TestUnactionRemovesVariablePatternTrigger(t *testing.T) {
 		t.Fatalf("Reload(): %v", err)
 	}
 	v.ProcessInput("#var {foe} {ogre}")
-	v.ProcessInput(`#action {^$foe blocks the way\.$} {kick $foe}`)
+	v.ProcessInput(`#action {/^$foe blocks the way\.$/} {kick $foe}`)
 	if effects, _ := v.MatchTriggers("ogre blocks the way."); len(effects) != 1 || effects[0].Command != "kick $foe" {
 		t.Fatalf("trigger before #unaction: %+v", effects)
 	}
 
-	v.ProcessInput(`#unaction {^$foe blocks the way\.$}`)
+	v.ProcessInput(`#unaction {/^$foe blocks the way\.$/}`)
 	if effects, _ := v.MatchTriggers("ogre blocks the way."); len(effects) != 0 {
 		t.Fatalf("trigger still fires after #unaction: %+v", effects)
 	}

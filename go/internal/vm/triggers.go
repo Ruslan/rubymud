@@ -23,7 +23,7 @@ func (v *VM) MatchTriggers(plainText string) ([]Effect, RoutingInfo) {
 			continue
 		}
 
-		matches := ct.matcher.Regex.FindStringSubmatch(plainText)
+		matches := ct.matcher.captures(ct.matcher.Regex.FindStringSubmatch(plainText))
 		if matches == nil {
 			continue
 		}

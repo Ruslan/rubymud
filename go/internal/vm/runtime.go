@@ -128,6 +128,7 @@ func (v *VM) reloadLocked() error {
 	for _, pid := range profileIDs {
 		mergedTriggers = append(mergedTriggers, triggersByProfile[pid]...)
 	}
+	storage.SortTriggersByPriority(mergedTriggers)
 	v.triggers = mergedTriggers
 
 	allHighlights, err := v.store.LoadHighlightsForProfiles(profileIDs)
@@ -201,7 +202,7 @@ func (v *VM) rebuildCaches() {
 		t := &v.triggers[i]
 		ct := compiledTrigger{
 			rule:    *t,
-			matcher: v.compileMatcherTemplate(t.Pattern, matcherCache),
+			matcher: v.compileMatcherTemplate(t.Pattern, t.PatternSyntax, matcherCache),
 		}
 		v.compiledTriggers = append(v.compiledTriggers, ct)
 	}
@@ -214,7 +215,7 @@ func (v *VM) rebuildCaches() {
 			rule:    *h,
 			ansi:    highlightANSI(style),
 			style:   style,
-			matcher: v.compileMatcherTemplate(h.Pattern, matcherCache),
+			matcher: v.compileMatcherTemplate(h.Pattern, h.PatternSyntax, matcherCache),
 		}
 		v.compiledHighlights = append(v.compiledHighlights, ch)
 	}
@@ -224,7 +225,7 @@ func (v *VM) rebuildCaches() {
 		sub := &v.substitutes[i]
 		cs := compiledSubstitute{
 			rule:    *sub,
-			matcher: v.compileMatcherTemplate(sub.Pattern, matcherCache),
+			matcher: v.compileMatcherTemplate(sub.Pattern, sub.PatternSyntax, matcherCache),
 		}
 		v.compiledSubstitutes = append(v.compiledSubstitutes, cs)
 	}

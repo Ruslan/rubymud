@@ -327,7 +327,7 @@ func TestTriggerVarInPatternViaActionCommand(t *testing.T) {
 	v := New(nil, 1)
 	v.variables["lider"] = "Босс"
 
-	v.dispatchCommand("#action {^$lider сказа(л|ла) группе: \"сост\"$} {echo ok}", 0, nil)
+	v.dispatchCommand("#action {/^$lider сказа(л|ла) группе: \"сост\"$/} {echo ok}", 0, nil)
 	if len(v.triggers) != 1 {
 		t.Fatalf("expected one trigger, got %d", len(v.triggers))
 	}
