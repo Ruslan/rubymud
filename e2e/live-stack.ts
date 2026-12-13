@@ -40,6 +40,9 @@ export type LiveStackOptions = {
   pushOnScan?: boolean;
   // With walkFixture: seed an empty editable map set (nothing recorded yet).
   emptyMapSet?: boolean;
+  // Serve the scripting test MUD (bin/e2e-script-mud) instead of a mapper
+  // world: no map set is seeded, and pushLines/receivedCommands drive it.
+  scriptMud?: boolean;
   // Extra environment for the mudhost process (e.g. the test-only release
   // feed MUDHOST_TEST_UPDATE_CHECK_URL).
   mudhostEnv?: Record<string, string>;
@@ -47,6 +50,9 @@ export type LiveStackOptions = {
   // insert old log lines with sqlite3).
   beforeMudhost?: (ctx: { dbPath: string; runDir: string; seed: SeedResult }) => void;
 };
+
+// One command line the scripting test MUD received, exactly as sent.
+export type ReceivedCommand = { sequence: number; connection: number; line: string };
 
 export class LiveStack {
   readonly runDir: string;
@@ -62,8 +68,10 @@ export class LiveStack {
   private mudhost: ChildProcess | null = null;
   private webPort = 0;
   private readonly mudhostEnv: Record<string, string>;
+  // The scripting test MUD's loopback control port (scriptMud only).
+  private readonly controlPort: number;
 
-  private constructor(runDir: string, emulator: ChildProcess, seed: SeedResult, mudPort: number, mudhostEnv: Record<string, string>) {
+  private constructor(runDir: string, emulator: ChildProcess, seed: SeedResult, mudPort: number, mudhostEnv: Record<string, string>, controlPort: number) {
     this.runDir = runDir;
     this.artifactsDir = join(runDir, "artifacts");
     this.dbPath = join(runDir, "mudhost.db");
@@ -72,6 +80,7 @@ export class LiveStack {
     this.seed = seed;
     this.mudPort = mudPort;
     this.mudhostEnv = mudhostEnv;
+    this.controlPort = controlPort;
   }
 
   get baseURL(): string {
@@ -83,7 +92,9 @@ export class LiveStack {
     const artifactsDir = join(runDir, "artifacts");
     mkdirSync(artifactsDir, { recursive: true });
     const tracePath = join(runDir, "mud-trace.jsonl");
-    const emulator = options.walkFixture
+    const emulator = options.scriptMud
+      ? spawn(join(repoRoot, "bin", "e2e-script-mud"), ["--listen", "127.0.0.1:0", "--control", "127.0.0.1:0"], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] })
+      : options.walkFixture
       ? spawn(join(repoRoot, "bin", "e2e-walk-mud"), [
         "--listen", "127.0.0.1:0", "--trace", tracePath, "--fixture", resolve(repoRoot, options.walkFixture),
         ...(options.timedPushes ? [] : ["--control", join(runDir, "control")]),
@@ -99,8 +110,8 @@ export class LiveStack {
         ...(options.doorCorridor ? ["--door-corridor"] : []),
       ], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] });
     emulator.stderr!.pipe(createWriteStream(join(artifactsDir, "emulator.log")));
-    const ready = await readJSONLine(emulator, 10_000) as { ready: boolean; host: string; port: number };
-    if (!ready.ready || ready.host !== "127.0.0.1" || !Number.isInteger(ready.port)) {
+    const ready = await readJSONLine(emulator, 10_000) as { ready: boolean; host: string; port: number; control_port?: number };
+    if (!ready.ready || ready.host !== "127.0.0.1" || !Number.isInteger(ready.port) || (options.scriptMud && !Number.isInteger(ready.control_port))) {
       await stopChild(emulator);
       throw new Error(`invalid emulator readiness: ${JSON.stringify(ready)}`);
     }
@@ -117,7 +128,7 @@ export class LiveStack {
       if (options.dynamicCrate) seedArgs.push("--dynamic-crate");
       if (options.hiddenHatch) seedArgs.push("--hidden-hatch");
       if (options.doorCorridor) seedArgs.push("--door-corridor");
-      if (options.noMapSet) seedArgs.push("--no-map-set");
+      if (options.noMapSet || options.scriptMud) seedArgs.push("--no-map-set");
       if (options.mapDebts) seedArgs.push("--map-debts");
       if (options.walkFixture) seedArgs.push("--walk", resolve(repoRoot, options.walkFixture));
       if (options.walkFixture && options.emptyMapSet) seedArgs.push("--walk-empty");
@@ -129,7 +140,7 @@ export class LiveStack {
       throw error;
     }
 
-    const stack = new LiveStack(runDir, emulator, seed, ready.port, options.mudhostEnv ?? {});
+    const stack = new LiveStack(runDir, emulator, seed, ready.port, options.mudhostEnv ?? {}, ready.control_port ?? 0);
     try {
       await stack.startMudhost();
     } catch (error) {
@@ -152,6 +163,28 @@ export class LiveStack {
     const dir = join(this.runDir, "control");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, `release-${step}`), "");
+  }
+
+  // Sends lines (ANSI allowed) from the scripting test MUD to the connected
+  // client, in one write.
+  async pushLines(...lines: string[]): Promise<void> {
+    const response = await fetch(`${this.controlURL()}/push`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines }),
+    });
+    if (!response.ok) throw new Error(`push failed: ${response.status} ${await response.text()}`);
+  }
+
+  // Every command line the scripting test MUD received after sequence
+  // `after`, exactly as the client sent it.
+  async receivedCommands(after = 0): Promise<ReceivedCommand[]> {
+    const response = await fetch(`${this.controlURL()}/received?after=${after}`);
+    if (!response.ok) throw new Error(`received failed: ${response.status}`);
+    return ((await response.json()) as { received: ReceivedCommand[] }).received;
+  }
+
+  private controlURL(): string {
+    if (!this.controlPort) throw new Error("this stack does not run the scripting test MUD");
+    return `http://127.0.0.1:${this.controlPort}`;
   }
 
   query<T = Record<string, unknown>>(sql: string): T[] {
