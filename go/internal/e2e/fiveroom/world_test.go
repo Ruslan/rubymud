@@ -25,6 +25,23 @@ func TestWorldWalksFiveRoomLoopAndRefusesInvalidMoves(t *testing.T) {
 	}
 }
 
+func TestDeathTrapWorldWarnsOnScanAndKillsNorthOfTheLedge(t *testing.T) {
+	w := NewWorldWithOptions(WorldOptions{DeathTrap: true})
+	if room, moved := w.Apply("север"); !moved || room.Hint != DeathTrapLedgeHint {
+		t.Fatalf("север from the yard = %+v moved=%v", room, moved)
+	}
+	if got := w.ScanLines(); len(got) == 0 || got[0] != DeathTrapWarning {
+		t.Fatalf("ledge scan = %q, want the warning first", got)
+	}
+	if room, moved := w.Apply("юг"); !moved || room.ID != 1 || w.Dead() {
+		t.Fatalf("юг = %+v moved=%v dead=%v", room, moved, w.Dead())
+	}
+	w.Apply("с")
+	if _, moved := w.Apply("north"); !moved || !w.Dead() {
+		t.Fatalf("north from the ledge must kill: moved=%v dead=%v", moved, w.Dead())
+	}
+}
+
 func TestRoomsExposeDistinctRMUDBlocks(t *testing.T) {
 	seen := map[string]bool{}
 	for id := 1; id <= 5; id++ {

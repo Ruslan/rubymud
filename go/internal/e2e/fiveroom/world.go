@@ -58,6 +58,10 @@ type WorldOptions struct {
 	// until the RMUD-template opener for that side is sent, and the door swings
 	// shut again behind the player.
 	DoorCorridor bool
+	// DeathTrap is an invented two-room ledge whose north leads into a deadly
+	// room: entering it kills the character (Dead), and the server closes the
+	// connection after the death message. Its scan warns about the trap.
+	DeathTrap bool
 }
 
 type World struct {
@@ -91,11 +95,25 @@ func (w *World) Current() Room {
 	if w.options.DoorCorridor {
 		return doorRooms[w.current]
 	}
+	if w.options.DeathTrap {
+		return deathTrapRooms[w.current]
+	}
 	return rooms[w.current]
+}
+
+// Dead reports that the character walked into the death trap.
+func (w *World) Dead() bool {
+	return w.options.DeathTrap && w.current == DeathTrapDeadlyRoom
 }
 
 func (w *World) Apply(command string) (Room, bool) {
 	command = strings.ToUpper(strings.TrimSpace(command))
+	if w.options.DeathTrap {
+		// This world also answers the movement words a player types.
+		if dir, ok := deathTrapWords[command]; ok {
+			command = dir
+		}
+	}
 	if w.options.HiddenHatch && ((w.current == 2 && command == "D") || (w.current == 3 && command == "U")) {
 		if w.hatchReadyAt.IsZero() || time.Now().Before(w.hatchReadyAt) {
 			return w.Current(), false
@@ -146,6 +164,9 @@ func (w *World) ScanLines() []string {
 	if w.options.HiddenHatch || w.options.DoorCorridor {
 		return nil // concealed passages / a closed door: nothing to see beyond
 	}
+	if w.options.DeathTrap {
+		return deathTrapScan[w.current]
+	}
 	prefix := map[string]string{
 		"N": "На севере:", "E": "На востоке:", "S": "На юге:",
 		"W": "На западе:", "U": "Наверху:", "D": "Внизу:",
@@ -188,6 +209,9 @@ func (w *World) transitions() map[int]map[string]int {
 	}
 	if w.options.DoorCorridor {
 		return doorTransitions
+	}
+	if w.options.DeathTrap {
+		return deathTrapTransitions
 	}
 	return transitions
 }
@@ -264,3 +288,38 @@ var doorTransitions = map[int]map[string]int{1: {"E": 2}, 2: {"W": 1}}
 // room-format opener ("откр две {dir}") the route sends for that side.
 var doorFaces = map[int]string{1: "E", 2: "W"}
 var doorOpeners = map[int]string{1: "откр две восток", 2: "откр две запад"}
+
+// The death-trap world. All text is invented.
+const (
+	DeathTrapZone       = "Death Trap Test"
+	DeathTrapYardHint   = "Двор с медным флюгером"
+	DeathTrapYardDesc   = "Медный флюгер в виде рыбы скрипит над пустым мощёным двором."
+	DeathTrapLedgeHint  = "Карниз над расселиной"
+	DeathTrapLedgeDesc  = "Узкий карниз тянется вдоль скалы, а к северу чернеет бездонная расселина."
+	DeathTrapWarning    = "На севере вас ожидает смертельная ловушка."
+	DeathTrapFallLine   = "Вы шагнули в темноту и сорвались в бездонную расселину."
+	DeathTrapDeathLine  = "Вы погибли. Игра окончена."
+	DeathTrapDeadlyRoom = 3
+)
+
+var deathTrapRooms = map[int]Room{
+	1: {ID: 1, Hint: DeathTrapYardHint, Desc: DeathTrapYardDesc, Exits: "N"},
+	2: {ID: 2, Hint: DeathTrapLedgeHint, Desc: DeathTrapLedgeDesc, Exits: "N S"},
+	3: {ID: 3, Hint: "Дно расселины", Desc: "Здесь не выживает никто.", Exits: ""},
+}
+
+var deathTrapTransitions = map[int]map[string]int{
+	1: {"N": 2},
+	2: {"N": 3, "S": 1},
+	3: {},
+}
+
+var deathTrapWords = map[string]string{
+	"NORTH": "N", "С": "N", "СЕВЕР": "N",
+	"SOUTH": "S", "Ю": "S", "ЮГ": "S",
+}
+
+var deathTrapScan = map[int][]string{
+	1: {"На севере: " + DeathTrapLedgeHint + "."},
+	2: {DeathTrapWarning, "На юге: " + DeathTrapYardHint + "."},
+}

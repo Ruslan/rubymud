@@ -58,6 +58,7 @@ type Options struct {
 	DynamicCrate bool
 	HiddenHatch  bool
 	DoorCorridor bool
+	DeathTrap    bool
 }
 
 func Listen(addr, tracePath string) (*Server, error) {
@@ -127,7 +128,7 @@ func (s *Server) handleConnection(conn net.Conn, connectionID uint64) {
 		_ = conn.Close()
 	}()
 
-	world := NewWorldWithOptions(WorldOptions{OneWayRavine: s.options.OneWayRavine, DynamicCrate: s.options.DynamicCrate, HiddenHatch: s.options.HiddenHatch, DoorCorridor: s.options.DoorCorridor})
+	world := NewWorldWithOptions(WorldOptions{OneWayRavine: s.options.OneWayRavine, DynamicCrate: s.options.DynamicCrate, HiddenHatch: s.options.HiddenHatch, DoorCorridor: s.options.DoorCorridor, DeathTrap: s.options.DeathTrap})
 	lit := s.options.DarkRoom == 0
 	if err := s.writeObservedRoom(conn, world.Current(), lit); err != nil {
 		return
@@ -196,6 +197,11 @@ func (s *Server) handleConnection(conn net.Conn, connectionID uint64) {
 				return
 			}
 			continue
+		}
+		if world.Dead() {
+			// The character is gone: the death message, then the server hangs up.
+			_ = writeLinesBlock(conn, DeathTrapFallLine, DeathTrapDeathLine)
+			return
 		}
 		if err := s.writeObservedRoom(conn, room, lit); err != nil {
 			return

@@ -28,6 +28,9 @@ type Options struct {
 	// DoorCorridor seeds only the door world's anchor room; OBS records the room
 	// behind the door.
 	DoorCorridor bool
+	// DeathTrap seeds only the death-trap world's yard; OBS records the ledge,
+	// and the deadly cell north of it is never on the map.
+	DeathTrap bool
 	// NoMapSet seeds the session without any map set and writes the synthetic
 	// ImportArchiveName ZIP into the run directory for the import E2E.
 	NoMapSet bool
@@ -144,6 +147,9 @@ func Seed(opts Options) (Result, error) {
 	} else if opts.DoorCorridor {
 		rooms = doorRooms()
 		archive = "e2e-door-corridor-unseeded-target"
+	} else if opts.DeathTrap {
+		rooms = []storage.Room{roomInZone(fiveroom.DeathTrapZone, 1, 0, 0, fiveroom.DeathTrapYardHint, fiveroom.DeathTrapYardDesc, "N", []string{"N"}, 1<<0)}
+		archive = "e2e-death-trap-unseeded-ledge"
 	} else if opts.MapDebts {
 		rooms = append(append([]storage.Room(nil), allRooms...),
 			roomAt(Zone, 6, AnnexCell.X, AnnexCell.Y, AnnexCell.L, "Loop Annex", "A cramped annex stores spare compass needles.", "S", []string{"S"}, 1<<1),
@@ -228,6 +234,13 @@ func Seed(opts Options) (Result, error) {
 		resultRooms = map[int]storage.EdgeCell{
 			1: {Zone: fiveroom.DoorZone, X: 0, Y: 0, L: 0},
 			2: {Zone: fiveroom.DoorZone, X: 0, Y: 1, L: 0},
+		}
+	}
+	if opts.DeathTrap {
+		resultRooms = map[int]storage.EdgeCell{
+			1: {Zone: fiveroom.DeathTrapZone, X: 0, Y: 0, L: 0},
+			2: {Zone: fiveroom.DeathTrapZone, X: -1, Y: 0, L: 0},
+			3: {Zone: fiveroom.DeathTrapZone, X: -2, Y: 0, L: 0},
 		}
 	}
 	if opts.HiddenHatch {
