@@ -55,8 +55,10 @@ func TestStepTargetsPredictsFromTheEndOfTheQueue(t *testing.T) {
 	}
 	tr.PushMove("S")
 	got, ok = tr.StepTargets("S")
-	if !ok || len(got) != 1 || got[0] != (Coord{"Z", 2, 0, 0}) {
-		t.Fatalf("step after a queued S = %v,%v, want the unknown cell beyond it", got, ok)
+	// The queued S may have landed (the step enters the unknown cell beyond) or
+	// may yet be refused (the step enters the grate again): both are judged.
+	if !ok || len(got) != 2 || got[0] != (Coord{"Z", 1, 0, 0}) || got[1] != (Coord{"Z", 2, 0, 0}) {
+		t.Fatalf("step after a queued S = %v,%v, want the grate and the unknown cell beyond it", got, ok)
 	}
 	// 🔴 "lost at a coordinate" keeps Valid and the last coordinate (the
 	// tracker's own lost-position shape): still no prediction.
@@ -183,4 +185,98 @@ func TestFindPathKeepsPlainNoRouteWhenATrapIsNotTheCause(t *testing.T) {
 	if res.Reachable || res.TrapOnly || res.Reason != "no route to target in the active set" {
 		t.Fatalf("a trap the route could not use anyway must not be blamed: %+v", res)
 	}
+}
+
+// A queued step that the MUD refuses with a line the format does not list stays
+// in the queue. The next step must still be judged from where the player really
+// is: the grate (1,0) with the marked cell west of it (1,-1), a queued N that
+// never happened, then W.
+func TestStepTargetsJudgesFromEveryCellTheQueueCouldHaveLeft(t *testing.T) {
+	rooms := []storage.Room{
+		mkRoom("Z", 0, 0, 0, 1, "Сырой погреб", "a", "S", 0),
+		mkRoom("Z", 1, 0, 0, 2, "Ржавая решётка", "b", "N S", 0),
+	}
+	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil))
+	trap := Coord{"Z", 1, -1, 0}
+	idx.ApplyAnnotationDT([]Coord{trap})
+	tr := NewTracker(idx)
+	tr.Anchor(Coord{"Z", 1, 0, 0})
+	tr.PushMove("N")
+	got, ok := tr.StepTargets("W")
+	if !ok || !containsCoord(got, trap) || !containsCoord(got, Coord{"Z", 0, -1, 0}) {
+		t.Fatalf("W after a queued N = %v,%v, want both the cell west of the cellar and the trap west of the grate", got, ok)
+	}
+}
+
+// A face marked "no passage" whose far cell is a death trap: the step is still
+// judged (the plain neighbour), and a queued step through such a face keeps its
+// starting cell instead of switching the guard off.
+func TestStepTargetsSeesTheTrapBeyondANegatedFace(t *testing.T) {
+	cell := mkRoom("Z", 0, 0, 0, 1, "Застава", "шлагбаум", "E", chMask("E"))
+	trap := mkRoom("Z", 1, 0, 0, 2, "Яма", "яма", "N", 0, withDT())
+	wall := storage.MapEdge{MapSetID: 1, Kind: storage.EdgeKindGrid, Source: storage.EdgeSourceManual,
+		Passable: false, FromZone: "Z", FromX: 0, FromY: 0, FromL: 0, Dir: "S"}
+	to := storage.EdgeCell{Zone: "Z", X: 1, Y: 0, L: 0}
+	wall.SetTo(&to)
+	idx := BuildIndexWithEdges(1, []storage.Room{cell, trap}, []storage.MapEdge{wall})
+	tr := NewTracker(idx)
+	tr.Anchor(Coord{"Z", 0, 0, 0})
+	got, ok := tr.StepTargets("S")
+	if !ok || !containsCoord(got, Coord{"Z", 1, 0, 0}) {
+		t.Fatalf("S through the negated face = %v,%v, want the trap beyond it", got, ok)
+	}
+	west := Coord{"Z", 0, -1, 0}
+	idx.ApplyAnnotationDT([]Coord{west})
+	tr.PushMove("S") // bumps the wall; the refusal is not seen yet
+	got, ok = tr.StepTargets("W")
+	if !ok || !containsCoord(got, west) {
+		t.Fatalf("W after a queued S into the wall = %v,%v, want the marked cell west", got, ok)
+	}
+}
+
+// A pipe run that leaves the map ends in the room-less cell beyond its last pipe
+// cell; when that cell is marked, the guard must see it.
+func TestStepTargetsFollowsAPipeRunOffTheMapIntoAMarkedCell(t *testing.T) {
+	rooms := []storage.Room{
+		mkRoom("Z", 0, 0, 0, 1, "Начало", "a", "S", 0),
+		mkRoom("Z", 1, 0, 0, 0, "", "", "N S", 0, withPipe()),
+	}
+	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, nil))
+	trap := Coord{"Z", 2, 0, 0}
+	idx.ApplyAnnotationDT([]Coord{trap})
+	tr := NewTracker(idx)
+	tr.Anchor(Coord{"Z", 0, 0, 0})
+	got, ok := tr.StepTargets("S")
+	if !ok || !containsCoord(got, trap) {
+		t.Fatalf("S down the pipe = %v,%v, want the marked cell where the run leaves the map", got, ok)
+	}
+}
+
+// A command that is not a direction word but is a recorded passage: a portal's
+// command, or a grid face's traversal phrase.
+func TestCommandTargetsFindsPortalsAndPhrases(t *testing.T) {
+	rooms := []storage.Room{
+		mkRoom("A", 0, 0, 0, 1, "Берег у переправы", "shore", "E", 4),
+		mkRoom("B", 9, 9, 0, 50, "Омут", "pool", "N", 0, withDT()),
+	}
+	draft := seamDraft(rooms[0], "B|прыгнуть в омут|50")
+	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, []storage.LegacySeamDraft{draft}))
+	tr := NewTracker(idx)
+	tr.Anchor(Coord{"A", 0, 0, 0})
+	got, ok := tr.CommandTargets("Прыгнуть в омут")
+	if !ok || len(got) != 1 || got[0] != (Coord{"B", 9, 9, 0}) {
+		t.Fatalf("portal command = %v,%v, want the portal target", got, ok)
+	}
+	if got, ok := tr.CommandTargets("смотреть"); !ok || len(got) != 0 {
+		t.Fatalf("a command that takes no passage = %v,%v", got, ok)
+	}
+}
+
+func containsCoord(cells []Coord, c Coord) bool {
+	for _, x := range cells {
+		if x == c {
+			return true
+		}
+	}
+	return false
 }

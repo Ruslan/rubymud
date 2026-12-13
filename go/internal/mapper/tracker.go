@@ -1061,56 +1061,140 @@ func (t *Tracker) PredictReportedLanding(c Coord, dir string) (Coord, bool) {
 	return pred, true
 }
 
-// StepTargets predicts the cells one MORE step in dir would enter, after every
-// step already queued: the same seam/portal, recorded grid or corridor face, or
-// coordinate-delta prediction Reconcile uses (predict), followed through a pipe
-// run exactly as far as skipPipeRun would land. The first cell is the one the
-// step enters; the rest are the pipe cells it crosses and the landing.
+// StepTargets predicts every cell one MORE step in dir could enter. It is the
+// death-trap guard's question, so it errs towards "could": a false refusal costs
+// the player a #dtallow, a missed trap costs the character.
+//
+// The step is judged from EVERY cell the queued steps could have left the player
+// in (positionsAfterQueue): a queued step the MUD refused with a reply the format
+// does not list stays in the queue, and judging from where the queue says the
+// player is would let the step into the trap next to where they really stand.
+// From each such cell the step follows the same seam/portal, recorded grid or
+// corridor face, or coordinate delta Reconcile uses (predict), then through a
+// pipe run as far as skipPipeRun would land — including a room-less cell where
+// the run leaves the map. A face marked "no passage" still has a cell beyond it:
+// the plain coordinate delta is checked too, since a hand-drawn negation is an
+// opinion and the death trap is a fact.
 //
 // ok=false means the tracker cannot know where the step leads: no index, no
-// valid position, a 🔴 position, or a queued step (or this one) whose face is
-// a hand-drawn negation. The move guard lets such a step through rather than
-// pretend to know.
+// valid position or a 🔴 position. The guard lets such a step through.
 func (t *Tracker) StepTargets(dir string) ([]Coord, bool) {
-	if t.idx == nil || !t.pos.Valid || t.pos.Confidence == Red {
-		return nil, false
-	}
 	if _, ok := dirDelta[dir]; !ok {
 		return nil, false
 	}
-	cur := t.pos.Coord
-	for _, queued := range t.pending {
-		next, ok := t.PredictReportedLanding(cur, queued)
-		if !ok {
-			return nil, false
-		}
-		cur = next
-	}
-	first, ok := t.predict(cur, dir)
+	from, ok := t.positionsAfterQueue()
 	if !ok {
 		return nil, false
 	}
-	cells := []Coord{first}
-	if room := t.idx.Room(first); room != nil && room.Pipe {
-		at := first
+	var cells []Coord
+	seen := map[Coord]bool{}
+	add := func(c Coord) {
+		if !seen[c] {
+			seen[c] = true
+			cells = append(cells, c)
+		}
+	}
+	for _, at := range from {
+		first, ok := t.predict(at, dir)
+		if !ok {
+			d := dirDelta[dir]
+			add(Coord{Zone: at.Zone, X: at.X + d.DX, Y: at.Y + d.DY, L: at.L + d.DL})
+			continue
+		}
+		add(first)
+		if room := t.idx.Room(first); room == nil || !room.Pipe {
+			continue
+		}
+		cur := first
 		for i := 0; i < maxPipeSkip; i++ {
-			next, ok := t.predictGrid(at, dir)
+			next, ok := t.predictGrid(cur, dir)
 			if !ok {
 				break
 			}
+			add(next)
 			nr := t.idx.Room(next)
-			if nr == nil {
-				break
+			if nr == nil || !nr.Pipe {
+				break // off the map (an empty cell, maybe a marked one) or a real room
 			}
-			cells = append(cells, next)
-			at = next
-			if !nr.Pipe {
-				break
+			cur = next
+		}
+	}
+	return cells, true
+}
+
+// CommandTargets predicts the cells a command that is not a direction word could
+// enter: a passable seam or portal whose map command or traversal phrase it is,
+// or a grid face whose traversal phrase or corridor command it is, from every
+// cell the queued steps could have left the player in. ok=false as StepTargets;
+// an empty result means the command takes no known passage.
+func (t *Tracker) CommandTargets(cmd string) ([]Coord, bool) {
+	cmd = strings.ToLower(strings.TrimSpace(cmd))
+	if cmd == "" {
+		return nil, false
+	}
+	from, ok := t.positionsAfterQueue()
+	if !ok {
+		return nil, false
+	}
+	matches := func(e *Edge) bool {
+		if e == nil || !e.Passable || e.To == nil {
+			return false
+		}
+		if strings.ToLower(strings.TrimSpace(e.Phrase)) == cmd {
+			return true
+		}
+		return (e.Kind == storage.EdgeKindSeam || e.Kind == storage.EdgeKindCorridor) &&
+			strings.ToLower(strings.TrimSpace(e.Command)) == cmd
+	}
+	var cells []Coord
+	seen := map[Coord]bool{}
+	for _, at := range from {
+		room := t.idx.Room(at)
+		if room == nil {
+			continue
+		}
+		edges := append([]*Edge(nil), room.seams...)
+		for _, e := range room.grid {
+			edges = append(edges, e)
+		}
+		for _, e := range edges {
+			if matches(e) && !seen[*e.To] {
+				seen[*e.To] = true
+				cells = append(cells, *e.To)
 			}
 		}
 	}
 	return cells, true
 }
+
+// positionsAfterQueue is every cell the player can be in once the queued steps
+// are answered: starting from the position, each queued step either landed where
+// Reconcile would predict or did not happen at all (refused, possibly with a
+// reply the format does not list), so both outcomes stay in the set. A queued
+// step across a face marked "no passage" therefore just keeps its starting cell.
+func (t *Tracker) positionsAfterQueue() ([]Coord, bool) {
+	if t.idx == nil || !t.pos.Valid || t.pos.Confidence == Red {
+		return nil, false
+	}
+	set := []Coord{t.pos.Coord}
+	seen := map[Coord]bool{t.pos.Coord: true}
+	for _, queued := range t.pending {
+		for _, at := range append([]Coord(nil), set...) {
+			if len(set) >= maxQueuedPositions {
+				break
+			}
+			next, ok := t.PredictReportedLanding(at, queued)
+			if ok && !seen[next] {
+				seen[next] = true
+				set = append(set, next)
+			}
+		}
+	}
+	return set, true
+}
+
+// maxQueuedPositions bounds positionsAfterQueue on a long queue of mashed keys.
+const maxQueuedPositions = 256
 
 // maxPipeSkip caps how many consecutive pipe cells the dead-reckoning skip will
 // step over, to guard against an unbounded loop on malformed pipe data.
