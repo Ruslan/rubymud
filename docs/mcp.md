@@ -433,7 +433,9 @@ walk state fields below; unsafe starts, including lost/pending state, use soft
 errors. Already at the target is a successful no-op. A target that is a death
 trap (a native `is_dt` room or a `dt` annotation, including one on an empty
 coordinate) is refused before planning with `target is a death trap`; routes
-never pass through one.
+never pass through one. When the only known way to the target goes through a
+death trap, the walk and `mud_path` fail with `the only known route to the
+target goes through a death trap` instead of a plain no-route reason.
 
 ### `mud_map_walk_status`
 
