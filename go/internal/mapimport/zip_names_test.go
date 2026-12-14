@@ -7,6 +7,7 @@ import (
 	"hash/crc32"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"golang.org/x/text/encoding/charmap"
 )
@@ -138,6 +139,88 @@ func TestLegacyNameCodePageForSingleNames(t *testing.T) {
 	}
 }
 
+// Names whose two readings score the same: every byte is a Russian letter in
+// both code pages. CP1251 keeps the tie, the importer's historical choice.
+func TestLegacyNameTieKeepsCP1251(t *testing.T) {
+	for _, name := range []string{"сад", "лес", "сырой овраг"} {
+		if got := decodeLegacyZipNames([]string{cp1251Name(t, name)}); got[0] != name {
+			t.Errorf("CP1251 %q decoded as %q", name, got[0])
+		}
+	}
+}
+
+// CP866 "тир" reads "вЁа" in CP1251: Russian letters only, so without the
+// mixed-case penalty the two readings tie and CP1251 would win.
+func TestLegacyNameMixedCasePenaltyDecides(t *testing.T) {
+	if got := decodeLegacyZipNames([]string{cp866Name(t, "тир")}); got[0] != "тир" {
+		t.Fatalf("CP866 тир decoded as %q", got[0])
+	}
+}
+
+// № is a symbol in both code pages, but CP866 № is the byte of CP1251 ь.
+// Scoring № as foreign would hand "тир №1" to CP1251 ("вЁа ь1").
+func TestLegacyNameNumeroSignIsNeutral(t *testing.T) {
+	for _, name := range []string{"тир №1", "№1 тир"} {
+		if got := decodeLegacyZipNames([]string{cp866Name(t, name)}); got[0] != name {
+			t.Errorf("CP866 %q decoded as %q", name, got[0])
+		}
+	}
+	if got := decodeLegacyZipNames([]string{cp1251Name(t, "сад №2")}); got[0] != "сад №2" {
+		t.Errorf("CP1251 сад №2 decoded as %q", got[0])
+	}
+}
+
+// CP866 lowercase р–я followed by а–п forms valid three-byte UTF-8, so a CP866
+// name can pass for UTF-8 ("сад" reads "ᠤ"). Without the UTF-8 flag such a
+// name is still scored against the legacy code pages.
+func TestParseZipDecodesCP866NamesThatAreValidUTF8(t *testing.T) {
+	for _, name := range []string{"сад", "сон 2"} {
+		if raw := cp866Name(t, name); !utf8.ValidString(raw) {
+			t.Fatalf("CP866 %q is not valid UTF-8; the test needs one that is", name)
+		}
+	}
+	data := buildZipRaw(t, []rawZipEntry{
+		{name: cp866Name(t, "сад.mm2"), body: synthRoom(1, "a"), nonUTF8: true},
+		{name: cp866Name(t, "maps/сон 2.mm2"), body: synthRoom(1, "b"), nonUTF8: true},
+	})
+	pa, err := ParseZip(data, "cp866-valid-utf8.zip")
+	if err != nil {
+		t.Fatalf("ParseZip: %v", err)
+	}
+	if got, want := pa.Summary.Zones, []string{"сад", "сон 2"}; !strSliceEq(got, want) {
+		t.Fatalf("zones = %q, want %q", got, want)
+	}
+}
+
+// A macOS zip stores UTF-8 names without the UTF-8 flag. They stay UTF-8:
+// CP866 reads their Cyrillic lead bytes as box drawing, CP1251 as Р/С plus
+// symbols. Accented Latin names stay UTF-8 too.
+func TestParseZipKeepsUnflaggedUTF8Names(t *testing.T) {
+	names := []string{"Тихая Заводь", "сад", "лес", "Сырой Овраг 2", "café", "Ёлка", "тир №1"}
+	var entries []rawZipEntry
+	for _, name := range names {
+		entries = append(entries, rawZipEntry{name: name + ".mm2", body: synthRoom(1, "room"), nonUTF8: true})
+	}
+	pa, err := ParseZip(buildZipRaw(t, entries), "macos.zip")
+	if err != nil {
+		t.Fatalf("ParseZip: %v", err)
+	}
+	got := map[string]bool{}
+	for _, zone := range pa.Summary.Zones {
+		got[zone] = true
+	}
+	for _, name := range names {
+		if !got[name] {
+			t.Errorf("zone %q missing from %q", name, pa.Summary.Zones)
+		}
+	}
+	for _, name := range names {
+		if got := decodeLegacyZipNames([]string{name}); got[0] != name {
+			t.Errorf("unflagged UTF-8 %q decoded as %q", name, got[0])
+		}
+	}
+}
+
 func TestParseZipPrefersUnicodePathExtraField(t *testing.T) {
 	raw := cp866Name(t, "Тихая Заводь.mm2")
 	data := buildZipRaw(t, []rawZipEntry{
@@ -163,6 +246,24 @@ func TestParseZipIgnoresUnicodePathExtraFieldWithStaleCRC(t *testing.T) {
 		{name: raw, body: synthRoom(1, "a"), nonUTF8: true, extra: stale},
 	})
 	pa, err := ParseZip(data, "stale-unicode-path.zip")
+	if err != nil {
+		t.Fatalf("ParseZip: %v", err)
+	}
+	if got, want := pa.Summary.Zones, []string{"Тихая Заводь"}; !strSliceEq(got, want) {
+		t.Fatalf("zones = %q, want %q", got, want)
+	}
+}
+
+// The Info-ZIP spec defines only version 1 of the Unicode Path field; a field
+// of another version is not understood and must be ignored.
+func TestParseZipIgnoresUnicodePathExtraFieldOfUnknownVersion(t *testing.T) {
+	raw := cp866Name(t, "Тихая Заводь.mm2")
+	field := unicodePathExtraField(raw, "Лесная Тропа.mm2")
+	field[4] = 2 // version byte, after the 4-byte field header
+	data := buildZipRaw(t, []rawZipEntry{
+		{name: raw, body: synthRoom(1, "a"), nonUTF8: true, extra: field},
+	})
+	pa, err := ParseZip(data, "unicode-path-v2.zip")
 	if err != nil {
 		t.Fatalf("ParseZip: %v", err)
 	}

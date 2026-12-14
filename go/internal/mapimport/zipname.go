@@ -22,9 +22,12 @@ const zipExtraUnicodePath = 0x7075
 // and most DOS-era zippers) or CP1251 (the ANSI code page, used by some Windows
 // tools). Names are resolved in this order:
 //  1. an Info-ZIP Unicode Path extra field whose CRC matches the name field;
-//  2. a name that is already valid UTF-8, including every ASCII name, as is;
-//  3. the remaining legacy names in one code page chosen for the whole archive
-//     by decodeLegacyZipNames.
+//  2. an ASCII name, or a name with the UTF-8 flag, as is;
+//  3. every other name, even one that happens to be valid UTF-8, in one
+//     encoding chosen for the whole archive by decodeLegacyZipNames.
+//
+// archive/zip reports NonUTF8 for a name that is not valid UTF-8 and for a
+// non-ASCII name without the UTF-8 flag; it clears it for ASCII names.
 func decodeZipEntryNames(files []*zip.File) []string {
 	names := make([]string, len(files))
 	var legacy []int
@@ -33,7 +36,7 @@ func decodeZipEntryNames(files []*zip.File) []string {
 			names[i] = name
 			continue
 		}
-		if f.NonUTF8 && !utf8.ValidString(f.Name) {
+		if f.NonUTF8 && !isASCII(f.Name) {
 			legacy = append(legacy, i)
 			continue
 		}
@@ -82,19 +85,30 @@ func unicodePathName(f *zip.File) (string, bool) {
 	return "", false
 }
 
-// decodeLegacyZipNames decodes raw non-UTF-8 names with one code page for the
-// whole archive: CP866 when its decodings of all names together look more like
-// Russian text than the CP1251 ones, otherwise CP1251, the importer's historical
-// choice.
+// decodeLegacyZipNames decodes the non-ASCII names that lack the UTF-8 flag
+// with one encoding for the whole archive, picked by legacyNameScore summed
+// over all the names:
+//   - CP866 when its readings look more like Russian text than the CP1251 ones,
+//     otherwise CP1251, the importer's historical choice (a tie keeps CP1251);
+//   - but when every name is also valid UTF-8, UTF-8 itself, unless that legacy
+//     reading scores strictly higher. macOS zips store UTF-8 without the flag,
+//     and their Cyrillic reads as box drawing in CP866 and as Р/С plus symbols
+//     in CP1251, so they stay UTF-8. A CP866 name can be valid UTF-8 by chance
+//     (lower case р–я followed by а–п: "сад" is "ᠤ"), and then CP866 wins.
 //
 // The decision is per archive because one zipper writes every name in the same
-// code page, and pooling the evidence settles names that read as plausible
-// lowercase text in both code pages (a CP866 name made only of the letters р–я
-// reads as Russian letters а–п in CP1251). It also keeps an archive's names
-// consistent with each other: half of the zones in one code page and half in
-// the other would silently break the seams between them.
+// encoding, and pooling the evidence settles names that read as plausible text
+// in two encodings (a CP866 name made only of the letters р–я reads as Russian
+// letters а–п in CP1251). It also keeps an archive's names consistent with each
+// other: half of the zones in one encoding and half in another would silently
+// break the seams between them.
+//
+// Known limit: unflagged UTF-8 names in a script whose bytes read as Russian
+// letters in CP866 (CJK ideographs often do) are taken for CP866. Such names
+// are not expected in Russian MUD map archives.
 func decodeLegacyZipNames(raw []string) []string {
-	var score866, score1251 int
+	var score866, score1251, scoreUTF8 int
+	allUTF8 := true
 	decoded866 := make([]string, len(raw))
 	decoded1251 := make([]string, len(raw))
 	for i, name := range raw {
@@ -102,11 +116,20 @@ func decodeLegacyZipNames(raw []string) []string {
 		decoded1251[i] = decodeCharmap(charmap.Windows1251, name)
 		score866 += legacyNameScore(decoded866[i])
 		score1251 += legacyNameScore(decoded1251[i])
+		if allUTF8 && utf8.ValidString(name) {
+			scoreUTF8 += legacyNameScore(norm.NFC.String(name))
+		} else {
+			allUTF8 = false
+		}
 	}
+	legacy, scoreLegacy := decoded1251, score1251
 	if score866 > score1251 {
-		return decoded866
+		legacy, scoreLegacy = decoded866, score866
 	}
-	return decoded1251
+	if allUTF8 && scoreUTF8 >= scoreLegacy {
+		return raw
+	}
+	return legacy
 }
 
 func decodeCharmap(cm *charmap.Charmap, s string) string {
@@ -118,11 +141,12 @@ func decodeCharmap(cm *charmap.Charmap, s string) string {
 }
 
 // legacyNameScore rates how much a decoded name looks like Russian text. Only
-// non-ASCII runes count: ASCII bytes decode the same in both code pages.
+// non-ASCII runes count: ASCII bytes read the same in every candidate encoding.
 //
 // A Russian letter scores +2. Another Cyrillic letter (Ukrainian, Belarusian,
 // Serbian) scores 0: real names may contain them, but CP866 text read as CP1251
-// is full of them (Ѓ Ў Ј Ґ Є Ї). Anything else scores -3: box drawing and
+// is full of them (Ѓ Ў Ј Ґ Є Ї). A letter of another script scores 0 as well.
+// Anything else scores -3: box drawing and
 // block characters (CP1251 capitals read as CP866), « ® ¤ § ¦ ©, NBSP and
 // typographic punctuation (CP866 letters read as CP1251), and U+FFFD. An upper
 // case Cyrillic letter right after a lower case one costs another -3, the mixed
@@ -148,12 +172,24 @@ func legacyNameScore(s string) int {
 				score -= 3
 			}
 			lower = unicode.IsLower(r)
+		case unicode.IsLetter(r):
+			// A letter of another script (é, ᠤ): only the UTF-8 reading
+			// produces these, and it may be a real name.
 		default:
 			score -= 3
 		}
 		prevLower = lower
 	}
 	return score
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 func isRussianLetter(r rune) bool {
