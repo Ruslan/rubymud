@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { eventToShortcut, LEGACY_KEY_NAMES, matchHotkey, MODIFIER_ORDER, normalizeShortcut } from './hotkeys';
+import { eventToShortcut, LEGACY_KEY_NAMES, matchHotkey, MODIFIER_ALIASES, MODIFIER_ORDER, normalizeShortcut } from './hotkeys';
 import type { Hotkey } from './types';
 import shared from '../../go/internal/hotkeyname/testdata/shortcuts.json';
 
@@ -9,6 +9,7 @@ describe('shortcut canonicalisation shared with Go', () => {
   it('has the same legacy key table and modifier order as the fixture', () => {
     expect(LEGACY_KEY_NAMES).toEqual(shared.legacy_keys);
     expect(MODIFIER_ORDER).toEqual(shared.modifier_order);
+    expect(MODIFIER_ALIASES).toEqual(shared.modifier_aliases);
   });
 
   for (const [input, output] of shared.cases as [string, string][]) {
@@ -149,5 +150,67 @@ describe('numpad keys canonicalise by code, whatever NumLock says', () => {
 
   it('the space bar is "space"', () => {
     expect(eventToShortcut(press({ key: ' ', code: 'Space', ctrlKey: true }))).toBe('ctrl+space');
+  });
+});
+
+// Rows captured or written before numpad keys were named by code: with NumLock
+// off the numpad acts as the navigation keys, and bindings to those names must
+// keep firing from it. A numpad name, when bound, wins.
+describe('NumLock off: bindings to navigation names still fire from the numpad', () => {
+  const numLockOff: [KeyboardEventInit, string, string][] = [
+    [{ key: 'ArrowUp', code: 'Numpad8' }, 'up', 'NUM8'],
+    [{ key: 'ArrowDown', code: 'Numpad2' }, 'down', 'NUM2'],
+    [{ key: 'ArrowLeft', code: 'Numpad4' }, 'left', 'NUM4'],
+    [{ key: 'ArrowRight', code: 'Numpad6' }, 'right', 'NUM6'],
+    [{ key: 'Home', code: 'Numpad7' }, 'home', 'NUM7'],
+    [{ key: 'End', code: 'Numpad1' }, 'end', 'NUM1'],
+    [{ key: 'PageUp', code: 'Numpad9' }, 'pageup', 'NUM9'],
+    [{ key: 'PageDown', code: 'Numpad3' }, 'pagedown', 'NUM3'],
+    [{ key: 'Insert', code: 'Numpad0' }, 'insert', 'NUM0'],
+    [{ key: 'Delete', code: 'NumpadDecimal' }, 'delete', 'num_.'],
+    [{ key: 'ArrowUp', code: 'Numpad8', altKey: true }, 'alt+up', 'alt+NUM8'],
+    [{ key: 'PageUp', code: 'Numpad9', ctrlKey: true, shiftKey: true }, 'shift+ctrl+pageup', 'ctrl+shift+num_9'],
+    [{ key: 'ArrowUp', code: '', location: 3 }, 'up', 'NUM8'],
+  ];
+  for (const [init, legacy, numpad] of numLockOff) {
+    const mods = ['altKey', 'ctrlKey', 'shiftKey'].filter((m) => init[m as keyof KeyboardEventInit]).join(' ');
+    const label = `key=${init.key} code=${init.code} ${mods}`;
+    it(`${label}: a lone ${legacy} binding fires`, () => {
+      expect(matchHotkey(press(init), bound(legacy))?.shortcut).toBe(legacy);
+    });
+    it(`${label}: ${numpad} wins over ${legacy}`, () => {
+      expect(matchHotkey(press(init), bound(legacy, numpad))?.shortcut).toBe(numpad);
+      expect(matchHotkey(press(init), bound(numpad, legacy))?.shortcut).toBe(numpad);
+    });
+  }
+
+  it('the fallback keeps the modifiers: plain up does not fire on Alt+Numpad8', () => {
+    expect(matchHotkey(press({ key: 'ArrowUp', code: 'Numpad8', altKey: true }), bound('up'))).toBeUndefined();
+  });
+
+  it('NumLock on: Numpad8 types 8 and does not fire up', () => {
+    expect(matchHotkey(press({ key: '8', code: 'Numpad8' }), bound('up'))).toBeUndefined();
+  });
+
+  it('the dedicated arrow keys never fire a numpad binding', () => {
+    expect(matchHotkey(press({ key: 'ArrowUp', code: 'ArrowUp' }), bound('NUM8'))).toBeUndefined();
+    expect(matchHotkey(press({ key: 'ArrowUp', code: 'ArrowUp' }), bound('NUM8', 'up'))?.shortcut).toBe('up');
+  });
+
+  it('the first row of a shortcut wins, however it is spelled', () => {
+    const items = bound('NUM8', 'num_8');
+    expect(matchHotkey(press({ key: '8', code: 'Numpad8' }), items)).toBe(items[0]);
+  });
+
+  it('a reloaded list is matched afresh', () => {
+    expect(matchHotkey(press({ key: '8', code: 'Numpad8' }), bound('NUM7'))).toBeUndefined();
+    expect(matchHotkey(press({ key: '8', code: 'Numpad8' }), bound('NUM8'))?.shortcut).toBe('NUM8');
+  });
+});
+
+describe('the Mac numpad Clear key', () => {
+  it('is not num_5: its code is NumLock', () => {
+    expect(eventToShortcut(press({ key: 'Clear', code: 'NumLock', location: 3 }))).toBe('clear');
+    expect(matchHotkey(press({ key: 'Clear', code: 'NumLock', location: 3 }), bound('NUM5'))).toBeUndefined();
   });
 });

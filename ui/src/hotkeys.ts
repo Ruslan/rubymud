@@ -15,6 +15,11 @@ export const LEGACY_KEY_NAMES: Readonly<Record<string, string>> = {
 // The order eventToShortcut writes modifiers in.
 export const MODIFIER_ORDER: readonly string[] = ['ctrl', 'alt', 'command', 'shift'];
 
+// Other spellings of a modifier. Mirror of ModifierAliases in Go.
+export const MODIFIER_ALIASES: Readonly<Record<string, string>> = {
+  cmd: 'command', meta: 'command', control: 'ctrl', option: 'alt',
+};
+
 // normalizeShortcut is the one canonical spelling of a shortcut, used wherever
 // shortcuts are compared: lower case, modifiers in MODIFIER_ORDER, the key
 // last, JMC key names (NUM8, ADD, PGUP...) replaced by the browser's
@@ -43,7 +48,8 @@ export function normalizeShortcut(shortcut: string): string {
     mods = parts.slice(0, -1);
   }
   key = LEGACY_KEY_NAMES[key] ?? key;
-  mods = mods.filter(Boolean);
+  // Each modifier spelled canonically, once.
+  mods = [...new Set(mods.filter(Boolean).map((mod) => MODIFIER_ALIASES[mod] ?? mod))];
   const rank = (mod: string) => {
     const i = MODIFIER_ORDER.indexOf(mod);
     return i < 0 ? MODIFIER_ORDER.length : i;
@@ -55,22 +61,55 @@ export function normalizeShortcut(shortcut: string): string {
 export type ShortcutEvent = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'> & { location?: number };
 
 export function eventToShortcut(event: ShortcutEvent): string {
+  return withModifiers(event, normalizeEventKey(event));
+}
+
+function withModifiers(event: ShortcutEvent, key: string): string {
+  if (!key) return '';
   const parts = [];
   if (event.ctrlKey) parts.push('ctrl');
   if (event.altKey) parts.push('alt');
   if (event.metaKey) parts.push('command');
   if (event.shiftKey) parts.push('shift');
-
-  const key = normalizeEventKey(event);
-  if (!key) return '';
   parts.push(key);
   return parts.join('+');
 }
 
+// Each hotkey list is indexed by canonical shortcut once, the first row of a
+// shortcut winning, so a key press does not canonicalise every stored row.
+// The lists are replaced, never changed in place, when hotkeys reload.
+const hotkeyIndexes = new WeakMap<Hotkey[], Map<string, Hotkey>>();
+
+function hotkeyIndex(items: Hotkey[]): Map<string, Hotkey> {
+  let index = hotkeyIndexes.get(items);
+  if (!index) {
+    index = new Map();
+    for (const item of items) {
+      const shortcut = normalizeShortcut(item.shortcut || '');
+      if (shortcut && !index.has(shortcut)) index.set(shortcut, item);
+    }
+    hotkeyIndexes.set(items, index);
+  }
+  return index;
+}
+
+// What the numpad keys act as with NumLock off.
+const NUMPAD_NAVIGATION_KEYS = new Set(['up', 'down', 'left', 'right', 'home', 'end', 'pageup', 'pagedown', 'insert', 'delete']);
+
+// matchHotkey finds the hotkey a key press fires. A numpad key is matched by
+// its numpad name first (num_8, as JMC's NUM8). With NumLock off it then
+// falls back to the navigation key it acts as (up, home, pageup...), so rows
+// captured or written under those names keep working.
 export function matchHotkey(event: KeyboardEvent, items: Hotkey[]): Hotkey | undefined {
   const shortcut = normalizeShortcut(eventToShortcut(event));
   if (!shortcut) return undefined;
-  return items.find((item) => normalizeShortcut(item.shortcut) === shortcut);
+  const index = hotkeyIndex(items);
+  const hit = index.get(shortcut);
+  if (hit || !isNumpadEvent(event)) return hit;
+  const key = (event.key || '').toLowerCase();
+  const navigation = NAMED_KEYS[key] ?? key;
+  if (!NUMPAD_NAVIGATION_KEYS.has(navigation)) return undefined;
+  return index.get(normalizeShortcut(withModifiers(event, navigation)));
 }
 
 const NUMPAD_CODES: Readonly<Record<string, string>> = {
@@ -92,6 +131,15 @@ const NAMED_KEYS: Readonly<Record<string, string>> = {
 
 const DOM_KEY_LOCATION_NUMPAD = 3;
 
+// isNumpadEvent: the key press came from the numpad, by its `code`, or by its
+// numpad `location` when the browser sends no code or a Digit code (a laptop's
+// Fn-numpad). Not the Mac numpad's Clear key, whose code is NumLock.
+function isNumpadEvent(event: ShortcutEvent): boolean {
+  const code = event.code || '';
+  if (code.startsWith('Numpad')) return true;
+  return event.location === DOM_KEY_LOCATION_NUMPAD && (code === '' || /^Digit[0-9]$/.test(code));
+}
+
 // normalizeEventKey names the key of a key press. A numpad key is named by its
 // physical position (`code`, else the numpad `location`), whatever NumLock
 // says, as JMC's NUM8 is the key, not the character it types.
@@ -104,8 +152,7 @@ export function normalizeEventKey(event: ShortcutEvent): string {
     if (/^[0-9]$/.test(suffix)) return `num_${suffix}`;
     const named = NUMPAD_CODES[suffix];
     if (named) return named;
-  }
-  if (event.location === DOM_KEY_LOCATION_NUMPAD && !code.startsWith('Numpad')) {
+  } else if (isNumpadEvent(event)) {
     if (/^[0-9]$/.test(key)) return `num_${key}`;
     const named = NUMPAD_KEYS[key];
     if (named) return named;
