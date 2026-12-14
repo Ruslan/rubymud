@@ -204,7 +204,7 @@ describe('MapSetsSection', () => {
     zone_count: 1,
     warnings: [
       { kind: 'empty_zone', zone: 'Пустошь', source: 'Пустошь.mm2 [entry 1 aa]' },
-      { kind: 'duplicate_zone', zone: 'Заводь', source: 'Заводь.mm2 [entry 3 bb]', other_source: 'Заводь .mm2 [entry 2 cc]' },
+      { kind: 'duplicate_zone', zone: 'Заводь', source: 'Заводь.mm2 [entry 3 bb]', rooms: 5, other_source: 'Заводь .mm2 [entry 2 cc]', other_rooms: 1 },
       { kind: 'identical_zone', zone: 'Овраг', source: 'Овраг.mm2 [entry 4 dd]', other_source: 'Овраг .mm2 [entry 5 ee]' },
     ],
     warnings_truncated: true,
@@ -224,12 +224,39 @@ describe('MapSetsSection', () => {
     await settle();
     const result = target.querySelector('.map-import-result')!;
     expect(result.textContent).toContain('Skipped files:');
-    expect(Array.from(result.querySelectorAll('li')).map((li) => li.textContent)).toEqual([
+    const items = Array.from(result.querySelectorAll('li'));
+    expect(items.map((li) => li.textContent)).toEqual([
       'Пустошь.mm2 [entry 1 aa]: no rooms, skipped',
-      'zone Заводь: imported Заводь.mm2 [entry 3 bb], skipped Заводь .mm2 [entry 2 cc] (different contents)',
-      'zone Овраг: Овраг .mm2 [entry 5 ee] is a copy of Овраг.mm2 [entry 4 dd], imported once',
+      'zone Заводь: imported Заводь.mm2 [entry 3 bb] (5 rooms), skipped Заводь .mm2 [entry 2 cc] (1 room); the files differ',
+      'zone Овраг: Овраг .mm2 [entry 5 ee] is a copy of Овраг.mm2 [entry 4 dd]; the file was imported once',
     ]);
+    // The skipped differing copy is highlighted; the notes are not.
+    expect(items.map((li) => li.classList.contains('map-import-skip-warning'))).toEqual([false, true, false]);
     expect(result.textContent).toContain('The list of skipped files was truncated.');
+  });
+
+  it('lists the files a refused import would have skipped', async () => {
+    api.fetchMapSets.mockResolvedValue([]);
+    api.importMapSet.mockResolvedValue(new Response(JSON.stringify({
+      error: 'archive conflicts',
+      conflicts: [{ kind: 'duplicate_zone', zone: 'Болото', x: 0, y: 0, l: 0, source: 'Болото.mm2', other_source: 'old/Болото.mm2' }],
+      conflicts_truncated: false,
+      warnings: [{ kind: 'empty_zone', zone: 'Пустошь', source: 'Пустошь.mm2' }],
+      warnings_truncated: false,
+    }), { status: 400 }));
+    target = document.createElement('div');
+    document.body.append(target);
+    component = mount(MapSetsSection, { target });
+    await settle();
+
+    chooseArchive();
+    await tick();
+    importButton().click();
+    await settle();
+    const failure = target.querySelector('.map-import-failure')!;
+    expect(failure.textContent).toContain('duplicate_zone - Болото - first: Болото.mm2 - again: old/Болото.mm2');
+    expect(failure.textContent).toContain('Skipped files:');
+    expect(failure.textContent).toContain('Пустошь.mm2: no rooms, skipped');
   });
 
   it('lists the files an import skipped in Russian', async () => {
@@ -248,8 +275,8 @@ describe('MapSetsSection', () => {
     expect(result.textContent).toContain('Пропущенные файлы:');
     expect(Array.from(result.querySelectorAll('li')).map((li) => li.textContent)).toEqual([
       'Пустошь.mm2 [entry 1 aa]: нет комнат, файл пропущен',
-      'зона Заводь: импортирован Заводь.mm2 [entry 3 bb], пропущен Заводь .mm2 [entry 2 cc] (содержимое отличается)',
-      'зона Овраг: Овраг .mm2 [entry 5 ee] — копия Овраг.mm2 [entry 4 dd], импортирована один раз',
+      'зона Заводь: импортирован Заводь.mm2 [entry 3 bb] (5 комнат), пропущен Заводь .mm2 [entry 2 cc] (1 комната); файлы различаются',
+      'зона Овраг: Овраг .mm2 [entry 5 ee] — копия Овраг.mm2 [entry 4 dd], файл импортирован один раз',
     ]);
     expect(result.textContent).toContain('Список пропущенных файлов сокращён.');
   });

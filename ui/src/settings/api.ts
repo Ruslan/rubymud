@@ -233,7 +233,9 @@ export type MapImportWarning = {
   kind: string;
   zone?: string;
   source?: string;
+  rooms?: number;
   other_source?: string;
+  other_rooms?: number;
 };
 
 export type MapImportSummary = {
@@ -258,6 +260,9 @@ export type MapImportFailure = {
   error: string;
   conflicts: MapImportConflict[];
   conflicts_truncated?: boolean;
+  // Files the import would have skipped had it gone ahead.
+  warnings?: MapImportWarning[];
+  warnings_truncated?: boolean;
 };
 
 export const fetchMapSets = () => getJSON<MapSet[]>('/api/map-sets');

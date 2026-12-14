@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatMapImportConflict, formatMapImportWarning, importFailureMessage, mapArchiveFileError, MapSetListRevision } from './mapSets';
+import { formatMapImportConflict, formatMapImportWarning, importFailureMessage, isMapImportWarningSevere, mapArchiveFileError, MapSetListRevision } from './mapSets';
 
 describe('map-set upload helpers', () => {
   it('accepts ZIP filenames case-insensitively and rejects every other extension', () => {
@@ -22,18 +22,26 @@ describe('map-set upload helpers', () => {
 
   it('names the conflict kinds of a refused archive', () => {
     expect(formatMapImportConflict({ kind: 'empty_zone', zone: 'A', x: 0, y: 0, l: 0, source: 'a.mm2' }))
-      .toBe('empty_zone - A - first: a.mm2');
+      .toBe('empty_zone - A - a.mm2');
+    expect(formatMapImportConflict({ kind: 'invalid_zone', zone: 'A?B', x: 0, y: 0, l: 0, source: 'A?B.mm2' }))
+      .toBe('invalid_zone - A?B - A?B.mm2');
     expect(formatMapImportConflict({ kind: 'something_new', x: 0, y: 0, l: 0 })).toBe('something_new');
   });
 
   it('formats skipped-file warnings with the kept and skipped sources', () => {
     expect(formatMapImportWarning({ kind: 'empty_zone', zone: 'A', source: 'A.mm2 [entry 1 ab]' }))
       .toBe('A.mm2 [entry 1 ab]: no rooms, skipped');
-    expect(formatMapImportWarning({ kind: 'duplicate_zone', zone: 'A', source: 'A.mm2', other_source: 'A .mm2' }))
-      .toBe('zone A: imported A.mm2, skipped A .mm2 (different contents)');
+    expect(formatMapImportWarning({ kind: 'duplicate_zone', zone: 'A', source: 'A.mm2', rooms: 12, other_source: 'A .mm2', other_rooms: 1 }))
+      .toBe('zone A: imported A.mm2 (12 rooms), skipped A .mm2 (1 room); the files differ');
     expect(formatMapImportWarning({ kind: 'identical_zone', zone: 'A', source: 'A.mm2', other_source: 'A .mm2' }))
-      .toBe('zone A: A .mm2 is a copy of A.mm2, imported once');
+      .toBe('zone A: A .mm2 is a copy of A.mm2; the file was imported once');
     expect(formatMapImportWarning({ kind: 'something_new', zone: 'A', source: 'A.mm2' })).toBe('something_new - A - A.mm2');
+  });
+
+  it('marks only a skipped differing copy as a warning', () => {
+    expect(isMapImportWarningSevere({ kind: 'duplicate_zone' })).toBe(true);
+    expect(isMapImportWarningSevere({ kind: 'identical_zone' })).toBe(false);
+    expect(isMapImportWarningSevere({ kind: 'empty_zone' })).toBe(false);
   });
 
   it('ignores a stale list response after a newer refresh starts', () => {

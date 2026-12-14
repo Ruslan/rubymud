@@ -34,13 +34,13 @@ describe('settings mapper i18n catalog', () => {
       source: 'сырой.mm2', other_source: 'again.mm2',
     }, ru)).toBe('дубликат зоны - Север - первый источник: сырой.mm2 - повторно: again.mm2');
     expect(formatMapImportConflict({ kind: 'empty_zone', zone: 'Север', x: 0, y: 0, l: 0, source: 'Север.mm2' }, ru))
-      .toBe('зона без комнат - Север - первый источник: Север.mm2');
+      .toBe('зона без комнат - Север - Север.mm2');
     expect(formatMapImportWarning({ kind: 'empty_zone', zone: 'Север', source: 'Север.mm2' }, ru))
       .toBe('Север.mm2: нет комнат, файл пропущен');
-    expect(formatMapImportWarning({ kind: 'duplicate_zone', zone: 'Север', source: 'Север.mm2', other_source: 'Север .mm2' }, ru))
-      .toBe('зона Север: импортирован Север.mm2, пропущен Север .mm2 (содержимое отличается)');
+    expect(formatMapImportWarning({ kind: 'duplicate_zone', zone: 'Север', source: 'Север.mm2', rooms: 12, other_source: 'Север .mm2', other_rooms: 1 }, ru))
+      .toBe('зона Север: импортирован Север.mm2 (12 комнат), пропущен Север .mm2 (1 комната); файлы различаются');
     expect(formatMapImportWarning({ kind: 'identical_zone', zone: 'Север', source: 'Север.mm2', other_source: 'Север .mm2' }, ru))
-      .toBe('зона Север: Север .mm2 — копия Север.mm2, импортирована один раз');
+      .toBe('зона Север: Север .mm2 — копия Север.mm2, файл импортирован один раз');
     const profile = { name: 'diku-en', title: 'Diku English', builtin: true, provenance: 'Verified' } as never;
     expect(mapperProfileLabel(profile, ru)).toBe('Diku English (встроенный)');
     expect(mapperProvenanceNote(profile, ru)).toBe('Проверен — испытан на реальном сервере.');

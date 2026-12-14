@@ -10,7 +10,7 @@
     MapImportSummary,
     MapSet,
   } from './api';
-  import { formatMapImportConflict, formatMapImportWarning, importFailureMessage, mapArchiveFileError, MapSetListRevision } from './mapSets';
+  import { formatMapImportConflict, formatMapImportWarning, importFailureMessage, isMapImportWarningSevere, mapArchiveFileError, MapSetListRevision } from './mapSets';
   import { readBootLocale, type Locale } from '../i18n';
   import { createSettingsMapperI18n } from './mapperI18n';
 
@@ -79,6 +79,8 @@
           error: importFailureMessage(payload, i18n.t('uploadFailed', { status: response.status })),
           conflicts: Array.isArray(payload?.conflicts) ? payload.conflicts : [],
           conflicts_truncated: payload?.conflicts_truncated === true,
+          warnings: Array.isArray(payload?.warnings) ? payload.warnings : [],
+          warnings_truncated: payload?.warnings_truncated === true,
         };
         return;
       }
@@ -163,7 +165,7 @@
         <p class="map-import-warnings-title">{i18n.t('importWarnings')}</p>
         <ul class="map-import-warnings">
           {#each summary.warnings as warning}
-            <li>{formatMapImportWarning(warning, i18n)}</li>
+            <li class:map-import-skip-warning={isMapImportWarningSevere(warning)}>{formatMapImportWarning(warning, i18n)}</li>
           {/each}
         </ul>
       {/if}
@@ -182,6 +184,15 @@
         </ul>
       {/if}
       {#if importFailure.conflicts_truncated}<p>{i18n.t('conflictTruncated')}</p>{/if}
+      {#if importFailure.warnings?.length}
+        <p class="map-import-warnings-title">{i18n.t('importWarnings')}</p>
+        <ul class="map-import-warnings">
+          {#each importFailure.warnings as warning}
+            <li class:map-import-skip-warning={isMapImportWarningSevere(warning)}>{formatMapImportWarning(warning, i18n)}</li>
+          {/each}
+        </ul>
+      {/if}
+      {#if importFailure.warnings_truncated}<p>{i18n.t('warningsTruncated')}</p>{/if}
     </section>
   {/if}
 
@@ -217,6 +228,10 @@
   .map-set-activate { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: #c9d1d9; }
   .map-import-active { color: #7ee787; }
   .map-import-result p.map-import-activation-error { color: #ffb86c; }
+  /* Skipped files: identical copies and empty files are notes; a differing
+     copy that was not imported is a warning and stands out. */
+  .map-import-result ul.map-import-warnings { color: #9ba3af; }
+  .map-import-result ul.map-import-warnings li.map-import-skip-warning { color: #ffb86c; font-weight: 600; }
   .map-sets-table td:nth-child(3) { white-space: pre-line; }
   @media (max-width: 640px) {
     .map-sets-table th:nth-child(3), .map-sets-table td:nth-child(3) { display: none; }
