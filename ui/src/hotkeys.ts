@@ -1,15 +1,60 @@
 import type { Hotkey } from './types';
 
+// JMC/Tortilla key names, lower case, and the names key presses are matched
+// by. Mirror of LegacyKeys in go/internal/hotkeyname; both are checked against
+// go/internal/hotkeyname/testdata/shortcuts.json.
+export const LEGACY_KEY_NAMES: Readonly<Record<string, string>> = {
+  num0: 'num_0', num1: 'num_1', num2: 'num_2', num3: 'num_3', num4: 'num_4',
+  num5: 'num_5', num6: 'num_6', num7: 'num_7', num8: 'num_8', num9: 'num_9',
+  add: 'num_+', min: 'num_-', mul: 'num_*', div: 'num_/',
+  pgup: 'pageup', pgdn: 'pagedown',
+  ins: 'insert', del: 'delete',
+  esc: 'escape', back: 'backspace', return: 'enter',
+};
+
+// The order eventToShortcut writes modifiers in.
+export const MODIFIER_ORDER: readonly string[] = ['ctrl', 'alt', 'command', 'shift'];
+
+// normalizeShortcut is the one canonical spelling of a shortcut, used wherever
+// shortcuts are compared: lower case, modifiers in MODIFIER_ORDER, the key
+// last, JMC key names (NUM8, ADD, PGUP...) replaced by the browser's
+// (num_8, num_+, pageup...). Mirror of hotkeyname.Canonical in Go.
 export function normalizeShortcut(shortcut: string): string {
-  return shortcut
-    .toLowerCase()
-    .split('+')
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .join('+');
+  const raw = shortcut.split('+');
+  let parts = raw.map((part) => part.trim().toLowerCase());
+  const n = parts.length;
+  let key: string;
+  let mods: string[];
+  if (n >= 2 && parts[n - 1] === '' && parts[n - 2] === '') {
+    // "+" or "ctrl++": the key is the plus sign itself.
+    key = '+';
+    mods = parts.slice(0, n - 2);
+  } else if (n >= 2 && parts[n - 1] === '' && parts[n - 2] === 'num_') {
+    key = 'num_+';
+    mods = parts.slice(0, n - 2);
+  } else if (raw[n - 1] !== '' && raw[n - 1]!.trim() === '') {
+    // "ctrl+ ": the space bar as older captures wrote it.
+    key = 'space';
+    mods = parts.slice(0, n - 1);
+  } else {
+    parts = parts.filter(Boolean);
+    if (parts.length === 0) return '';
+    key = parts[parts.length - 1]!;
+    mods = parts.slice(0, -1);
+  }
+  key = LEGACY_KEY_NAMES[key] ?? key;
+  mods = mods.filter(Boolean);
+  const rank = (mod: string) => {
+    const i = MODIFIER_ORDER.indexOf(mod);
+    return i < 0 ? MODIFIER_ORDER.length : i;
+  };
+  mods.sort((a, b) => rank(a) - rank(b));
+  return [...mods, key].join('+');
 }
 
-export function eventToShortcut(event: KeyboardEvent): string {
+export type ShortcutEvent = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'> & { location?: number };
+
+export function eventToShortcut(event: ShortcutEvent): string {
   const parts = [];
   if (event.ctrlKey) parts.push('ctrl');
   if (event.altKey) parts.push('alt');
@@ -28,33 +73,45 @@ export function matchHotkey(event: KeyboardEvent, items: Hotkey[]): Hotkey | und
   return items.find((item) => normalizeShortcut(item.shortcut) === shortcut);
 }
 
-function normalizeEventKey(event: KeyboardEvent): string {
+const NUMPAD_CODES: Readonly<Record<string, string>> = {
+  add: 'num_+', subtract: 'num_-', multiply: 'num_*', divide: 'num_/', decimal: 'num_.', enter: 'enter',
+};
+
+// What a numpad key reports in `key` when the browser gives no `code`, with
+// NumLock on (digits, operators) or off (navigation names).
+const NUMPAD_KEYS: Readonly<Record<string, string>> = {
+  '+': 'num_+', '-': 'num_-', '*': 'num_*', '/': 'num_/', '.': 'num_.', ',': 'num_.', enter: 'enter',
+  insert: 'num_0', end: 'num_1', arrowdown: 'num_2', pagedown: 'num_3', arrowleft: 'num_4',
+  clear: 'num_5', arrowright: 'num_6', home: 'num_7', arrowup: 'num_8', pageup: 'num_9', delete: 'num_.',
+};
+
+const NAMED_KEYS: Readonly<Record<string, string>> = {
+  arrowup: 'up', arrowdown: 'down', arrowleft: 'left', arrowright: 'right',
+  ' ': 'space', spacebar: 'space', esc: 'escape', del: 'delete',
+};
+
+const DOM_KEY_LOCATION_NUMPAD = 3;
+
+// normalizeEventKey names the key of a key press. A numpad key is named by its
+// physical position (`code`, else the numpad `location`), whatever NumLock
+// says, as JMC's NUM8 is the key, not the character it types.
+export function normalizeEventKey(event: ShortcutEvent): string {
   const key = (event.key || '').toLowerCase();
   const code = event.code || '';
 
+  if (code.startsWith('Numpad')) {
+    const suffix = code.slice('Numpad'.length).toLowerCase();
+    if (/^[0-9]$/.test(suffix)) return `num_${suffix}`;
+    const named = NUMPAD_CODES[suffix];
+    if (named) return named;
+  }
+  if (event.location === DOM_KEY_LOCATION_NUMPAD && !code.startsWith('Numpad')) {
+    if (/^[0-9]$/.test(key)) return `num_${key}`;
+    const named = NUMPAD_KEYS[key];
+    if (named) return named;
+  }
   if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
   if (/^Digit[0-9]$/.test(code)) return code.slice(5);
   if (/^f\d{1,2}$/.test(key)) return key;
-  if (key === 'pageup') return 'pageup';
-  if (key === 'pagedown') return 'pagedown';
-  if (key === 'home') return 'home';
-  if (key === 'end') return 'end';
-  if (key === 'arrowup') return 'up';
-  if (key === 'arrowdown') return 'down';
-  if (key === 'arrowleft') return 'left';
-  if (key === 'arrowright') return 'right';
-
-  if (event.code && event.code.startsWith('Numpad')) {
-    const suffix = event.code.replace('Numpad', '').toLowerCase();
-    if (/^[0-9]$/.test(suffix)) return `num_${suffix}`;
-    if (suffix === 'add') return 'num_+';
-    if (suffix === 'subtract') return 'num_-';
-    if (suffix === 'multiply') return 'num_*';
-    if (suffix === 'divide') return 'num_/';
-    if (suffix === 'decimal') return 'num_.';
-    if (suffix === 'enter') return 'enter';
-  }
-
-  if (key.length === 1) return key;
-  return key;
+  return NAMED_KEYS[key] ?? key;
 }
