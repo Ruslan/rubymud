@@ -233,14 +233,22 @@ func (s *Server) importMapSet(w http.ResponseWriter, r *http.Request) {
 	if conflicts == nil {
 		conflicts = []mapimport.ImportConflict{}
 	}
+	// Entries the import skipped (no rooms, or another file of the same zone);
+	// the rest of the archive was imported.
+	warnings := parsed.Summary.Warnings
+	if warnings == nil {
+		warnings = []mapimport.ImportWarning{}
+	}
 	resp := map[string]any{
-		"id":         id,
-		"name":       name,
-		"zone_count": parsed.Summary.ZoneCount,
-		"room_count": parsed.Summary.RoomCount,
-		"seam_count": parsed.Summary.SeamCount,
-		"unresolved": unresolved,
-		"conflicts":  conflicts,
+		"id":                 id,
+		"name":               name,
+		"zone_count":         parsed.Summary.ZoneCount,
+		"room_count":         parsed.Summary.RoomCount,
+		"seam_count":         parsed.Summary.SeamCount,
+		"unresolved":         unresolved,
+		"conflicts":          conflicts,
+		"warnings":           warnings,
+		"warnings_truncated": parsed.Summary.WarningsTruncated,
 	}
 	for k, v := range activation {
 		resp[k] = v

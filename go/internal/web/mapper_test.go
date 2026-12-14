@@ -240,14 +240,19 @@ func TestRESTImportSummaryListsAreNeverNull(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	for _, key := range []string{"unresolved", "conflicts"} {
+	for _, key := range []string{"unresolved", "conflicts", "warnings"} {
 		if got := string(raw[key]); got != "[]" {
 			t.Errorf("%s = %s, want []", key, got)
 		}
 	}
+	if got := string(raw["warnings_truncated"]); got != "false" {
+		t.Errorf("warnings_truncated = %s, want false", got)
+	}
 }
 
-func TestRESTImportRejectsInvalidArchiveAtomicallyWithConflictReport(t *testing.T) {
+// A zone without rooms and a second file of the same zone no longer refuse the
+// archive: the rest is imported and the skipped files come back as warnings.
+func TestRESTImportSkipsEmptyAndDuplicateZonesWithWarnings(t *testing.T) {
 	s, _ := setupTestServer(t)
 	ts := httptest.NewServer(s.httpServer.Handler)
 	defer ts.Close()
@@ -256,6 +261,73 @@ func TestRESTImportRejectsInvalidArchiveAtomicallyWithConflictReport(t *testing.
 	zipData := buildTestZip(t, map[string][]byte{
 		"one/ " + nfd + " .mm2": buildMinimalTPF0Room(t, 1, "first"),
 		"two/Тальвайн.mm2":       buildMinimalTPF0Room(t, 1, "second"),
+		"Пустошь.mm2":           []byte("no rooms"),
+	})
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("archive", "partial.zip")
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	fw.Write(zipData)
+	mw.Close()
+	req, err := newAuthenticatedRequest(http.MethodPost, ts.URL+"/api/map-sets/import", &body, s.apiToken)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST import: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	var summary struct {
+		ID        int64 `json:"id"`
+		ZoneCount int   `json:"zone_count"`
+		RoomCount int   `json:"room_count"`
+		Warnings  []struct {
+			Kind        string `json:"kind"`
+			Zone        string `json:"zone"`
+			Source      string `json:"source"`
+			OtherSource string `json:"other_source"`
+		} `json:"warnings"`
+		WarningsTruncated bool `json:"warnings_truncated"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&summary); err != nil {
+		t.Fatalf("decode summary: %v", err)
+	}
+	if summary.ID == 0 || summary.ZoneCount != 1 || summary.RoomCount != 1 || summary.WarningsTruncated {
+		t.Fatalf("summary = %+v, want one imported zone with one room", summary)
+	}
+	if len(summary.Warnings) != 2 {
+		t.Fatalf("warnings = %+v, want empty and duplicate zone warnings", summary.Warnings)
+	}
+	empty, dup := summary.Warnings[0], summary.Warnings[1]
+	if empty.Kind != "empty_zone" || empty.Zone != "Пустошь" || !strings.HasPrefix(empty.Source, "Пустошь.mm2 [") {
+		t.Fatalf("empty warning = %+v", empty)
+	}
+	if dup.Kind != "duplicate_zone" || dup.Zone != "Тальвайн" || !strings.HasPrefix(dup.Source, "two/") || !strings.HasPrefix(dup.OtherSource, "one/") {
+		t.Fatalf("duplicate warning = %+v", dup)
+	}
+	rooms := getJSON[[]storage.SlimRoom](t, ts.URL+"/api/rooms?map_set="+itoa(summary.ID)+"&zone="+urlEnc("Тальвайн"), s.apiToken)
+	if len(rooms) != 1 || rooms[0].H != "second" {
+		t.Fatalf("rooms = %+v, want the room of two/Тальвайн.mm2", rooms)
+	}
+}
+
+func TestRESTImportRejectsInvalidArchiveAtomicallyWithConflictReport(t *testing.T) {
+	s, _ := setupTestServer(t)
+	ts := httptest.NewServer(s.httpServer.Handler)
+	defer ts.Close()
+
+	// An invalid zone name and two rooms on one spot of one zone are corruption:
+	// they still refuse the whole archive.
+	zipData := buildTestZip(t, map[string][]byte{
+		"bad\x01zone.mm2": buildMinimalTPF0Room(t, 1, "first"),
+		"Тальвайн.mm2":    append(buildMinimalTPF0Room(t, 1, "first"), buildMinimalTPF0Room(t, 1, "second")...),
 	})
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
@@ -295,8 +367,8 @@ func TestRESTImportRejectsInvalidArchiveAtomicallyWithConflictReport(t *testing.
 	if err := json.NewDecoder(resp.Body).Decode(&report); err != nil {
 		t.Fatalf("decode conflict report: %v", err)
 	}
-	if report.Error == "" || len(report.Conflicts) != 2 || report.Conflicts[0].Kind != "duplicate_zone" || report.Conflicts[1].Kind != "duplicate_room" {
-		t.Fatalf("report = %+v, want structured duplicate-zone and duplicate-room report", report)
+	if report.Error == "" || len(report.Conflicts) != 2 || report.Conflicts[0].Kind != "invalid_zone" || report.Conflicts[1].Kind != "duplicate_room" {
+		t.Fatalf("report = %+v, want structured invalid-zone and duplicate-room report", report)
 	}
 	var mapSets int64
 	if err := s.store.DB().Model(&storage.MapSet{}).Count(&mapSets).Error; err != nil {

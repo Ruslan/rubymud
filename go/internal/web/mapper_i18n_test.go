@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/gorilla/websocket"
-	"golang.org/x/text/unicode/norm"
 
 	appi18n "rubymud/go/internal/i18n"
 	"rubymud/go/internal/mapper"
@@ -193,10 +192,11 @@ func TestImportValidationErrorLocalizesRussianAndPreservesRawDetail(t *testing.T
 	ts := httptest.NewServer(s.httpServer.Handler)
 	defer ts.Close()
 
-	nfd := norm.NFD.String("Тальвайн")
+	// Two files of one zone are now imported with a warning; an invalid zone
+	// name and a duplicate room inside one file still refuse the archive.
 	zipData := buildTestZip(t, map[string][]byte{
-		"one/ " + nfd + " .mm2": buildMinimalTPF0Room(t, 1, "first"),
-		"two/Тальвайн.mm2":       buildMinimalTPF0Room(t, 1, "second"),
+		"bad\x01zone.mm2": buildMinimalTPF0Room(t, 1, "first"),
+		"Тальвайн.mm2":    append(buildMinimalTPF0Room(t, 1, "first"), buildMinimalTPF0Room(t, 1, "second")...),
 	})
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)

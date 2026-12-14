@@ -34,6 +34,9 @@ const (
 	// maxImportConflicts keeps an invalid upload's error response useful without
 	// allowing a crafted archive to turn a 4xx into an unbounded JSON payload.
 	maxImportConflicts = 100
+	// maxImportWarnings bounds the skipped-entry notes of a successful import the
+	// same way. Each warning carries at most the labels of a conflict.
+	maxImportWarnings = 100
 	// maxSourceLabelBytes bounds every filename copied into a REST error report.
 	maxSourceLabelBytes = 256
 	// maxConflictLabelBytes applies the same hard ceiling to logical zone names.
@@ -106,6 +109,20 @@ type ImportSummary struct {
 	Unresolved         []string         // seam strings whose target zone/tag is not in the set
 	Conflicts          []ImportConflict // validation failures; import is refused when non-empty
 	ConflictsTruncated bool             // further conflicts exist beyond the response cap
+	Warnings           []ImportWarning  // .mm2 entries skipped without refusing the import
+	WarningsTruncated  bool             // further warnings exist beyond the response cap
+}
+
+// ImportWarning names a .mm2 entry the import skipped while importing the rest:
+//   - empty_zone: Source has no rooms;
+//   - duplicate_zone: OtherSource names the same zone as the kept Source but
+//     differs from it;
+//   - identical_zone: OtherSource is a byte-identical copy of the kept Source.
+type ImportWarning struct {
+	Kind        string `json:"kind"`
+	Zone        string `json:"zone,omitempty"`
+	Source      string `json:"source,omitempty"`
+	OtherSource string `json:"other_source,omitempty"`
 }
 
 // ImportConflict identifies an invalid archive input before anything reaches
@@ -153,29 +170,38 @@ type zipMM2Entry struct {
 	zone     string
 	source   string
 	sortName string
-	body     []byte
-	rooms    []Room
+	// canonical reports that the basename needed no trimming to become zone:
+	// "Zone.mm2" is canonical, "Zone .mm2" is not.
+	canonical bool
+	body      []byte
+	rooms     []Room
 }
 
 // ParseZip reads a .zip archive, recursively collects every *.mm2 (ignoring all
 // other files), parses each into rooms, and assembles one map set. The zone name
 // is the .mm2 basename (without extension), TrimSpace+NFC-normalized. Zones are
 // processed in sorted-filename order to match the reference index build.
+//
+// An entry without rooms, and all but one of the entries that name the same
+// zone, are skipped with a warning (selectZoneEntries). The import fails only
+// when no zone has rooms or on a hard conflict of validateArchive.
 func ParseZip(data []byte, name string) (*ParsedArchive, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, newValidationError(name, "archive is not a valid ZIP file", nil)
 	}
 
-	// Collect .mm2 entries. Filenames in the archive may themselves be CP1251 or
-	// NFD; the zone name is derived from the basename, TrimSpace'd and NFC-normalized.
+	// Collect .mm2 entries. Filenames in the archive may be in a legacy code page
+	// or NFD; the zone name is derived from the basename, TrimSpace'd and
+	// NFC-normalized.
+	decodedNames := decodeZipEntryNames(zr.File)
 	var entries []zipMM2Entry
 	var totalBytes int64
 	for ordinal, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
 		}
-		decodedName := decodeZipEntryName(f)
+		decodedName := decodedNames[ordinal]
 		base := path.Base(decodedName)
 		if !strings.EqualFold(path.Ext(base), ".mm2") {
 			continue
@@ -189,7 +215,8 @@ func ParseZip(data []byte, name string) (*ParsedArchive, error) {
 		if f.UncompressedSize64 > maxMM2EntryBytes {
 			return nil, newValidationError(name, fmt.Sprintf("entry %q exceeds the uncompressed size limit", sourceLabel(decodedName, ordinal+1)), ErrArchiveLimit)
 		}
-		zone := canonicalZoneName(strings.TrimSuffix(base, path.Ext(base)))
+		stem := strings.TrimSuffix(base, path.Ext(base))
+		zone := canonicalZoneName(stem)
 		rc, err := f.Open()
 		if err != nil {
 			return nil, newValidationError(name, fmt.Sprintf("entry %q could not be read", sourceLabel(decodedName, ordinal+1)), nil)
@@ -208,7 +235,7 @@ func ParseZip(data []byte, name string) (*ParsedArchive, error) {
 		if totalBytes > maxMM2TotalBytes {
 			return nil, newValidationError(name, fmt.Sprintf("archive exceeds the total uncompressed size limit (%d bytes)", maxMM2TotalBytes), ErrArchiveLimit)
 		}
-		entries = append(entries, zipMM2Entry{zone: zone, source: sourceLabel(decodedName, ordinal+1), sortName: decodedName, body: body})
+		entries = append(entries, zipMM2Entry{zone: zone, source: sourceLabel(decodedName, ordinal+1), sortName: decodedName, canonical: stem == zone, body: body})
 	}
 	if len(entries) == 0 {
 		return nil, newValidationError(name, "archive contains no .mm2 map files", nil)
@@ -223,37 +250,41 @@ func ParseZip(data []byte, name string) (*ParsedArchive, error) {
 		return entries[i].sortName < entries[j].sortName
 	})
 
-	pa := &ParsedArchive{Summary: ImportSummary{Name: name}}
+	// The room cap counts every parsed room, including those of entries skipped
+	// below: it bounds what this parse holds in memory.
+	parsedRooms := 0
 	for i := range entries {
-		remaining := maxImportedRooms - len(pa.Rooms)
 		var exceeded bool
-		entries[i].rooms, exceeded = parseMM2Limited(entries[i].zone, entries[i].body, remaining)
-		pa.Rooms = append(pa.Rooms, entries[i].rooms...)
-		pa.Summary.Zones = append(pa.Summary.Zones, entries[i].zone)
+		entries[i].rooms, exceeded = parseMM2Limited(entries[i].zone, entries[i].body, maxImportedRooms-parsedRooms)
+		parsedRooms += len(entries[i].rooms)
 		if exceeded {
-			pa.Summary.RoomCount = len(pa.Rooms)
 			return nil, newValidationError(name, fmt.Sprintf("archive contains more than %d rooms", maxImportedRooms), ErrArchiveLimit)
 		}
 	}
+
+	pa := &ParsedArchive{Summary: ImportSummary{Name: name}}
+	kept := selectZoneEntries(&pa.Summary, entries)
+	for _, entry := range kept {
+		pa.Rooms = append(pa.Rooms, entry.rooms...)
+		pa.Summary.Zones = append(pa.Summary.Zones, entry.zone)
+	}
 	pa.Summary.ZoneCount = len(pa.Summary.Zones)
 	pa.Summary.RoomCount = len(pa.Rooms)
-	validateArchive(pa, entries)
+	validateArchive(pa, kept)
+	if len(pa.Rooms) == 0 && len(pa.Summary.Conflicts) == 0 {
+		// Nothing to import: every entry is empty. Their skip notes become the
+		// reasons for the refusal.
+		pa.Summary.Warnings, pa.Summary.WarningsTruncated = nil, false
+		for _, entry := range entries {
+			addConflict(&pa.Summary, ImportConflict{Kind: "empty_zone", Zone: conflictZoneLabel(entry.zone), Source: entry.source})
+		}
+	}
 	if len(pa.Summary.Conflicts) > 0 {
 		return nil, &ValidationError{Message: "archive has conflicting or empty map entries", Summary: pa.Summary}
 	}
 
 	resolveSeams(pa)
 	return pa, nil
-}
-
-// decodeZipEntryName decodes a legacy filename before path.Base is applied, so
-// both directory components and basenames stay readable in conflict reports.
-func decodeZipEntryName(f *zip.File) string {
-	name := f.Name
-	if f.NonUTF8 && !utf8.ValidString(name) {
-		name = decodeCP1251([]byte(name))
-	}
-	return norm.NFC.String(name)
 }
 
 func sourceLabel(name string, ordinal int) string {
@@ -313,6 +344,14 @@ func validZoneName(zone string) bool {
 	return true
 }
 
+func addWarning(summary *ImportSummary, warning ImportWarning) {
+	if len(summary.Warnings) >= maxImportWarnings {
+		summary.WarningsTruncated = true
+		return
+	}
+	summary.Warnings = append(summary.Warnings, warning)
+}
+
 func addConflict(summary *ImportSummary, conflict ImportConflict) {
 	if len(summary.Conflicts) >= maxImportConflicts {
 		summary.ConflictsTruncated = true
@@ -321,28 +360,63 @@ func addConflict(summary *ImportSummary, conflict ImportConflict) {
 	summary.Conflicts = append(summary.Conflicts, conflict)
 }
 
+// selectZoneEntries returns the entries to import, in their sorted order, and
+// records a warning for each one it skips:
+//   - an entry without rooms (empty_zone). Its zone may still come from another
+//     entry that has rooms.
+//   - all but one of the entries with rooms that name the same zone, as "X.mm2"
+//     and "X .mm2" do after TrimSpace. The kept one is the first canonical entry
+//     ("X.mm2"), or the first entry when none is canonical. A byte-identical
+//     copy is noted as identical_zone, a differing one as duplicate_zone; both
+//     name the kept and the skipped source.
+//
+// Entries with an invalid zone name are kept so that validateArchive refuses
+// them. With one entry left per zone, a duplicate room can only come from
+// within one .mm2 file.
+func selectZoneEntries(summary *ImportSummary, entries []zipMM2Entry) []zipMM2Entry {
+	winner := make(map[string]int, len(entries))
+	for i, entry := range entries {
+		if !validZoneName(entry.zone) || len(entry.rooms) == 0 {
+			continue
+		}
+		if w, ok := winner[entry.zone]; !ok || (entry.canonical && !entries[w].canonical) {
+			winner[entry.zone] = i
+		}
+	}
+	kept := make([]zipMM2Entry, 0, len(winner))
+	for i, entry := range entries {
+		switch {
+		case !validZoneName(entry.zone):
+			kept = append(kept, entry)
+		case len(entry.rooms) == 0:
+			addWarning(summary, ImportWarning{Kind: "empty_zone", Zone: conflictZoneLabel(entry.zone), Source: entry.source})
+		case winner[entry.zone] == i:
+			kept = append(kept, entry)
+		default:
+			first := entries[winner[entry.zone]]
+			kind := "duplicate_zone"
+			if bytes.Equal(first.body, entry.body) {
+				kind = "identical_zone"
+			}
+			addWarning(summary, ImportWarning{Kind: kind, Zone: conflictZoneLabel(entry.zone), Source: first.source, OtherSource: entry.source})
+		}
+	}
+	return kept
+}
+
 // validateArchive mirrors the physical uniqueness that storage enforces for
 // rooms, but does it before CreateMapSet so a bad upload cannot create a partial
-// map set or devolve into a database-specific 500.
+// map set or devolve into a database-specific 500. entries are the ones
+// selectZoneEntries kept: one per valid zone, each with rooms.
 func validateArchive(pa *ParsedArchive, entries []zipMM2Entry) {
 	type roomKey struct {
 		zone    string
 		x, y, l int
 	}
-	firstZone := make(map[string]string, len(entries))
 	firstRoom := make(map[roomKey]string, len(pa.Rooms))
 	for _, entry := range entries {
 		if !validZoneName(entry.zone) {
 			addConflict(&pa.Summary, ImportConflict{Kind: "invalid_zone", Zone: conflictZoneLabel(entry.zone), Source: entry.source})
-			continue
-		}
-		if first, ok := firstZone[entry.zone]; ok {
-			addConflict(&pa.Summary, ImportConflict{Kind: "duplicate_zone", Zone: conflictZoneLabel(entry.zone), Source: first, OtherSource: entry.source})
-		} else {
-			firstZone[entry.zone] = entry.source
-		}
-		if len(entry.rooms) == 0 {
-			addConflict(&pa.Summary, ImportConflict{Kind: "empty_zone", Zone: conflictZoneLabel(entry.zone), Source: entry.source})
 			continue
 		}
 		for _, room := range entry.rooms {

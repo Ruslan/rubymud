@@ -1,0 +1,327 @@
+package mapimport
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/binary"
+	"hash/crc32"
+	"strings"
+	"testing"
+
+	"golang.org/x/text/encoding/charmap"
+)
+
+// rawZipEntry is one archive member written the way a legacy zipper does:
+// name holds the exact bytes of the header's name field.
+type rawZipEntry struct {
+	name    string
+	body    []byte
+	nonUTF8 bool
+	extra   []byte
+}
+
+func buildZipRaw(t *testing.T, entries []rawZipEntry) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, entry := range entries {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: entry.name, Method: zip.Deflate, NonUTF8: entry.nonUTF8, Extra: entry.extra})
+		if err != nil {
+			t.Fatalf("zip create %q: %v", entry.name, err)
+		}
+		if _, err := w.Write(entry.body); err != nil {
+			t.Fatalf("zip write %q: %v", entry.name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zip close: %v", err)
+	}
+	return buf.Bytes()
+}
+
+// cp866Name encodes name in the DOS/OEM Russian code page, which Windows
+// Explorer and many old zippers use for non-UTF-8 entry names.
+func cp866Name(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := charmap.CodePage866.NewEncoder().String(name)
+	if err != nil {
+		t.Fatalf("encode CP866 filename %q: %v", name, err)
+	}
+	return raw
+}
+
+func cp1251Name(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := charmap.Windows1251.NewEncoder().String(name)
+	if err != nil {
+		t.Fatalf("encode CP1251 filename %q: %v", name, err)
+	}
+	return raw
+}
+
+// unicodePathExtraField builds an Info-ZIP Unicode Path extra field (0x7075)
+// whose CRC covers rawName, the bytes in the header's name field.
+func unicodePathExtraField(rawName, unicodeName string) []byte {
+	field := make([]byte, 0, 9+len(unicodeName))
+	field = binary.LittleEndian.AppendUint16(field, 0x7075)
+	field = binary.LittleEndian.AppendUint16(field, uint16(5+len(unicodeName)))
+	field = append(field, 1)
+	field = binary.LittleEndian.AppendUint32(field, crc32.ChecksumIEEE([]byte(rawName)))
+	return append(field, unicodeName...)
+}
+
+func seamRoom(tag int8, hint, seam string) []byte {
+	b := newTPF0("TMudRoom2")
+	b.int8("Tag", tag)
+	b.shortStrProp("Hint", hint)
+	b.set("AutoMaps.Strings", []string{seam})
+	return b.bytes()
+}
+
+func TestParseZipDecodesCP866EntryNames(t *testing.T) {
+	data := buildZipRaw(t, []rawZipEntry{
+		{name: cp866Name(t, "Тихая Заводь.mm2"), body: seamRoom(1, "у воды", "Сырой Овраг 2|на север|5"), nonUTF8: true},
+		{name: cp866Name(t, "карты/Сырой Овраг 2.mm2"), body: synthRoom(5, "овраг"), nonUTF8: true},
+	})
+	pa, err := ParseZip(data, "cp866.zip")
+	if err != nil {
+		t.Fatalf("ParseZip: %v", err)
+	}
+	if got, want := pa.Summary.Zones, []string{"Сырой Овраг 2", "Тихая Заводь"}; !strSliceEq(got, want) {
+		t.Fatalf("zones = %q, want %q", got, want)
+	}
+	if pa.Summary.SeamCount != 1 || len(pa.Summary.Unresolved) != 0 {
+		t.Fatalf("seams = %d unresolved = %q, want the CP1251 seam to reach the CP866-named zone", pa.Summary.SeamCount, pa.Summary.Unresolved)
+	}
+}
+
+// A name built only from the letters р–я is valid text in both code pages
+// ("уют" in CP866 reads "гов" in CP1251). The archive's other names decide.
+func TestParseZipDecidesCodePageOncePerArchive(t *testing.T) {
+	data := buildZipRaw(t, []rawZipEntry{
+		{name: cp866Name(t, "уют.mm2"), body: synthRoom(1, "a"), nonUTF8: true},
+		{name: cp866Name(t, "Тихая Заводь.mm2"), body: synthRoom(1, "b"), nonUTF8: true},
+	})
+	pa, err := ParseZip(data, "cp866-pooled.zip")
+	if err != nil {
+		t.Fatalf("ParseZip: %v", err)
+	}
+	if got, want := pa.Summary.Zones, []string{"Тихая Заводь", "уют"}; !strSliceEq(got, want) {
+		t.Fatalf("zones = %q, want %q", got, want)
+	}
+}
+
+func TestParseZipStillDecodesCP1251EntryNames(t *testing.T) {
+	data := buildZipRaw(t, []rawZipEntry{
+		{name: cp1251Name(t, "Северный Тракт.mm2"), body: synthRoom(1, "a"), nonUTF8: true},
+		{name: cp1251Name(t, "Цель.mm2"), body: synthRoom(1, "b"), nonUTF8: true},
+		{name: cp1251Name(t, "сырой овраг.mm2"), body: synthRoom(1, "c"), nonUTF8: true},
+		{name: cp1251Name(t, "Старая Мельница №3.mm2"), body: synthRoom(1, "d"), nonUTF8: true},
+	})
+	pa, err := ParseZip(data, "cp1251-many.zip")
+	if err != nil {
+		t.Fatalf("ParseZip: %v", err)
+	}
+	if got, want := pa.Summary.Zones, []string{"Северный Тракт", "Старая Мельница №3", "Цель", "сырой овраг"}; !strSliceEq(got, want) {
+		t.Fatalf("zones = %q, want %q", got, want)
+	}
+}
+
+func TestLegacyNameCodePageForSingleNames(t *testing.T) {
+	for _, name := range []string{"Тихая Заводь", "Сырой Овраг 2", "Лес", "ёлки-палки", "Замок (старый)", "Мельница №3"} {
+		if got := decodeLegacyZipNames([]string{cp866Name(t, name)}); got[0] != name {
+			t.Errorf("CP866 %q decoded as %q", name, got[0])
+		}
+		if got := decodeLegacyZipNames([]string{cp1251Name(t, name)}); got[0] != name {
+			t.Errorf("CP1251 %q decoded as %q", name, got[0])
+		}
+	}
+}
+
+func TestParseZipPrefersUnicodePathExtraField(t *testing.T) {
+	raw := cp866Name(t, "Тихая Заводь.mm2")
+	data := buildZipRaw(t, []rawZipEntry{
+		// The extra field names the file differently from its legacy bytes; the
+		// field is authoritative when its CRC matches the legacy name.
+		{name: raw, body: synthRoom(1, "a"), nonUTF8: true, extra: unicodePathExtraField(raw, "Лесная Тропа.mm2")},
+	})
+	pa, err := ParseZip(data, "unicode-path.zip")
+	if err != nil {
+		t.Fatalf("ParseZip: %v", err)
+	}
+	if got, want := pa.Summary.Zones, []string{"Лесная Тропа"}; !strSliceEq(got, want) {
+		t.Fatalf("zones = %q, want %q", got, want)
+	}
+}
+
+func TestParseZipIgnoresUnicodePathExtraFieldWithStaleCRC(t *testing.T) {
+	raw := cp866Name(t, "Тихая Заводь.mm2")
+	// A tool renamed the entry without updating the extra field: the CRC was
+	// computed over another name, so the field must be ignored.
+	stale := unicodePathExtraField(cp866Name(t, "Старое Имя.mm2"), "Старое Имя.mm2")
+	data := buildZipRaw(t, []rawZipEntry{
+		{name: raw, body: synthRoom(1, "a"), nonUTF8: true, extra: stale},
+	})
+	pa, err := ParseZip(data, "stale-unicode-path.zip")
+	if err != nil {
+		t.Fatalf("ParseZip: %v", err)
+	}
+	if got, want := pa.Summary.Zones, []string{"Тихая Заводь"}; !strSliceEq(got, want) {
+		t.Fatalf("zones = %q, want %q", got, want)
+	}
+}
+
+func TestParseZipKeepsASCIINamesAmongLegacyNames(t *testing.T) {
+	data := buildZipRaw(t, []rawZipEntry{
+		{name: "Plain Zone.mm2", body: synthRoom(1, "a"), nonUTF8: true},
+		{name: cp866Name(t, "Тихая Заводь.mm2"), body: synthRoom(1, "b"), nonUTF8: true},
+		{name: "maps/zone-2.mm2", body: synthRoom(1, "c")},
+	})
+	pa, err := ParseZip(data, "ascii.zip")
+	if err != nil {
+		t.Fatalf("ParseZip: %v", err)
+	}
+	if got, want := pa.Summary.Zones, []string{"Plain Zone", "zone-2", "Тихая Заводь"}; !strSliceEq(got, want) {
+		t.Fatalf("zones = %q, want %q", got, want)
+	}
+}
+
+func TestParseZipSkipsEmptyZoneWithWarning(t *testing.T) {
+	data := buildZipRaw(t, []rawZipEntry{
+		{name: "Пустошь.mm2", body: []byte("no rooms here")},
+		{name: "Тихая Заводь.mm2", body: synthRoom(1, "a")},
+		{name: "Сырой Овраг.mm2", body: synthRoom(2, "b")},
+	})
+	pa, err := ParseZip(data, "empty-one.zip")
+	if err != nil {
+		t.Fatalf("ParseZip: %v", err)
+	}
+	if got, want := pa.Summary.Zones, []string{"Сырой Овраг", "Тихая Заводь"}; !strSliceEq(got, want) {
+		t.Fatalf("zones = %q, want %q", got, want)
+	}
+	if pa.Summary.ZoneCount != 2 || pa.Summary.RoomCount != 2 || len(pa.Rooms) != 2 {
+		t.Fatalf("summary = %+v, want two zones with two rooms", pa.Summary)
+	}
+	if len(pa.Summary.Conflicts) != 0 {
+		t.Fatalf("conflicts = %+v, want none", pa.Summary.Conflicts)
+	}
+	if len(pa.Summary.Warnings) != 1 {
+		t.Fatalf("warnings = %+v, want one empty-zone warning", pa.Summary.Warnings)
+	}
+	w := pa.Summary.Warnings[0]
+	if w.Kind != "empty_zone" || w.Zone != "Пустошь" || !strings.HasPrefix(w.Source, "Пустошь.mm2 [entry 1 ") || w.OtherSource != "" {
+		t.Fatalf("warning = %+v, want empty_zone for Пустошь.mm2", w)
+	}
+}
+
+func TestParseZipCollapsesIdenticalDuplicateZones(t *testing.T) {
+	body := append(synthRoomAt(1, 0, 0, "a"), synthRoomAt(2, 1, 0, "b")...)
+	data := buildZipRaw(t, []rawZipEntry{
+		{name: "Тихая Заводь.mm2", body: body},
+		{name: "Тихая Заводь .mm2", body: body},
+	})
+	pa, err := ParseZip(data, "identical.zip")
+	if err != nil {
+		t.Fatalf("ParseZip: %v", err)
+	}
+	if got, want := pa.Summary.Zones, []string{"Тихая Заводь"}; !strSliceEq(got, want) {
+		t.Fatalf("zones = %q, want %q", got, want)
+	}
+	if pa.Summary.RoomCount != 2 || len(pa.Rooms) != 2 {
+		t.Fatalf("rooms = %d, want the copy imported once", pa.Summary.RoomCount)
+	}
+	if len(pa.Summary.Warnings) != 1 {
+		t.Fatalf("warnings = %+v, want one identical-copy note", pa.Summary.Warnings)
+	}
+	w := pa.Summary.Warnings[0]
+	if w.Kind != "identical_zone" || w.Zone != "Тихая Заводь" ||
+		!strings.HasPrefix(w.Source, "Тихая Заводь.mm2 [") || !strings.HasPrefix(w.OtherSource, "Тихая Заводь .mm2 [") {
+		t.Fatalf("warning = %+v, want identical_zone keeping the canonical name", w)
+	}
+}
+
+func TestParseZipKeepsCanonicalNameOfDifferingDuplicateZones(t *testing.T) {
+	data := buildZipRaw(t, []rawZipEntry{
+		// "Тихая Заводь .mm2" sorts before "Тихая Заводь.mm2" (space < dot), so
+		// the canonical name wins over the earlier position.
+		{name: "Тихая Заводь .mm2", body: synthRoom(7, "лишняя")},
+		{name: "Тихая Заводь.mm2", body: append(synthRoomAt(7, 0, 0, "главная"), synthRoomAt(8, 1, 0, "вторая")...)},
+		{name: "Сырой Овраг.mm2", body: seamRoom(1, "овраг", "Тихая Заводь|на восток|8")},
+	})
+	pa, err := ParseZip(data, "differing.zip")
+	if err != nil {
+		t.Fatalf("ParseZip: %v", err)
+	}
+	if got, want := pa.Summary.Zones, []string{"Сырой Овраг", "Тихая Заводь"}; !strSliceEq(got, want) {
+		t.Fatalf("zones = %q, want %q", got, want)
+	}
+	if pa.Summary.RoomCount != 3 {
+		t.Fatalf("rooms = %d, want 1 + 2 from the canonical file", pa.Summary.RoomCount)
+	}
+	for _, room := range pa.Rooms {
+		if room.Hint == "лишняя" {
+			t.Fatalf("room %+v came from the skipped file", room)
+		}
+	}
+	if pa.Summary.SeamCount != 1 || len(pa.Summary.Unresolved) != 0 {
+		t.Fatalf("seams = %d unresolved = %q, want the seam to resolve in the kept file", pa.Summary.SeamCount, pa.Summary.Unresolved)
+	}
+	if len(pa.Summary.Warnings) != 1 {
+		t.Fatalf("warnings = %+v, want one duplicate warning", pa.Summary.Warnings)
+	}
+	w := pa.Summary.Warnings[0]
+	if w.Kind != "duplicate_zone" || w.Zone != "Тихая Заводь" ||
+		!strings.HasPrefix(w.Source, "Тихая Заводь.mm2 [") || !strings.HasPrefix(w.OtherSource, "Тихая Заводь .mm2 [") {
+		t.Fatalf("warning = %+v, want kept Тихая Заводь.mm2 and skipped Тихая Заводь .mm2", w)
+	}
+}
+
+// Two canonical names for one zone: the first in the deterministic order wins.
+func TestParseZipKeepsFirstOfEquallyCanonicalDuplicateZones(t *testing.T) {
+	data := buildZipRaw(t, []rawZipEntry{
+		{name: "b/Тихая Заводь.mm2", body: synthRoom(1, "второй")},
+		{name: "a/Тихая Заводь.mm2", body: synthRoom(1, "первый")},
+	})
+	pa, err := ParseZip(data, "equal.zip")
+	if err != nil {
+		t.Fatalf("ParseZip: %v", err)
+	}
+	if len(pa.Rooms) != 1 || pa.Rooms[0].Hint != "первый" {
+		t.Fatalf("rooms = %+v, want the room of a/Тихая Заводь.mm2", pa.Rooms)
+	}
+	if len(pa.Summary.Warnings) != 1 || !strings.HasPrefix(pa.Summary.Warnings[0].Source, "a/") || !strings.HasPrefix(pa.Summary.Warnings[0].OtherSource, "b/") {
+		t.Fatalf("warnings = %+v, want a/ kept and b/ skipped", pa.Summary.Warnings)
+	}
+}
+
+// An empty copy never displaces a copy with rooms.
+func TestParseZipPrefersDuplicateWithRoomsOverEmptyCanonicalCopy(t *testing.T) {
+	data := buildZipRaw(t, []rawZipEntry{
+		{name: "Тихая Заводь.mm2", body: []byte("empty")},
+		{name: "Тихая Заводь .mm2", body: synthRoom(1, "единственная")},
+	})
+	pa, err := ParseZip(data, "empty-canonical.zip")
+	if err != nil {
+		t.Fatalf("ParseZip: %v", err)
+	}
+	if len(pa.Rooms) != 1 || pa.Rooms[0].Zone != "Тихая Заводь" {
+		t.Fatalf("rooms = %+v, want the room of the non-empty copy", pa.Rooms)
+	}
+	if len(pa.Summary.Warnings) != 1 || pa.Summary.Warnings[0].Kind != "empty_zone" {
+		t.Fatalf("warnings = %+v, want one empty_zone warning", pa.Summary.Warnings)
+	}
+}
+
+func TestParseZipBoundsWarningList(t *testing.T) {
+	entries := []rawZipEntry{{name: "full.mm2", body: synthRoom(1, "a")}}
+	for i := 0; i < maxImportWarnings+5; i++ {
+		entries = append(entries, rawZipEntry{name: "empty" + strings.Repeat("x", i) + ".mm2", body: []byte("none")})
+	}
+	pa, err := ParseZip(buildZipRaw(t, entries), "many-empty.zip")
+	if err != nil {
+		t.Fatalf("ParseZip: %v", err)
+	}
+	if len(pa.Summary.Warnings) != maxImportWarnings || !pa.Summary.WarningsTruncated {
+		t.Fatalf("warnings = %d truncated = %v, want cap %d and truncated", len(pa.Summary.Warnings), pa.Summary.WarningsTruncated, maxImportWarnings)
+	}
+}
