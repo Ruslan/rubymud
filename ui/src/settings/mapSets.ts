@@ -22,10 +22,13 @@ export function formatMapImportConflict(conflict: {
   source?: string;
   other_source?: string;
 }, i18n: SettingsMapperI18n = settingsMapperI18n): string {
-  const kind = conflict.kind === 'duplicate_zone'
-    ? i18n.t('duplicateZone')
-    : conflict.kind === 'duplicate_room' ? i18n.t('duplicateRoom') : conflict.kind;
-  const parts = [kind];
+  const kinds: Record<string, string> = {
+    duplicate_zone: i18n.t('duplicateZone'),
+    duplicate_room: i18n.t('duplicateRoom'),
+    empty_zone: i18n.t('emptyZone'),
+    invalid_zone: i18n.t('invalidZone'),
+  };
+  const parts = [kinds[conflict.kind] ?? conflict.kind];
   if (conflict.zone) parts.push(conflict.zone);
   // Coordinates identify a room collision. A duplicate zone has no meaningful
   // room coordinate, and showing its zero-value tuple is misleading.
@@ -33,6 +36,22 @@ export function formatMapImportConflict(conflict: {
   if (conflict.source) parts.push(i18n.t('conflictFirst', { source: conflict.source }));
   if (conflict.other_source) parts.push(i18n.t('conflictAgain', { source: conflict.other_source }));
   return parts.join(' - ');
+}
+
+// A warning names a .mm2 file the import skipped while importing the rest of
+// the archive. For a duplicate, source is the kept file and other_source the
+// skipped one.
+export function formatMapImportWarning(warning: {
+  kind: string;
+  zone?: string;
+  source?: string;
+  other_source?: string;
+}, i18n: SettingsMapperI18n = settingsMapperI18n): string {
+  const values = { zone: warning.zone ?? '', source: warning.source ?? '', other: warning.other_source ?? '' };
+  if (warning.kind === 'empty_zone') return i18n.t('warningEmptyZone', values);
+  if (warning.kind === 'duplicate_zone') return i18n.t('warningDuplicateZone', values);
+  if (warning.kind === 'identical_zone') return i18n.t('warningIdenticalZone', values);
+  return [warning.kind, warning.zone, warning.source, warning.other_source].filter(Boolean).join(' - ');
 }
 
 export class MapSetListRevision {

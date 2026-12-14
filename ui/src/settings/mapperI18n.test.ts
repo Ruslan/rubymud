@@ -11,7 +11,7 @@ import {
   settingsMapperPluralKeys,
   settingsMapperPluralPlaceholders,
 } from './mapperI18n';
-import { formatMapImportConflict, mapArchiveFileError } from './mapSets';
+import { formatMapImportConflict, formatMapImportWarning, mapArchiveFileError } from './mapSets';
 import { LEGACY_REFUSAL_PATTERNS, mapperProfileLabel, mapperProvenanceLabel, mapperProvenanceNote } from './mapperProfileForm';
 
 describe('settings mapper i18n catalog', () => {
@@ -33,6 +33,14 @@ describe('settings mapper i18n catalog', () => {
       kind: 'duplicate_zone', zone: 'Север', x: 0, y: 0, l: 0,
       source: 'сырой.mm2', other_source: 'again.mm2',
     }, ru)).toBe('дубликат зоны - Север - первый источник: сырой.mm2 - повторно: again.mm2');
+    expect(formatMapImportConflict({ kind: 'empty_zone', zone: 'Север', x: 0, y: 0, l: 0, source: 'Север.mm2' }, ru))
+      .toBe('зона без комнат - Север - первый источник: Север.mm2');
+    expect(formatMapImportWarning({ kind: 'empty_zone', zone: 'Север', source: 'Север.mm2' }, ru))
+      .toBe('Север.mm2: нет комнат, файл пропущен');
+    expect(formatMapImportWarning({ kind: 'duplicate_zone', zone: 'Север', source: 'Север.mm2', other_source: 'Север .mm2' }, ru))
+      .toBe('зона Север: импортирован Север.mm2, пропущен Север .mm2 (содержимое отличается)');
+    expect(formatMapImportWarning({ kind: 'identical_zone', zone: 'Север', source: 'Север.mm2', other_source: 'Север .mm2' }, ru))
+      .toBe('зона Север: Север .mm2 — копия Север.mm2, импортирована один раз');
     const profile = { name: 'diku-en', title: 'Diku English', builtin: true, provenance: 'Verified' } as never;
     expect(mapperProfileLabel(profile, ru)).toBe('Diku English (встроенный)');
     expect(mapperProvenanceNote(profile, ru)).toBe('Проверен — испытан на реальном сервере.');
@@ -193,12 +201,12 @@ describe('settings mapper i18n catalog', () => {
     const mapSetsTree = ts.createSourceFile(mapSetsPath, readFileSync(mapSetsPath, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
     const mapSetValues = new Set<string>();
     mapSetsTree.forEachChild((node) => {
-      if (ts.isFunctionDeclaration(node) && ['mapArchiveFileError', 'importFailureMessage', 'formatMapImportConflict'].includes(node.name?.text ?? '')) {
+      if (ts.isFunctionDeclaration(node) && ['mapArchiveFileError', 'importFailureMessage', 'formatMapImportConflict', 'formatMapImportWarning'].includes(node.name?.text ?? '')) {
         collectStrings(node, mapSetValues);
       }
     });
     expect([...mapSetValues].sort()).toEqual([
-      '.zip', 'duplicate_room', 'duplicate_zone', 'error', 'object', 'string',
+      '.zip', 'duplicate_room', 'duplicate_zone', 'empty_zone', 'error', 'identical_zone', 'object', 'string',
     ].sort());
 
     const profilePath = resolve(process.cwd(), 'src/settings/mapperProfileForm.ts');

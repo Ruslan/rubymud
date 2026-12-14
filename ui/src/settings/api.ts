@@ -227,6 +227,15 @@ export type MapImportConflict = {
   other_source?: string;
 };
 
+// A .mm2 file the import skipped: empty_zone (no rooms), duplicate_zone or
+// identical_zone (another file of the same zone, source, was imported).
+export type MapImportWarning = {
+  kind: string;
+  zone?: string;
+  source?: string;
+  other_source?: string;
+};
+
 export type MapImportSummary = {
   id: number;
   name: string;
@@ -236,6 +245,8 @@ export type MapImportSummary = {
   unresolved: string[];
   conflicts: MapImportConflict[];
   conflicts_truncated?: boolean;
+  warnings?: MapImportWarning[];
+  warnings_truncated?: boolean;
   // Set when the import also made the set this session's active one.
   active_session_id?: number;
   // Set when that activation failed; the import itself was kept.

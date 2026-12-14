@@ -200,6 +200,78 @@ describe('MapSetsSection', () => {
     expect(result).toContain('Imported, but not made active for session Test Realm: session 3 not found');
   });
 
+  const partialImport = () => imported({
+    zone_count: 1,
+    warnings: [
+      { kind: 'empty_zone', zone: 'Пустошь', source: 'Пустошь.mm2 [entry 1 aa]' },
+      { kind: 'duplicate_zone', zone: 'Заводь', source: 'Заводь.mm2 [entry 3 bb]', other_source: 'Заводь .mm2 [entry 2 cc]' },
+      { kind: 'identical_zone', zone: 'Овраг', source: 'Овраг.mm2 [entry 4 dd]', other_source: 'Овраг .mm2 [entry 5 ee]' },
+    ],
+    warnings_truncated: true,
+  });
+
+  it('lists the files an import skipped', async () => {
+    api.fetchMapSets.mockResolvedValue([]);
+    api.importMapSet.mockResolvedValue(partialImport());
+    target = document.createElement('div');
+    document.body.append(target);
+    component = mount(MapSetsSection, { target });
+    await settle();
+
+    chooseArchive();
+    await tick();
+    importButton().click();
+    await settle();
+    const result = target.querySelector('.map-import-result')!;
+    expect(result.textContent).toContain('Skipped files:');
+    expect(Array.from(result.querySelectorAll('li')).map((li) => li.textContent)).toEqual([
+      'Пустошь.mm2 [entry 1 aa]: no rooms, skipped',
+      'zone Заводь: imported Заводь.mm2 [entry 3 bb], skipped Заводь .mm2 [entry 2 cc] (different contents)',
+      'zone Овраг: Овраг .mm2 [entry 5 ee] is a copy of Овраг.mm2 [entry 4 dd], imported once',
+    ]);
+    expect(result.textContent).toContain('The list of skipped files was truncated.');
+  });
+
+  it('lists the files an import skipped in Russian', async () => {
+    api.fetchMapSets.mockResolvedValue([]);
+    api.importMapSet.mockResolvedValue(partialImport());
+    target = document.createElement('div');
+    document.body.append(target);
+    component = mount(MapSetsSection, { target, props: { locale: 'ru' } });
+    await settle();
+
+    chooseArchive();
+    await tick();
+    Array.from(target.querySelectorAll('button')).find((button) => button.textContent?.includes('Импортировать ZIP'))!.click();
+    await settle();
+    const result = target.querySelector('.map-import-result')!;
+    expect(result.textContent).toContain('Пропущенные файлы:');
+    expect(Array.from(result.querySelectorAll('li')).map((li) => li.textContent)).toEqual([
+      'Пустошь.mm2 [entry 1 aa]: нет комнат, файл пропущен',
+      'зона Заводь: импортирован Заводь.mm2 [entry 3 bb], пропущен Заводь .mm2 [entry 2 cc] (содержимое отличается)',
+      'зона Овраг: Овраг .mm2 [entry 5 ee] — копия Овраг.mm2 [entry 4 dd], импортирована один раз',
+    ]);
+    expect(result.textContent).toContain('Список пропущенных файлов сокращён.');
+  });
+
+  it('shows no skipped-file list for a clean import', async () => {
+    api.fetchMapSets.mockResolvedValue([]);
+    api.importMapSet.mockResolvedValue(imported({ warnings: [], warnings_truncated: false }));
+    target = document.createElement('div');
+    document.body.append(target);
+    component = mount(MapSetsSection, { target });
+    await settle();
+
+    chooseArchive();
+    await tick();
+    importButton().click();
+    await settle();
+    const result = target.querySelector('.map-import-result')!;
+    expect(result.textContent).toContain('glade');
+    expect(result.textContent).not.toContain('Skipped files:');
+    expect(result.querySelector('li')).toBeNull();
+  });
+
   it('names the session in Russian', async () => {
     api.fetchMapSets.mockResolvedValue([]);
     target = document.createElement('div');

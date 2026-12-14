@@ -10,7 +10,7 @@
     MapImportSummary,
     MapSet,
   } from './api';
-  import { formatMapImportConflict, importFailureMessage, mapArchiveFileError, MapSetListRevision } from './mapSets';
+  import { formatMapImportConflict, formatMapImportWarning, importFailureMessage, mapArchiveFileError, MapSetListRevision } from './mapSets';
   import { readBootLocale, type Locale } from '../i18n';
   import { createSettingsMapperI18n } from './mapperI18n';
 
@@ -159,6 +159,15 @@
         <p>{i18n.t('conflicts', { conflicts: summary.conflicts.map((conflict) => formatMapImportConflict(conflict, i18n)).join('; ') })}</p>
       {/if}
       {#if summary.conflicts_truncated}<p>{i18n.t('conflictTruncated')}</p>{/if}
+      {#if summary.warnings?.length}
+        <p class="map-import-warnings-title">{i18n.t('importWarnings')}</p>
+        <ul class="map-import-warnings">
+          {#each summary.warnings as warning}
+            <li>{formatMapImportWarning(warning, i18n)}</li>
+          {/each}
+        </ul>
+      {/if}
+      {#if summary.warnings_truncated}<p>{i18n.t('warningsTruncated')}</p>{/if}
     </section>
   {/if}
 
