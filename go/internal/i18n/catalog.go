@@ -1,6 +1,7 @@
 // Package i18n provides the small, dependency-free catalog used by authored
-// RubyMUD messages. Game output, map data and commands must never pass through
-// this package.
+// RubyMUD messages, and the interface-language setting with its system
+// detection (language.go). Game output, map data and commands must never pass
+// through this package.
 package i18n
 
 import (
