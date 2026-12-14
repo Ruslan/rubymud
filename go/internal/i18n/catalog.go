@@ -367,7 +367,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperRouteSummaryDoors:            "дверей: {count} (открытие включено в путь)",
 		MapperRouteSummaryLocked:           "⚠ заперто по умолчанию: {count}",
 		MapperRouteSummaryPhrases:          "проходов фразой: {count}",
-		MapperRouteSummaryDeathTraps:       "⚠ death trap на пути: {count}",
+		MapperRouteSummaryDeathTraps:       "⚠ ДТ на пути: {count}",
 		MapperRecordNoLiveRoom:             "живая комната ещё не получена — войдите в комнату или осмотритесь",
 		MapperRecordPositionUnknown:        "позиция неизвестна — сначала «Я здесь»",
 		MapperRecordPositionLost:           "позиция потеряна (🔴) — живая комната описывает не эту клетку; сначала «Я здесь»",
