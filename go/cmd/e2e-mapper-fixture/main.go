@@ -29,6 +29,7 @@ func main() {
 	mapDebts := flag.Bool("map-debts", false, "seed the loop plus a Room 1 corridor, a placed leaf annex and a legacy screen overlap")
 	walk := flag.String("walk", "", "seed only the start room of this walk fixture (e2e/fixtures/walks)")
 	walkEmpty := flag.Bool("walk-empty", false, "with --walk: seed an empty editable map set (from-scratch demo)")
+	brief := flag.Bool("brief", false, "seed the brief-mode gallery with full descriptions")
 	flag.Parse()
 	if *runDir == "" || *dbPath == "" {
 		fatal(fmt.Errorf("--run-dir and --db are required"))
@@ -37,6 +38,7 @@ func main() {
 		RunDir: *runDir, DBPath: *dbPath, MUDHost: *mudHost, MUDPort: *mudPort,
 		Autorecord: *autorecord, OneWayRavine: *oneWayRavine, DynamicCrate: *dynamicCrate, HiddenHatch: *hiddenHatch,
 		DoorCorridor: *doorCorridor, DeathTrap: *deathTrap, DeathTrapTarget: *deathTrapTarget, NoFly: *noFly, NoMapSet: *noMapSet, MapDebts: *mapDebts, WalkFixture: *walk, WalkEmpty: *walkEmpty,
+		Brief: *brief,
 	})
 	if err != nil {
 		fatal(err)

@@ -55,6 +55,9 @@ type Options struct {
 	// WalkEmpty seeds an empty editable map set instead (the from-scratch
 	// demo): the walk's first room is recorded by the player.
 	WalkEmpty bool
+	// Brief seeds the whole brief-mode gallery (fiveroom brief.go) with full
+	// descriptions, as a map recorded in full mode holds it.
+	Brief bool
 }
 
 // Map-only rooms of the MapDebts fixture. The fake MUD never leads there.
@@ -143,6 +146,9 @@ func Seed(opts Options) (Result, error) {
 		if opts.WalkEmpty {
 			rooms = nil
 		}
+	} else if opts.Brief {
+		rooms = briefRooms()
+		archive = "e2e-brief-gallery"
 	} else if opts.OneWayRavine {
 		rooms = ravineRooms()
 		archive = "e2e-ravine-one-way"
@@ -262,6 +268,13 @@ func Seed(opts Options) (Result, error) {
 			2: {Zone: fiveroom.RavineZone, X: 0, Y: -1, L: 0},
 		}
 	}
+	if opts.Brief {
+		resultRooms = map[int]storage.EdgeCell{}
+		for _, id := range fiveroom.BriefRoomIDs() {
+			_, x, y, l, _ := fiveroom.BriefRoom(id)
+			resultRooms[id] = storage.EdgeCell{Zone: fiveroom.BriefZone, X: x, Y: y, L: l}
+		}
+	}
 	if opts.DynamicCrate {
 		resultRooms = map[int]storage.EdgeCell{
 			1: {Zone: fiveroom.CrateZone, X: 0, Y: 0, L: 0},
@@ -365,6 +378,23 @@ func hatchRooms() []storage.Room {
 		pipeRoomAt(fiveroom.HatchZone, 4, -1, 0, 0, "Узкий тоннель", "Прямой тесный тоннель ведёт строго к северу.", "N S", (1<<0)|(1<<1)),
 		roomAt(fiveroom.HatchZone, 5, -2, 0, 0, "Конец тоннеля", "Тоннель заканчивается небольшой площадкой.", "S", []string{"S"}, 1<<1),
 	}
+}
+
+// briefRooms is the brief-mode gallery as a full-mode map holds it: every room
+// with its description, linked by its exits.
+func briefRooms() []storage.Room {
+	bits := map[string]int{"N": 1 << 0, "S": 1 << 1, "E": 1 << 2, "W": 1 << 3, "U": 1 << 4, "D": 1 << 5}
+	var rooms []storage.Room
+	for _, id := range fiveroom.BriefRoomIDs() {
+		r, x, y, l, _ := fiveroom.BriefRoom(id)
+		dirs, _ := mapimport.NormExits(r.Exits)
+		ch := 0
+		for _, d := range dirs {
+			ch |= bits[d]
+		}
+		rooms = append(rooms, roomAt(fiveroom.BriefZone, id, x, y, l, r.Hint, r.Desc, r.Exits, dirs, ch))
+	}
+	return rooms
 }
 
 func doorRooms() []storage.Room {

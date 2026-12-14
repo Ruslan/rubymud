@@ -28,6 +28,10 @@ export type LiveStackOptions = {
   deathTrap?: boolean;
   // Hold back each step's room block this long (ms), as a lagging MUD.
   moveReplyDelayMs?: number;
+  // RMUD's brief mode: the fake MUD answers a step with the room's name and
+  // exits only and a look with the full room (fiveroom brief.go); the whole
+  // gallery is seeded with its descriptions.
+  brief?: boolean;
   // With deathTrap: the ledge and the target beyond the deadly cell are on the
   // map too, and the deadly cell is marked; the detour is not.
   deathTrapTarget?: boolean;
@@ -123,6 +127,7 @@ export class LiveStack {
         ...(options.deathTrap ? ["--death-trap"] : []),
         ...(options.noFly ? ["--no-fly"] : []),
         ...(options.moveReplyDelayMs ? ["--move-reply-delay-ms", String(options.moveReplyDelayMs)] : []),
+        ...(options.brief ? ["--brief"] : []),
       ], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] });
     emulator.stderr!.pipe(createWriteStream(join(artifactsDir, "emulator.log")));
     const ready = await readJSONLine(emulator, 10_000) as { ready: boolean; host: string; port: number; control_port?: number };
@@ -148,6 +153,7 @@ export class LiveStack {
       if (options.noFly) seedArgs.push("--no-fly");
       if (options.noMapSet || options.scriptMud) seedArgs.push("--no-map-set");
       if (options.mapDebts) seedArgs.push("--map-debts");
+      if (options.brief) seedArgs.push("--brief");
       if (options.walkFixture) seedArgs.push("--walk", resolve(repoRoot, options.walkFixture));
       if (options.walkFixture && options.emptyMapSet) seedArgs.push("--walk-empty");
       const output = execFileSync(join(repoRoot, "bin", "e2e-mapper-fixture"), seedArgs, { cwd: repoRoot, encoding: "utf8", timeout: 15_000 });

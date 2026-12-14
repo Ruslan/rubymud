@@ -28,6 +28,7 @@ func main() {
 	deathTrap := flag.Bool("death-trap", false, "a ledge whose north is a deadly room that ends the game")
 	noFly := flag.Bool("no-fly", false, "with --death-trap: a chasm west of the yard whose middle kills unless flying")
 	moveReplyDelayMS := flag.Int("move-reply-delay-ms", 0, "hold back each step's room block this long, as a lagging MUD")
+	brief := flag.Bool("brief", false, "brief mode: steps print name and exits only, a look the full room; prompts end with IAC GA")
 	flag.Parse()
 	if *trace == "" {
 		fatal(fmt.Errorf("--trace is required"))
@@ -40,6 +41,7 @@ func main() {
 		DarkRoom: *darkRoom, RoomBoundary: *roomBoundary, OneWayRavine: *oneWayRavine, DynamicCrate: *dynamicCrate, HiddenHatch: *hiddenHatch,
 		DoorCorridor: *doorCorridor, DeathTrap: *deathTrap, NoFly: *noFly,
 		MoveReplyDelay: time.Duration(*moveReplyDelayMS) * time.Millisecond,
+		Brief:          *brief,
 	})
 	if err != nil {
 		fatal(err)

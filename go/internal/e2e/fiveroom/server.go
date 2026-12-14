@@ -65,6 +65,10 @@ type Options struct {
 	// MoveReplyDelay holds back the room block answering a step, as a lagging
 	// MUD does, so a client sees the step unconfirmed for that long.
 	MoveReplyDelay time.Duration
+	// Brief serves the brief-mode gallery (brief.go): steps answer with the
+	// room's name and exits only, a look with the full room, and every answer
+	// ends with a prompt closed by IAC GA.
+	Brief bool
 }
 
 func Listen(addr, tracePath string) (*Server, error) {
@@ -134,7 +138,11 @@ func (s *Server) handleConnection(conn net.Conn, connectionID uint64) {
 		_ = conn.Close()
 	}()
 
-	world := NewWorldWithOptions(WorldOptions{OneWayRavine: s.options.OneWayRavine, DynamicCrate: s.options.DynamicCrate, HiddenHatch: s.options.HiddenHatch, DoorCorridor: s.options.DoorCorridor, DeathTrap: s.options.DeathTrap, NoFly: s.options.NoFly})
+	world := NewWorldWithOptions(WorldOptions{OneWayRavine: s.options.OneWayRavine, DynamicCrate: s.options.DynamicCrate, HiddenHatch: s.options.HiddenHatch, DoorCorridor: s.options.DoorCorridor, DeathTrap: s.options.DeathTrap, NoFly: s.options.NoFly, Brief: s.options.Brief})
+	if s.options.Brief {
+		s.serveBrief(conn, connectionID, world)
+		return
+	}
 	lit := s.options.DarkRoom == 0
 	if err := s.writeObservedRoom(conn, world.Current(), lit); err != nil {
 		return
@@ -237,6 +245,66 @@ func (s *Server) handleConnection(conn net.Conn, connectionID uint64) {
 			time.Sleep(s.options.MoveReplyDelay)
 		}
 		if err := s.writeObservedRoom(conn, room, lit); err != nil {
+			return
+		}
+	}
+}
+
+// serveBrief plays the brief-mode gallery on one connection: the full start
+// room on connect, then one answer per command, each closed by a blank line and
+// a prompt that ends with IAC GA.
+func (s *Server) serveBrief(conn net.Conn, connectionID uint64, world *World) {
+	tick := 0
+	answer := func(lines ...string) error {
+		tick++
+		text := "\r\n" + BriefPrompt(world.Current(), tick) + "\xff\xf9"
+		if len(lines) > 0 {
+			text = strings.Join(lines, "\r\n") + "\r\n" + text
+		}
+		if err := conn.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
+			return err
+		}
+		_, err := io.WriteString(conn, text)
+		return err
+	}
+	if err := answer(FullRoomLines(world.Current())...); err != nil {
+		return
+	}
+	reader := bufio.NewReaderSize(conn, maxCommandBytes+16)
+	for {
+		command, err := readCommand(conn, reader)
+		if err != nil {
+			return
+		}
+		if command == "" {
+			continue
+		}
+		from := world.Current().ID
+		trace := func(to int, moved bool) error {
+			return s.appendTrace(TraceEntry{Sequence: s.nextSequence.Add(1), ConnectionID: connectionID, From: from, Command: command, To: to, Moved: moved, AtUnixMilli: time.Now().UnixMilli()})
+		}
+		var lines []string
+		if strings.EqualFold(command, "scan") {
+			err = trace(from, false) // OBS's probe: nothing to see beyond
+		} else if IsBriefLook(command) {
+			err = trace(from, false)
+			lines = FullRoomLines(world.Current())
+		} else if room, message, recalled := world.BriefRecall(command); recalled {
+			err = trace(room.ID, true)
+			lines = append([]string{message}, BriefRoomLines(room)...)
+		} else {
+			room, moved := world.Apply(command)
+			err = trace(room.ID, moved)
+			if moved {
+				lines = BriefRoomLines(room)
+			} else {
+				lines = []string{"Вы не можете идти в этом направлении."}
+			}
+		}
+		if err != nil {
+			return
+		}
+		if err := answer(lines...); err != nil {
 			return
 		}
 	}

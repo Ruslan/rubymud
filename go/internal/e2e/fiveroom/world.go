@@ -75,6 +75,9 @@ type WorldOptions struct {
 	// kills a character who walks in without flying, and lets a flying one pass.
 	// FlightCommand answers the flight and affects commands.
 	NoFly bool
+	// Brief is the brief-mode gallery (brief.go): steps print name and exits
+	// only, a look prints the full room, and two recall items move the player.
+	Brief bool
 }
 
 type World struct {
@@ -93,6 +96,9 @@ func NewWorldWithOptions(options WorldOptions) *World {
 }
 
 func (w *World) Current() Room {
+	if w.options.Brief {
+		return briefRooms[w.current]
+	}
 	if w.options.DynamicCrate {
 		room := crateRooms[w.current]
 		if w.current == 1 && w.crateMoved {
@@ -220,8 +226,8 @@ func (w *World) ApplyAction(command string) bool {
 // ScanLines returns the RMUD-shaped surroundings response for the current room.
 // It is presentation truth from the fake MUD, not mapper/storage data.
 func (w *World) ScanLines() []string {
-	if w.options.HiddenHatch || w.options.DoorCorridor {
-		return nil // concealed passages / a closed door: nothing to see beyond
+	if w.options.HiddenHatch || w.options.DoorCorridor || w.options.Brief {
+		return nil // concealed passages / a closed door / the brief gallery: nothing to see beyond
 	}
 	if w.options.DeathTrap {
 		return deathTrapScan[w.current]
@@ -254,6 +260,9 @@ func (w *World) ScanLines() []string {
 }
 
 func (w *World) transitions() map[int]map[string]int {
+	if w.options.Brief {
+		return briefTransitions
+	}
 	if w.options.DynamicCrate {
 		if w.crateMoved {
 			return crateTransitionsRevealed
