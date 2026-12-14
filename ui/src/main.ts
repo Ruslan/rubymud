@@ -862,6 +862,7 @@ function attachSocketHandlers(target: WebSocket) {
         hint: message.room_hint ?? "",
         desc: message.room_desc ?? "",
         exits: message.room_exits ?? "",
+        brief: message.room_brief === true,
       });
     }
 

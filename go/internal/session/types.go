@@ -23,6 +23,7 @@ type ServerMsg struct {
 	RoomHint             string         `json:"room_hint,omitempty"`
 	RoomDesc             string         `json:"room_desc,omitempty"`
 	RoomExits            string         `json:"room_exits,omitempty"`
+	RoomBrief            bool           `json:"room_brief,omitempty"`
 	Confidence           string         `json:"confidence,omitempty"`
 	PendingMoves         int            `json:"pending_moves,omitempty"`
 	PositionValid        bool           `json:"position_valid,omitempty"`

@@ -116,6 +116,8 @@ func mapperRecordingReasonKey(reason string) (appi18n.Key, bool) {
 		return appi18n.MapperRecordingAnchorRequired, true
 	case "complete live room required":
 		return appi18n.MapperRecordingLiveRoomRequired, true
+	case session.MapRecordingBriefLiveRoomReason:
+		return appi18n.MapperRecordingBriefLiveRoom, true
 	case "reconciliation apply is in progress":
 		return appi18n.MapperRecordingReconcileInProgress, true
 	case "room autorecord requires an editable map set":
@@ -390,6 +392,8 @@ func mapperRecordingRuntimeReason(reason string) (appi18n.Key, map[string]any, s
 		return appi18n.MapperRecordingPendingTimeout, nil, ""
 	case "room obscured; restore visibility and restart OBS":
 		return appi18n.MapperRecordingObscured, nil, ""
+	case session.MapRecordingBriefRoomReason:
+		return appi18n.MapperRecordingBriefRoom, nil, ""
 	default:
 		return appi18n.MapperRecordingStopped, map[string]any{"detail": reason}, reason
 	}
@@ -440,6 +444,10 @@ func mapperPositionReason(reason string) (appi18n.Key, map[string]any, string) {
 		return appi18n.MapperPositionObscured, nil, ""
 	case "room obscured; position unknown until visibility is restored":
 		return appi18n.MapperPositionObscuredUnknown, nil, ""
+	case mapper.BriefLostReason:
+		return appi18n.MapperPositionBriefLost, nil, ""
+	case mapper.BriefUnknownReason:
+		return appi18n.MapperPositionBriefUnknown, nil, ""
 	default:
 		return appi18n.MapperPositionGeneric, map[string]any{"detail": reason}, reason
 	}

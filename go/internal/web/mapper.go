@@ -929,7 +929,7 @@ func (s *Server) mapLiveRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{
-		"seen": true, "hint": ev.Hint, "desc": ev.Desc, "exits": ev.Exits,
+		"seen": true, "hint": ev.Hint, "desc": ev.Desc, "exits": ev.Exits, "brief": ev.Brief,
 	})
 }
 
@@ -981,6 +981,8 @@ func (s *Server) mapLiveRoom(w http.ResponseWriter, r *http.Request) {
 //   - empty live hint: the exits-only accumulator path yields Hint==""/Desc=="",
 //     and writing it would wipe the room's name, description and fingerprint —
 //     after which nothing can ever fingerprint-match that cell again.
+//   - a brief-mode block (RoomEvent.Brief): its description is unknown, so the
+//     write would empty a stored description; the player looks first.
 //   - pending moves in flight: the post-write re-anchor FLUSHES the pending queue
 //     (Tracker.Anchor's contract), which would silently drop an in-flight
 //     speedwalk; it is also the state where the live text is least trustworthy.
@@ -1044,6 +1046,13 @@ func (s *Server) mapRecordRoom(w http.ResponseWriter, r *http.Request) {
 	}
 	if ev.Hint == "" {
 		writeJSON(w, recordRefusalLocale(locale, appi18n.MapperRecordNamelessRoom, nil))
+		return
+	}
+	// A brief-mode block has no description to write: recording it would replace
+	// a stored description with nothing, or create a room that the same room
+	// seen in full mode never matches. A look prints the full room first.
+	if ev.Brief {
+		writeJSON(w, recordRefusalLocale(locale, appi18n.MapperRecordBriefRoom, nil))
 		return
 	}
 	if st.Pending > 0 {

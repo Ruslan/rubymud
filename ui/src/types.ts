@@ -101,6 +101,9 @@ export interface ServerMessage {
   room_hint?: string;
   room_desc?: string;
   room_exits?: string;
+  // The room came in brief mode (name and exits only): its description is
+  // unknown, so it cannot be recorded.
+  room_brief?: boolean;
   // Change-notification scope. A positive id on map_sets_changed identifies the
   // COW fork that became active; missing/zero is a generic map-set invalidation.
   map_set_id?: number;

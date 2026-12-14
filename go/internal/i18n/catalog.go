@@ -67,6 +67,11 @@ const (
 	MapperRecordingLifecycleChanged    Key = "mapper.recording.lifecycle_changed"
 	MapperRecordingPendingTimeout      Key = "mapper.recording.pending_timeout"
 	MapperRecordingObscured            Key = "mapper.recording.room_obscured"
+	MapperRecordingBriefRoom           Key = "mapper.recording.brief_room"
+	MapperRecordingBriefLiveRoom       Key = "mapper.recording.brief_live_room"
+	MapperRecordBriefRoom              Key = "mapper.record.brief_room"
+	MapperPositionBriefLost            Key = "mapper.position.brief_lost"
+	MapperPositionBriefUnknown         Key = "mapper.position.brief_unknown"
 	MapperRecordingStopped             Key = "mapper.recording.stopped"
 	MapperRoomNotFound                 Key = "mapper.room_not_found"
 	MapperDeleteCurrentRoom            Key = "mapper.delete.current_room"
@@ -254,6 +259,11 @@ var catalogs = map[Locale]map[Key]string{
 		MapperRecordingLifecycleChanged:    "autorecord lifecycle changed",
 		MapperRecordingPendingTimeout:      "movement confirmation timed out",
 		MapperRecordingObscured:            "room obscured; restore visibility and restart OBS",
+		MapperRecordingBriefRoom:           "room shown in brief mode (name and exits only); OBS needs full room descriptions — turn brief mode off and restart OBS",
+		MapperRecordingBriefLiveRoom:       "the latest room is shown in brief mode (name and exits only); OBS needs full room descriptions — turn brief mode off",
+		MapperRecordBriefRoom:              "the latest room block is shown in brief mode (name and exits only) — look first, so the record keeps the description",
+		MapperPositionBriefLost:            "lost — a brief room (name and exits only) fits no single cell here; look to relocate",
+		MapperPositionBriefUnknown:         "unknown position — a brief room (name and exits only) fits no single cell; look to relocate",
 		MapperRecordingStopped:             "{detail}",
 		MapperRoomNotFound:                 "room not found in the active map set",
 		MapperDeleteCurrentRoom:            "the current room cannot be deleted — move to its neighbour first",
@@ -437,6 +447,11 @@ var catalogs = map[Locale]map[Key]string{
 		MapperRecordingLifecycleChanged:    "запись карты остановлена: состояние сессии изменилось",
 		MapperRecordingPendingTimeout:      "запись карты остановлена: подтверждение перемещения не получено вовремя",
 		MapperRecordingObscured:            "запись карты остановлена: комната не видна — восстановите освещение и снова включите НАБЛ",
+		MapperRecordingBriefRoom:           "запись карты остановлена: комната пришла в кратком режиме (только название и выходы), а НАБЛ нужны полные описания — выключите краткий режим и снова включите НАБЛ",
+		MapperRecordingBriefLiveRoom:       "последняя комната пришла в кратком режиме (только название и выходы), а НАБЛ нужны полные описания — выключите краткий режим",
+		MapperRecordBriefRoom:              "последний блок комнаты пришёл в кратком режиме (только название и выходы) — сначала осмотритесь, чтобы запись сохранила описание",
+		MapperPositionBriefLost:            "позиция потеряна — комнате в кратком режиме (только название и выходы) здесь не соответствует ни одна клетка однозначно; осмотритесь, чтобы найти себя",
+		MapperPositionBriefUnknown:         "позиция неизвестна — комнате в кратком режиме (только название и выходы) не соответствует ни одна клетка однозначно; осмотритесь, чтобы найти себя",
 		MapperRecordingStopped:             "запись карты остановлена: {detail}",
 		MapperRoomNotFound:                 "комната не найдена в активном наборе карт",
 		MapperDeleteCurrentRoom:            "нельзя удалить текущую комнату — сначала перейдите в соседнюю",

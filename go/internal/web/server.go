@@ -3289,7 +3289,7 @@ func (s *Server) sendRestoreState(sess *session.Session, writeJSON func(session.
 	// pane offered no «Записать комнату» until the player looked or moved.
 	// Same rule as map-live-room: an obscured block is not a recordable room.
 	if room, seen := sess.LastRoomEvent(); seen {
-		if err := writeJSONMeasured(session.ServerMsg{Type: "room", RoomHint: room.Hint, RoomDesc: room.Desc, RoomExits: room.Exits}); err != nil {
+		if err := writeJSONMeasured(session.ServerMsg{Type: "room", RoomHint: room.Hint, RoomDesc: room.Desc, RoomExits: room.Exits, RoomBrief: room.Brief}); err != nil {
 			return err
 		}
 	}

@@ -218,6 +218,11 @@ export function recordAction(
       reason: i18n.t('recordNoLive'),
     };
   }
+  // Brief mode shows no description: recording would empty the stored one.
+  // A look prints the room in full (the backend refuses this too).
+  if (live.brief) {
+    return { label, enabled: false, reason: i18n.t('recordBriefRoom') };
+  }
   // Recording re-anchors, and anchoring flushes the pending queue — doing that
   // mid-speedwalk would silently drop the in-flight moves.
   if (pos.pendingMoves > 0) {

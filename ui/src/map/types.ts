@@ -162,6 +162,9 @@ export interface LiveRoom {
   hint: string;
   desc: string;
   exits: string;
+  // Brief mode (name and exits only): desc is unknown, not empty, and the room
+  // cannot be recorded until a look prints it in full.
+  brief?: boolean;
 }
 
 export interface RoomScan {

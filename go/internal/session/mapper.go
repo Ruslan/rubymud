@@ -692,6 +692,7 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 		RoomHint:  ev.Hint,
 		RoomDesc:  ev.Desc,
 		RoomExits: ev.Exits,
+		RoomBrief: ev.Brief,
 	})
 
 	var autorecordJob *mapAutorecordJob

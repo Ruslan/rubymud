@@ -126,6 +126,17 @@ describe("recordAction", () => {
     expect(blank.enabled).toBe(false);
     expect(blank.reason).toContain("live room");
   });
+
+  it("refuses a room that came in brief mode, whose description is unknown", () => {
+    const brief = recordAction(
+      pos(),
+      { hint: live.hint, desc: "", exits: live.exits, brief: true },
+      here,
+      true,
+    );
+    expect(brief.enabled).toBe(false);
+    expect(brief.reason).toContain("brief mode");
+  });
 });
 
 describe("clampMenuPosition", () => {
