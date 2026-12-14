@@ -30,7 +30,7 @@ test("JMC key names fire on the numpad and Settings records numpad keys", async 
     scriptMud: true,
     // Rows as an older import stored them, never rewritten.
     beforeMudhost: ({ dbPath, seed }) => {
-      const rows = [["NUM8", "north"], ["ADD", "take all"], ["MIN", "drop all"], ["shift+ctrl+F2", "score"]];
+      const rows = [["NUM8", "north"], ["ADD", "take all"], ["MIN", "drop all"], ["shift+ctrl+F2", "score"], ["home", "west"]];
       const sql = rows.map(([shortcut, command], i) =>
         `INSERT INTO hotkey_rules (profile_id, position, shortcut, command, mobile_row, mobile_order) ` +
         `SELECT profile_id, ${i + 1}, '${shortcut}', '${command}', 0, 0 FROM session_profiles ` +
@@ -43,7 +43,7 @@ test("JMC key names fire on the numpad and Settings records numpad keys", async 
   page.on("console", (message) => log(`[console:${message.type()}] ${message.text()}\n`));
   page.on("pageerror", (error) => log(`[pageerror] ${error.stack ?? error.message}\n`));
   expect(stack.query<{ shortcut: string }>("SELECT shortcut FROM hotkey_rules ORDER BY position").map((r) => r.shortcut))
-    .toEqual(["NUM8", "ADD", "MIN", "shift+ctrl+F2"]);
+    .toEqual(["NUM8", "ADD", "MIN", "shift+ctrl+F2", "home"]);
 
   await page.goto(`${stack.baseURL}/?session_id=${stack.seed.session_id}`);
   await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "disconnected");
@@ -80,6 +80,12 @@ test("JMC key names fire on the numpad and Settings records numpad keys", async 
   await input.press("ArrowUp");
   await expect(input).toHaveValue("look");
   await input.fill("");
+  // NumLock off: Numpad7 arrives as Home. No NUM7 is bound, so the older
+  // `home` binding fires from it, as it always did.
+  await input.evaluate((el) => {
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", code: "Numpad7", bubbles: true, cancelable: true }));
+  });
+  await expectSent("west");
 
   // Settings: the imported rows are listed as stored, and the shortcut field
   // records a numpad key instead of typing its digit.
