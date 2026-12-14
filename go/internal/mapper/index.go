@@ -34,6 +34,11 @@ type IndexRoom struct {
 	Pipe         bool
 	ImageIndex   *int
 	Fingerprint  string
+	// BriefFingerprint is the room's identity as a brief-mode block shows it:
+	// name and exits only (BriefFingerprint()). A brief event is matched against
+	// this, never against Fingerprint, so its missing description reads as
+	// "unknown" rather than "must be empty".
+	BriefFingerprint string
 
 	// grid holds this room's MATERIALIZED outgoing grid edges, indexed by dirOrder
 	// position (== chBitOrder bit), nil where there is no edge. One entry = one
@@ -123,6 +128,7 @@ type Index struct {
 	passageCommands map[string]struct{}
 	byCoord         map[Coord]*IndexRoom
 	byFP            map[string][]*IndexRoom         // fingerprint -> rooms (may collide)
+	byBrief         map[string][]*IndexRoom         // BriefFingerprint -> rooms (name+exits twins collide)
 	byTag           map[string]map[int][]*IndexRoom // zone -> tag -> rooms
 	rooms           []*IndexRoom
 	// doorOpen is the SESSION's room-format profile template for opening a door the
@@ -283,6 +289,7 @@ func buildRoomIndex(mapSetID int64, rooms []storage.Room) *Index {
 		MapSetID: mapSetID,
 		byCoord:  make(map[Coord]*IndexRoom, len(rooms)),
 		byFP:     make(map[string][]*IndexRoom),
+		byBrief:  make(map[string][]*IndexRoom),
 		byTag:    make(map[string]map[int][]*IndexRoom),
 		rooms:    make([]*IndexRoom, 0, len(rooms)),
 	}
@@ -305,8 +312,10 @@ func buildRoomIndex(mapSetID int64, rooms []storage.Room) *Index {
 			ImageIndex:   r.ImageIndex,
 			Fingerprint:  fp,
 		}
+		ir.BriefFingerprint = briefPrefix + roomFingerprints.fingerprint(r.Hint, "", r.Exits)
 		idx.byCoord[ir.Coord] = ir
 		idx.byFP[fp] = append(idx.byFP[fp], ir)
+		idx.byBrief[ir.BriefFingerprint] = append(idx.byBrief[ir.BriefFingerprint], ir)
 		if ir.Tag != nil {
 			zm := idx.byTag[ir.Zone]
 			if zm == nil {
@@ -750,9 +759,30 @@ func topologyEdgeSnapshot(e *Edge, direction string) TopologyEdge {
 // fingerprint never auto-resolves here (the caller's desc/exits uniqueness is
 // already folded into the fingerprint, so a collision means genuine ambiguity).
 func (idx *Index) resolveFingerprint(fp string) *IndexRoom {
-	rooms := idx.byFP[fp]
+	rooms := idx.roomsWithKey(fp)
 	if len(rooms) == 1 {
 		return rooms[0]
 	}
 	return nil
+}
+
+// briefPrefix keeps brief keys (name + exits) in their own namespace: a room
+// stored with an empty description has a full fingerprint equal to the bare
+// hash of its name and exits, and a full-mode block must keep matching only
+// full fingerprints.
+const briefPrefix = "brief:"
+
+// BriefFingerprint is the identity key of a brief-mode block (RoomEvent.Brief):
+// the normalized name and canonical exits, without a description.
+func BriefFingerprint(hint, exits string) string {
+	return briefPrefix + mapimport.Fingerprint(hint, "", exits)
+}
+
+// roomsWithKey returns the rooms carrying a match key: a brief key looks in the
+// name+exits index, anything else in the full-fingerprint index.
+func (idx *Index) roomsWithKey(key string) []*IndexRoom {
+	if strings.HasPrefix(key, briefPrefix) {
+		return idx.byBrief[key]
+	}
+	return idx.byFP[key]
 }

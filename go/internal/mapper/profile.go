@@ -1283,11 +1283,12 @@ func (p *Profile) selectHeader(block []bufferedLine) (name string, bodyStart int
 //     prompt (the profile's own Prompt pattern, else TortillaPromptPattern)
 //     belongs to this room. A prompt the player customised past recognition
 //     only leaves this rule silent.
-//  2. Of what remains, a last line that does not close a sentence (no final
-//     . ! ? …) is the room name and the block is brief: whatever is above it
-//     is chatter, not a name. A last line that closes a sentence is a
-//     description printed without a column, and the old rule stands: the first
-//     line is the name, the rest the description.
+//  2. Of what remains, a single line is the room name. Of several, when the
+//     first reads as chatter (it closes a sentence or ends in '>', like a
+//     prompt) and the last does not close a sentence, the last is the room
+//     name and the block is brief. Anything else keeps the old rule — the first
+//     line is the name, the rest the description — so a description printed
+//     without a column ("name", "prose") still reads as it always did.
 //
 // brief reports the first case: the block has no description at all, which
 // the tracker reads as "description unknown", never as "description empty".
@@ -1306,10 +1307,11 @@ func (p *Profile) headerWithoutColumn(block []bufferedLine) (name string, bodySt
 		return "", 0, false, false
 	}
 	last := strings.TrimSpace(rest[len(rest)-1].stripped)
-	if len(rest) == 1 || !endsLikeProse(last) {
+	first := strings.TrimSpace(rest[0].stripped)
+	if len(rest) == 1 || (!endsLikeProse(last) && endsLikeChatter(first)) {
 		return last, len(block), last != "", true
 	}
-	return strings.TrimSpace(rest[0].stripped), start + 1, true, false
+	return first, start + 1, true, false
 }
 
 // briefPromptRE recognises a prompt for headerWithoutColumn when the profile
@@ -1336,4 +1338,11 @@ func endsLikeProse(line string) bool {
 		return true
 	}
 	return false
+}
+
+// endsLikeChatter reports whether a trimmed line reads as something other than
+// a room name: a sentence (a mob line, a movement preamble) or a prompt, which
+// ends in '>' however the player customised it.
+func endsLikeChatter(line string) bool {
+	return endsLikeProse(line) || strings.HasSuffix(line, ">")
 }

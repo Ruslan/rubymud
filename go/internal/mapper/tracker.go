@@ -141,6 +141,13 @@ type Tracker struct {
 	// position by fiat.
 	anchorUnseen bool
 
+	// briefGuess: the position is a 🟡 that a brief block (name and exits, no
+	// description) picked out by itself, with no movement context (reconcile
+	// step 3). A full block that is this cell word for word — a look — turns it
+	// 🟢 (step 0). Spent by every reconcile that moves the position, and cleared
+	// by anything that moves it by fiat.
+	briefGuess bool
+
 	// liveExits: the canonical exits of that same block, kept under the same
 	// rule as lastFP (only while it describes the held cell). It is what
 	// Position.ExitsNewLive is computed from, and what lets an index rebuild
@@ -225,6 +232,7 @@ func (t *Tracker) SetIndex(idx *Index) {
 	t.pending = t.pending[:0]
 	t.lastFP = ""
 	t.anchorUnseen = false
+	t.briefGuess = false
 	t.liveExits = nil
 	t.departedOK = false
 }
@@ -287,6 +295,7 @@ func (t *Tracker) Invalidate(reason string) {
 	t.pending = t.pending[:0]
 	t.lastFP = ""
 	t.anchorUnseen = false
+	t.briefGuess = false
 	t.liveExits = nil
 	t.departedOK = false
 }
@@ -367,6 +376,7 @@ func (t *Tracker) Anchor(c Coord) (Position, bool) {
 	// and no step led here.
 	t.lastFP = ""
 	t.anchorUnseen = false
+	t.briefGuess = false
 	t.liveExits = nil
 	t.departedOK = false
 	// Whatever was sent before "I am here" answered the position the player
@@ -444,12 +454,27 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 		return
 	}
 
-	fp := mapimport.Fingerprint(ev.Hint, ev.Desc, ev.Exits)
+	// A brief-mode block (RMUD's краткий режим) shows the name and the exits and
+	// no description: the description is UNKNOWN, not empty. Its key is the
+	// name+exits one (IndexRoom.BriefFingerprint), so every search below asks
+	// "a room with this name and these exits" instead of "a room whose
+	// description is empty". A full block keeps its full fingerprint.
+	brief := ev.Brief && strings.TrimSpace(ev.Hint) != ""
+	var fp string
+	if brief {
+		fp = BriefFingerprint(ev.Hint, ev.Exits)
+	} else {
+		fp = mapimport.Fingerprint(ev.Hint, ev.Desc, ev.Exits)
+	}
 	matchFP := fp
 	if strings.TrimSpace(ev.Hint) == "" {
 		// Exits-only pipe events deliberately do not identify a physical room.
 		matchFP = ""
 	}
+	// briefGuess: the position stands on a cell a brief block alone picked out
+	// (step 3). It lasts while the position stands still; see step 0.
+	briefGuess := t.briefGuess
+	t.briefGuess = false
 	evExits, _ := mapimport.NormExits(ev.Exits)
 	from, queued := t.pos.Coord, len(t.pending)
 	// A look is sure to be answered by a block, so it waits for one longer than
@@ -514,7 +539,15 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 			// confirmation that diff stood in for.
 			if len(t.pos.ExitsAddedLive)+len(t.pos.ExitsRemovedMap) > 0 {
 				t.pos = Position{Valid: true, Coord: current.Coord, Confidence: Green, EventDescribesCell: true}
+				return
 			}
+			// A full block (a look prints one even in brief mode) that is this
+			// cell word for word confirms what a brief block could only guess.
+			if briefGuess && !brief {
+				t.pos = Position{Valid: true, Coord: current.Coord, Confidence: Green, EventDescribesCell: true}
+				return
+			}
+			t.briefGuess = briefGuess
 			return
 		}
 	}
@@ -602,8 +635,23 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	//    a dead-reckoning step, only the graph-predicted neighbor (step 1) may
 	//    green-anchor; a non-neighbor unique-hint match is a twin/teleport
 	//    suspicion, handled at 🟡/🔴 below — never 🟢.
+	//
+	//    A BRIEF block resolves on name and exits alone, which is much weaker: two
+	//    rooms with one name and the same exits but different descriptions are
+	//    common, and the map need not hold both. It may still place a player who
+	//    has no movement context (after a recall, a summon, a fresh connect), but
+	//    only at 🟡 with a reason that asks for a look; the look's full block then
+	//    confirms the cell (step 0) or relocates by its description (here).
 	if ev.Hint != "" && !(t.pos.Valid && len(t.pending) > 0) {
 		if r := t.idx.resolveFingerprint(fp); r != nil && (except == nil || r.Coord != *except) {
+			if brief {
+				t.pos = Position{Valid: true, Coord: r.Coord, Confidence: Yellow,
+					Reason:             "assumed " + coordStr(r.Coord) + " by name and exits only (brief room) — look to confirm",
+					EventDescribesCell: true}
+				t.pending = t.pending[:0]
+				t.briefGuess = true
+				return
+			}
 			t.pos = Position{Valid: true, Coord: r.Coord, Confidence: Green, EventDescribesCell: true}
 			t.pending = t.pending[:0]
 			return
@@ -693,7 +741,11 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 		assumedRoom := t.idx.Room(assumed)
 
 		if assumedRoom != nil {
-			if added, removed, ok := assumedRoom.MutableExitVariant(ev); ok {
+			variant := assumedRoom.MutableExitVariant
+			if brief {
+				variant = assumedRoom.briefMutableExitVariant
+			}
+			if added, removed, ok := variant(ev); ok {
 				t.pos = Position{Valid: true, Coord: assumed, Confidence: Green,
 					ExitsAddedLive: added, ExitsRemovedMap: removed, EventDescribesCell: true}
 				t.pending = t.pending[1:]
@@ -785,6 +837,7 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	//    "edge/cell not in map" state «Записать комнату» writes from and force the
 	//    player to walk out and back in; nothing moved, so nothing changes.
 	if t.lookInPlace(matchFP) && matchFP == t.lastFP {
+		t.briefGuess = briefGuess
 		return
 	}
 	// THE FIRST LOOK AFTER AN ANCHOR ON AN UNMAPPED CELL. The same reasoning with
@@ -800,7 +853,7 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	// search could pick) is evidence of that mapped room, not of the new cell,
 	// and is decided below as before. Chat or an action answered by a server
 	// push is no look, so a pushed block stays a move.
-	if t.lookInPlace(matchFP) && t.answeringLook && t.anchorUnseen && len(t.idx.byFP[fp]) == 0 {
+	if t.lookInPlace(matchFP) && t.answeringLook && t.anchorUnseen && len(t.idx.roomsWithKey(fp)) == 0 {
 		return
 	}
 
@@ -842,15 +895,33 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	// 6) True loss: we have no directional context (no pending move — teleport/
 	//    following whose neighbor search failed) or no position at all. This is the
 	//    only path that yields 🔴.
+	//    A brief block says so: its name and exits fit several rooms (or none), and
+	//    the way back is a look, which prints the description.
 	if t.pos.Valid {
 		lost := t.pos.Coord
-		t.pos = Position{Valid: true, Coord: lost, Confidence: Red, Reason: "lost — no directional context (teleport/following, no match)"}
+		reason := "lost — no directional context (teleport/following, no match)"
+		if brief {
+			reason = BriefLostReason
+		}
+		t.pos = Position{Valid: true, Coord: lost, Confidence: Red, Reason: reason}
+		t.pending = t.pending[:0]
+		return
+	}
+	if brief {
+		t.pos = Position{Valid: false, Confidence: Red, Reason: BriefUnknownReason}
 		t.pending = t.pending[:0]
 		return
 	}
 	t.pos = Position{Valid: false, Confidence: Red, Reason: "no resolve — unknown position"}
 	t.pending = t.pending[:0]
 }
+
+// The reasons a brief block that settles nothing leaves (reconcile step 6),
+// exported for the web layer's localization.
+const (
+	BriefLostReason    = "lost — a brief room (name and exits only) fits no single cell here; look to relocate"
+	BriefUnknownReason = "unknown position — a brief room (name and exits only) fits no single cell; look to relocate"
+)
 
 // lookInPlace reports whether this block can be a look at the cell we hold: it
 // answers a command the player sent after the last queued move and within
@@ -1507,8 +1578,11 @@ func appendUniqueRoom(list []*IndexRoom, r *IndexRoom) []*IndexRoom {
 // as import and global resync. Room names are routinely repeated in MUDs; the
 // cleaned description is what distinguishes those cells. Door markers remain
 // irrelevant because mapimport.Fingerprint canonicalizes the exit directions.
+//
+// A brief block's key (BriefFingerprint, its own namespace) is compared with the
+// room's name+exits key instead: the description it does not show is unknown.
 func matchesFingerprint(room *IndexRoom, fingerprint string) bool {
-	return fingerprint != "" && room.Fingerprint == fingerprint
+	return fingerprint != "" && (room.Fingerprint == fingerprint || room.BriefFingerprint == fingerprint)
 }
 
 // MutableExitVariant accepts an exit-only variant of this exact room when, and
@@ -1529,6 +1603,29 @@ func (r *IndexRoom) MutableExitVariant(ev RoomEvent) (added, removed []string, o
 	}
 	for _, dir := range append(append([]string(nil), added...), removed...) {
 		if !allowed[dir] {
+			return added, removed, false
+		}
+	}
+	return added, removed, true
+}
+
+// briefMutableExitVariant is MutableExitVariant for a brief block, which has no
+// description to compare: the name must agree and every changed direction must
+// be marked mutable. Only the dead-reckoned step (reconcile step 5) asks it, where
+// the graph has already picked the cell; a search over candidates never does, so
+// a same-named room elsewhere cannot be selected by it.
+func (r *IndexRoom) briefMutableExitVariant(ev RoomEvent) (added, removed []string, ok bool) {
+	if r == nil || len(r.MutableExits) == 0 || strings.TrimSpace(ev.Hint) == "" ||
+		mapimport.NormText(r.Hint) != mapimport.NormText(ev.Hint) {
+		return nil, nil, false
+	}
+	evExits, _ := mapimport.NormExits(ev.Exits)
+	added, removed = exitDiff(r.EDirs, evExits)
+	if len(added)+len(removed) == 0 {
+		return nil, nil, false
+	}
+	for _, dir := range append(append([]string(nil), added...), removed...) {
+		if !hasDir(r.MutableExits, dir) {
 			return added, removed, false
 		}
 	}
