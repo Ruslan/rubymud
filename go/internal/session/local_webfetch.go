@@ -3,13 +3,15 @@ package session
 import (
 	"context"
 	"crypto/tls"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+
+	appi18n "rubymud/go/internal/i18n"
 )
 
 const (
@@ -35,14 +37,14 @@ func resolvePublicHost(ctx context.Context, host string) (net.IP, error) {
 	for _, addr := range ips {
 		ip := addr.IP
 		if !isPublicIP(ip) {
-			return nil, fmt.Errorf("blocked private/local address %s", ip.String())
+			return nil, newLocalError(appi18n.LocalWebFetchBlockedAddress, map[string]string{"address": ip.String()})
 		}
 		if firstPublic == nil {
 			firstPublic = ip
 		}
 	}
 	if firstPublic == nil {
-		return nil, fmt.Errorf("no public address for host")
+		return nil, newLocalError(appi18n.LocalWebFetchNoPublicAddress, nil)
 	}
 	return firstPublic, nil
 }
@@ -53,13 +55,13 @@ func validateWebFetchURL(ctx context.Context, raw string) (*url.URL, error) {
 		return nil, err
 	}
 	if u.Scheme != "https" {
-		return nil, fmt.Errorf("only https:// URLs are allowed")
+		return nil, newLocalError(appi18n.LocalWebFetchHTTPSOnly, nil)
 	}
 	if u.User != nil {
-		return nil, fmt.Errorf("URL userinfo is not allowed")
+		return nil, newLocalError(appi18n.LocalWebFetchUserInfo, nil)
 	}
 	if u.Hostname() == "" {
-		return nil, fmt.Errorf("missing host")
+		return nil, newLocalError(appi18n.LocalWebFetchMissingHost, nil)
 	}
 	if _, err := resolvePublicHostFunc(ctx, u.Hostname()); err != nil {
 		return nil, err
@@ -89,7 +91,7 @@ func webFetchHTTPClient() *http.Client {
 		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= localWebFetchMaxRedirects {
-				return fmt.Errorf("stopped after %d redirects", localWebFetchMaxRedirects)
+				return newLocalError(appi18n.LocalWebFetchTooManyRedirects, map[string]string{"limit": strconv.Itoa(localWebFetchMaxRedirects)})
 			}
 			_, err := validateWebFetchURL(req.Context(), req.URL.String())
 			return err
@@ -98,12 +100,13 @@ func webFetchHTTPClient() *http.Client {
 }
 
 func (s *Session) runLocalWebFetch(rawURL, queryKey, queryValue string) []string {
+	locale := s.appLocale()
 	ctx, cancel := context.WithTimeout(context.Background(), localWebFetchTimeout)
 	defer cancel()
 
 	u, err := validateWebFetchURL(ctx, rawURL)
 	if err != nil {
-		return []string{fmt.Sprintf("#webfetch: %v", err)}
+		return []string{"#webfetch: " + localErrorText(locale, err)}
 	}
 	query := u.Query()
 	query.Set(queryKey, queryValue)
@@ -111,20 +114,20 @@ func (s *Session) runLocalWebFetch(rawURL, queryKey, queryValue string) []string
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return []string{fmt.Sprintf("#webfetch: %v", err)}
+		return []string{"#webfetch: " + localErrorText(locale, err)}
 	}
 	req.Header.Set("User-Agent", "RubyMUD-webfetch/1.0")
 
 	resp, err := webFetchHTTPClientFunc().Do(req)
 	if err != nil {
-		return []string{fmt.Sprintf("#webfetch: %v", err)}
+		return []string{"#webfetch: " + localErrorText(locale, err)}
 	}
 	defer resp.Body.Close()
 
 	limited := io.LimitReader(resp.Body, localWebFetchMaxBodyBytes+1)
 	body, err := io.ReadAll(limited)
 	if err != nil {
-		return []string{fmt.Sprintf("#webfetch: %v", err)}
+		return []string{"#webfetch: " + localErrorText(locale, err)}
 	}
 	truncated := len(body) > localWebFetchMaxBodyBytes
 	if truncated {
@@ -133,16 +136,16 @@ func (s *Session) runLocalWebFetch(rawURL, queryKey, queryValue string) []string
 
 	lines := splitExecOutputLines(string(body))
 	if len(lines) > localWebFetchMaxOutputLines {
-		lines = append(lines[:localWebFetchMaxOutputLines], fmt.Sprintf("#webfetch: output truncated after %d lines", localWebFetchMaxOutputLines))
+		lines = append(lines[:localWebFetchMaxOutputLines], appi18n.Message(locale, appi18n.LocalWebFetchTruncatedLines, map[string]string{"limit": strconv.Itoa(localWebFetchMaxOutputLines)}))
 	}
 	if truncated {
-		lines = append(lines, fmt.Sprintf("#webfetch: output truncated after %d bytes", localWebFetchMaxBodyBytes))
+		lines = append(lines, appi18n.Message(locale, appi18n.LocalWebFetchTruncatedBytes, map[string]string{"limit": strconv.Itoa(localWebFetchMaxBodyBytes)}))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		lines = append([]string{fmt.Sprintf("#webfetch: HTTP %d", resp.StatusCode)}, lines...)
+		lines = append([]string{appi18n.Message(locale, appi18n.LocalWebFetchHTTPStatus, map[string]string{"status": strconv.Itoa(resp.StatusCode)})}, lines...)
 	}
 	if len(lines) == 0 {
-		return []string{"#webfetch: empty response"}
+		return []string{appi18n.Message(locale, appi18n.LocalWebFetchEmptyResponse, nil)}
 	}
 	return lines
 }

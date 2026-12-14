@@ -183,6 +183,25 @@ const (
 
 	WebAuthDesktopLocalOnly Key = "web_auth.desktop_local_only"
 	DesktopWindowSettings   Key = "desktop.window.settings"
+
+	LocalExecDisabled             Key = "local.exec.disabled"
+	LocalExecPathEmpty            Key = "local.exec.path_empty"
+	LocalExecPathControl          Key = "local.exec.path_control"
+	LocalExecPathBare             Key = "local.exec.path_bare"
+	LocalExecTruncatedBytes       Key = "local.exec.truncated_bytes"
+	LocalExecTruncatedLines       Key = "local.exec.truncated_lines"
+	LocalExecTimedOut             Key = "local.exec.timed_out"
+	LocalWebFetchDisabled         Key = "local.webfetch.disabled"
+	LocalWebFetchHTTPSOnly        Key = "local.webfetch.https_only"
+	LocalWebFetchUserInfo         Key = "local.webfetch.userinfo"
+	LocalWebFetchMissingHost      Key = "local.webfetch.missing_host"
+	LocalWebFetchBlockedAddress   Key = "local.webfetch.blocked_address"
+	LocalWebFetchNoPublicAddress  Key = "local.webfetch.no_public_address"
+	LocalWebFetchTooManyRedirects Key = "local.webfetch.too_many_redirects"
+	LocalWebFetchTruncatedBytes   Key = "local.webfetch.truncated_bytes"
+	LocalWebFetchTruncatedLines   Key = "local.webfetch.truncated_lines"
+	LocalWebFetchHTTPStatus       Key = "local.webfetch.http_status"
+	LocalWebFetchEmptyResponse    Key = "local.webfetch.empty_response"
 )
 
 var catalogs = map[Locale]map[Key]string{
@@ -350,6 +369,24 @@ var catalogs = map[Locale]map[Key]string{
 		MapperWalkDTConditionFailed:        "The safety condition {condition} no longer holds — route stopped before a death trap.",
 		WebAuthDesktopLocalOnly:            "Web Access is not available here: the desktop app is local-only. Use the mudhost server build for network access.",
 		DesktopWindowSettings:              "RubyMUD Settings",
+		LocalExecDisabled:                  "#exec is disabled in Settings. Enable Allow #exec in Settings -> App Settings to use it.",
+		LocalExecPathEmpty:                 "empty path",
+		LocalExecPathControl:               "path contains control characters",
+		LocalExecPathBare:                  "path must be explicit, for example ./items_db_client",
+		LocalExecTruncatedBytes:            "#exec: output truncated after {limit} bytes",
+		LocalExecTruncatedLines:            "#exec: output truncated after {limit} lines",
+		LocalExecTimedOut:                  "#exec: timed out after {seconds}s",
+		LocalWebFetchDisabled:              "#webfetch is disabled in Settings. Enable Allow #webfetch in Settings -> App Settings to use it.",
+		LocalWebFetchHTTPSOnly:             "only https:// URLs are allowed",
+		LocalWebFetchUserInfo:              "URL userinfo is not allowed",
+		LocalWebFetchMissingHost:           "missing host",
+		LocalWebFetchBlockedAddress:        "blocked private/local address {address}",
+		LocalWebFetchNoPublicAddress:       "no public address for host",
+		LocalWebFetchTooManyRedirects:      "stopped after {limit} redirects",
+		LocalWebFetchTruncatedBytes:        "#webfetch: output truncated after {limit} bytes",
+		LocalWebFetchTruncatedLines:        "#webfetch: output truncated after {limit} lines",
+		LocalWebFetchHTTPStatus:            "#webfetch: HTTP {status}",
+		LocalWebFetchEmptyResponse:         "#webfetch: empty response",
 	},
 	Russian: {
 		MapperNoPosition:                   "нет позиции",
@@ -515,6 +552,24 @@ var catalogs = map[Locale]map[Key]string{
 		MapperWalkDTConditionFailed:        "Условие безопасности {condition} больше не выполняется — маршрут остановлен перед смертельной ловушкой.",
 		WebAuthDesktopLocalOnly:            "Веб-доступ здесь недоступен: настольное приложение работает только локально. Для доступа по сети используйте серверную сборку mudhost.",
 		DesktopWindowSettings:              "Настройки RubyMUD",
+		LocalExecDisabled:                  "#exec выключен. Чтобы им пользоваться, включите «Разрешить #exec» в Настройках → «Приложение».",
+		LocalExecPathEmpty:                 "пустой путь",
+		LocalExecPathControl:               "путь содержит управляющие символы",
+		LocalExecPathBare:                  "путь нужно указать явно, например ./items_db_client",
+		LocalExecTruncatedBytes:            "#exec: вывод обрезан после {limit} байт",
+		LocalExecTruncatedLines:            "#exec: вывод обрезан после {limit} строк",
+		LocalExecTimedOut:                  "#exec: не завершился за {seconds} с",
+		LocalWebFetchDisabled:              "#webfetch выключен. Чтобы им пользоваться, включите «Разрешить #webfetch» в Настройках → «Приложение».",
+		LocalWebFetchHTTPSOnly:             "разрешены только адреса https://",
+		LocalWebFetchUserInfo:              "логин и пароль в адресе не допускаются",
+		LocalWebFetchMissingHost:           "в адресе нет хоста",
+		LocalWebFetchBlockedAddress:        "адрес {address} закрыт: он частный или локальный",
+		LocalWebFetchNoPublicAddress:       "у хоста нет публичного адреса",
+		LocalWebFetchTooManyRedirects:      "остановлено после {limit} перенаправлений",
+		LocalWebFetchTruncatedBytes:        "#webfetch: вывод обрезан после {limit} байт",
+		LocalWebFetchTruncatedLines:        "#webfetch: вывод обрезан после {limit} строк",
+		LocalWebFetchHTTPStatus:            "#webfetch: ответ HTTP {status}",
+		LocalWebFetchEmptyResponse:         "#webfetch: пустой ответ",
 	},
 }
 

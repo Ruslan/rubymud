@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+
+	appi18n "rubymud/go/internal/i18n"
 )
 
 const (
@@ -39,13 +42,13 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 
 func validateLocalExecPath(path string) error {
 	if strings.TrimSpace(path) == "" {
-		return fmt.Errorf("empty path")
+		return newLocalError(appi18n.LocalExecPathEmpty, nil)
 	}
 	if strings.ContainsRune(path, '\x00') || strings.ContainsAny(path, "\r\n") {
-		return fmt.Errorf("path contains control characters")
+		return newLocalError(appi18n.LocalExecPathControl, nil)
 	}
 	if filepath.Base(path) == path {
-		return fmt.Errorf("path must be explicit, for example ./items_db_client")
+		return newLocalError(appi18n.LocalExecPathBare, nil)
 	}
 	return nil
 }
@@ -75,8 +78,9 @@ func localExecCommand(ctx context.Context, path string, args []string) *exec.Cmd
 }
 
 func (s *Session) runLocalExec(path string, args []string) []string {
+	locale := s.appLocale()
 	if err := validateLocalExecPath(path); err != nil {
-		return []string{fmt.Sprintf("#exec: %v", err)}
+		return []string{"#exec: " + localErrorText(locale, err)}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), localExecTimeout)
@@ -91,13 +95,13 @@ func (s *Session) runLocalExec(path string, args []string) []string {
 	err := cmd.Run()
 	lines := splitExecOutputLines(output.String())
 	if output.truncated {
-		lines = append(lines, fmt.Sprintf("#exec: output truncated after %d bytes", localExecMaxOutputBytes))
+		lines = append(lines, appi18n.Message(locale, appi18n.LocalExecTruncatedBytes, map[string]string{"limit": strconv.Itoa(localExecMaxOutputBytes)}))
 	}
 	if len(lines) > localExecMaxOutputLines {
-		lines = append(lines[:localExecMaxOutputLines], fmt.Sprintf("#exec: output truncated after %d lines", localExecMaxOutputLines))
+		lines = append(lines[:localExecMaxOutputLines], appi18n.Message(locale, appi18n.LocalExecTruncatedLines, map[string]string{"limit": strconv.Itoa(localExecMaxOutputLines)}))
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return append(lines, fmt.Sprintf("#exec: timed out after %s", localExecTimeout))
+		return append(lines, appi18n.Message(locale, appi18n.LocalExecTimedOut, map[string]string{"seconds": strconv.Itoa(int(localExecTimeout / time.Second))}))
 	}
 	if err != nil {
 		lines = append(lines, fmt.Sprintf("#exec: %v", err))
