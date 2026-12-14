@@ -1139,6 +1139,10 @@ elements.input.addEventListener("keydown", (event) => {
     return;
   }
 
+  // A bound key is the window handler's alone: Numpad8 with NumLock off
+  // arrives as ArrowUp and must not also walk the history.
+  if (matchHotkey(event, configuredHotkeys)) return;
+
   if (event.key === "ArrowUp") {
     event.preventDefault();
     elements.input.value = history.up(elements.input.value);
