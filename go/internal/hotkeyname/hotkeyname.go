@@ -25,6 +25,12 @@ var LegacyKeys = map[string]string{
 // ModifierOrder is the order the browser writes modifiers in (eventToShortcut).
 var ModifierOrder = []string{"ctrl", "alt", "command", "shift"}
 
+// ModifierAliases maps other spellings of a modifier to the canonical one.
+// Keep it identical to MODIFIER_ALIASES in ui/src/hotkeys.ts.
+var ModifierAliases = map[string]string{
+	"cmd": "command", "meta": "command", "control": "ctrl", "option": "alt",
+}
+
 // Canonical returns the canonical spelling of a shortcut. A canonical
 // shortcut comes back unchanged.
 func Canonical(shortcut string) string {
@@ -55,9 +61,25 @@ func Canonical(shortcut string) string {
 	if canonical, ok := LegacyKeys[key]; ok {
 		key = canonical
 	}
-	mods = nonEmpty(mods)
+	mods = canonicalModifiers(mods)
 	sort.SliceStable(mods, func(i, j int) bool { return modifierRank(mods[i]) < modifierRank(mods[j]) })
 	return strings.Join(append(mods, key), "+")
+}
+
+// canonicalModifiers spells each modifier canonically and drops repeats.
+func canonicalModifiers(mods []string) []string {
+	out := make([]string, 0, len(mods))
+	seen := make(map[string]bool, len(mods))
+	for _, m := range nonEmpty(mods) {
+		if canonical, ok := ModifierAliases[m]; ok {
+			m = canonical
+		}
+		if !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func nonEmpty(parts []string) []string {

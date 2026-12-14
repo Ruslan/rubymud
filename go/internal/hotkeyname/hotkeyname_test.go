@@ -10,6 +10,7 @@ import (
 type sharedFixture struct {
 	LegacyKeys    map[string]string `json:"legacy_keys"`
 	ModifierOrder []string          `json:"modifier_order"`
+	ModifierAlias map[string]string `json:"modifier_aliases"`
 	Cases         [][2]string       `json:"cases"`
 }
 
@@ -35,6 +36,9 @@ func TestTablesMatchSharedFixture(t *testing.T) {
 	}
 	if !reflect.DeepEqual(ModifierOrder, f.ModifierOrder) {
 		t.Errorf("ModifierOrder = %v, fixture %v", ModifierOrder, f.ModifierOrder)
+	}
+	if !reflect.DeepEqual(ModifierAliases, f.ModifierAlias) {
+		t.Errorf("ModifierAliases = %v, fixture %v", ModifierAliases, f.ModifierAlias)
 	}
 }
 

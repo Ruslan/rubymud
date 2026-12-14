@@ -9,6 +9,7 @@
     "esc": "escape", "back": "backspace", "return": "enter"
   },
   "modifier_order": ["ctrl", "alt", "command", "shift"],
+  "modifier_aliases": { "cmd": "command", "meta": "command", "control": "ctrl", "option": "alt" },
   "cases": [
     ["NUM0", "num_0"], ["NUM1", "num_1"], ["NUM2", "num_2"], ["NUM3", "num_3"], ["NUM4", "num_4"],
     ["NUM5", "num_5"], ["NUM6", "num_6"], ["NUM7", "num_7"], ["NUM8", "num_8"], ["NUM9", "num_9"],
@@ -29,6 +30,9 @@
     ["pageup", "pageup"], ["pagedown", "pagedown"], ["insert", "insert"], ["delete", "delete"],
     ["escape", "escape"], ["backspace", "backspace"], ["enter", "enter"], ["space", "space"],
     ["ctrl+shift+pageup", "ctrl+shift+pageup"], ["alt+up", "alt+up"], ["ctrl+1", "ctrl+1"], ["command+k", "command+k"],
+    ["cmd+k", "command+k"], ["Meta+K", "command+k"], ["Control+Q", "ctrl+q"], ["option+up", "alt+up"],
+    ["shift+cmd+option+control+F3", "ctrl+alt+command+shift+f3"],
+    ["ctrl+ctrl+k", "ctrl+k"], ["control+ctrl+NUM8", "ctrl+num_8"], ["shift+meta+cmd+command+z", "command+shift+z"],
     ["q", "q"], ["1", "1"], ["", ""]
   ]
 }
