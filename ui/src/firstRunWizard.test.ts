@@ -4,6 +4,7 @@ import {
   buildChoice,
   checkCustomForm,
   mountFirstRunWizard,
+  wizardLanguageSetting,
   wizardLocale,
   type FirstRunChoice,
   type FirstRunWizardOptions,
@@ -115,6 +116,42 @@ describe('first-run wizard', () => {
     expect(submit).toHaveBeenCalledWith({ preset: 'rmud', language: 'ru' });
     expect(onDone).toHaveBeenCalledTimes(1);
     expect(wizard.root.isConnected).toBe(true);
+  });
+
+  it('saves auto when the player keeps the system language', async () => {
+    const { choose, finish, submit } = setup({ locale: 'ru', systemLocale: 'ru' });
+    choose('rmud');
+    finish().click();
+    await flush();
+    expect(submit).toHaveBeenCalledWith({ preset: 'rmud', language: 'auto' });
+  });
+
+  it('pins the other language when the player switches to it', async () => {
+    const { choose, finish, submit, wizard } = setup({ locale: 'ru', systemLocale: 'ru' });
+    const button = (lang: string) => [...wizard.root.querySelectorAll<HTMLButtonElement>('.first-run-wizard__language')].find((b) => b.lang === lang)!;
+    button('en').click();
+    choose('empty');
+    finish().click();
+    await flush();
+    expect(submit).toHaveBeenLastCalledWith({ preset: 'empty', language: 'en' });
+  });
+
+  it('saves auto again after switching away and back', async () => {
+    const { choose, finish, submit, wizard } = setup({ locale: 'en', systemLocale: 'en' });
+    const button = (lang: string) => [...wizard.root.querySelectorAll<HTMLButtonElement>('.first-run-wizard__language')].find((b) => b.lang === lang)!;
+    button('ru').click();
+    button('en').click();
+    choose('empty');
+    finish().click();
+    await flush();
+    expect(submit).toHaveBeenCalledWith({ preset: 'empty', language: 'auto' });
+  });
+
+  it('wizardLanguageSetting: auto only for the system language', () => {
+    expect(wizardLanguageSetting('ru', 'ru')).toBe('auto');
+    expect(wizardLanguageSetting('en', 'ru')).toBe('en');
+    expect(wizardLanguageSetting('en', 'en')).toBe('auto');
+    expect(wizardLanguageSetting('ru', undefined)).toBe('ru');
   });
 
   it('applies an empty profile', async () => {

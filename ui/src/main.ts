@@ -25,7 +25,7 @@ import { applyAppLanguageMessage } from './liveLocale';
 import { installDesktopLinkRouting, openAppWindow } from './desktopOpen';
 import { mountFirstRunHint } from './firstRunHint';
 import { markWebKitEngine } from './engine';
-import { readBootLocale } from './i18n';
+import { readBootLocale, supportedLocale } from './i18n';
 import { applyUiLocale, bindUiText, connectionStatusLabel, setUiLocale, uiI18n } from './uiI18n';
 import { createFirstConnectCoach } from './firstConnectCoach';
 import { createVariablesSync } from './variablesSync';
@@ -510,7 +510,10 @@ if (window.APP_FIRST_RUN_WIZARD) {
   mountFirstRunWizard({
     container: document.body,
     app: document.querySelector<HTMLElement>(".app"),
-    locale: wizardLocale(navigator.languages?.length ? navigator.languages : [navigator.language]),
+    // The server's system language ("auto"), else the browser's.
+    locale: supportedLocale(window.APP_SYSTEM_LANGUAGE)
+      ?? wizardLocale(navigator.languages?.length ? navigator.languages : [navigator.language]),
+    systemLocale: supportedLocale(window.APP_SYSTEM_LANGUAGE) ?? undefined,
     submit: (choice) => fetchWithToken("/api/first-run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

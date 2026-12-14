@@ -7,17 +7,20 @@
 // Adding a preset is a JSON file in go/internal/firstrun/presets plus an
 // entry in `presetChoices` below (and its two catalog lines).
 
-import { normalizeLocale, supportedLocale, type Locale } from './i18n';
+import { normalizeLocale, supportedLocale, type LanguageSetting, type Locale } from './i18n';
 import { applyUiLocale, bindUiText, createUiI18n, type UiI18n, type UiMessageKey } from './uiI18n';
 
 declare global {
-  interface Window { APP_FIRST_RUN_WIZARD?: boolean }
+  // APP_SYSTEM_LANGUAGE: what the "auto" language resolves to on the
+  // machine RubyMUD runs on (go/internal/i18n), set with the wizard flag.
+  interface Window { APP_FIRST_RUN_WIZARD?: boolean; APP_SYSTEM_LANGUAGE?: string }
 }
 
 /** What POST /api/first-run takes (go/internal/firstrun.Choice). */
 export interface FirstRunChoice {
   preset: string;
-  language: Locale;
+  /** auto when the player kept the system language. */
+  language: LanguageSetting;
   server?: {
     name: string;
     host: string;
@@ -39,6 +42,11 @@ export interface FirstRunWizardOptions {
   /** The app behind the dialog; made inert while the dialog is open. */
   app?: HTMLElement | null;
   locale: Locale;
+  /**
+   * The system language. Finishing in it saves "auto", so the app keeps
+   * following the system; finishing in the other language pins that one.
+   */
+  systemLocale?: Locale;
   /** Sends the choice; resolves to the HTTP response. */
   submit: (choice: FirstRunChoice) => Promise<Response>;
   /** Room formats for the own-server form; the first is the default. */
@@ -141,7 +149,15 @@ function hostProblem(host: string): UiMessageKey | null {
   return IPV6_LIKE.test(host) ? null : 'wizardErrorHostInvalid';
 }
 
-export function buildChoice(preset: string, language: Locale, values?: CustomFormValues): FirstRunChoice {
+/**
+ * The language setting the wizard saves: auto when the player finishes in the
+ * system language (the one it started in), else the language they picked.
+ */
+export function wizardLanguageSetting(locale: Locale, systemLocale: Locale | undefined): LanguageSetting {
+  return systemLocale !== undefined && locale === systemLocale ? 'auto' : locale;
+}
+
+export function buildChoice(preset: string, language: LanguageSetting, values?: CustomFormValues): FirstRunChoice {
   if (preset !== CUSTOM_CHOICE || !values) return { preset, language };
   return {
     preset,
@@ -369,7 +385,8 @@ export function mountFirstRunWizard(opts: FirstRunWizardOptions): FirstRunWizard
     bindUiText(finish, { text: 'wizardApplying' }, i18n);
     setError(null);
     try {
-      const response = await opts.submit(buildChoice(selected, locale, selected === CUSTOM_CHOICE ? values() : undefined));
+      const language = wizardLanguageSetting(locale, opts.systemLocale);
+      const response = await opts.submit(buildChoice(selected, language, selected === CUSTOM_CHOICE ? values() : undefined));
       if (response.ok || response.status === 409) {
         // 409: set up already (another window finished first) — go on.
         opts.onDone();

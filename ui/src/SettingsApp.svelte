@@ -32,6 +32,7 @@
   import { openInNewTab } from './desktopOpen';
   import { createSettingsMapperI18n } from './settings/mapperI18n';
   import { createSettingsI18n, type SettingsMessageKey } from './settings/settingsI18n';
+  import { languageChoices } from './settings/languageChoices';
   import { duplicateHotkeyShortcutError } from './settings/hotkeyValidation';
   import { DEFAULT_TRIGGER_PRIORITY, priorityOf, syntaxOf, withExplicitSyntax } from './settings/patternSyntax';
   import { SubPreviews } from './settings/subPreviews';
@@ -2145,8 +2146,9 @@
             <label>
                 {i18n.t('language')}
                 <select value={appSettings.language} disabled={appSettingsBusy} on:change={(event) => saveAppLanguage(event.currentTarget as HTMLSelectElement)}>
-                    <option value="en">English</option>
-                    <option value="ru">Русский</option>
+                    {#each languageChoices(i18n, appSettings.language_system) as choice (choice.value)}
+                        <option value={choice.value} lang={choice.lang}>{choice.label}</option>
+                    {/each}
                 </select>
             </label>
         </div>

@@ -24,11 +24,12 @@ const sectionFiles = [
 ] as const;
 
 // What may stay literal in markup: theme proper names, command/flag/header
-// names, file extensions, stored values (listener mode, tab id, timezone) and
-// the English language option, which is always shown in its own language.
+// names, file extensions and stored values (listener mode, tab id, timezone).
+// The language options come from languageChoices.ts (each language under its
+// own name).
 const markupAllowlist: Readonly<Record<string, readonly string[]>> = {
   'SessionsSection.svelte': ['Dracula', 'Gruvbox Dark', 'Tango Dark', 'UTC', '~map'],
-  '../SettingsApp.svelte': ['--listen', '.html', '.txt', 'English', 'X-Session-Token', 'local', 'network', 'variables'],
+  '../SettingsApp.svelte': ['--listen', '.html', '.txt', 'X-Session-Token', 'local', 'network', 'variables'],
 };
 
 type SvelteNode = Record<string, unknown>;

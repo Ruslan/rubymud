@@ -195,8 +195,9 @@ const en = {
   // App tab
   appTitle: 'App Settings', appDescription: 'Global application configuration.',
   languageTitle: 'Interface Language',
-  languageDescription: 'Applies to RubyMUD interface text. MUD output, map names and commands are never translated. The game window switches at once; other open Settings tabs update when reloaded.',
+  languageDescription: 'Applies to RubyMUD interface text. MUD output, map names and commands are never translated. System follows the language of the computer RubyMUD runs on. The game window switches at once; other open Settings tabs update when reloaded.',
   language: 'Language', saveLanguageFailed: 'Failed to save interface language. Reload the page to verify the current language.',
+  languageSystem: 'System ({language})',
   wakeLockTitle: 'Wake Lock',
   wakeLockDescription: 'Keep the screen awake while the main client tab or installed app is visible. Local to this browser/PWA.',
   keepScreenAwake: 'Keep screen awake while active',
@@ -404,8 +405,9 @@ const ru = {
 
   appTitle: 'Настройки приложения', appDescription: 'Общие настройки приложения.',
   languageTitle: 'Язык интерфейса',
-  languageDescription: 'Применяется к текстам интерфейса RubyMUD. Вывод MUD, названия на карте и команды не переводятся. Окно игры переключается сразу, другие открытые вкладки настроек — после перезагрузки.',
+  languageDescription: 'Применяется к текстам интерфейса RubyMUD. Вывод MUD, названия на карте и команды не переводятся. «Как в системе» — язык компьютера, на котором запущен RubyMUD. Окно игры переключается сразу, другие открытые вкладки настроек — после перезагрузки.',
   language: 'Язык', saveLanguageFailed: 'Не удалось сохранить язык интерфейса. Перезагрузите страницу, чтобы проверить текущий язык.',
+  languageSystem: 'Как в системе ({language})',
   wakeLockTitle: 'Не гасить экран',
   wakeLockDescription: 'Экран не гаснет, пока видна вкладка клиента или установленное приложение. Действует только в этом браузере/PWA.',
   keepScreenAwake: 'Не гасить экран во время игры',

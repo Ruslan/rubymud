@@ -1,3 +1,4 @@
+import type { LanguageSetting, Locale } from '../i18n';
 import type { HistoryListResponse, LogEntry, MapperProfile, MapperSpec, PatternPreview, PatternSyntax } from './types';
 
 export type ProfileRuleDomain = 'aliases' | 'triggers' | 'subs' | 'highlights' | 'hotkeys' | 'declared_variables';
@@ -6,7 +7,12 @@ export type AppSettings = {
   api_token: string;
   allow_exec_command: boolean;
   allow_webfetch_command: boolean;
-  language: 'en' | 'ru';
+  /** The stored choice; auto follows the system. */
+  language: LanguageSetting;
+  /** What `language` resolves to now (the page's locale). */
+  language_effective?: Locale;
+  /** What auto resolves to on this machine. */
+  language_system?: Locale;
   check_updates: boolean;
 };
 

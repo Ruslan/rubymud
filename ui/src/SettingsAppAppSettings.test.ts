@@ -126,6 +126,56 @@ describe('SettingsApp App tab', () => {
     expect(select.value).toBe('en');
   });
 
+  function languageSelect(): HTMLSelectElement {
+    const label = [...target.querySelectorAll('label')].find((el) => el.textContent?.includes('Language'))!;
+    return label.querySelector<HTMLSelectElement>('select')!;
+  }
+
+  it('offers System, English and Русский, System naming the language it resolves to', async () => {
+    api.fetchAppSettings.mockResolvedValue({
+      api_token: 'token', allow_exec_command: false, allow_webfetch_command: false,
+      language: 'auto', language_effective: 'ru', language_system: 'ru', check_updates: false,
+    });
+    app = mount(SettingsApp, { target });
+    await settle();
+    flushSync();
+    const select = languageSelect();
+    expect([...select.options].map((option) => [option.value, option.textContent?.trim()])).toEqual([
+      ['auto', 'System (Русский)'],
+      ['en', 'English'],
+      ['ru', 'Русский'],
+    ]);
+    expect(select.value).toBe('auto');
+
+    // A failed switch to an explicit language goes back to System.
+    select.value = 'en';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    flushSync();
+    expect(api.saveAppSettingRequest).toHaveBeenCalledWith('language', 'en');
+    expect(select.value).toBe('auto');
+  });
+
+  it('saves System as auto', async () => {
+    api.fetchAppSettings.mockResolvedValue({
+      api_token: 'token', allow_exec_command: false, allow_webfetch_command: false,
+      language: 'en', language_effective: 'en', language_system: 'en', check_updates: false,
+    });
+    app = mount(SettingsApp, { target });
+    await settle();
+    flushSync();
+    const select = languageSelect();
+    expect(select.options[0]!.textContent?.trim()).toBe('System (English)');
+    expect(select.value).toBe('en');
+
+    select.value = 'auto';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    flushSync();
+    expect(api.saveAppSettingRequest).toHaveBeenCalledWith('language', 'auto');
+    expect(select.value).toBe('en');
+  });
+
   function updatesBox(): HTMLElement {
     return target.querySelector<HTMLElement>('.update-settings')!;
   }

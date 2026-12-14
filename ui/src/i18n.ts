@@ -2,6 +2,16 @@ export const supportedLocales = ['en', 'ru'] as const;
 export type Locale = (typeof supportedLocales)[number];
 export const defaultLocale: Locale = 'en';
 
+/**
+ * The stored interface-language setting: a locale, or "auto" (follow the
+ * operating system of the machine RubyMUD runs on). window.APP_LANGUAGE is
+ * always what it resolves to.
+ */
+export type LanguageSetting = 'auto' | Locale;
+
+/** Each language under its own name, as a language picker shows it. */
+export const localeNames: Readonly<Record<Locale, string>> = { en: 'English', ru: 'Русский' };
+
 declare global {
   interface Window { APP_LANGUAGE?: string }
 }
