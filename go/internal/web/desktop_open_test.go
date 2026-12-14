@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	appi18n "rubymud/go/internal/i18n"
 )
 
 type openCall struct{ kind, name, title, url string }
@@ -49,9 +51,9 @@ func TestDesktopOpenRoutesAppPagesExternalLinksAndDownloads(t *testing.T) {
 		want openCall
 	}{
 		{`{"url":"/settings","name":"settings","target":"window"}`,
-			openCall{"window", "settings", "RubyMUD — Settings", "http://127.0.0.1:9000/settings"}},
+			openCall{"window", "settings", "RubyMUD Settings", "http://127.0.0.1:9000/settings"}},
 		{`{"url":"http://127.0.0.1:9000/settings#logs","name":"settings","target":"window"}`,
-			openCall{"window", "settings", "RubyMUD — Settings", "http://127.0.0.1:9000/settings#logs"}},
+			openCall{"window", "settings", "RubyMUD Settings", "http://127.0.0.1:9000/settings#logs"}},
 		{`{"url":"/","name":"","target":"window"}`,
 			openCall{"window", "", "RubyMUD", "http://127.0.0.1:9000/"}},
 		{`{"url":"https://example.com/wiki?q=1","target":"browser"}`,
@@ -67,6 +69,22 @@ func TestDesktopOpenRoutesAppPagesExternalLinksAndDownloads(t *testing.T) {
 		if len(opener.calls) != 1 || opener.calls[0] != tc.want {
 			t.Fatalf("%s: opener calls = %+v, want %+v", tc.body, opener.calls, tc.want)
 		}
+	}
+}
+
+// The native Settings window carries the same title as the page's tab.
+func TestDesktopOpenSettingsTitleFollowsLanguage(t *testing.T) {
+	s, opener := newDesktopTestServer(t)
+	if err := s.store.SetSetting(appi18n.LanguageSettingKey, "ru"); err != nil {
+		t.Fatal(err)
+	}
+	w := webAuthAdminRequest(t, s, http.MethodPost, "/api/desktop/open", `{"url":"/settings","name":"settings","target":"window"}`, "", "")
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, body=%s", w.Code, w.Body.String())
+	}
+	want := openCall{"window", "settings", "Настройки RubyMUD", "http://127.0.0.1:9000/settings"}
+	if len(opener.calls) != 1 || opener.calls[0] != want {
+		t.Fatalf("opener calls = %+v, want %+v", opener.calls, want)
 	}
 }
 

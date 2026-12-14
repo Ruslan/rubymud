@@ -120,7 +120,7 @@ func resolveDesktopOpenURL(raw, origin string) (*url.URL, bool, error) {
 
 func (s *Server) desktopWindowTitle(u *url.URL) string {
 	if u.Path == "/settings" || strings.HasPrefix(u.Path, "/settings/") {
-		return "RubyMUD — " + appi18n.Message(s.appLanguage(), appi18n.DesktopWindowSettings, nil)
+		return appi18n.Message(s.appLanguage(), appi18n.DesktopWindowSettings, nil)
 	}
 	return "RubyMUD"
 }

@@ -349,7 +349,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperDTCondNotTrap:                "the cell is not a death trap: mark it before giving it a safety condition",
 		MapperWalkDTConditionFailed:        "The safety condition {condition} no longer holds — route stopped before a death trap.",
 		WebAuthDesktopLocalOnly:            "Web Access is not available here: the desktop app is local-only. Use the mudhost server build for network access.",
-		DesktopWindowSettings:              "Settings",
+		DesktopWindowSettings:              "RubyMUD Settings",
 	},
 	Russian: {
 		MapperNoPosition:                   "нет позиции",
@@ -514,7 +514,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperDTCondNotTrap:                "клетка не помечена как смертельная ловушка: сначала пометьте её, потом задайте условие",
 		MapperWalkDTConditionFailed:        "Условие безопасности {condition} больше не выполняется — маршрут остановлен перед смертельной ловушкой.",
 		WebAuthDesktopLocalOnly:            "Веб-доступ здесь недоступен: настольное приложение работает только локально. Для доступа по сети используйте серверную сборку mudhost.",
-		DesktopWindowSettings:              "Настройки",
+		DesktopWindowSettings:              "Настройки RubyMUD",
 	},
 }
 
