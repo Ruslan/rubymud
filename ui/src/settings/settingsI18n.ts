@@ -132,7 +132,7 @@ const en = {
 
   // Hotkeys tab
   hotkeysDescription: 'Keyboard shortcuts for profile {profile}. Saved changes sync to the game client automatically.',
-  shortcutPlaceholder: 'Shortcut (e.g. F1, Ctrl+A)', capturing: 'Capturing…', captureShortcut: 'Capture Shortcut',
+  shortcutPlaceholder: 'Press a key (e.g. F1, num_8) or type it', capturing: 'Capturing…', captureShortcut: 'Capture Shortcut',
   captureHint: 'Press a shortcut now. Modifier-only keys are ignored.', cancelCapture: 'Cancel capture',
   mobRowLabel: 'Mob Row:', orderLabel: 'Order:', shortcut: 'Shortcut', mobRow: 'Mob Row', mobOrder: 'Mob Ord',
   hotkeyShortcutAria: 'Hotkey shortcut', hotkeyCommandAria: 'Hotkey command', hotkeyMobileRowAria: 'Hotkey mobile row',
@@ -349,7 +349,7 @@ const ru = {
   highlightBackgroundAria: 'Цвет фона подсветки', highlightGroupAria: 'Группа подсветки',
 
   hotkeysDescription: 'Горячие клавиши профиля {profile}. Сохранённые изменения сразу попадают в окно игры.',
-  shortcutPlaceholder: 'Сочетание (напр. F1, Ctrl+A)', capturing: 'Нажмите клавиши…', captureShortcut: 'Записать сочетание',
+  shortcutPlaceholder: 'Нажмите клавишу (напр. F1, num_8) или впишите', capturing: 'Нажмите клавиши…', captureShortcut: 'Записать сочетание',
   captureHint: 'Нажмите сочетание клавиш. Одиночные модификаторы не учитываются.', cancelCapture: 'Отменить запись',
   mobRowLabel: 'Моб. ряд:', orderLabel: 'Порядок:', shortcut: 'Сочетание', mobRow: 'Моб. ряд', mobOrder: 'Моб. поз.',
   hotkeyShortcutAria: 'Сочетание клавиш', hotkeyCommandAria: 'Команда горячей клавиши', hotkeyMobileRowAria: 'Ряд на мобильном',

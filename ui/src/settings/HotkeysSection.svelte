@@ -3,7 +3,7 @@
   import { readBootLocale, type Locale } from '../i18n';
   import { createSettingsI18n } from './settingsI18n';
   import { inlineEditKeys } from './inline-edit-keys';
-  import { formatKeyboardShortcut } from './shortcut';
+  import { fieldShortcut, formatKeyboardShortcut } from './shortcut';
   import type { Hotkey, Profile } from './types';
 
   export let currentProfile: Profile | undefined;
@@ -56,9 +56,24 @@
     }
     capturingHotkeyID = null;
   }
+
+  // A key that cannot be typed as a name (numpad, F-keys, arrows, Ctrl/Alt
+  // combinations) pressed in a shortcut field records its shortcut instead.
+  function handleFieldKeydown(event: KeyboardEvent, field: 'new' | 'edit') {
+    if (capturingHotkeyID !== null) return;
+    const shortcut = fieldShortcut(event);
+    if (!shortcut) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (field === 'new') {
+      hotkeyEditor = { ...hotkeyEditor, shortcut };
+    } else {
+      editingHotkeyDraft = { ...editingHotkeyDraft, shortcut };
+    }
+  }
 </script>
 
-<svelte:window on:keydown={handleCaptureKeydown} />
+<svelte:window on:keydown|capture={handleCaptureKeydown} />
 
 <section class="settings-section">
 <header class="content-header"><h2>{i18n.t('tabHotkeys')}</h2><p class="description">{i18n.t('hotkeysDescription', { profile: currentProfile?.name ?? '' })}</p></header>
@@ -66,7 +81,7 @@
   {#if formError}<div class="form-error">{formError}</div>{/if}
   <div class="form-row">
     <div class="shortcut-add-field">
-      <input type="text" bind:value={hotkeyEditor.shortcut} placeholder={i18n.t('shortcutPlaceholder')} required />
+      <input type="text" bind:value={hotkeyEditor.shortcut} on:keydown={(event) => handleFieldKeydown(event, 'new')} placeholder={i18n.t('shortcutPlaceholder')} aria-label={i18n.t('shortcut')} required />
       <button class="btn-secondary" type="button" on:click={() => startCapture(NEW_HOTKEY_CAPTURE_ID)}>{capturingHotkeyID === NEW_HOTKEY_CAPTURE_ID ? i18n.t('capturing') : i18n.t('captureShortcut')}</button>
       {#if capturingHotkeyID === NEW_HOTKEY_CAPTURE_ID}
         <span class="capture-hint">{i18n.t('captureHint')}</span>
@@ -109,7 +124,7 @@
           <td colspan="6">
             <div class="inline-edit-panel" use:inlineEditKeys={{ save: saveInlineHotkeyEdit, cancel: cancelInlineHotkeyEdit }}>
               <div class="inline-edit-grid">
-                <label>{i18n.t('shortcut')} <input type="text" bind:value={editingHotkeyDraft.shortcut} aria-label={i18n.t('hotkeyShortcutAria')} /></label>
+                <label>{i18n.t('shortcut')} <input type="text" bind:value={editingHotkeyDraft.shortcut} on:keydown={(event) => handleFieldKeydown(event, 'edit')} placeholder={i18n.t('shortcutPlaceholder')} aria-label={i18n.t('hotkeyShortcutAria')} /></label>
                 <div class="capture-panel">
                   <button class="btn-secondary" type="button" on:click={() => startCapture(editingHotkeyID)}>{capturingHotkeyID === h.id ? i18n.t('capturing') : i18n.t('captureShortcut')}</button>
                   {#if capturingHotkeyID === h.id}
