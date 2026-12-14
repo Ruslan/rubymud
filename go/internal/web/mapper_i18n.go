@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -452,10 +453,64 @@ func mapperPositionReason(reason string) (appi18n.Key, map[string]any, string) {
 		return appi18n.MapperPositionBriefLost, nil, ""
 	case mapper.BriefUnknownReason:
 		return appi18n.MapperPositionBriefUnknown, nil, ""
-	default:
-		return appi18n.MapperPositionGeneric, map[string]any{"detail": reason}, reason
 	}
+	for _, p := range assumedPositionReasons {
+		if m := p.re.FindStringSubmatch(reason); m != nil {
+			args := make(map[string]any, len(p.args))
+			for i, name := range p.args {
+				args[name] = m[i+1]
+			}
+			return p.key, args, ""
+		}
+	}
+	return appi18n.MapperPositionGeneric, map[string]any{"detail": reason}, reason
 }
+
+// assumedPositionReasons parse the tracker's 🟡 "assumed (x,y,l) …" reasons,
+// which carry a coordinate (and a direction, an exit diff) in the text. Each
+// pattern is the English catalog text with its placeholders as groups, so a
+// reason the tracker rewords falls back to the generic message, not a wrong one.
+var assumedPositionReasons = func() []struct {
+	re   *regexp.Regexp
+	key  appi18n.Key
+	args []string
+} {
+	type entry = struct {
+		re   *regexp.Regexp
+		key  appi18n.Key
+		args []string
+	}
+	groups := map[string]string{"coord": `(\(-?\d+,-?\d+,-?\d+\))`, "dir": `(\S+)`, "diff": `(.+)`}
+	var out []entry
+	for _, key := range []appi18n.Key{
+		appi18n.MapperPositionAssumedBrief,
+		appi18n.MapperPositionAssumedBriefMoved,
+		appi18n.MapperPositionAssumedOutdatedDesc,
+		appi18n.MapperPositionAssumedAdjacent,
+		appi18n.MapperPositionAssumedNotInMap,
+		appi18n.MapperPositionAssumedExitsDiverged,
+		appi18n.MapperPositionAssumedExitsDiff,
+	} {
+		text := appi18n.Message(appi18n.English, key, nil)
+		var pattern strings.Builder
+		var args []string
+		for text != "" {
+			open := strings.IndexByte(text, '{')
+			if open < 0 {
+				pattern.WriteString(regexp.QuoteMeta(text))
+				break
+			}
+			end := strings.IndexByte(text[open:], '}')
+			name := text[open+1 : open+end]
+			pattern.WriteString(regexp.QuoteMeta(text[:open]))
+			pattern.WriteString(groups[name])
+			args = append(args, name)
+			text = text[open+end+1:]
+		}
+		out = append(out, entry{regexp.MustCompile("^" + pattern.String() + "$"), key, args})
+	}
+	return out
+}()
 
 func localizeMapperProfileWarning(locale appi18n.Locale, warning string) (string, string, map[string]any, string) {
 	if warning == "" {

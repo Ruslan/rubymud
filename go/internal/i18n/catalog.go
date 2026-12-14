@@ -75,6 +75,13 @@ const (
 	MapperRecordNoColumnRoom           Key = "mapper.record.no_column_room"
 	MapperPositionBriefLost            Key = "mapper.position.brief_lost"
 	MapperPositionBriefUnknown         Key = "mapper.position.brief_unknown"
+	MapperPositionAssumedBrief         Key = "mapper.position.assumed_brief"
+	MapperPositionAssumedBriefMoved    Key = "mapper.position.assumed_brief_moved"
+	MapperPositionAssumedOutdatedDesc  Key = "mapper.position.assumed_outdated_description"
+	MapperPositionAssumedAdjacent      Key = "mapper.position.assumed_adjacent"
+	MapperPositionAssumedNotInMap      Key = "mapper.position.assumed_not_in_map"
+	MapperPositionAssumedExitsDiverged Key = "mapper.position.assumed_exits_diverged"
+	MapperPositionAssumedExitsDiff     Key = "mapper.position.assumed_exits_diverged_diff"
 	MapperRecordingStopped             Key = "mapper.recording.stopped"
 	MapperRoomNotFound                 Key = "mapper.room_not_found"
 	MapperDeleteCurrentRoom            Key = "mapper.delete.current_room"
@@ -270,6 +277,13 @@ var catalogs = map[Locale]map[Key]string{
 		MapperRecordNoColumnRoom:           "the latest room block has no minimap, so its name and description are not certain — look first",
 		MapperPositionBriefLost:            "lost — a brief room (name and exits only) fits no single cell here; look to relocate",
 		MapperPositionBriefUnknown:         "unknown position — a brief room (name and exits only) fits no single cell; look to relocate",
+		MapperPositionAssumedBrief:         "assumed {coord} by name and exits only (brief room) — look to confirm",
+		MapperPositionAssumedBriefMoved:    "assumed {coord} — a brief room answered a command and fits the cell next door too; look to confirm",
+		MapperPositionAssumedOutdatedDesc:  "assumed {coord} — the look's description differs from the map (map may be outdated)",
+		MapperPositionAssumedAdjacent:      "assumed {coord} — adjacent and matching, but the map records no way there",
+		MapperPositionAssumedNotInMap:      "assumed {coord} by {dir} — edge/cell not in map (map may be outdated)",
+		MapperPositionAssumedExitsDiverged: "assumed {coord} by {dir} (exits diverged — map may be outdated)",
+		MapperPositionAssumedExitsDiff:     "assumed {coord} by {dir} (exits diverged — map may be outdated); exits {diff}",
 		MapperRecordingStopped:             "{detail}",
 		MapperRoomNotFound:                 "room not found in the active map set",
 		MapperDeleteCurrentRoom:            "the current room cannot be deleted — move to its neighbour first",
@@ -461,6 +475,13 @@ var catalogs = map[Locale]map[Key]string{
 		MapperRecordNoColumnRoom:           "в последнем блоке комнаты нет миникарты, поэтому название и описание не надёжны — сначала осмотритесь",
 		MapperPositionBriefLost:            "позиция потеряна — комнате в кратком режиме (только название и выходы) здесь не соответствует ни одна клетка однозначно; осмотритесь, чтобы найти себя",
 		MapperPositionBriefUnknown:         "позиция неизвестна — комнате в кратком режиме (только название и выходы) не соответствует ни одна клетка однозначно; осмотритесь, чтобы найти себя",
+		MapperPositionAssumedBrief:         "предположительно {coord}: совпали только название и выходы (краткий режим) — осмотритесь, чтобы подтвердить",
+		MapperPositionAssumedBriefMoved:    "предположительно {coord}: комната в кратком режиме пришла в ответ на команду и подходит и соседней клетке — осмотритесь, чтобы подтвердить",
+		MapperPositionAssumedOutdatedDesc:  "предположительно {coord}: описание при осмотре отличается от карты (карта могла устареть)",
+		MapperPositionAssumedAdjacent:      "предположительно {coord}: соседняя клетка совпадает, но на карте нет прохода туда",
+		MapperPositionAssumedNotInMap:      "предположительно {coord} после шага {dir}: прохода или клетки нет на карте (карта могла устареть)",
+		MapperPositionAssumedExitsDiverged: "предположительно {coord} после шага {dir}: выходы разошлись с картой (карта могла устареть)",
+		MapperPositionAssumedExitsDiff:     "предположительно {coord} после шага {dir}: выходы разошлись с картой (карта могла устареть); выходы {diff}",
 		MapperRecordingStopped:             "запись карты остановлена: {detail}",
 		MapperRoomNotFound:                 "комната не найдена в активном наборе карт",
 		MapperDeleteCurrentRoom:            "нельзя удалить текущую комнату — сначала перейдите в соседнюю",
