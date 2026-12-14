@@ -11,7 +11,7 @@ import {
 const en = {
   knowledge: 'Knowledge', roomFallback: 'Room', roomLine: '{room} · {zone} ({x},{y},{l})', description: 'Description', exits: 'Exits', noDescription: 'No description recorded.', noExits: 'No exits recorded.', inhabitants: 'Inhabitants',
   addNew: 'Add new', placeExisting: 'Place existing', close: 'Close', changedPending: 'Room data changed; the list will refresh after the form closes.',
-  loading: 'Loading…', loadingMore: 'Loading more…', loadingPrevious: 'Loading previous page…', loadMore: 'Load more', previousPage: 'Previous page', retry: 'Retry', noInhabitants: 'No inhabitants have been recorded for this room.', listTruncated: 'Showing the first 20 inhabitants; the room has more recorded entries.', listMoreTruncated: 'Showing {count} inhabitants; more recorded entries are available.', loadFailed: 'Failed to load inhabitants: {error}', cursorExpired: 'The list changed; reload the first page.',
+  loading: 'Loading…', loadingMore: 'Loading more…', loadingPrevious: 'Loading previous page…', loadMore: 'Load more', previousPage: 'Previous page', retry: 'Retry', noInhabitants: 'No inhabitants have been recorded for this room.', listTruncated: 'Showing the first 20 inhabitants; the room has more recorded entries.', loadFailed: 'Failed to load inhabitants: {error}', cursorExpired: 'The list changed; reload the first page.',
   residentBadge: 'resident', presence: 'Presence', lookTarget: 'Look target', lookResult: 'Look result', note: 'Note', strategy: 'Strategy', edit: 'Edit', delete: 'Delete',
   editInhabitant: 'Edit inhabitant', addInhabitant: 'Add inhabitant', kindNPC: 'NPC', kindMonster: 'Monster', kindOther: 'Other',
   name: 'Name', type: 'Type', interactionStrategy: 'Interaction strategy', presenceText: 'Presence text', permanentResident: 'Permanent resident of this room', cancel: 'Cancel', save: 'Save',
@@ -27,7 +27,7 @@ type Catalog = Readonly<Record<InhabitantsMessageKey, string>>;
 const ru = {
   knowledge: 'Знания', roomFallback: 'Комната', roomLine: '{room} · {zone} ({x},{y},{l})', description: 'Описание', exits: 'Выходы', noDescription: 'Описание не записано.', noExits: 'Выходы не записаны.', inhabitants: 'Обитатели',
   addNew: 'Добавить нового', placeExisting: 'Разместить существующего', close: 'Закрыть', changedPending: 'Данные комнаты изменились; список обновится после закрытия формы.',
-  loading: 'Загрузка…', loadingMore: 'Загрузка ещё…', loadingPrevious: 'Загрузка предыдущей страницы…', loadMore: 'Загрузить ещё', previousPage: 'Предыдущая страница', retry: 'Повторить', noInhabitants: 'Для этой комнаты ещё не записаны обитатели.', listTruncated: 'Показаны первые 20 обитателей; для комнаты записано больше.', listMoreTruncated: 'Показаны {count} обитателей; доступны ещё записи.', loadFailed: 'Не удалось загрузить обитателей: {error}', cursorExpired: 'Список изменился; загрузите первую страницу.',
+  loading: 'Загрузка…', loadingMore: 'Загрузка ещё…', loadingPrevious: 'Загрузка предыдущей страницы…', loadMore: 'Загрузить ещё', previousPage: 'Предыдущая страница', retry: 'Повторить', noInhabitants: 'Для этой комнаты ещё не записаны обитатели.', listTruncated: 'Показаны первые 20 обитателей; для комнаты записано больше.', loadFailed: 'Не удалось загрузить обитателей: {error}', cursorExpired: 'Список изменился; загрузите первую страницу.',
   residentBadge: 'постоянный', presence: 'Присутствие', lookTarget: 'Цель осмотра', lookResult: 'Результат осмотра', note: 'Заметка', strategy: 'Стратегия', edit: 'Изменить', delete: 'Удалить',
   editInhabitant: 'Изменить обитателя', addInhabitant: 'Добавить обитателя', kindNPC: 'NPC', kindMonster: 'Монстр', kindOther: 'Другое',
   name: 'Имя', type: 'Тип', interactionStrategy: 'Стратегия взаимодействия', presenceText: 'Текст присутствия', permanentResident: 'Постоянный обитатель этой комнаты', cancel: 'Отмена', save: 'Сохранить',
@@ -40,12 +40,22 @@ const ru = {
 const catalogs: Readonly<Record<Locale, Catalog>> = { en, ru };
 const pluralEn = {
   placement: { one: '{count} placement', few: '{count} placements', many: '{count} placements' },
+  listMoreTruncated: {
+    one: 'Showing {count} inhabitant; more recorded entries are available.',
+    few: 'Showing {count} inhabitants; more recorded entries are available.',
+    many: 'Showing {count} inhabitants; more recorded entries are available.',
+  },
 } as const;
 export type InhabitantsPluralKey = keyof typeof pluralEn;
 type PluralForms = Readonly<Record<'one' | 'few' | 'many', string>>;
 type PluralCatalog = Readonly<Record<InhabitantsPluralKey, PluralForms>>;
 const pluralRu = {
   placement: { one: '{count} размещение', few: '{count} размещения', many: '{count} размещений' },
+  listMoreTruncated: {
+    one: 'Показан {count} обитатель; доступны ещё записи.',
+    few: 'Показаны {count} обитателя; доступны ещё записи.',
+    many: 'Показаны {count} обитателей; доступны ещё записи.',
+  },
 } as const satisfies PluralCatalog;
 const plurals: Readonly<Record<Locale, PluralCatalog>> = { en: pluralEn, ru: pluralRu };
 

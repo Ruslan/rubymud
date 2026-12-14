@@ -154,6 +154,8 @@ export class RoomKnowledgeDialog {
   }
 
   private copy(element: HTMLElement, key: InhabitantsMessageKey, values: MessageValues = {}): void {
+    delete element.dataset.i18nPlural;
+    delete element.dataset.i18nCount;
     element.dataset.i18nKey = key;
     element.dataset.i18nValues = JSON.stringify(values);
     element.textContent = this.i18n.t(key, this.resolveValues(element, values));
@@ -166,6 +168,8 @@ export class RoomKnowledgeDialog {
   }
 
   private plural(element: HTMLElement, key: InhabitantsPluralKey, count: number): void {
+    delete element.dataset.i18nKey;
+    delete element.dataset.i18nValues;
     element.dataset.i18nPlural = key;
     element.dataset.i18nCount = String(count);
     element.textContent = this.i18n.plural(key, count);
@@ -482,10 +486,8 @@ export class RoomKnowledgeDialog {
       this.listHasMore = rowsTruncated && !!this.listCursor && items.length > 0;
       if (this.rows.length === 0) this.setMessageKey('noInhabitants');
       else if (rowsTruncated) {
-        this.setMessageKey(
-          page === 0 ? 'listTruncated' : 'listMoreTruncated',
-          { count: this.rows.length },
-        );
+        if (page === 0) this.setMessageKey('listTruncated');
+        else this.setMessagePlural('listMoreTruncated', this.rows.length);
       }
       else this.setMessage('');
       this.renderList();
@@ -543,6 +545,8 @@ export class RoomKnowledgeDialog {
     if (!this.message) return;
     delete this.message.dataset.i18nKey;
     delete this.message.dataset.i18nValues;
+    delete this.message.dataset.i18nPlural;
+    delete this.message.dataset.i18nCount;
     this.message.textContent = text;
     this.message.dataset.error = String(error);
   }
@@ -551,6 +555,12 @@ export class RoomKnowledgeDialog {
     if (!this.message) return;
     this.copy(this.message, key, values);
     this.message.dataset.error = String(error);
+  }
+
+  private setMessagePlural(key: InhabitantsPluralKey, count: number): void {
+    if (!this.message) return;
+    this.plural(this.message, key, count);
+    this.message.dataset.error = 'false';
   }
 
   private renderList(): void {

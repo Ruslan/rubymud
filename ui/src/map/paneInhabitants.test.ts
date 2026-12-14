@@ -281,6 +281,33 @@ describe("map room inhabitants knowledge dialog", () => {
     expect(dialog.querySelector('[data-inhabitant-id="121"]')).toBeNull();
   });
 
+  it("pluralizes a truncated later page and keeps the count across a language switch", async () => {
+    await vi.waitFor(() => expect((pane as unknown as { currentZone: string }).currentZone).toBe("Город"));
+    const firstPage = Array.from({ length: 20 }, (_, index) => ({
+      ...initialRows[0], id: 101 + index, placement_id: 201 + index, name: `NPC ${String(index).padStart(2, "0")}`,
+    }));
+    const secondPage = [
+      { ...firstPage[0], id: 121, placement_id: 221, name: "NPC 20" },
+      { ...firstPage[0], id: 122, placement_id: 222, name: "NPC 21" },
+    ];
+    roomListResponses.push(
+      { items: firstPage, truncated: true, next_cursor: "cursor-20" },
+      { items: secondPage, truncated: true, next_cursor: "cursor-22" },
+    );
+    pane.setLocale("ru");
+    clickRoom();
+    [...pane.root.querySelectorAll<HTMLButtonElement>(".map-cell-menu__item")]
+      .find((button) => button.textContent === "Знания…")!.click();
+    const dialog = pane.root.querySelector<HTMLElement>(".map-knowledge-dialog")!;
+    await vi.waitFor(() => expect(dialog.querySelectorAll(".map-inhabitant-card")).toHaveLength(20));
+    [...dialog.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Загрузить ещё")!.click();
+    const status = dialog.querySelector<HTMLElement>('[role="status"]')!;
+    await vi.waitFor(() => expect(status.textContent).toBe("Показаны 2 обитателя; доступны ещё записи."));
+    pane.setLocale("en");
+    expect(status.textContent).toBe("Showing 2 inhabitants; more recorded entries are available.");
+  });
+
   it("reloads a full first page after create and keeps the DOM bounded without a WS echo", async () => {
     await vi.waitFor(() => expect((pane as unknown as { currentZone: string }).currentZone).toBe("Город"));
     const firstPage = Array.from({ length: 20 }, (_, index) => ({

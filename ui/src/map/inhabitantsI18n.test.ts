@@ -36,6 +36,25 @@ describe('Knowledge inhabitants i18n', () => {
     expect(ru.t('placeAria', { name: 'Странствующий лекарь' })).toBe('Разместить: Странствующий лекарь');
   });
 
+  it('pluralizes the later-page truncation notice', () => {
+    const ru = createInhabitantsI18n('ru');
+    expect([1, 2, 5, 11, 21, 22, 25].map((n) => ru.plural('listMoreTruncated', n))).toEqual([
+      'Показан 1 обитатель; доступны ещё записи.',
+      'Показаны 2 обитателя; доступны ещё записи.',
+      'Показаны 5 обитателей; доступны ещё записи.',
+      'Показаны 11 обитателей; доступны ещё записи.',
+      'Показан 21 обитатель; доступны ещё записи.',
+      'Показаны 22 обитателя; доступны ещё записи.',
+      'Показаны 25 обитателей; доступны ещё записи.',
+    ]);
+    const en = createInhabitantsI18n('en');
+    expect([1, 2, 21].map((n) => en.plural('listMoreTruncated', n))).toEqual([
+      'Showing 1 inhabitant; more recorded entries are available.',
+      'Showing 2 inhabitants; more recorded entries are available.',
+      'Showing 21 inhabitants; more recorded entries are available.',
+    ]);
+  });
+
   it('routes English authored inhabitants UI sinks through the catalog', () => {
     const path = resolve(process.cwd(), 'src/map/inhabitants.ts');
     const source = readFileSync(path, 'utf8');
