@@ -93,8 +93,16 @@ test("JMC key names fire on the numpad and Settings records numpad keys", async 
   await field.click();
   await field.pressSequentially("abc");
   await expect(field).toHaveValue("abc");
+  // With a caret in typed text, combinations edit it: Ctrl+Q is not recorded,
+  // Ctrl+A selects all. Over the whole text selected, Ctrl+Q is recorded.
+  await field.press("Control+KeyQ");
+  await expect(field).toHaveValue("abc");
+  await field.press("Control+KeyA");
+  await expect(field).toHaveValue("abc");
   await field.press("Control+KeyQ");
   await expect(field).toHaveValue("ctrl+q");
+  // A numpad key is recorded whatever the field holds.
+  await field.press("ArrowRight");
   await field.press("Numpad8");
   await expect(field).toHaveValue("num_8");
 

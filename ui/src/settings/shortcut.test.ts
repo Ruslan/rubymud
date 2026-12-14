@@ -38,29 +38,82 @@ describe('formatKeyboardShortcut', () => {
   });
 });
 
-function key(init: Partial<ShortcutKeyboardEvent> & { key: string; code: string }): ShortcutKeyboardEvent {
-  return { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...init };
+type Init = Partial<ShortcutKeyboardEvent> & { key: string; code: string; altGraph?: boolean };
+
+function key(init: Init): ShortcutKeyboardEvent {
+  const { altGraph, ...rest } = init;
+  return {
+    ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...rest,
+    getModifierState: (name: string) => name === 'AltGraph' && altGraph === true,
+  };
 }
 
+// Both field states: empty or all selected (replacing), and text with a caret.
+const BOTH = [true, false];
+
 describe('fieldShortcut: a key press in the shortcut text field', () => {
-  it('records numpad keys with NumLock on or off', () => {
-    expect(fieldShortcut(key({ key: '8', code: 'Numpad8' }))).toBe('num_8');
-    expect(fieldShortcut(key({ key: 'ArrowUp', code: 'Numpad8' }))).toBe('num_8');
-    expect(fieldShortcut(key({ key: 'Home', code: 'Numpad7' }))).toBe('num_7');
-    expect(fieldShortcut(key({ key: 'Delete', code: 'NumpadDecimal' }))).toBe('num_.');
-    expect(fieldShortcut(key({ key: '+', code: 'NumpadAdd' }))).toBe('num_+');
-    expect(fieldShortcut(key({ key: '8', code: '', location: 3 }))).toBe('num_8');
+  it('always records numpad keys, NumLock on or off', () => {
+    for (const replacing of BOTH) {
+      expect(fieldShortcut(key({ key: '8', code: 'Numpad8' }), replacing)).toBe('num_8');
+      expect(fieldShortcut(key({ key: 'ArrowUp', code: 'Numpad8' }), replacing)).toBe('num_8');
+      expect(fieldShortcut(key({ key: 'Home', code: 'Numpad7' }), replacing)).toBe('num_7');
+      expect(fieldShortcut(key({ key: 'Delete', code: 'NumpadDecimal' }), replacing)).toBe('num_.');
+      expect(fieldShortcut(key({ key: '+', code: 'NumpadAdd' }), replacing)).toBe('num_+');
+      expect(fieldShortcut(key({ key: '8', code: '', location: 3 }), replacing)).toBe('num_8');
+      expect(fieldShortcut(key({ key: '8', code: 'Numpad8', ctrlKey: true }), replacing)).toBe('ctrl+num_8');
+    }
   });
 
-  it('records F-keys, arrows, PageUp/PageDown and modifier combinations', () => {
-    expect(fieldShortcut(key({ key: 'F1', code: 'F1' }))).toBe('f1');
-    expect(fieldShortcut(key({ key: 'F12', code: 'F12', shiftKey: true }))).toBe('shift+f12');
-    expect(fieldShortcut(key({ key: 'ArrowLeft', code: 'ArrowLeft' }))).toBe('left');
-    expect(fieldShortcut(key({ key: 'PageDown', code: 'PageDown' }))).toBe('pagedown');
-    expect(fieldShortcut(key({ key: 'q', code: 'KeyQ', ctrlKey: true }))).toBe('ctrl+q');
-    expect(fieldShortcut(key({ key: 'й', code: 'KeyQ', ctrlKey: true }))).toBe('ctrl+q');
-    expect(fieldShortcut(key({ key: '1', code: 'Digit1', altKey: true }))).toBe('alt+1');
-    expect(fieldShortcut(key({ key: 'Home', code: 'Home', ctrlKey: true }))).toBe('ctrl+home');
+  it('always records F-keys', () => {
+    for (const replacing of BOTH) {
+      expect(fieldShortcut(key({ key: 'F1', code: 'F1' }), replacing)).toBe('f1');
+      expect(fieldShortcut(key({ key: 'F12', code: 'F12', shiftKey: true }), replacing)).toBe('shift+f12');
+    }
+  });
+
+  it('records arrows, PageUp/PageDown and Ctrl/Alt/Cmd combinations only when replacing the text', () => {
+    const cases: [Init, string][] = [
+      [{ key: 'ArrowLeft', code: 'ArrowLeft' }, 'left'],
+      [{ key: 'ArrowUp', code: 'ArrowUp', altKey: true }, 'alt+up'],
+      [{ key: 'PageDown', code: 'PageDown' }, 'pagedown'],
+      [{ key: 'q', code: 'KeyQ', ctrlKey: true }, 'ctrl+q'],
+      [{ key: 'й', code: 'KeyQ', ctrlKey: true }, 'ctrl+q'],
+      [{ key: '1', code: 'Digit1', altKey: true }, 'alt+1'],
+      [{ key: 'k', code: 'KeyK', metaKey: true }, 'command+k'],
+      [{ key: 'Home', code: 'Home', ctrlKey: true }, 'ctrl+home'],
+      [{ key: 'ArrowRight', code: 'ArrowRight', ctrlKey: true }, 'ctrl+right'],
+    ];
+    for (const [init, want] of cases) {
+      expect(fieldShortcut(key(init), true), JSON.stringify(init)).toBe(want);
+      expect(fieldShortcut(key(init), false), JSON.stringify(init)).toBe('');
+    }
+  });
+
+  it('never records the text editing shortcuts', () => {
+    const cases: Init[] = [];
+    for (const letter of ['a', 'c', 'v', 'x', 'z', 'y']) {
+      const code = `Key${letter.toUpperCase()}`;
+      cases.push({ key: letter, code, ctrlKey: true }, { key: letter, code, metaKey: true });
+    }
+    cases.push(
+      { key: 'Z', code: 'KeyZ', ctrlKey: true, shiftKey: true },
+      { key: 'Backspace', code: 'Backspace', ctrlKey: true }, { key: 'Backspace', code: 'Backspace', altKey: true },
+      { key: 'Backspace', code: 'Backspace', metaKey: true }, { key: 'Delete', code: 'Delete', ctrlKey: true },
+      { key: 'ArrowLeft', code: 'ArrowLeft', shiftKey: true }, { key: 'ArrowRight', code: 'ArrowRight', shiftKey: true, ctrlKey: true },
+      { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true },
+    );
+    for (const init of cases) {
+      for (const replacing of BOTH) expect(fieldShortcut(key(init), replacing), JSON.stringify(init)).toBe('');
+    }
+  });
+
+  it('never records an AltGr character (Ctrl+Alt on German or Polish layouts)', () => {
+    for (const replacing of BOTH) {
+      expect(fieldShortcut(key({ key: '@', code: 'KeyQ', ctrlKey: true, altKey: true, altGraph: true }), replacing)).toBe('');
+      expect(fieldShortcut(key({ key: 'ę', code: 'KeyE', ctrlKey: true, altKey: true, altGraph: true }), replacing)).toBe('');
+      expect(fieldShortcut(key({ key: 'AltGraph', code: 'AltRight', altGraph: true }), replacing)).toBe('');
+    }
+    expect(fieldShortcut(key({ key: 'q', code: 'KeyQ', ctrlKey: true, altKey: true }), true)).toBe('ctrl+alt+q');
   });
 
   it('lets names be typed and edited by hand', () => {
@@ -69,9 +122,10 @@ describe('fieldShortcut: a key press in the shortcut text field', () => {
       { key: '_', code: 'Minus', shiftKey: true }, { key: '+', code: 'Equal', shiftKey: true },
       { key: 'Backspace', code: 'Backspace' }, { key: 'Tab', code: 'Tab' }, { key: ' ', code: 'Space' },
       { key: 'Home', code: 'Home' }, { key: 'End', code: 'End' }, { key: 'Delete', code: 'Delete' }, { key: 'Insert', code: 'Insert' },
+      { key: 'Home', code: 'Home', shiftKey: true },
       { key: 'Shift', code: 'ShiftLeft', shiftKey: true }, { key: 'Control', code: 'ControlLeft', ctrlKey: true },
     ]) {
-      expect(fieldShortcut(key(init)), JSON.stringify(init)).toBe('');
+      for (const replacing of BOTH) expect(fieldShortcut(key(init), replacing), JSON.stringify(init)).toBe('');
     }
   });
 
@@ -80,7 +134,7 @@ describe('fieldShortcut: a key press in the shortcut text field', () => {
       { key: 'Enter', code: 'Enter' }, { key: 'Enter', code: 'NumpadEnter' }, { key: 'Enter', code: 'Enter', ctrlKey: true },
       { key: 'Escape', code: 'Escape' },
     ]) {
-      expect(fieldShortcut(key(init)), JSON.stringify(init)).toBe('');
+      for (const replacing of BOTH) expect(fieldShortcut(key(init), replacing), JSON.stringify(init)).toBe('');
     }
   });
 });

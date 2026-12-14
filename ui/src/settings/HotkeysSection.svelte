@@ -1,5 +1,6 @@
 <script lang="ts">
   import './settings-section.css';
+  import { tick } from 'svelte';
   import { readBootLocale, type Locale } from '../i18n';
   import { createSettingsI18n } from './settingsI18n';
   import { inlineEditKeys } from './inline-edit-keys';
@@ -57,11 +58,14 @@
     capturingHotkeyID = null;
   }
 
-  // A key that cannot be typed as a name (numpad, F-keys, arrows, Ctrl/Alt
-  // combinations) pressed in a shortcut field records its shortcut instead.
-  function handleFieldKeydown(event: KeyboardEvent, field: 'new' | 'edit') {
+  // A key that cannot be typed as a name pressed in a shortcut field records
+  // its shortcut instead (see fieldShortcut for which keys and when). The
+  // recorded text is left selected, so the next key press replaces it.
+  async function handleFieldKeydown(event: KeyboardEvent, field: 'new' | 'edit') {
     if (capturingHotkeyID !== null) return;
-    const shortcut = fieldShortcut(event);
+    const input = event.currentTarget as HTMLInputElement;
+    const replacing = input.value === '' || (input.selectionStart === 0 && input.selectionEnd === input.value.length);
+    const shortcut = fieldShortcut(event, replacing);
     if (!shortcut) return;
     event.preventDefault();
     event.stopPropagation();
@@ -70,9 +74,14 @@
     } else {
       editingHotkeyDraft = { ...editingHotkeyDraft, shortcut };
     }
+    await tick();
+    if (document.activeElement === input) input.select();
   }
 </script>
 
+<!-- Capture phase: while "Capture Shortcut" records, every key press is its,
+     before the inline edit panel sees Enter or Escape (Escape is recorded as
+     "escape", not a cancel) and before the shortcut field's own handler. -->
 <svelte:window on:keydown|capture={handleCaptureKeydown} />
 
 <section class="settings-section">

@@ -67,8 +67,10 @@ describe('the shortcut text field records keys that cannot be typed', () => {
       expect(input.value).toBe('num_8');
     });
 
-    it(`${where}: Ctrl+Q records ctrl+q`, () => {
+
+    it(`${where}: Ctrl+Q records ctrl+q when it replaces the whole text`, () => {
       const input = field(render(editing));
+      input.select();
       expect(press(input, { key: 'q', code: 'KeyQ', ctrlKey: true }).defaultPrevented).toBe(true);
       expect(input.value).toBe('ctrl+q');
     });
@@ -79,7 +81,31 @@ describe('the shortcut text field records keys that cannot be typed', () => {
       expect(press(input, { key: 'a', code: 'KeyA' }).defaultPrevented).toBe(false);
       expect(input.value).toBe(before);
     });
+
+    it(`${where}: Ctrl+V pastes, Shift+Left selects`, () => {
+      const input = field(render(editing));
+      input.select();
+      expect(press(input, { key: 'v', code: 'KeyV', ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(press(input, { key: 'ArrowLeft', code: 'ArrowLeft', shiftKey: true }).defaultPrevented).toBe(false);
+    });
   }
+
+  it('inline edit: with a caret in the text, Ctrl+Q and Left are left to the field; a numpad key is recorded and left selected', async () => {
+    const input = render(true).querySelector<HTMLInputElement>('input[aria-label="Hotkey shortcut"]')!;
+    input.focus();
+    input.setSelectionRange(2, 2);
+    expect(press(input, { key: 'q', code: 'KeyQ', ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(press(input, { key: 'ArrowLeft', code: 'ArrowLeft' }).defaultPrevented).toBe(false);
+    expect(input.value).toBe('f1');
+    input.setSelectionRange(2, 2);
+    expect(press(input, { key: 'ArrowUp', code: 'Numpad8' }).defaultPrevented).toBe(true);
+    expect(input.value).toBe('num_8');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 5]);
+    // The recorded text is selected, so a combination now replaces it.
+    expect(press(input, { key: 'q', code: 'KeyQ', ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(input.value).toBe('ctrl+q');
+  });
 
   it('inline edit: Enter still saves and Escape still cancels from the field', () => {
     const save = vi.fn();
@@ -101,5 +127,31 @@ describe('the shortcut text field records keys that cannot be typed', () => {
     const event = press(input, { key: 'ArrowUp', code: 'Numpad8', shiftKey: true });
     expect(event.defaultPrevented).toBe(true);
     expect(input.value).toBe('shift+num_8');
+  });
+
+  // The capture listener runs in the window's capture phase, ahead of the
+  // inline panel's own keydown handler: while capturing, Escape and Enter are
+  // keys to record, not cancel and save.
+  it('"Capture Shortcut" in an inline edit records Escape and Enter instead of cancelling or saving', () => {
+    const save = vi.fn();
+    const cancel = vi.fn();
+    const root = render(true, { save, cancel });
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="Hotkey shortcut"]')!;
+    const capture = () => {
+      root.querySelector<HTMLButtonElement>('.capture-panel button')!.click();
+      flushSync();
+    };
+    capture();
+    expect(press(input, { key: 'Escape', code: 'Escape' }).defaultPrevented).toBe(true);
+    expect(input.value).toBe('escape');
+    capture();
+    press(input, { key: 'Enter', code: 'Enter' });
+    expect(input.value).toBe('enter');
+    capture();
+    press(input, { key: 'v', code: 'KeyV', ctrlKey: true });
+    expect(input.value).toBe('ctrl+v');
+    expect(cancel).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(root.querySelector('.inline-edit-panel')).not.toBeNull();
   });
 });
