@@ -135,6 +135,47 @@ func TestTrackerBriefBlockAnsweringACommandNextToATwinDoesNotStay(t *testing.T) 
 // The case that made it matter: Лес – Лес – a death trap. A flee from the first
 // forest cell lands in the second; holding the first would let the death-trap
 // guard judge "E" from there and pass a step that really walks into the trap.
+// The twin need not be joined to the held cell by a recorded way: a flee or a
+// portal goes where the map has no edge. Bare adjacency counts.
+func TestTrackerBriefBlockAnsweringACommandSeesATwinWithNoRecordedWay(t *testing.T) {
+	tr := NewTracker(buildTestIndex(1, []storage.Room{
+		mkRoom("Г", 0, 0, 0, 1, "Шуврий лес", "Ели стоят стеной.", "E W", 0),
+		mkRoom("Г", 1, 0, 0, 2, "Шуврий лес", "Ели расступаются у обрыва.", "E W", 0), // south, no N/S exits
+	}))
+	tr.Anchor(Coord{"Г", 0, 0, 0})
+	tr.NoteCommand()
+	pos, _ := tr.Reconcile(briefEv("Шуврий лес", "E W"))
+	wantAt(t, "brief block next to an unjoined twin", pos, Yellow, Coord{"Г", 1, 0, 0})
+}
+
+// The twin can be the cell the last step just left: a flee straight back.
+// Unlike a look reprinting the arrival block, that cell is not off limits.
+func TestTrackerBriefFleeBackIntoTheCellJustLeft(t *testing.T) {
+	tr := NewTracker(briefGalleryIndex())
+	tr.Anchor(Coord{"Г", 0, 1, 0})
+	walkBrief(t, tr, "E", "Жмыхорная галерея", "E W", Coord{"Г", 0, 2, 0})
+	tr.NoteCommand() // «бежать», back west
+	pos, _ := tr.Reconcile(briefEv("Жмыхорная галерея", "E W"))
+	wantAt(t, "flee back into the cell just left", pos, Yellow, Coord{"Г", 0, 1, 0})
+}
+
+// Two twins next door: the block fits either, so the position holds the cell
+// at 🟡 ambiguous — never 🟢 on it, never a pick of one twin.
+func TestTrackerBriefBlockAnsweringACommandBetweenTwoTwinsIsAmbiguous(t *testing.T) {
+	tr := NewTracker(buildTestIndex(1, []storage.Room{
+		mkRoom("Г", 0, 0, 0, 1, "Шуврий лес", "Ели стоят стеной.", "E W", 0),
+		mkRoom("Г", 0, 1, 0, 2, "Шуврий лес", "Ели шумят над головой.", "E W", 0),
+		mkRoom("Г", 0, 2, 0, 3, "Шуврий лес", "Ели расступаются у обрыва.", "E W", 0),
+	}))
+	tr.Anchor(Coord{"Г", 0, 1, 0})
+	tr.NoteCommand()
+	pos, _ := tr.Reconcile(briefEv("Шуврий лес", "E W"))
+	wantAt(t, "brief block between two twins", pos, Yellow, Coord{"Г", 0, 1, 0})
+	if !strings.Contains(pos.Reason, "ambiguous") {
+		t.Errorf("reason = %q, want the ambiguous one", pos.Reason)
+	}
+}
+
 func TestTrackerBriefFleeIntoATwinKeepsTheDeathTrapGuardRight(t *testing.T) {
 	tr := NewTracker(buildTestIndex(1, []storage.Room{
 		mkRoom("Г", 0, 0, 0, 1, "Шуврий лес", "Ели стоят стеной.", "E W", 0),

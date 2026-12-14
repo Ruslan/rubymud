@@ -163,6 +163,34 @@ func TestManualConfiguredScanCapturesNewDynamicDownExit(t *testing.T) {
 	t.Fatalf("manual D scan was not published: %+v", messages.snapshot())
 }
 
+// After a brief step through an open mutable hatch, the probe scans the exits
+// the brief block shows, not only the stored ones: the hatch's D is unknown on
+// the map and is probed.
+func TestMapScanProbesAMutableExitShownByABriefBlock(t *testing.T) {
+	tag1, tag2 := 1, 2
+	rooms := []storage.Room{
+		{Zone: "Г", X: 0, Y: 0, L: 0, Tag: &tag1, Hint: "Сторожка шуврина", Desc: "Тесная сторожка, пахнет жмыхорой.", Exits: "E", EDirs: `["E"]`, Doors: `[]`},
+		{Zone: "Г", X: 0, Y: 1, L: 0, Tag: &tag2, Hint: "Склад жмыхоры", Desc: "Ящики жмыхоры стоят до потолка, в полу люк.", Exits: "W", EDirs: `["W"]`, Doors: `[]`, MutableExits: `["D"]`},
+	}
+	tr := mapper.NewTracker(buildTestMapIndex(7, rooms))
+	tr.Anchor(mapper.Coord{Zone: "Г"})
+	tr.PushMove("E")
+	brief := mapper.RoomEvent{Hint: "Склад жмыхоры", Exits: "W D", Brief: true, NoColumn: true}
+	if pos, _ := tr.Reconcile(brief); pos.Confidence != mapper.Green || pos.Coord != (mapper.Coord{Zone: "Г", Y: 1}) || !pos.EventDescribesCell {
+		t.Fatalf("brief step through the hatch = %+v", pos)
+	}
+	s := &Session{
+		mapTracker:  tr,
+		mapDetector: mapper.NewSpecDetector(mapper.BuiltinRMUD(), mapper.DetectorInfo{Key: "rmud"}),
+		lastRoom:    brief, lastRoomOK: true,
+		mapRecordingMode: MapRecordingArmed, mapRecordingEpoch: 1, done: make(chan struct{}),
+	}
+	job, ok := s.prepareMapScanLocked()
+	if !ok || !job.unknown["D"] || len(job.unknown) != 1 {
+		t.Fatalf("scan job ok=%v unknown=%v, want only the hatch's D", ok, job.unknown)
+	}
+}
+
 func TestMapRecordingAutoScanIsOneShotAndMovementFencesLateOutput(t *testing.T) {
 	s, conn, messages := scanHarness(t)
 	if _, err := s.StartMapRecording(); err != nil {
