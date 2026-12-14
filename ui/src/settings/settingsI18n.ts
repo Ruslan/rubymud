@@ -33,7 +33,7 @@ const en = {
   selectedSession: 'selected session', time: 'Time', moveUp: 'Move up', moveDown: 'Move down',
 
   // Sidebar and selectors
-  settingsTitle: 'Settings',
+  settingsTitle: 'Settings', pageTitle: 'RubyMUD Settings',
   tabSessions: 'Sessions', tabProfiles: 'Profiles', tabVariables: 'Variables', tabDeclaredVariables: 'Declared Vars',
   tabAliases: 'Aliases', tabTriggers: 'Triggers', tabSubstitutions: 'Substitutions', tabHighlights: 'Highlights',
   tabHotkeys: 'Hotkeys', tabTickers: 'Tickers', tabGroups: 'Groups', tabHistory: 'History', tabLogs: 'Logs', tabApp: 'App',
@@ -262,7 +262,7 @@ const ru = {
   refresh: 'Обновить', refreshing: 'Обновление...', active: 'Активно', inactive: 'Неактивно',
   selectedSession: 'выбранной сессии', time: 'Время', moveUp: 'Выше', moveDown: 'Ниже',
 
-  settingsTitle: 'Настройки',
+  settingsTitle: 'Настройки', pageTitle: 'Настройки RubyMUD',
   tabSessions: 'Сессии', tabProfiles: 'Профили', tabVariables: 'Переменные', tabDeclaredVariables: 'Объявленные переменные',
   tabAliases: 'Алиасы', tabTriggers: 'Триггеры', tabSubstitutions: 'Замены', tabHighlights: 'Подсветка',
   tabHotkeys: 'Горячие клавиши', tabTickers: 'Тикеры', tabGroups: 'Группы', tabHistory: 'История', tabLogs: 'Логи', tabApp: 'Приложение',

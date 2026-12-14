@@ -36,6 +36,7 @@
   import { duplicateHotkeyShortcutError } from './settings/hotkeyValidation';
   import { DEFAULT_TRIGGER_PRIORITY, priorityOf, syntaxOf, withExplicitSyntax } from './settings/patternSyntax';
   import { SubPreviews } from './settings/subPreviews';
+  import { formatDateTime, formatLongDate, formatTime } from './settings/dateFormat';
   import type {
     Alias,
     Highlight,
@@ -61,6 +62,8 @@
   const settingsLocale = readBootLocale();
   const mapperI18n = createSettingsMapperI18n(settingsLocale);
   const i18n = createSettingsI18n(settingsLocale);
+  // Saving the language reloads Settings, so the boot locale names the tab.
+  document.title = i18n.t('pageTitle');
   let loading = true;
   let formError = '';
   let lastFetchKey: string | null = null;
@@ -1409,7 +1412,7 @@
 
   function formatCheckedAt(iso: string): string {
     const date = new Date(iso);
-    return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(i18n.locale);
+    return Number.isNaN(date.getTime()) ? iso : formatDateTime(date, i18n.locale);
   }
 
   async function saveAppLanguage(control: HTMLSelectElement) {
@@ -1977,7 +1980,7 @@
         <tbody>
           {#each historyEntries as entry}
             <tr>
-              <td class="dim-cell" title={entry.created_at}>{new Date(entry.created_at).toLocaleString()}</td>
+              <td class="dim-cell" title={entry.created_at}>{formatDateTime(entry.created_at, i18n.locale)}</td>
               <td class="dim-cell" title={entry.kind}>{historyKindLabel(entry.kind)}</td>
               <td class="key-cell">{entry.line}</td>
               <td class="actions-cell">
@@ -2056,7 +2059,7 @@
                     <div class="log-content">{entry.display_plain || entry.plain_text}</div>
                     <div class="log-meta">
                         <span>{entry.buffer}</span>
-                        <span title={entry.created_at}>{new Date(entry.created_at).toLocaleString()}</span>
+                        <span title={entry.created_at}>{formatDateTime(entry.created_at, i18n.locale)}</span>
                     </div>
                 </div>
             {/each}
@@ -2071,8 +2074,8 @@
                 <div class="search-group-header">
                     <div>
                         <span style="font-weight: bold; color: #e8edf2; margin-right: 12px;">
-                            {groupDate.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
-                            {groupDate.toLocaleTimeString()}
+                            {formatLongDate(groupDate, i18n.locale)}
+                            {formatTime(groupDate, i18n.locale)}
                         </span>
                         <span style="color: #9ba3af; margin-right: 12px;">{i18n.t('matchContext')}</span>
                         <button class="btn-link" style="font-size: 0.8rem; font-weight: bold;" on:click={() => showContext(matchEntry!.id)}>{i18n.t('viewContext')}</button>
@@ -2093,7 +2096,7 @@
                             </div>
                             <div class="log-meta">
                                 <span>{entry.buffer}</span>
-                                <span>{new Date(entry.created_at).toLocaleTimeString()}</span>
+                                <span>{formatTime(entry.created_at, i18n.locale)}</span>
                             </div>
                         </div>
                     {/each}
@@ -2119,7 +2122,7 @@
                     <div class="log-content">{entry.display_plain || entry.plain_text}</div>
                     <div class="log-meta">
                         <span>{entry.buffer}</span>
-                        <span title={entry.created_at}>{new Date(entry.created_at).toLocaleString()}</span>
+                        <span title={entry.created_at}>{formatDateTime(entry.created_at, i18n.locale)}</span>
                     </div>
                 </div>
             {/each}
