@@ -17,15 +17,15 @@ import (
 // name and exits (different descriptions), a third of that name with other
 // exits, and a yard south of it.
 //
-//	(0,0) Сторожка у рва   (0,1) Пыльная галерея A   (0,2) Пыльная галерея B   (0,3) Пыльная галерея C
-//	                                                                            (1,3) Колодезный двор
+//	(0,0) Сторожка шуврина   (0,1) Жмыхорная галерея A   (0,2) Жмыхорная галерея B   (0,3) Жмыхорная галерея C
+//	                                                                            (1,3) Зябринный двор
 func briefGalleryIndex() *Index {
 	return buildTestIndex(1, []storage.Room{
-		mkRoom("Г", 0, 0, 0, 1, "Сторожка у рва", "Тесная сторожка, пахнет мокрой шерстью.", "E", 0),
-		mkRoom("Г", 0, 1, 0, 2, "Пыльная галерея", "Вдоль стены тянутся пустые рамы.", "E W", 0),
-		mkRoom("Г", 0, 2, 0, 3, "Пыльная галерея", "Под ногами хрустят осколки витража.", "E W", 0),
-		mkRoom("Г", 0, 3, 0, 4, "Пыльная галерея", "Галерея кончается узкой лестницей.", "W S", 0),
-		mkRoom("Г", 1, 3, 0, 5, "Колодезный двор", "Посреди двора темнеет сухой колодец.", "N", 0),
+		mkRoom("Г", 0, 0, 0, 1, "Сторожка шуврина", "Тесная сторожка, пахнет жмыхорой.", "E", 0),
+		mkRoom("Г", 0, 1, 0, 2, "Жмыхорная галерея", "Вдоль стены тянутся рамы из зябрины.", "E W", 0),
+		mkRoom("Г", 0, 2, 0, 3, "Жмыхорная галерея", "Под ногами хрустят осколки шуврьего стекла.", "E W", 0),
+		mkRoom("Г", 0, 3, 0, 4, "Жмыхорная галерея", "Галерея кончается лестницей из зябрины.", "W S", 0),
+		mkRoom("Г", 1, 3, 0, 5, "Зябринный двор", "Посреди двора темнеет колодец, обвитый жмыхорой.", "N", 0),
 	})
 }
 
@@ -54,11 +54,11 @@ func TestTrackerBriefStepsFollowByNameAndExits(t *testing.T) {
 	tr := NewTracker(briefGalleryIndex())
 	tr.Anchor(Coord{"Г", 0, 0, 0})
 	// (0,1) and (0,2) are name+exits twins: only the step tells them apart, and it does.
-	walkBrief(t, tr, "E", "Пыльная галерея", "E W", Coord{"Г", 0, 1, 0})
-	walkBrief(t, tr, "E", "Пыльная галерея", "E W", Coord{"Г", 0, 2, 0})
-	walkBrief(t, tr, "E", "Пыльная галерея", "W S", Coord{"Г", 0, 3, 0})
-	walkBrief(t, tr, "S", "Колодезный двор", "N", Coord{"Г", 1, 3, 0})
-	walkBrief(t, tr, "N", "Пыльная галерея", "(W) S", Coord{"Г", 0, 3, 0}) // a door marker is not identity
+	walkBrief(t, tr, "E", "Жмыхорная галерея", "E W", Coord{"Г", 0, 1, 0})
+	walkBrief(t, tr, "E", "Жмыхорная галерея", "E W", Coord{"Г", 0, 2, 0})
+	walkBrief(t, tr, "E", "Жмыхорная галерея", "W S", Coord{"Г", 0, 3, 0})
+	walkBrief(t, tr, "S", "Зябринный двор", "N", Coord{"Г", 1, 3, 0})
+	walkBrief(t, tr, "N", "Жмыхорная галерея", "(W) S", Coord{"Г", 0, 3, 0}) // a door marker is not identity
 }
 
 // The same steps as a FULL block with an empty description must not change: an
@@ -68,7 +68,7 @@ func TestTrackerEmptyDescriptionWithoutBriefIsStillCompared(t *testing.T) {
 	tr := NewTracker(briefGalleryIndex())
 	tr.Anchor(Coord{"Г", 0, 0, 0})
 	tr.PushMove("E")
-	pos, _ := tr.Reconcile(ev("Пыльная галерея", "", "E W"))
+	pos, _ := tr.Reconcile(ev("Жмыхорная галерея", "", "E W"))
 	if pos.Confidence == Green {
 		t.Fatalf("a full block with an empty description matched a described room: %+v", pos)
 	}
@@ -77,10 +77,10 @@ func TestTrackerEmptyDescriptionWithoutBriefIsStillCompared(t *testing.T) {
 func TestTrackerBriefStepsAroundAFullLook(t *testing.T) {
 	tr := NewTracker(briefGalleryIndex())
 	tr.Anchor(Coord{"Г", 0, 0, 0})
-	walkBrief(t, tr, "E", "Пыльная галерея", "E W", Coord{"Г", 0, 1, 0})
+	walkBrief(t, tr, "E", "Жмыхорная галерея", "E W", Coord{"Г", 0, 1, 0})
 
 	tr.NoteLook() // a look prints the full room even in brief mode
-	pos, changed := tr.Reconcile(ev("Пыльная галерея", "Вдоль стены тянутся пустые рамы.", "E W"))
+	pos, changed := tr.Reconcile(ev("Жмыхорная галерея", "Вдоль стены тянутся рамы из зябрины.", "E W"))
 	wantAt(t, "look after brief steps", pos, Green, Coord{"Г", 0, 1, 0})
 	if changed {
 		t.Errorf("a look in place must not report a change: %+v", pos)
@@ -88,12 +88,12 @@ func TestTrackerBriefStepsAroundAFullLook(t *testing.T) {
 
 	// Brief again: a step without a description is not a mismatch with the full
 	// block the position now rests on.
-	walkBrief(t, tr, "E", "Пыльная галерея", "E W", Coord{"Г", 0, 2, 0})
-	walkBrief(t, tr, "W", "Пыльная галерея", "E W", Coord{"Г", 0, 1, 0})
+	walkBrief(t, tr, "E", "Жмыхорная галерея", "E W", Coord{"Г", 0, 2, 0})
+	walkBrief(t, tr, "W", "Жмыхорная галерея", "E W", Coord{"Г", 0, 1, 0})
 
 	// A brief re-print answering a command keeps the position too.
 	tr.NoteCommand()
-	pos, changed = tr.Reconcile(briefEv("Пыльная галерея", "E W"))
+	pos, changed = tr.Reconcile(briefEv("Жмыхорная галерея", "E W"))
 	wantAt(t, "brief block answering a command", pos, Green, Coord{"Г", 0, 1, 0})
 	if changed {
 		t.Errorf("a brief re-print in place must not report a change: %+v", pos)
@@ -107,7 +107,7 @@ func TestTrackerBriefRecallIntoTwinsWaitsForALook(t *testing.T) {
 	tr := NewTracker(briefGalleryIndex())
 	tr.Anchor(Coord{"Г", 1, 3, 0})
 
-	pos, _ := tr.Reconcile(briefEv("Пыльная галерея", "E W")) // the recall's room, nothing queued
+	pos, _ := tr.Reconcile(briefEv("Жмыхорная галерея", "E W")) // the recall's room, nothing queued
 	if pos.Confidence == Green {
 		t.Fatalf("a brief block that fits two rooms went green: %+v", pos)
 	}
@@ -119,20 +119,20 @@ func TestTrackerBriefRecallIntoTwinsWaitsForALook(t *testing.T) {
 	}
 
 	tr.NoteLook()
-	pos, _ = tr.Reconcile(ev("Пыльная галерея", "Под ногами хрустят осколки витража.", "E W"))
+	pos, _ = tr.Reconcile(ev("Жмыхорная галерея", "Под ногами хрустят осколки шуврьего стекла.", "E W"))
 	wantAt(t, "look after the recall", pos, Green, Coord{"Г", 0, 2, 0})
 
-	walkBrief(t, tr, "W", "Пыльная галерея", "E W", Coord{"Г", 0, 1, 0})
+	walkBrief(t, tr, "W", "Жмыхорная галерея", "E W", Coord{"Г", 0, 1, 0})
 }
 
 func TestTrackerBriefWithNoPositionStaysUnknownUntilALook(t *testing.T) {
 	tr := NewTracker(briefGalleryIndex())
-	pos, _ := tr.Reconcile(briefEv("Пыльная галерея", "E W"))
+	pos, _ := tr.Reconcile(briefEv("Жмыхорная галерея", "E W"))
 	if pos.Valid || pos.Reason != BriefUnknownReason {
 		t.Fatalf("an ambiguous brief block with no position = %+v, want unknown with the brief reason", pos)
 	}
 	tr.NoteLook()
-	pos, _ = tr.Reconcile(ev("Пыльная галерея", "Вдоль стены тянутся пустые рамы.", "E W"))
+	pos, _ = tr.Reconcile(ev("Жмыхорная галерея", "Вдоль стены тянутся рамы из зябрины.", "E W"))
 	wantAt(t, "look from an unknown position", pos, Green, Coord{"Г", 0, 1, 0})
 }
 
@@ -143,14 +143,14 @@ func TestTrackerBriefUniqueRoomIsYellowUntilALookConfirmsIt(t *testing.T) {
 	tr := NewTracker(briefGalleryIndex())
 	tr.Anchor(Coord{"Г", 1, 3, 0})
 
-	pos, _ := tr.Reconcile(briefEv("Сторожка у рва", "E"))
+	pos, _ := tr.Reconcile(briefEv("Сторожка шуврина", "E"))
 	wantAt(t, "brief block unique in the map", pos, Yellow, Coord{"Г", 0, 0, 0})
 	if !strings.Contains(pos.Reason, "look to confirm") || !pos.EventDescribesCell {
 		t.Fatalf("brief unique guess = %+v, want a reason asking for a look", pos)
 	}
 
 	tr.NoteLook()
-	pos, _ = tr.Reconcile(ev("Сторожка у рва", "Тесная сторожка, пахнет мокрой шерстью.", "E"))
+	pos, _ = tr.Reconcile(ev("Сторожка шуврина", "Тесная сторожка, пахнет жмыхорой.", "E"))
 	wantAt(t, "look confirming the brief guess", pos, Green, Coord{"Г", 0, 0, 0})
 }
 
@@ -159,10 +159,10 @@ func TestTrackerBriefUniqueRoomIsYellowUntilALookConfirmsIt(t *testing.T) {
 func TestTrackerBriefGuessDisprovedByTheLook(t *testing.T) {
 	tr := NewTracker(briefGalleryIndex())
 	tr.Anchor(Coord{"Г", 1, 3, 0})
-	tr.Reconcile(briefEv("Сторожка у рва", "E"))
+	tr.Reconcile(briefEv("Сторожка шуврина", "E"))
 
 	tr.NoteLook()
-	pos, _ := tr.Reconcile(ev("Сторожка у рва", "Совсем другая сторожка, с очагом.", "E"))
+	pos, _ := tr.Reconcile(ev("Сторожка шуврина", "Совсем другая сторожка, с очагом из зябрины.", "E"))
 	if pos.Confidence != Red {
 		t.Fatalf("a look that contradicts the brief guess = %+v, want red", pos)
 	}
@@ -173,8 +173,8 @@ func TestTrackerBriefGuessDisprovedByTheLook(t *testing.T) {
 func TestTrackerBriefGuessIsSpentByTheNextBlock(t *testing.T) {
 	tr := NewTracker(briefGalleryIndex())
 	tr.Anchor(Coord{"Г", 1, 3, 0})
-	tr.Reconcile(briefEv("Сторожка у рва", "E"))
-	walkBrief(t, tr, "E", "Пыльная галерея", "E W", Coord{"Г", 0, 1, 0})
+	tr.Reconcile(briefEv("Сторожка шуврина", "E"))
+	walkBrief(t, tr, "E", "Жмыхорная галерея", "E W", Coord{"Г", 0, 1, 0})
 	if tr.briefGuess {
 		t.Fatal("briefGuess survived a step")
 	}
@@ -184,12 +184,12 @@ func TestTrackerBriefGuessIsSpentByTheNextBlock(t *testing.T) {
 // hold the position at 🟡 rather than guess a side.
 func TestTrackerBriefFollowBetweenTwinsDoesNotGuess(t *testing.T) {
 	tr := NewTracker(buildTestIndex(1, []storage.Room{
-		mkRoom("Г", 0, 0, 0, 1, "Пыльная галерея", "Вдоль стены тянутся пустые рамы.", "E W", 0),
-		mkRoom("Г", 0, 1, 0, 2, "Пыльная галерея", "Под ногами хрустят осколки витража.", "E W", 0),
-		mkRoom("Г", 0, 2, 0, 3, "Пыльная галерея", "Здесь пахнет старым лаком.", "E W", 0),
+		mkRoom("Г", 0, 0, 0, 1, "Жмыхорная галерея", "Вдоль стены тянутся рамы из зябрины.", "E W", 0),
+		mkRoom("Г", 0, 1, 0, 2, "Жмыхорная галерея", "Под ногами хрустят осколки шуврьего стекла.", "E W", 0),
+		mkRoom("Г", 0, 2, 0, 3, "Жмыхорная галерея", "Здесь пахнет шуврьим лаком.", "E W", 0),
 	}))
 	tr.Anchor(Coord{"Г", 0, 1, 0})
-	pos, _ := tr.Reconcile(briefEv("Пыльная галерея", "E W"))
+	pos, _ := tr.Reconcile(briefEv("Жмыхорная галерея", "E W"))
 	wantAt(t, "following between twins", pos, Yellow, Coord{"Г", 0, 1, 0})
 	if pos.EventDescribesCell {
 		t.Errorf("an ambiguous brief block must not describe the held cell: %+v", pos)
@@ -202,7 +202,7 @@ func TestTrackerBriefStepMismatchesAsInFullMode(t *testing.T) {
 	tr := NewTracker(briefGalleryIndex())
 	tr.Anchor(Coord{"Г", 0, 0, 0})
 	tr.PushMove("E")
-	pos, _ := tr.Reconcile(briefEv("Пыльная галерея", "E W U"))
+	pos, _ := tr.Reconcile(briefEv("Жмыхорная галерея", "E W U"))
 	wantAt(t, "brief step with a new exit", pos, Yellow, Coord{"Г", 0, 1, 0})
 	if len(pos.ExitsAddedLive) != 1 || pos.ExitsAddedLive[0] != "U" {
 		t.Errorf("exit diff = %+v, want +U", pos)
@@ -211,7 +211,7 @@ func TestTrackerBriefStepMismatchesAsInFullMode(t *testing.T) {
 	tr = NewTracker(briefGalleryIndex())
 	tr.Anchor(Coord{"Г", 0, 0, 0})
 	tr.PushMove("E")
-	pos, _ = tr.Reconcile(briefEv("Колодезный двор", "N"))
+	pos, _ = tr.Reconcile(briefEv("Зябринный двор", "N"))
 	if pos.Confidence != Red {
 		t.Fatalf("a brief step whose name contradicts the predicted cell = %+v, want red", pos)
 	}
@@ -221,9 +221,9 @@ func TestTrackerBriefStepMismatchesAsInFullMode(t *testing.T) {
 func TestTrackerBriefStepThroughAMutableExit(t *testing.T) {
 	withMutable := func(r *storage.Room) { r.MutableExits = `["D"]` }
 	tr := NewTracker(buildTestIndex(1, []storage.Room{
-		mkRoom("Г", 0, 0, 0, 1, "Сторожка у рва", "Тесная сторожка, пахнет мокрой шерстью.", "E", 0),
-		mkRoom("Г", 0, 1, 0, 2, "Склад с люком", "Ящики стоят до потолка, в полу люк.", "W", 0, withMutable),
+		mkRoom("Г", 0, 0, 0, 1, "Сторожка шуврина", "Тесная сторожка, пахнет жмыхорой.", "E", 0),
+		mkRoom("Г", 0, 1, 0, 2, "Склад жмыхоры", "Ящики жмыхоры стоят до потолка, в полу люк.", "W", 0, withMutable),
 	}))
 	tr.Anchor(Coord{"Г", 0, 0, 0})
-	walkBrief(t, tr, "E", "Склад с люком", "W D", Coord{"Г", 0, 1, 0})
+	walkBrief(t, tr, "E", "Склад жмыхоры", "W D", Coord{"Г", 0, 1, 0})
 }

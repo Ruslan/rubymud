@@ -17,14 +17,14 @@ import (
 // the player without a step: the scroll into the twin room 3, the amulet into
 // the gatehouse (1), whose name and exits are unique.
 //
-//	(0,0) 1 Сторожка у рва — (0,1) 2 Пыльная галерея — (0,2) 3 Пыльная галерея — (0,3) 4 Пыльная галерея
+//	(0,0) 1 Сторожка шуврина — (0,1) 2 Жмыхорная галерея — (0,2) 3 Жмыхорная галерея — (0,3) 4 Жмыхорная галерея
 //	                                                                                  |
-//	                                                                          (1,3) 5 Колодезный двор
+//	                                                                          (1,3) 5 Зябринный двор
 const (
 	BriefZone          = "Шуврикова галерея"
-	BriefGalleryHint   = "Пыльная галерея"
-	BriefGateHint      = "Сторожка у рва"
-	BriefYardHint      = "Колодезный двор"
+	BriefGalleryHint   = "Жмыхорная галерея"
+	BriefGateHint      = "Сторожка шуврина"
+	BriefYardHint      = "Зябринный двор"
 	BriefScrollCommand = "прочесть свиток"
 	BriefAmuletCommand = "потереть амулет"
 	// BriefTwinWest / BriefTwinEast are the two rooms that share name and exits.
@@ -33,11 +33,11 @@ const (
 )
 
 var briefRooms = map[int]Room{
-	1: {ID: 1, Hint: BriefGateHint, Desc: "Тесная сторожка пахнет мокрой шерстью и дёгтем, у порога свалены обломки копий.", Exits: "E"},
-	2: {ID: 2, Hint: BriefGalleryHint, Desc: "Вдоль стены тянутся пустые рамы без холстов, на полу лежит серая пыль.", Exits: "E W"},
-	3: {ID: 3, Hint: BriefGalleryHint, Desc: "Под ногами хрустят осколки цветного витража, сквозняк гонит их к востоку.", Exits: "E W"},
-	4: {ID: 4, Hint: BriefGalleryHint, Desc: "Галерея кончается узкой винтовой лестницей, уходящей вниз во двор.", Exits: "W S"},
-	5: {ID: 5, Hint: BriefYardHint, Desc: "Посреди двора темнеет сухой колодец с ржавым воротом.", Exits: "N"},
+	1: {ID: 1, Hint: BriefGateHint, Desc: "Тесная сторожка пахнет жмыхорой и мокрой шерстью, у порога свалены обломки шуврьих копий.", Exits: "E"},
+	2: {ID: 2, Hint: BriefGalleryHint, Desc: "Вдоль стены тянутся пустые рамы зябринного дерева, на полу лежит жмыхорная пыль.", Exits: "E W"},
+	3: {ID: 3, Hint: BriefGalleryHint, Desc: "Под ногами хрустят осколки шуврьего витража, сквозняк гонит их к востоку.", Exits: "E W"},
+	4: {ID: 4, Hint: BriefGalleryHint, Desc: "Галерея кончается узкой лестницей из зябрины, уходящей вниз во двор.", Exits: "W S"},
+	5: {ID: 5, Hint: BriefYardHint, Desc: "Посреди двора темнеет сухой колодец, обвитый жмыхорой.", Exits: "N"},
 }
 
 var briefTransitions = map[int]map[string]int{
@@ -59,8 +59,8 @@ var briefRecalls = map[string]struct {
 	to      int
 	message string
 }{
-	BriefScrollCommand: {to: 3, message: "Свиток рассыпался пеплом, и галерея сомкнулась вокруг вас."},
-	BriefAmuletCommand: {to: 1, message: "Амулет потеплел, и вас утянуло прочь сквозь сизую хмарь."},
+	BriefScrollCommand: {to: 3, message: "Свиток рассыпался жмыхорным пеплом, и галерея сомкнулась вокруг вас."},
+	BriefAmuletCommand: {to: 1, message: "Амулет потеплел, и вас утянуло прочь сквозь шуврью хмарь."},
 }
 
 // BriefRoom returns a room of the brief world with the coordinates the seeded

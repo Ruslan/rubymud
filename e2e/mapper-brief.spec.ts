@@ -15,12 +15,12 @@ import { expect, test } from "@playwright/test";
 import { LiveStack } from "./live-stack";
 
 const ZONE = "Шуврикова галерея";
-const GALLERY = "Пыльная галерея";
-const GATE = "Сторожка у рва";
-const YARD = "Колодезный двор";
-const TWIN_WEST_DESC = "Вдоль стены тянутся пустые рамы без холстов, на полу лежит серая пыль.";
-const TWIN_EAST_DESC = "Под ногами хрустят осколки цветного витража, сквозняк гонит их к востоку.";
-const GATE_DESC = "Тесная сторожка пахнет мокрой шерстью и дёгтем, у порога свалены обломки копий.";
+const GALLERY = "Жмыхорная галерея";
+const GATE = "Сторожка шуврина";
+const YARD = "Зябринный двор";
+const TWIN_WEST_DESC = "Вдоль стены тянутся пустые рамы зябринного дерева, на полу лежит жмыхорная пыль.";
+const TWIN_EAST_DESC = "Под ногами хрустят осколки шуврьего витража, сквозняк гонит их к востоку.";
+const GATE_DESC = "Тесная сторожка пахнет жмыхорой и мокрой шерстью, у порога свалены обломки шуврьих копий.";
 
 let stack: LiveStack | undefined;
 test.afterEach(async ({}, testInfo) => {

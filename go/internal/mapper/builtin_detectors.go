@@ -97,10 +97,10 @@ func newRMUDDetector() RoomDetector {
 				Feed: strippedLines(
 					"",
 					"912ж 377б -4400123о 7310м Выходы:ВЗ>",
-					"Пыльная галерея",
+					"Жмыхорная галерея",
 					"[ Exits: E W ]",
 				),
-				Want: []RoomEvent{{Hint: "Пыльная галерея", Exits: "E W", Brief: true}},
+				Want: []RoomEvent{{Hint: "Жмыхорная галерея", Exits: "E W", Brief: true}},
 			},
 			ConformanceCase{
 				// The previous room's trailing lines (who is here) stay in the ring when
@@ -108,16 +108,16 @@ func newRMUDDetector() RoomDetector {
 				Name: "brief_steps_with_trailing_lines_and_no_blank",
 				Feed: strippedLines(
 					"912ж 377б -4400123о 7310м Выходы:ВЗ>",
-					"Сторожка у рва",
+					"Сторожка шуврина",
 					"[ Exits: E ]",
 					"Хромой шуврин дремлет у очага.",
 					"912ж 377б -4400123о 7308м Выходы:З>",
-					"Пыльная галерея",
+					"Жмыхорная галерея",
 					"[ Exits: E W ]",
 				),
 				Want: []RoomEvent{
-					{Hint: "Сторожка у рва", Exits: "E", Brief: true},
-					{Hint: "Пыльная галерея", Exits: "E W", Brief: true},
+					{Hint: "Сторожка шуврина", Exits: "E", Brief: true},
+					{Hint: "Жмыхорная галерея", Exits: "E W", Brief: true},
 				},
 			},
 			ConformanceCase{
@@ -128,10 +128,10 @@ func newRMUDDetector() RoomDetector {
 					"",
 					"<жизнь 91% бодрость 77%>",
 					"Вы последовали за хромым шуврином на восток.",
-					"Пыльная галерея",
+					"Жмыхорная галерея",
 					"[ Exits: (E) W ]",
 				),
-				Want: []RoomEvent{{Hint: "Пыльная галерея", Exits: "(E) W", Brief: true}},
+				Want: []RoomEvent{{Hint: "Жмыхорная галерея", Exits: "(E) W", Brief: true}},
 			},
 			ConformanceCase{
 				// Nothing but a prompt before the exits line: no name is visible, so
@@ -151,22 +151,22 @@ func newRMUDDetector() RoomDetector {
 				Name: "brief_steps_around_a_full_look",
 				Feed: strippedLines(
 					"912ж 377б -4400123о 7310м Выходы:ВЗ>",
-					"Пыльная галерея",
+					"Жмыхорная галерея",
 					"[ Exits: E W ]",
 					"",
 					"912ж 377б -4400123о 7310м Выходы:ВЗ>",
-					"Пыльная галерея",
-					".[ ]-[*]-[ ]....      Вдоль стены тянутся пустые рамы.",
+					"Жмыхорная галерея",
+					".[ ]-[*]-[ ]....      Вдоль стены тянутся рамы из зябрины.",
 					"[ Exits: E W ]",
 					"",
 					"912ж 377б -4400123о 7309м Выходы:ВЗ>",
-					"Пыльная галерея",
+					"Жмыхорная галерея",
 					"[ Exits: E W ]",
 				),
 				Want: []RoomEvent{
-					{Hint: "Пыльная галерея", Exits: "E W", Brief: true},
-					{Hint: "Пыльная галерея", Desc: "Вдоль стены тянутся пустые рамы.", Exits: "E W"},
-					{Hint: "Пыльная галерея", Exits: "E W", Brief: true},
+					{Hint: "Жмыхорная галерея", Exits: "E W", Brief: true},
+					{Hint: "Жмыхорная галерея", Desc: "Вдоль стены тянутся рамы из зябрины.", Exits: "E W"},
+					{Hint: "Жмыхорная галерея", Exits: "E W", Brief: true},
 				},
 			},
 			ConformanceCase{
