@@ -208,9 +208,12 @@ func (a *Accumulator) reconstruct(inner string) (RoomEvent, bool) {
 		return RoomEvent{Exits: inner, Obscured: true}, true
 	}
 
-	hint, bodyStart, found := a.profile.selectHeader(block)
+	hint, bodyStart, found, brief := a.profile.selectHeader(block)
 	if !found {
 		return RoomEvent{Exits: inner}, true
+	}
+	if brief {
+		return RoomEvent{Hint: hint, Exits: inner, Brief: true}, true
 	}
 	var descParts []string
 	for _, l := range block[bodyStart:] {

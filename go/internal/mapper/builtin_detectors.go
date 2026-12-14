@@ -87,6 +87,98 @@ func newRMUDDetector() RoomDetector {
 					"Вы получаете 12 монет.",
 				),
 			},
+			// Brief mode (краткий режим): a step prints the name and the exits line
+			// only. The prompt above the name is not the name, and the missing
+			// description is unknown (Brief), not empty.
+			ConformanceCase{
+				Name: "brief_block_after_prompt",
+				Feed: strippedLines(
+					"",
+					"912ж 377б -4400123о 7310м Выходы:ВЗ>",
+					"Пыльная галерея",
+					"[ Exits: E W ]",
+				),
+				Want: []RoomEvent{{Hint: "Пыльная галерея", Exits: "E W", Brief: true}},
+			},
+			ConformanceCase{
+				// The previous room's trailing lines (who is here) stay in the ring when
+				// no blank line follows them; neither they nor the prompt name the room.
+				Name: "brief_steps_with_trailing_lines_and_no_blank",
+				Feed: strippedLines(
+					"912ж 377б -4400123о 7310м Выходы:ВЗ>",
+					"Сторожка у рва",
+					"[ Exits: E ]",
+					"Хромой шуврин дремлет у очага.",
+					"912ж 377б -4400123о 7308м Выходы:З>",
+					"Пыльная галерея",
+					"[ Exits: E W ]",
+				),
+				Want: []RoomEvent{
+					{Hint: "Сторожка у рва", Exits: "E", Brief: true},
+					{Hint: "Пыльная галерея", Exits: "E W", Brief: true},
+				},
+			},
+			ConformanceCase{
+				// A prompt the player customised past recognition and a movement
+				// preamble: the room name is still the line right before the exits.
+				Name: "brief_block_with_custom_prompt_and_preamble",
+				Feed: strippedLines(
+					"",
+					"<жизнь 91% бодрость 77%>",
+					"Вы последовали за хромым шуврином на восток.",
+					"Пыльная галерея",
+					"[ Exits: (E) W ]",
+				),
+				Want: []RoomEvent{{Hint: "Пыльная галерея", Exits: "(E) W", Brief: true}},
+			},
+			ConformanceCase{
+				// Nothing but a prompt before the exits line: no name is visible, so
+				// the event carries exits only (as a block with no lines at all).
+				Name: "exits_after_only_a_prompt_has_no_name",
+				Feed: strippedLines(
+					"",
+					"912ж 377б -4400123о 7310м Выходы:С>",
+					"[ Exits: N ]",
+				),
+				Want: []RoomEvent{{Exits: "N"}},
+			},
+			ConformanceCase{
+				// Brief steps and a look (which always prints the full room) in one
+				// session: the look's block keeps its description, the next step is
+				// brief again.
+				Name: "brief_steps_around_a_full_look",
+				Feed: strippedLines(
+					"912ж 377б -4400123о 7310м Выходы:ВЗ>",
+					"Пыльная галерея",
+					"[ Exits: E W ]",
+					"",
+					"912ж 377б -4400123о 7310м Выходы:ВЗ>",
+					"Пыльная галерея",
+					".[ ]-[*]-[ ]....      Вдоль стены тянутся пустые рамы.",
+					"[ Exits: E W ]",
+					"",
+					"912ж 377б -4400123о 7309м Выходы:ВЗ>",
+					"Пыльная галерея",
+					"[ Exits: E W ]",
+				),
+				Want: []RoomEvent{
+					{Hint: "Пыльная галерея", Exits: "E W", Brief: true},
+					{Hint: "Пыльная галерея", Desc: "Вдоль стены тянутся пустые рамы.", Exits: "E W"},
+					{Hint: "Пыльная галерея", Exits: "E W", Brief: true},
+				},
+			},
+			ConformanceCase{
+				// A description printed without the map column, after a prompt: the
+				// prompt is dropped and the old first-line rule names the room.
+				Name: "prose_without_column_after_prompt",
+				Feed: strippedLines(
+					"912ж 377б -4400123о 7310м Выходы:С>",
+					"Глухая каморка",
+					"Простая комната.",
+					"[ Exits: N ]",
+				),
+				Want: []RoomEvent{{Hint: "Глухая каморка", Desc: "Простая комната.", Exits: "N"}},
+			},
 		)
 }
 

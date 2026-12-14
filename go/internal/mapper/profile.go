@@ -61,8 +61,9 @@ const (
 	// HeaderLastBeforeStripped is the RMUD rule: the header is the last line that
 	// does NOT carry a left column, immediately preceding the first line that
 	// does. This exists so a movement preamble above the name ("Вы последовали за
-	// … на север.") is excluded from the block. With no column line at all, the
-	// first line of the block is the header.
+	// … на север.") is excluded from the block. A block with no column line at
+	// all is a room in brief mode or prose printed without a map; see
+	// headerWithoutColumn for how the name is found there.
 	HeaderLastBeforeStripped HeaderRule = "last_before_stripped"
 	// HeaderFirst takes the first non-blank line of the block as the header.
 	// Typical for servers that print no left column.
@@ -1213,15 +1214,17 @@ func (p *Profile) IsObscured(line string) bool {
 // selectHeader returns the room name and the first body-line index. ANSI rules
 // can return a substring rather than the whole line; found=false means the
 // profile must emit an exits-only event instead of guessing a room name.
-func (p *Profile) selectHeader(block []bufferedLine) (name string, bodyStart int, found bool) {
+// brief=true means the block is a room printed without any description (RMUD's
+// brief mode, see headerWithoutColumn).
+func (p *Profile) selectHeader(block []bufferedLine) (name string, bodyStart int, found, brief bool) {
 	switch p.spec.Header.Rule {
 	case HeaderFirst:
 		for i, l := range block {
 			if name := strings.TrimSpace(l.stripped); name != "" {
-				return name, i + 1, true
+				return name, i + 1, true, false
 			}
 		}
-		return "", 0, false
+		return "", 0, false, false
 	case HeaderANSIDelimited:
 		for i, l := range block {
 			start := strings.Index(l.raw, p.ansiHeaderPrefix)
@@ -1234,16 +1237,16 @@ func (p *Profile) selectHeader(block []bufferedLine) (name string, bodyStart int
 				continue
 			}
 			if name := strings.TrimSpace(remaining[:end]); name != "" {
-				return name, i + 1, true
+				return name, i + 1, true, false
 			}
 		}
-		return "", 0, false
+		return "", 0, false, false
 	default: // HeaderLastBeforeStripped
 		// The block is [preamble?] header [column+desc lines]. The header is the
 		// last non-column line immediately preceding the first column-prefixed
 		// line, so a following/teleport preamble above it (e.g. "Вы последовали за
-		// ...") is excluded. If there is no column line at all, the first line is
-		// the header (brief/dark room with no map body).
+		// ...") is excluded. A block with no column line at all is decided by
+		// headerWithoutColumn (RMUD's brief mode, or prose with no map).
 		//
 		// firstMap == 0 (the block STARTS with a column line) must fall through to
 		// 0, not 0-1: the `> 0` here is load-bearing against an index panic in the
@@ -1257,8 +1260,80 @@ func (p *Profile) selectHeader(block []bufferedLine) (name string, bodyStart int
 		}
 		if firstMap > 0 {
 			idx := firstMap - 1
-			return strings.TrimSpace(block[idx].stripped), idx + 1, true
+			return strings.TrimSpace(block[idx].stripped), idx + 1, true, false
 		}
-		return strings.TrimSpace(block[0].stripped), 1, true
+		if firstMap == 0 {
+			return strings.TrimSpace(block[0].stripped), 1, true, false
+		}
+		return p.headerWithoutColumn(block)
 	}
+}
+
+// headerWithoutColumn picks the room name out of a block that carries no left
+// column at all. On RMUD that is BRIEF mode (краткий режим): a step prints the
+// room name and the exits line and nothing between them, and the scan back to
+// the last blank line collects whatever came before the name as well — the
+// prompt printed after the previous answer, the previous room's trailing mob
+// lines, a movement preamble («Вы последовали за …»). Taking the first line of
+// that block, as the rule used to, named the room after the prompt.
+//
+// Two rules, so that neither carries it alone:
+//
+//  1. A prompt ends the block: nothing above the last line that looks like a
+//     prompt (the profile's own Prompt pattern, else TortillaPromptPattern)
+//     belongs to this room. A prompt the player customised past recognition
+//     only leaves this rule silent.
+//  2. Of what remains, a last line that does not close a sentence (no final
+//     . ! ? …) is the room name and the block is brief: whatever is above it
+//     is chatter, not a name. A last line that closes a sentence is a
+//     description printed without a column, and the old rule stands: the first
+//     line is the name, the rest the description.
+//
+// brief reports the first case: the block has no description at all, which
+// the tracker reads as "description unknown", never as "description empty".
+// found=false (nothing but a prompt before the exits line) makes the
+// accumulator emit a nameless, exits-only event, as for a block with no lines.
+func (p *Profile) headerWithoutColumn(block []bufferedLine) (name string, bodyStart int, found, brief bool) {
+	start := 0
+	for i := len(block) - 1; i >= 0; i-- {
+		if p.looksLikePrompt(block[i].stripped) {
+			start = i + 1
+			break
+		}
+	}
+	rest := block[start:]
+	if len(rest) == 0 {
+		return "", 0, false, false
+	}
+	last := strings.TrimSpace(rest[len(rest)-1].stripped)
+	if len(rest) == 1 || !endsLikeProse(last) {
+		return last, len(block), last != "", true
+	}
+	return strings.TrimSpace(rest[0].stripped), start + 1, true, false
+}
+
+// briefPromptRE recognises a prompt for headerWithoutColumn when the profile
+// has no Prompt pattern of its own (RMUD deliberately has none, see
+// TortillaPromptPattern: there it would be a block stop). It runs only while a
+// block with no left column is reconstructed, never per incoming line.
+var briefPromptRE = regexp.MustCompile(TortillaPromptPattern)
+
+// looksLikePrompt reports whether a block line is a prompt: the profile's own
+// Prompt pattern when it has one, else the tortilla preset.
+func (p *Profile) looksLikePrompt(line string) bool {
+	if p.promptRE != nil {
+		return p.promptRE.MatchString(line)
+	}
+	return briefPromptRE.MatchString(line)
+}
+
+// endsLikeProse reports whether a trimmed line closes a sentence. Room names do
+// not; description lines, movement preambles and mob lines do.
+func endsLikeProse(line string) bool {
+	r, _ := utf8.DecodeLastRuneInString(line)
+	switch r {
+	case '.', '!', '?', '…':
+		return true
+	}
+	return false
 }

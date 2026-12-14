@@ -17,6 +17,11 @@ type RoomEvent struct {
 	Desc     string `json:"desc"`
 	Exits    string `json:"exits"` // canonical "[ Exits: ... ]" inner tokens, e.g. "(N) E S W" or "none"
 	Obscured bool   `json:"obscured,omitempty"`
+	// Brief marks a room printed with no description at all (RMUD's brief mode,
+	// краткий режим): Desc is then UNKNOWN, not empty. The tracker matches such a
+	// block by name and exits plus the movement context, and nothing may write
+	// its empty Desc over a stored description.
+	Brief bool `json:"brief,omitempty"`
 }
 
 // ParseExits normalizes a raw exits line (already ANSI/CR-stripped) into the
