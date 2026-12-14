@@ -333,3 +333,23 @@ func TestTrackerBriefStepThroughAMutableExit(t *testing.T) {
 	tr.Anchor(Coord{"Г", 0, 0, 0})
 	walkBrief(t, tr, "E", "Склад жмыхоры", "W D", Coord{"Г", 0, 1, 0})
 }
+
+// The scan probe asks which exits the live room shows; after a brief step
+// through an open hatch that answer comes from the brief block.
+func TestObservedMutableExitVariantReadsABriefBlock(t *testing.T) {
+	withMutable := func(r *storage.Room) { r.MutableExits = `["D"]` }
+	idx := buildTestIndex(1, []storage.Room{
+		mkRoom("Г", 0, 1, 0, 2, "Склад жмыхоры", "Ящики жмыхоры стоят до потолка, в полу люк.", "W", 0, withMutable),
+	})
+	room := idx.Room(Coord{"Г", 0, 1, 0})
+	added, removed, ok := room.ObservedMutableExitVariant(briefEv("Склад жмыхоры", "W D"))
+	if !ok || len(added) != 1 || added[0] != "D" || len(removed) != 0 {
+		t.Fatalf("brief block through the hatch: added=%v removed=%v ok=%v", added, removed, ok)
+	}
+	if _, _, ok := room.ObservedMutableExitVariant(ev("Склад жмыхоры", "Ящики жмыхоры стоят до потолка, в полу люк.", "W D")); !ok {
+		t.Fatal("a full block through the hatch is still read as before")
+	}
+	if _, _, ok := room.ObservedMutableExitVariant(briefEv("Сторожка шуврина", "W D")); ok {
+		t.Fatal("a brief block of another name is no variant")
+	}
+}

@@ -164,7 +164,7 @@ func (s *Session) prepareMapScanLocked() (mapScanJob, bool) {
 	unknown := make(map[string]bool, len(room.EDirs))
 	liveDirs := room.EDirs
 	if s.lastRoomOK {
-		if added, removed, ok := room.MutableExitVariant(s.lastRoom); ok {
+		if added, removed, ok := room.ObservedMutableExitVariant(s.lastRoom); ok {
 			liveDirs = applyExitDiff(room.EDirs, added, removed)
 		}
 	}

@@ -1701,6 +1701,16 @@ func (r *IndexRoom) briefMutableExitVariant(ev RoomEvent) (added, removed []stri
 	return added, removed, true
 }
 
+// ObservedMutableExitVariant is MutableExitVariant for whatever block the
+// server printed last: a brief block (no description) is judged by name and
+// exits, as the tracker's dead-reckoned step judged it.
+func (r *IndexRoom) ObservedMutableExitVariant(ev RoomEvent) (added, removed []string, ok bool) {
+	if ev.Brief {
+		return r.briefMutableExitVariant(ev)
+	}
+	return r.MutableExitVariant(ev)
+}
+
 // ExitOnlyVariant identifies a safe-to-offer mutable-exit candidate. It does
 // not itself trust the observation: callers must either require MutableExits or
 // ask the player before persisting the differing directions.
