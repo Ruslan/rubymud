@@ -364,16 +364,18 @@ func (s *Session) runDTAllowResult(arg, source string, fromAgent bool) {
 }
 
 // appLocale is the instance language for a server-authored line that is
-// persisted into the game log. Read on the rare refusal path only.
+// persisted into the game log. Read on the rare refusal path only. It is the
+// effective locale (auto resolves to the system locale cached at startup),
+// the one the web server and the UI use.
 func (s *Session) appLocale() appi18n.Locale {
 	if s.store == nil {
-		return appi18n.English
+		return appi18n.ResolveLanguage("")
 	}
-	value, err := s.store.GetSetting("language")
+	value, err := s.store.GetSetting(appi18n.LanguageSettingKey)
 	if err != nil {
-		return appi18n.English
+		return appi18n.ResolveLanguage("")
 	}
-	return appi18n.NormalizeLocale(value)
+	return appi18n.ResolveLanguage(value)
 }
 
 // appendLocalNotice writes one client-authored line to the main buffer, kept

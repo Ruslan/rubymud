@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"rubymud/go/internal/desktop"
+	appi18n "rubymud/go/internal/i18n"
 )
 
 type logOpener struct{}
@@ -41,6 +42,8 @@ func main() {
 		fatal(fmt.Errorf("--data-dir is required"))
 	}
 	log.SetOutput(os.Stderr)
+	// As the app does (cmd/rubymud-desktop): auto follows the environment.
+	log.Printf("system language: %s", appi18n.InitSystemLocale())
 	server, err := desktop.Start(*dataDir, logOpener{})
 	if err != nil {
 		fatal(err)

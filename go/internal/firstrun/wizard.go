@@ -22,7 +22,8 @@ const (
 )
 
 // Choice is what the first-run wizard sends: a preset name or Custom, the
-// interface language, and for Custom the server.
+// interface language (auto, en or ru: the wizard sends auto when the player
+// keeps the system language), and for Custom the server.
 type Choice struct {
 	Preset   string  `json:"preset"`
 	Language string  `json:"language"`
@@ -88,7 +89,7 @@ func Apply(store *storage.Store, choice Choice) error {
 
 // build turns a valid choice into the setup and the marker value.
 func (c Choice) build() (storage.FirstRunSetup, string, error) {
-	locale, ok := appi18n.ParseLocale(c.Language)
+	language, ok := appi18n.ParseLanguageSetting(c.Language)
 	if !ok {
 		return storage.FirstRunSetup{}, "", inputError("language", "invalid_language")
 	}
@@ -125,7 +126,7 @@ func (c Choice) build() (storage.FirstRunSetup, string, error) {
 		}
 	}
 	// The language picked at the top of the wizard wins over a preset's.
-	setup.Settings[LanguageSetting] = string(locale)
+	setup.Settings[LanguageSetting] = language
 	return setup, marker, nil
 }
 

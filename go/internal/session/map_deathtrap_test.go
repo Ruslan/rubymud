@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	appi18n "rubymud/go/internal/i18n"
 	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/storage"
 	"rubymud/go/internal/vm"
@@ -433,6 +434,32 @@ func TestDTGuardNoticeFollowsTheAppLanguage(t *testing.T) {
 	if len(notices) != 1 || !strings.HasPrefix(notices[0], "На севере смертельная ловушка — шаг не отправлен.") ||
 		!strings.Contains(notices[0], "«Разрешить шаг в ловушку»") {
 		t.Fatalf("Russian notice = %q", notices)
+	}
+}
+
+// Auto (a new database's value) resolves to the system locale detected at
+// startup; an explicit en still wins over it.
+func TestDTGuardNoticeFollowsTheSystemLanguageOnAuto(t *testing.T) {
+	appi18n.SetSystemLocale(appi18n.Russian)
+	t.Cleanup(func() { appi18n.SetSystemLocale(appi18n.English) })
+	h := newDTGuardHarness(t)
+	if err := h.store.SetSetting(appi18n.LanguageSettingKey, appi18n.LanguageAuto); err != nil {
+		t.Fatalf("SetSetting: %v", err)
+	}
+	h.markDT(t, 0, 0, true)
+	h.send(t, "север", "input")
+	notices := h.notices(t)
+	if len(notices) != 1 || !strings.HasPrefix(notices[0], "На севере смертельная ловушка — шаг не отправлен.") {
+		t.Fatalf("auto on a Russian system: notice = %q", notices)
+	}
+
+	if err := h.store.SetSetting(appi18n.LanguageSettingKey, "en"); err != nil {
+		t.Fatalf("SetSetting: %v", err)
+	}
+	h.send(t, "север", "input")
+	notices = h.notices(t)
+	if len(notices) != 2 || strings.HasPrefix(notices[1], "На севере") {
+		t.Fatalf("explicit en on a Russian system: notices = %q", notices)
 	}
 }
 

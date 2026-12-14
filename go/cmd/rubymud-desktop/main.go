@@ -31,6 +31,7 @@ import (
 
 	"rubymud/go/internal/buildinfo"
 	"rubymud/go/internal/desktop"
+	appi18n "rubymud/go/internal/i18n"
 )
 
 //go:embed build/appicon.png
@@ -158,6 +159,9 @@ func startServer(opener *opener) (*desktop.Server, error) {
 	}
 	log.SetOutput(desktop.LogOutput(logFile, os.Stderr))
 	log.Printf("RubyMUD %s, data in %s", buildinfo.Version, dataDir)
+	// "auto" (a new database's interface language) follows this computer's
+	// language: detect it once, before anything is served.
+	log.Printf("system language: %s", appi18n.InitSystemLocale())
 	return desktop.Start(dataDir, opener)
 }
 

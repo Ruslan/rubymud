@@ -67,7 +67,7 @@ func expectNothingWritten(t *testing.T, s *Server) {
 	profiles, _ := s.store.ListProfiles()
 	marker, _ := s.store.GetSetting(firstrun.MarkerSetting)
 	lang, _ := s.store.GetSetting("language")
-	if len(sessions) != 0 || len(profiles) != 0 || marker != "" || lang != "en" {
+	if len(sessions) != 0 || len(profiles) != 0 || marker != "" || lang != "auto" {
 		t.Fatalf("written: sessions=%d profiles=%d marker=%q language=%q", len(sessions), len(profiles), marker, lang)
 	}
 }

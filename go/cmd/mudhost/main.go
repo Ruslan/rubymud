@@ -18,6 +18,7 @@ import (
 
 	"rubymud/go/internal/buildinfo"
 	"rubymud/go/internal/hostapp"
+	appi18n "rubymud/go/internal/i18n"
 	"rubymud/go/internal/updatecheck"
 	"rubymud/go/internal/web"
 )
@@ -168,6 +169,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+
+	// "auto" (a new database's interface language) follows this machine's
+	// locale: detect it once, before anything is served.
+	log.Printf("system language: %s", appi18n.InitSystemLocale())
 
 	host, err := hostapp.New(store, hostapp.Options{
 		ConfigDir:          configDir,

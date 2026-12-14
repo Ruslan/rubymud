@@ -46,8 +46,9 @@ func TestAppSettingsAPIIncludesAndPersistsLocalCommandToggles(t *testing.T) {
 	if initial.AllowExecCommand || initial.AllowWebFetchCommand {
 		t.Fatalf("app settings default toggles = exec:%v webfetch:%v, want false/false", initial.AllowExecCommand, initial.AllowWebFetchCommand)
 	}
-	if initial.Language != "en" {
-		t.Fatalf("app settings default language = %q, want en", initial.Language)
+	// A new database follows the system (English until one is detected).
+	if initial.Language != "auto" || initial.LanguageEffective != "en" || initial.LanguageSystem != "en" {
+		t.Fatalf("app settings default language = %q (effective %q, system %q), want auto/en/en", initial.Language, initial.LanguageEffective, initial.LanguageSystem)
 	}
 
 	body := bytes.NewBufferString(`{"allow_exec_command":true,"allow_webfetch_command":true}`)
@@ -70,8 +71,8 @@ func TestAppSettingsAPIIncludesAndPersistsLocalCommandToggles(t *testing.T) {
 	if !updated.AllowExecCommand || !updated.AllowWebFetchCommand {
 		t.Fatalf("updated toggles = exec:%v webfetch:%v, want true/true", updated.AllowExecCommand, updated.AllowWebFetchCommand)
 	}
-	if updated.Language != "en" {
-		t.Fatalf("language after omitted update = %q, want preserved en", updated.Language)
+	if updated.Language != "auto" {
+		t.Fatalf("language after omitted update = %q, want preserved auto", updated.Language)
 	}
 }
 

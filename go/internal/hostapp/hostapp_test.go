@@ -204,7 +204,7 @@ func TestNewRejectsInvalidMUDAddress(t *testing.T) {
 }
 
 // Presets are a desktop first-run feature: the server build starts a fresh
-// database empty, in English, with no first-run marker.
+// database empty, following the system language, with no first-run marker.
 func TestNewDoesNotApplyPresets(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "mudhost.db"))
 	if err != nil {
@@ -218,7 +218,7 @@ func TestNewDoesNotApplyPresets(t *testing.T) {
 	profiles, _ := store.ListProfiles()
 	lang, _ := store.GetSetting("language")
 	marker, _ := store.GetSetting("desktop.first_run_preset")
-	if len(sessions) != 0 || len(profiles) != 0 || lang != "en" || marker != "" {
+	if len(sessions) != 0 || len(profiles) != 0 || lang != "auto" || marker != "" {
 		t.Fatalf("server build changed a fresh DB: sessions=%d profiles=%d language=%q marker=%q", len(sessions), len(profiles), lang, marker)
 	}
 }

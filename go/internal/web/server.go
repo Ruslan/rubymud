@@ -723,12 +723,19 @@ func (s *Server) handleSettingsIndex(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(html))
 }
 
-func (s *Server) appLanguage() appi18n.Locale {
-	value, err := s.store.GetSetting("language")
+// appLanguageSetting is the stored interface-language choice: auto, en or ru.
+func (s *Server) appLanguageSetting() string {
+	value, err := s.store.GetSetting(appi18n.LanguageSettingKey)
 	if err != nil {
-		return appi18n.English
+		return appi18n.NormalizeLanguageSetting("")
 	}
-	return appi18n.NormalizeLocale(value)
+	return appi18n.NormalizeLanguageSetting(value)
+}
+
+// appLanguage is the effective interface locale: the stored choice, with
+// auto resolved to the system locale detected at startup.
+func (s *Server) appLanguage() appi18n.Locale {
+	return appi18n.ResolveLanguage(s.appLanguageSetting())
 }
 
 // mapperLanguage is the request-hot locale snapshot. Mapper route/status calls
@@ -815,8 +822,10 @@ func injectAppBoot(html, apiToken string, locale appi18n.Locale, desktop bool, f
 	}
 	if firstRunWizard {
 		// A fresh database: the page shows the first-run wizard
-		// (ui/src/firstRunWizard.ts, POST /api/first-run).
-		boot += ";window.APP_FIRST_RUN_WIZARD=true"
+		// (ui/src/firstRunWizard.ts, POST /api/first-run). It starts in the
+		// system language and keeps "auto" when the player leaves it there.
+		systemJSON, _ := json.Marshal(string(appi18n.SystemLocale()))
+		boot += ";window.APP_FIRST_RUN_WIZARD=true;window.APP_SYSTEM_LANGUAGE=" + string(systemJSON)
 	}
 	if update != nil {
 		// A newer release the user has not hidden (src/updateNotice.ts).
@@ -893,8 +902,12 @@ type appSettingsJSON struct {
 	APIToken             string `json:"api_token"`
 	AllowExecCommand     bool   `json:"allow_exec_command"`
 	AllowWebFetchCommand bool   `json:"allow_webfetch_command"`
-	Language             string `json:"language"`
-	CheckUpdates         bool   `json:"check_updates"`
+	// Language is the stored choice (auto, en or ru); LanguageEffective
+	// is the locale it resolves to and LanguageSystem what auto resolves to.
+	Language          string `json:"language"`
+	LanguageEffective string `json:"language_effective"`
+	LanguageSystem    string `json:"language_system"`
+	CheckUpdates      bool   `json:"check_updates"`
 }
 
 type appSettingsUpdateJSON struct {
@@ -1280,11 +1293,14 @@ func (s *Server) appSettingsPayload() appSettingsJSON {
 	apiToken, _ := s.store.GetSetting("api_token")
 	allowExec, _ := s.store.GetSetting("allow_exec_command")
 	allowWebFetch, _ := s.store.GetSetting("allow_webfetch_command")
+	language := s.appLanguageSetting()
 	return appSettingsJSON{
 		APIToken:             apiToken,
 		AllowExecCommand:     parseSettingBool(allowExec),
 		AllowWebFetchCommand: parseSettingBool(allowWebFetch),
-		Language:             string(s.appLanguage()),
+		Language:             language,
+		LanguageEffective:    string(appi18n.ResolveLanguage(language)),
+		LanguageSystem:       string(appi18n.SystemLocale()),
 		CheckUpdates:         s.updates.Enabled(),
 	}
 }
@@ -1303,12 +1319,12 @@ func (s *Server) updateAppSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	var language appi18n.Locale
+	var language string
 	if payload.Language != nil {
 		var ok bool
-		language, ok = appi18n.ParseLocale(*payload.Language)
+		language, ok = appi18n.ParseLanguageSetting(*payload.Language)
 		if !ok {
-			http.Error(w, "language must be en or ru", http.StatusBadRequest)
+			http.Error(w, "language must be auto, en or ru", http.StatusBadRequest)
 			return
 		}
 	}
@@ -1323,7 +1339,7 @@ func (s *Server) updateAppSettings(w http.ResponseWriter, r *http.Request) {
 		updates["allow_webfetch_command"] = boolSettingValue(*payload.AllowWebFetchCommand)
 	}
 	if payload.Language != nil {
-		updates["language"] = string(language)
+		updates[appi18n.LanguageSettingKey] = language
 	}
 	if payload.CheckUpdates != nil {
 		updates[updatecheck.SettingEnabled] = boolSettingValue(*payload.CheckUpdates)
@@ -1335,13 +1351,16 @@ func (s *Server) updateAppSettings(w http.ResponseWriter, r *http.Request) {
 	if payload.CheckUpdates != nil {
 		s.updates.EnabledChanged()
 	}
-	if payload.Language != nil && s.appSettingsAfterCommit != nil {
-		s.appSettingsAfterCommit(language)
-	}
 	if payload.Language != nil {
-		s.setMapperLanguage(language)
-		if language != previousLanguage {
-			s.manager.BroadcastAppLanguageChanged(string(language))
+		// Auto may resolve to the locale already in use: then nothing
+		// changes for open pages and nothing is broadcast.
+		effective := appi18n.ResolveLanguage(language)
+		if s.appSettingsAfterCommit != nil {
+			s.appSettingsAfterCommit(effective)
+		}
+		s.setMapperLanguage(effective)
+		if effective != previousLanguage {
+			s.manager.BroadcastAppLanguageChanged(string(effective))
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")

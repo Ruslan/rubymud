@@ -131,6 +131,23 @@ func TestApplyPresetTakesTheWizardLanguage(t *testing.T) {
 	}
 }
 
+// The wizard sends auto when the player keeps the system language: it is
+// stored as auto, over the preset's own language too.
+func TestApplyKeepsAutoLanguage(t *testing.T) {
+	store := openTestStore(t)
+	if err := Apply(store, Choice{Preset: "rmud", Language: "auto"}); err != nil {
+		t.Fatal(err)
+	}
+	if lang := setting(t, store, LanguageSetting); lang != "auto" {
+		t.Fatalf("language = %q, want auto", lang)
+	}
+	other := openTestStore(t)
+	var input *InputError
+	if err := Apply(other, Choice{Preset: "empty", Language: ""}); !errors.As(err, &input) || input.Code != "invalid_language" {
+		t.Fatalf("empty language: err = %v, want invalid_language", err)
+	}
+}
+
 // "Empty profile" sets only the language and the marker.
 func TestApplyEmptyPreset(t *testing.T) {
 	store := openTestStore(t)
@@ -395,7 +412,7 @@ func TestApplyFirstRunIsAtomic(t *testing.T) {
 	}
 	sessions, _ := store.ListSessions()
 	profiles, _ := store.ListProfiles()
-	if len(sessions) != 0 || len(profiles) != 0 || setting(t, store, MarkerSetting) != "" || setting(t, store, LanguageSetting) != "en" {
+	if len(sessions) != 0 || len(profiles) != 0 || setting(t, store, MarkerSetting) != "" || setting(t, store, LanguageSetting) != "auto" {
 		t.Fatalf("partial setup left: sessions=%d profiles=%d marker=%q language=%q",
 			len(sessions), len(profiles), setting(t, store, MarkerSetting), setting(t, store, LanguageSetting))
 	}

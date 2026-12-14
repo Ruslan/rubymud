@@ -9,7 +9,6 @@ import (
 	"net/http"
 
 	"rubymud/go/internal/firstrun"
-	appi18n "rubymud/go/internal/i18n"
 )
 
 // EnableFirstRunWizard turns on the first-run wizard: while the database is
@@ -98,11 +97,12 @@ func (s *Server) handleFirstRun(w http.ResponseWriter, r *http.Request) {
 	}
 	s.firstRunDone.Store(true)
 	log.Printf("first-run setup: applied %q", choice.Preset)
-	if language, ok := appi18n.ParseLocale(choice.Language); ok {
-		s.setMapperLanguage(language)
-		if language != previousLanguage {
-			s.manager.BroadcastAppLanguageChanged(string(language))
-		}
+	// The stored choice may be auto: what open pages see is what it
+	// resolves to.
+	language := s.appLanguage()
+	s.setMapperLanguage(language)
+	if language != previousLanguage {
+		s.manager.BroadcastAppLanguageChanged(string(language))
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
