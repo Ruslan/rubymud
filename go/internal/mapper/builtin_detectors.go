@@ -183,6 +183,19 @@ func newRMUDDetector() RoomDetector {
 				Want: []RoomEvent{{Hint: "Жмыхорная галерея", Exits: "E W", Brief: true, NoColumn: true}},
 			},
 			ConformanceCase{
+				// A minimap row whose description ends in '>' is still a column: only
+				// a line that reads as a prompt is excluded.
+				Name: "minimap_row_ending_in_angle_bracket_is_a_column",
+				Feed: strippedLines(
+					"",
+					"Жмыхорная галерея",
+					".[ ]-[ ]....      Над аркой выжжено <вход>",
+					".....[*]....      Вдоль стены тянутся рамы из зябрины.",
+					"[ Exits: E W ]",
+				),
+				Want: []RoomEvent{{Hint: "Жмыхорная галерея", Desc: "Над аркой выжжено <вход> Вдоль стены тянутся рамы из зябрины.", Exits: "E W"}},
+			},
+			ConformanceCase{
 				// A mob line closed by its state in brackets is chatter, not a name.
 				Name: "mob_line_closed_by_brackets_is_chatter",
 				Feed: strippedLines(

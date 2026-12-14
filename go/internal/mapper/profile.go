@@ -1122,9 +1122,12 @@ func (p *Profile) glyphRun(line string) (end, runes int) {
 //
 // Two shapes that start with glyphs are not a column. An ellipsis — a run of
 // dots straight into a word («...и тут пол уходит из-под ног») — is prose: a
-// minimap row is set off from its prose by spaces. A line ending in '>' is a
-// prompt («[ 404H 127M ]>»): a minimap row never ends that way. Without these a
-// brief block (no column at all) took the line above such a line as its name.
+// minimap row is set off from its prose by spaces. A prompt that starts with a
+// bracket («[ 404H 127M ]>») is no column either: a line that ends in '>' AND
+// reads as a prompt (the profile's own pattern, else the Tortilla one). A row
+// whose description merely ends in '>' («… Надпись <вход>») stays a column.
+// Without these a brief block (no column at all) took the line above such a
+// line as its name.
 func (p *Profile) HasLeftColumn(line string) bool {
 	n, dotsOnly := 0, true
 	for _, r := range line {
@@ -1142,7 +1145,8 @@ func (p *Profile) HasLeftColumn(line string) bool {
 	if n < p.spec.Header.ColumnRun {
 		return false
 	}
-	return !strings.HasSuffix(strings.TrimSpace(line), ">")
+	trimmed := strings.TrimSpace(line)
+	return !strings.HasSuffix(trimmed, ">") || !p.looksLikePrompt(trimmed)
 }
 
 // StripColumn removes the left column from a body line per the profile's strip
