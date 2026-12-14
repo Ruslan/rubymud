@@ -285,8 +285,10 @@ The instance language is the app setting `language`: `auto`, `en` or `ru`
 effective `en`/`ru` for the page boot (`window.APP_LANGUAGE`), the mapper copy,
 the desktop window title and the session's game-log notices. `auto` resolves to
 the system locale detected once at startup by the binaries
-(`appi18n.InitSystemLocale`: locale variables, then AppleLanguages on macOS;
-the preferred UI languages on Windows) and cached; until then, and in tests,
+(`appi18n.InitSystemLocale`: `LC_ALL`, `LC_MESSAGES`, `LANG`, then the
+`LANGUAGE` list, then AppleLanguages on macOS; the preferred UI languages,
+then the variables, on Windows; `C`/`POSIX` name no language; a list gives its
+first `en`/`ru` entry, matched as a whole subtag) and cached; until then, and in tests,
 it is English (`appi18n.SetSystemLocale` stands in). `GET /api/app/settings`
 returns the stored `language` plus `language_effective` and `language_system`;
 Settings → App offers System (labelled with `language_system`), English and
