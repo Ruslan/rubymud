@@ -189,7 +189,12 @@ confirms it, and leaves an ambiguous one red/unknown with a "look to relocate"
 reason. Nothing records from it: OBS stops (`mapper.recording.brief_room`, shown
 as a sticky status like the obscured stop) and does not start on it
 (`brief_live_room`), and «Записать комнату» is disabled in the cell menu and
-refused by the server (`mapper.record.brief_room`). Full blocks are unchanged.
+refused by the server (`mapper.record.brief_room`). Any block read without the
+column is marked `no_column` (`RoomEvent.NoColumn`, `room_no_column`,
+`no_column` in `map-live-room`) and is not recordable either: RMUD's full mode
+always prints the minimap, so OBS stops on it (`mapper.recording.no_column_room`)
+and «Записать комнату» is disabled with `recordNoColumnRoom` / refused with
+`mapper.record.no_column_room`. Full blocks are unchanged.
 
 ## Mapper Look Commands
 
