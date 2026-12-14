@@ -431,9 +431,11 @@ func (t *Tracker) Reconcile(ev RoomEvent) (pos Position, changed bool) {
 // step after step prove nothing a recall into an unmapped twin of a mapped
 // room would not also show: that twin's neighbours have the same names and
 // exits as the mapped ones. Only a full block — a look — confirms it (step 0);
-// a loss (🔴) ends it.
+// a loss (🔴) ends it. A block with no name (a dark room, a pipe corridor)
+// confirms nothing either, so the guess passes through it too.
 func (t *Tracker) holdBriefGuess(ev RoomEvent, wasGuess bool) {
-	if !wasGuess || !ev.Brief || strings.TrimSpace(ev.Hint) == "" || !t.pos.Valid || t.pos.Confidence == Red {
+	hintless := strings.TrimSpace(ev.Hint) == ""
+	if !wasGuess || !(ev.Brief || hintless) || !t.pos.Valid || t.pos.Confidence == Red {
 		return
 	}
 	if t.pos.Confidence == Green {

@@ -250,6 +250,30 @@ func TestTrackerBriefGuessHoldsThroughBriefStepsUntilALook(t *testing.T) {
 }
 
 // The guess survives a brief re-print in place before the look confirms it.
+// A dark room or a pipe corridor shows no name: it confirms nothing, so the
+// guess passes through it and the brief step after it is still 🟡.
+func TestTrackerBriefGuessHoldsThroughAHintlessRoom(t *testing.T) {
+	for _, hintless := range []RoomEvent{{Exits: "E W", Obscured: true}, {Exits: "E W"}} {
+		tr := NewTracker(briefGalleryIndex())
+		tr.Anchor(Coord{"Г", 1, 3, 0})
+		tr.Reconcile(briefEv("Сторожка шуврина", "E"))
+
+		tr.PushMove("E")
+		pos, _ := tr.Reconcile(hintless)
+		wantAt(t, "hint-less room after the guess", pos, Yellow, Coord{"Г", 0, 1, 0})
+
+		tr.PushMove("E")
+		pos, _ = tr.Reconcile(briefEv("Жмыхорная галерея", "E W"))
+		wantAt(t, "brief step after the hint-less room", pos, Yellow, Coord{"Г", 0, 2, 0})
+		if !strings.Contains(pos.Reason, "look to confirm") {
+			t.Errorf("reason = %q, want it to ask for a look", pos.Reason)
+		}
+		tr.NoteLook()
+		pos, _ = tr.Reconcile(ev("Жмыхорная галерея", "Под ногами хрустят осколки шуврьего стекла.", "E W"))
+		wantAt(t, "look confirming the walk", pos, Green, Coord{"Г", 0, 2, 0})
+	}
+}
+
 func TestTrackerBriefGuessSurvivesARePrintBeforeTheLook(t *testing.T) {
 	tr := NewTracker(briefGalleryIndex())
 	tr.Anchor(Coord{"Г", 1, 3, 0})
