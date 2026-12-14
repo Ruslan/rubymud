@@ -160,10 +160,10 @@ func TestParseZipRejectsZoneWithoutRooms(t *testing.T) {
 	}
 }
 
-// Two entries that name one zone used to refuse the archive (duplicate_zone and
-// then duplicate_room for their shared coordinates). Now the canonical entry is
-// imported and the other is skipped with a warning, so their rooms never meet.
-func TestParseZipSkipsZoneNamesCollidingAfterNormalization(t *testing.T) {
+// Two differing entries in different folders that name one zone still refuse
+// the archive, even when only one name is canonical. Only one file of the zone
+// is kept, so their shared coordinates no longer add a duplicate_room conflict.
+func TestParseZipRejectsZoneNamesCollidingAfterNormalization(t *testing.T) {
 	// The names differ in the archive but collapse after the importer's
 	// TrimSpace+NFC normalization.
 	nfd := norm.NFD.String("Тальвайн")
@@ -171,19 +171,17 @@ func TestParseZipSkipsZoneNamesCollidingAfterNormalization(t *testing.T) {
 		"one/ " + nfd + " .mm2": synthRoomAt(1, 0, 0, "first"),
 		"two/Тальвайн.mm2":       synthRoomAt(2, 0, 0, "second"),
 	})
-	pa, err := ParseZip(data, "conflicts.zip")
-	if err != nil {
-		t.Fatalf("ParseZip: %v", err)
+	_, err := ParseZip(data, "conflicts.zip")
+	if err == nil {
+		t.Fatal("ParseZip accepted differing files of one zone in different folders")
 	}
-	if len(pa.Rooms) != 1 || pa.Rooms[0].Zone != "Тальвайн" || pa.Rooms[0].Hint != "second" {
-		t.Fatalf("rooms = %+v, want the room of two/Тальвайн.mm2", pa.Rooms)
+	validation := importValidation(t, err)
+	if len(validation.Summary.Conflicts) != 1 {
+		t.Fatalf("conflicts = %+v, want one zone conflict", validation.Summary.Conflicts)
 	}
-	if len(pa.Summary.Warnings) != 1 {
-		t.Fatalf("warnings = %+v, want one duplicate-zone warning", pa.Summary.Warnings)
-	}
-	w := pa.Summary.Warnings[0]
-	if w.Kind != "duplicate_zone" || w.Zone != "Тальвайн" || !strings.HasPrefix(w.Source, "two/") || !strings.HasPrefix(w.OtherSource, "one/") {
-		t.Fatalf("warning = %+v, want two/ kept and one/ skipped", w)
+	zone := validation.Summary.Conflicts[0]
+	if zone.Kind != "duplicate_zone" || zone.Zone != "Тальвайн" || !strings.HasPrefix(zone.Source, "two/") || !strings.HasPrefix(zone.OtherSource, "one/") {
+		t.Fatalf("zone conflict = %+v", zone)
 	}
 }
 
@@ -208,7 +206,7 @@ func TestParseZipRejectsDuplicateRoomWithinOneZone(t *testing.T) {
 	}
 }
 
-func TestParseZipSkipsZoneNamesCollidingAfterCP1251Decode(t *testing.T) {
+func TestParseZipRejectsZoneNamesCollidingAfterCP1251Decode(t *testing.T) {
 	raw, err := charmap.Windows1251.NewEncoder().String("Цель.mm2")
 	if err != nil {
 		t.Fatalf("encode CP1251 filename: %v", err)
@@ -221,20 +219,17 @@ func TestParseZipSkipsZoneNamesCollidingAfterCP1251Decode(t *testing.T) {
 		{name: "legacy/" + raw, body: synthRoomAt(1, 0, 0, "legacy"), nonUTF8: true},
 		{name: "utf8/Цель.mm2", body: synthRoomAt(2, 1, 0, "utf8")},
 	})
-	pa, err := ParseZip(data, "cp1251-conflict.zip")
-	if err != nil {
-		t.Fatalf("ParseZip: %v", err)
+	_, err = ParseZip(data, "cp1251-conflict.zip")
+	if err == nil {
+		t.Fatal("ParseZip accepted zones colliding after CP1251 decoding")
 	}
-	// Both names are canonical, so the first in sorted order is kept.
-	if len(pa.Rooms) != 1 || pa.Rooms[0].Hint != "legacy" {
-		t.Fatalf("rooms = %+v, want the room of legacy/Цель.mm2", pa.Rooms)
-	}
-	if len(pa.Summary.Warnings) != 1 || pa.Summary.Warnings[0].Kind != "duplicate_zone" || pa.Summary.Warnings[0].Zone != "Цель" {
-		t.Fatalf("warnings = %+v, want CP1251-decoded duplicate zone", pa.Summary.Warnings)
+	validation := importValidation(t, err)
+	if len(validation.Summary.Conflicts) != 1 || validation.Summary.Conflicts[0].Kind != "duplicate_zone" || validation.Summary.Conflicts[0].Zone != "Цель" {
+		t.Fatalf("conflicts = %+v, want CP1251-decoded duplicate zone", validation.Summary.Conflicts)
 	}
 }
 
-func TestParseZipWarningSourcesAreBoundedAndDistinctForExactDuplicateNames(t *testing.T) {
+func TestParseZipConflictSourcesAreBoundedAndDistinctForExactDuplicateNames(t *testing.T) {
 	name := strings.Repeat("nested/", 80) + "same.mm2"
 	data := buildZipEntries(t, []struct {
 		name    string
@@ -244,16 +239,17 @@ func TestParseZipWarningSourcesAreBoundedAndDistinctForExactDuplicateNames(t *te
 		{name: name, body: synthRoomAt(1, 0, 0, "first")},
 		{name: name, body: synthRoomAt(2, 1, 0, "second")},
 	})
-	pa, err := ParseZip(data, "duplicate-name.zip")
-	if err != nil {
-		t.Fatalf("ParseZip: %v", err)
+	_, err := ParseZip(data, "duplicate-name.zip")
+	if err == nil {
+		t.Fatal("ParseZip accepted duplicate exact entry names")
 	}
-	if len(pa.Summary.Warnings) != 1 {
-		t.Fatalf("warnings = %+v, want one duplicate-zone warning", pa.Summary.Warnings)
+	validation := importValidation(t, err)
+	if len(validation.Summary.Conflicts) == 0 {
+		t.Fatal("missing conflict report")
 	}
-	warning := pa.Summary.Warnings[0]
-	if warning.Source == warning.OtherSource || len(warning.Source) > maxSourceLabelBytes || len(warning.OtherSource) > maxSourceLabelBytes {
-		t.Fatalf("warning sources are not bounded/distinct: %+v", warning)
+	conflict := validation.Summary.Conflicts[0]
+	if conflict.Source == conflict.OtherSource || len(conflict.Source) > maxSourceLabelBytes || len(conflict.OtherSource) > maxSourceLabelBytes {
+		t.Fatalf("conflict sources are not bounded/distinct: %+v", conflict)
 	}
 }
 

@@ -115,14 +115,17 @@ type ImportSummary struct {
 
 // ImportWarning names a .mm2 entry the import skipped while importing the rest:
 //   - empty_zone: Source has no rooms;
-//   - duplicate_zone: OtherSource names the same zone as the kept Source but
-//     differs from it;
+//   - duplicate_zone: OtherSource, whose name differs from the kept canonical
+//     Source only by surrounding whitespace, has other contents. Rooms and
+//     OtherRooms are the room counts of the two files;
 //   - identical_zone: OtherSource is a byte-identical copy of the kept Source.
 type ImportWarning struct {
 	Kind        string `json:"kind"`
 	Zone        string `json:"zone,omitempty"`
 	Source      string `json:"source,omitempty"`
+	Rooms       int    `json:"rooms,omitempty"`
 	OtherSource string `json:"other_source,omitempty"`
+	OtherRooms  int    `json:"other_rooms,omitempty"`
 }
 
 // ImportConflict identifies an invalid archive input before anything reaches
@@ -360,15 +363,20 @@ func addConflict(summary *ImportSummary, conflict ImportConflict) {
 	summary.Conflicts = append(summary.Conflicts, conflict)
 }
 
-// selectZoneEntries returns the entries to import, in their sorted order, and
-// records a warning for each one it skips:
-//   - an entry without rooms (empty_zone). Its zone may still come from another
-//     entry that has rooms.
-//   - all but one of the entries with rooms that name the same zone, as "X.mm2"
-//     and "X .mm2" do after TrimSpace. The kept one is the first canonical entry
-//     ("X.mm2"), or the first entry when none is canonical. A byte-identical
-//     copy is noted as identical_zone, a differing one as duplicate_zone; both
-//     name the kept and the skipped source.
+// selectZoneEntries returns the entries to import, in their sorted order. It
+// records a warning for each entry it skips and a conflict for each one it
+// cannot decide about:
+//   - an entry without rooms is skipped (empty_zone warning). Its zone may
+//     still come from another entry that has rooms.
+//   - of the entries with rooms that name one zone, the first canonical one
+//     ("X.mm2"), or the first one when none is canonical, is kept. Another
+//     entry of that zone is skipped when its bytes equal the kept one
+//     (identical_zone warning), or when the kept one is canonical and the other
+//     is not and sits in the same folder, so that their names differ only by
+//     surrounding whitespace, as "X.mm2" and "X .mm2" (duplicate_zone warning
+//     with both room counts). Any other pair, such as "X.mm2" and "old/X.mm2"
+//     with different contents, is a duplicate_zone conflict: picking one by
+//     path order could silently import the wrong copy.
 //
 // Entries with an invalid zone name are kept so that validateArchive refuses
 // them. With one entry left per zone, a duplicate room can only come from
@@ -394,11 +402,19 @@ func selectZoneEntries(summary *ImportSummary, entries []zipMM2Entry) []zipMM2En
 			kept = append(kept, entry)
 		default:
 			first := entries[winner[entry.zone]]
-			kind := "duplicate_zone"
-			if bytes.Equal(first.body, entry.body) {
-				kind = "identical_zone"
+			zone := conflictZoneLabel(entry.zone)
+			switch {
+			case bytes.Equal(first.body, entry.body):
+				addWarning(summary, ImportWarning{Kind: "identical_zone", Zone: zone, Source: first.source, OtherSource: entry.source})
+			case first.canonical && !entry.canonical && path.Dir(first.sortName) == path.Dir(entry.sortName):
+				addWarning(summary, ImportWarning{
+					Kind: "duplicate_zone", Zone: zone,
+					Source: first.source, Rooms: len(first.rooms),
+					OtherSource: entry.source, OtherRooms: len(entry.rooms),
+				})
+			default:
+				addConflict(summary, ImportConflict{Kind: "duplicate_zone", Zone: zone, Source: first.source, OtherSource: entry.source})
 			}
-			addWarning(summary, ImportWarning{Kind: kind, Zone: conflictZoneLabel(entry.zone), Source: first.source, OtherSource: entry.source})
 		}
 	}
 	return kept

@@ -375,23 +375,59 @@ func TestParseZipKeepsCanonicalNameOfDifferingDuplicateZones(t *testing.T) {
 		!strings.HasPrefix(w.Source, "Тихая Заводь.mm2 [") || !strings.HasPrefix(w.OtherSource, "Тихая Заводь .mm2 [") {
 		t.Fatalf("warning = %+v, want kept Тихая Заводь.mm2 and skipped Тихая Заводь .mm2", w)
 	}
+	if w.Rooms != 2 || w.OtherRooms != 1 {
+		t.Fatalf("warning rooms = %d/%d, want 2 kept and 1 skipped", w.Rooms, w.OtherRooms)
+	}
 }
 
-// Two canonical names for one zone: the first in the deterministic order wins.
-func TestParseZipKeepsFirstOfEquallyCanonicalDuplicateZones(t *testing.T) {
+// When canonicality does not decide, differing copies of a zone refuse the
+// archive: picking one by path order could silently import the wrong copy.
+func TestParseZipRefusesUndecidableDifferingDuplicateZones(t *testing.T) {
+	cases := map[string][]rawZipEntry{
+		"both canonical": {
+			{name: "Болото.mm2", body: synthRoom(1, "новое")},
+			{name: "old/Болото.mm2", body: synthRoom(1, "старое")},
+		},
+		"none canonical": {
+			{name: "Болото .mm2", body: synthRoom(1, "новое")},
+			{name: " Болото.mm2", body: synthRoom(1, "старое")},
+		},
+		"whitespace variant in another folder": {
+			{name: "Болото.mm2", body: synthRoom(1, "новое")},
+			{name: "old/Болото .mm2", body: synthRoom(1, "старое")},
+		},
+	}
+	for name, entries := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseZip(buildZipRaw(t, entries), "undecidable.zip")
+			if err == nil {
+				t.Fatal("ParseZip picked one of two differing copies")
+			}
+			validation := importValidation(t, err)
+			if len(validation.Summary.Conflicts) != 1 {
+				t.Fatalf("conflicts = %+v, want one duplicate_zone", validation.Summary.Conflicts)
+			}
+			c := validation.Summary.Conflicts[0]
+			if c.Kind != "duplicate_zone" || c.Zone != "Болото" || c.Source == "" || c.OtherSource == "" || c.Source == c.OtherSource {
+				t.Fatalf("conflict = %+v", c)
+			}
+		})
+	}
+}
+
+// Identical copies collapse wherever they are: there is nothing to choose.
+func TestParseZipCollapsesIdenticalCopiesInOtherFolders(t *testing.T) {
+	body := synthRoom(1, "одна")
 	data := buildZipRaw(t, []rawZipEntry{
-		{name: "b/Тихая Заводь.mm2", body: synthRoom(1, "второй")},
-		{name: "a/Тихая Заводь.mm2", body: synthRoom(1, "первый")},
+		{name: "Болото.mm2", body: body},
+		{name: "old/Болото.mm2", body: body},
 	})
-	pa, err := ParseZip(data, "equal.zip")
+	pa, err := ParseZip(data, "identical-folders.zip")
 	if err != nil {
 		t.Fatalf("ParseZip: %v", err)
 	}
-	if len(pa.Rooms) != 1 || pa.Rooms[0].Hint != "первый" {
-		t.Fatalf("rooms = %+v, want the room of a/Тихая Заводь.mm2", pa.Rooms)
-	}
-	if len(pa.Summary.Warnings) != 1 || !strings.HasPrefix(pa.Summary.Warnings[0].Source, "a/") || !strings.HasPrefix(pa.Summary.Warnings[0].OtherSource, "b/") {
-		t.Fatalf("warnings = %+v, want a/ kept and b/ skipped", pa.Summary.Warnings)
+	if len(pa.Rooms) != 1 || len(pa.Summary.Warnings) != 1 || pa.Summary.Warnings[0].Kind != "identical_zone" {
+		t.Fatalf("rooms = %d warnings = %+v, want one room and an identical_zone note", len(pa.Rooms), pa.Summary.Warnings)
 	}
 }
 

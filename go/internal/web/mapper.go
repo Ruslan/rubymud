@@ -178,6 +178,8 @@ func (s *Server) importMapSet(w http.ResponseWriter, r *http.Request) {
 		var errorArgs map[string]any
 		conflicts := []mapimport.ImportConflict{}
 		truncated := false
+		warnings := []mapimport.ImportWarning{}
+		warningsTruncated := false
 		var validation *mapimport.ValidationError
 		if errors.As(err, &validation) {
 			errorArgs = map[string]any{"detail": detail}
@@ -188,11 +190,18 @@ func (s *Server) importMapSet(w http.ResponseWriter, r *http.Request) {
 				conflicts = validation.Summary.Conflicts
 			}
 			truncated = validation.Summary.ConflictsTruncated
+			// Files that would have been skipped anyway, so a fix of the
+			// conflicts does not bring surprises.
+			if validation.Summary.Warnings != nil {
+				warnings = validation.Summary.Warnings
+			}
+			warningsTruncated = validation.Summary.WarningsTruncated
 		}
 		extra := map[string]any{
 			"error": message, "error_code": string(appi18n.MapperImportParseFailed),
 			"error_detail": detail,
 			"conflicts":    conflicts, "conflicts_truncated": truncated,
+			"warnings": warnings, "warnings_truncated": warningsTruncated,
 		}
 		if errorArgs != nil {
 			extra["error_args"] = errorArgs
