@@ -36,7 +36,9 @@ func RMUDDetectorInfo() DetectorInfo {
 		Description: "The format rubymud's mapper was written against. A room block is " +
 			"the room name, then description lines each prefixed by the ASCII minimap " +
 			"column, closed by a `[ Exits: ... ]` line; blocks are separated by blank " +
-			"lines. Door exits keep their parentheses. This is the default for a session " +
+			"lines. Brief mode (the name and the exits line, no description) is " +
+			"recognized on its own; the map then follows the player by name and exits. " +
+			"Door exits keep their parentheses. This is the default for a session " +
 			"with no room format chosen.",
 	}
 }

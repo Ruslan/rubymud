@@ -174,6 +174,23 @@ topology write or reconciliation conflict, and the next visible reverse step can
 restore green normally. The Room Formats editor manages the markers one exact
 line per row. Do not broaden them into regexes or feed them into fingerprints.
 
+## Brief-Mode Mapper Rooms
+
+RMUD's brief mode prints a step's room as its name and exits only; a look still
+prints it in full. The `last_before_stripped` header rule reads a block with no
+minimap column as brief when it is one line after the last prompt-looking line,
+or its first line reads as chatter (a sentence, a `>` prompt) and its last does
+not close a sentence: the last line is the name and the event carries
+`brief: true` (`RoomEvent.Brief`, `room_brief` on the `room` message, `brief` in
+`map-live-room`). Its empty description is unknown: the tracker matches it by
+name and exits (`IndexRoom.BriefFingerprint`) plus the step taken, puts a brief
+block that is unique in the map without movement context at yellow until a look
+confirms it, and leaves an ambiguous one red/unknown with a "look to relocate"
+reason. Nothing records from it: OBS stops (`mapper.recording.brief_room`, shown
+as a sticky status like the obscured stop) and does not start on it
+(`brief_live_room`), and «Записать комнату» is disabled in the cell menu and
+refused by the server (`mapper.record.brief_room`). Full blocks are unchanged.
+
 ## Mapper Look Commands
 
 A declarative room format may list `look_commands`: whole player commands

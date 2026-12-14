@@ -111,6 +111,8 @@ Notes:
 
 The map pane works with `.mm2` maps. Import them in Settings → Map Sets as a ZIP archive. The repository ships no maps. The RMUD maps come from the `rmud.rar` archive (81 zones, 565 KB) posted in the RMUD chat on 2021-08-30: https://t.me/rmudchat/66454. Repack it as a ZIP before you import it. Any zipper will do, including Windows' "Compressed (zipped) folder": Russian file names in the DOS (CP866) or Windows-1251 code page are recognised. A `.mm2` without rooms, an identical copy of a zone's file, or a `Zone .mm2` next to `Zone.mm2` in the same folder is skipped and listed in the import summary, and the rest of the archive is imported. Two different files for one zone that the names cannot tell apart, such as `Zone.mm2` and `old/Zone.mm2`, still stop the import: remove the one you do not want.
 
+The map follows the player by the room blocks the MUD prints. On RMUD the `rmud` room format reads both modes on its own, with nothing to set: in full mode a room is found by its name, description and exits; in brief mode (name and exits only, no description) by its name and exits and the step taken. A look prints the full room even in brief mode, so after a recall into a room whose name and exits the map holds more than once, look to let the map find you by the description. Rooms are recorded only from full room blocks: OBS stops at the first brief room, and «Записать комнату» asks for a look first.
+
 Install frontend dependencies once after cloning:
 
 ```bash
