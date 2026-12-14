@@ -210,6 +210,40 @@ func TestFirstRunWizardKeepsAuto(t *testing.T) {
 	}
 }
 
+// The wizard's auto replaces an explicit language that resolves differently:
+// the cached locale follows and open tabs get one live event.
+func TestFirstRunAutoOverExplicitLanguageBroadcastsTheSystemLocale(t *testing.T) {
+	useSystemLocale(t, appi18n.Russian)
+	s := newFreshServer(t, true, true)
+	// The instance runs in explicit English (set the way Settings does).
+	if code, got := appSettingsRequest(t, s, http.MethodPut, `{"language":"en"}`); code != http.StatusOK || got.LanguageEffective != "en" {
+		t.Fatalf("PUT en = %d %+v", code, got)
+	}
+	if s.mapperLanguage() != appi18n.English {
+		t.Fatalf("mapper snapshot before = %q, want en", s.mapperLanguage())
+	}
+	events := &languageEvents{}
+	listener := s.manager.AddListener(0, func(msg session.ServerMsg) error {
+		if msg.Type == "app_language_changed" {
+			events.mu.Lock()
+			events.events = append(events.events, msg.AppLanguage)
+			events.mu.Unlock()
+		}
+		return nil
+	})
+	defer listener.Remove()
+
+	if w := firstRunPost(t, s, `{"preset":"empty","language":"auto"}`); w.Code != http.StatusNoContent {
+		t.Fatalf("POST auto = %d %s", w.Code, w.Body.String())
+	}
+	if s.mapperLanguage() != appi18n.Russian {
+		t.Fatalf("mapper snapshot = %q, want the system's ru", s.mapperLanguage())
+	}
+	if got := events.list(); len(got) != 1 || got[0] != "ru" {
+		t.Fatalf("broadcasts = %v, want [ru]", got)
+	}
+}
+
 // Picking the other language in the wizard pins it.
 func TestFirstRunWizardPinsAnotherLanguage(t *testing.T) {
 	useSystemLocale(t, appi18n.Russian)
