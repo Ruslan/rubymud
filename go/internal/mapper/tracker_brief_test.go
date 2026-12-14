@@ -90,13 +90,63 @@ func TestTrackerBriefStepsAroundAFullLook(t *testing.T) {
 	// block the position now rests on.
 	walkBrief(t, tr, "E", "Жмыхорная галерея", "E W", Coord{"Г", 0, 2, 0})
 	walkBrief(t, tr, "W", "Жмыхорная галерея", "E W", Coord{"Г", 0, 1, 0})
+}
 
-	// A brief re-print answering a command keeps the position too.
+// A brief block answering a command, in a cell no neighbour of which shares its
+// name and exits: nothing moved, the position stands.
+func TestTrackerBriefBlockAnsweringACommandWithNoTwinNextDoorStays(t *testing.T) {
+	tr := NewTracker(briefGalleryIndex())
+	tr.Anchor(Coord{"Г", 0, 3, 0})
 	tr.NoteCommand()
-	pos, changed = tr.Reconcile(briefEv("Жмыхорная галерея", "E W"))
-	wantAt(t, "brief block answering a command", pos, Green, Coord{"Г", 0, 1, 0})
+	pos, changed := tr.Reconcile(briefEv("Жмыхорная галерея", "W S"))
+	wantAt(t, "brief block answering a command", pos, Green, Coord{"Г", 0, 3, 0})
 	if changed {
 		t.Errorf("a brief re-print in place must not report a change: %+v", pos)
+	}
+}
+
+// A command the tracker does not know as a move (a flee, a portal word) carries
+// the player into the next cell, which has the same name and exits; the brief
+// block answers that command. In brief mode a look prints the full room, so such
+// a block is almost always a move: it must not confirm "nothing moved" while a
+// twin sits next door. It goes to the twin at 🟡, and a look settles it.
+func TestTrackerBriefBlockAnsweringACommandNextToATwinDoesNotStay(t *testing.T) {
+	tr := NewTracker(briefGalleryIndex())
+	tr.Anchor(Coord{"Г", 0, 1, 0})
+	tr.NoteCommand() // «бежать»
+	pos, _ := tr.Reconcile(briefEv("Жмыхорная галерея", "E W"))
+	wantAt(t, "brief block next to a twin", pos, Yellow, Coord{"Г", 0, 2, 0})
+
+	// The look shows the player really is in the twin: 🟢 there.
+	tr.NoteLook()
+	pos, _ = tr.Reconcile(ev("Жмыхорная галерея", "Под ногами хрустят осколки шуврьего стекла.", "E W"))
+	wantAt(t, "look in the twin", pos, Green, Coord{"Г", 0, 2, 0})
+
+	// Had the command not moved the player, the look relocates back.
+	tr = NewTracker(briefGalleryIndex())
+	tr.Anchor(Coord{"Г", 0, 1, 0})
+	tr.NoteCommand()
+	tr.Reconcile(briefEv("Жмыхорная галерея", "E W"))
+	tr.NoteLook()
+	pos, _ = tr.Reconcile(ev("Жмыхорная галерея", "Вдоль стены тянутся рамы из зябрины.", "E W"))
+	wantAt(t, "look in the cell the player never left", pos, Green, Coord{"Г", 0, 1, 0})
+}
+
+// The case that made it matter: Лес – Лес – a death trap. A flee from the first
+// forest cell lands in the second; holding the first would let the death-trap
+// guard judge "E" from there and pass a step that really walks into the trap.
+func TestTrackerBriefFleeIntoATwinKeepsTheDeathTrapGuardRight(t *testing.T) {
+	tr := NewTracker(buildTestIndex(1, []storage.Room{
+		mkRoom("Г", 0, 0, 0, 1, "Шуврий лес", "Ели стоят стеной.", "E W", 0),
+		mkRoom("Г", 0, 1, 0, 2, "Шуврий лес", "Ели расступаются у обрыва.", "E W", 0),
+		mkRoom("Г", 0, 2, 0, 3, "Жмыхорный обрыв", "Под ногами пустота.", "W", 0, withDT()),
+	}))
+	tr.Anchor(Coord{"Г", 0, 0, 0})
+	tr.NoteCommand() // «бежать»
+	tr.Reconcile(briefEv("Шуврий лес", "E W"))
+	j, ok := tr.StepTargetsByLikelihood("E")
+	if !ok || len(j.Likely) != 1 || j.Likely[0] != (Coord{"Г", 0, 2, 0}) {
+		t.Fatalf("after the flee, step E judged as %+v ok=%v, want the trap as its likely target", j, ok)
 	}
 }
 
@@ -168,15 +218,71 @@ func TestTrackerBriefGuessDisprovedByTheLook(t *testing.T) {
 	}
 }
 
-// The guess does not outlive a move: after a brief step from it, a look at the
-// new cell is an ordinary look.
-func TestTrackerBriefGuessIsSpentByTheNextBlock(t *testing.T) {
+// The guess outlives brief steps: a recall into an unmapped twin of a room
+// unique on the map has neighbours with the same names and exits as the mapped
+// one's, so steps that agree prove nothing. The position stays 🟡 until a look
+// confirms it, and a brief re-print in place keeps the guess too.
+func TestTrackerBriefGuessHoldsThroughBriefStepsUntilALook(t *testing.T) {
 	tr := NewTracker(briefGalleryIndex())
 	tr.Anchor(Coord{"Г", 1, 3, 0})
 	tr.Reconcile(briefEv("Сторожка шуврина", "E"))
-	walkBrief(t, tr, "E", "Жмыхорная галерея", "E W", Coord{"Г", 0, 1, 0})
-	if tr.briefGuess {
-		t.Fatal("briefGuess survived a step")
+
+	tr.NoteCommand()
+	pos, _ := tr.Reconcile(briefEv("Сторожка шуврина", "E")) // a re-print in place
+	wantAt(t, "brief re-print of the guess", pos, Yellow, Coord{"Г", 0, 0, 0})
+
+	tr.PushMove("E")
+	pos, _ = tr.Reconcile(briefEv("Жмыхорная галерея", "E W"))
+	wantAt(t, "brief step from the guess", pos, Yellow, Coord{"Г", 0, 1, 0})
+	if !strings.Contains(pos.Reason, "look to confirm") {
+		t.Errorf("reason = %q, want it to ask for a look", pos.Reason)
+	}
+	tr.PushMove("E")
+	pos, _ = tr.Reconcile(briefEv("Жмыхорная галерея", "E W"))
+	wantAt(t, "second brief step from the guess", pos, Yellow, Coord{"Г", 0, 2, 0})
+
+	tr.NoteLook()
+	pos, _ = tr.Reconcile(ev("Жмыхорная галерея", "Под ногами хрустят осколки шуврьего стекла.", "E W"))
+	wantAt(t, "look confirming the guessed walk", pos, Green, Coord{"Г", 0, 2, 0})
+
+	// Confirmed, brief steps go green again.
+	walkBrief(t, tr, "E", "Жмыхорная галерея", "W S", Coord{"Г", 0, 3, 0})
+}
+
+// The guess survives a brief re-print in place before the look confirms it.
+func TestTrackerBriefGuessSurvivesARePrintBeforeTheLook(t *testing.T) {
+	tr := NewTracker(briefGalleryIndex())
+	tr.Anchor(Coord{"Г", 1, 3, 0})
+	tr.Reconcile(briefEv("Сторожка шуврина", "E"))
+	tr.NoteCommand()
+	tr.Reconcile(briefEv("Сторожка шуврина", "E"))
+	tr.NoteLook()
+	pos, _ := tr.Reconcile(ev("Сторожка шуврина", "Тесная сторожка, пахнет жмыхорой.", "E"))
+	wantAt(t, "look after a re-print of the guess", pos, Green, Coord{"Г", 0, 0, 0})
+}
+
+// A look after brief steps, on a cell whose stored description is outdated:
+// name and exits agree, the description does not. Full mode walking in holds
+// such a cell at 🟡 "map may be outdated"; so does the look here, instead of 🔴.
+func TestTrackerLookAfterBriefStepsOnAnOutdatedDescriptionIsYellow(t *testing.T) {
+	tr := NewTracker(briefGalleryIndex())
+	tr.Anchor(Coord{"Г", 0, 2, 0})
+	walkBrief(t, tr, "E", "Жмыхорная галерея", "W S", Coord{"Г", 0, 3, 0})
+	tr.NoteLook()
+	pos, _ := tr.Reconcile(ev("Жмыхорная галерея", "Лестницу из зябрины недавно разобрали на дрова.", "W S"))
+	wantAt(t, "look on an outdated description", pos, Yellow, Coord{"Г", 0, 3, 0})
+	if !pos.EventDescribesCell || !strings.Contains(pos.Reason, "map may be outdated") {
+		t.Fatalf("outdated look = %+v, want it to describe the cell and say the map may be outdated", pos)
+	}
+	// The same look after a full-mode arrival is not this case (unchanged).
+	tr = NewTracker(briefGalleryIndex())
+	tr.Anchor(Coord{"Г", 0, 2, 0})
+	tr.PushMove("E")
+	tr.Reconcile(ev("Жмыхорная галерея", "Галерея кончается лестницей из зябрины.", "W S"))
+	tr.NoteLook()
+	pos, _ = tr.Reconcile(ev("Жмыхорная галерея", "Лестницу из зябрины недавно разобрали на дрова.", "W S"))
+	if pos.Confidence != Red {
+		t.Fatalf("full-mode look on another description = %+v, want red as before", pos)
 	}
 }
 

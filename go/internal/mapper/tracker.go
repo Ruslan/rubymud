@@ -419,9 +419,40 @@ func (t *Tracker) CancelHead() bool {
 // session only broadcasts on change).
 func (t *Tracker) Reconcile(ev RoomEvent) (pos Position, changed bool) {
 	before := t.snapshot()
+	wasGuess := t.briefGuess
 	t.reconcile(ev)
+	t.holdBriefGuess(ev, wasGuess)
 	after := t.snapshot()
 	return t.pos, before != after
+}
+
+// holdBriefGuess keeps a position that a brief block alone picked out (see
+// briefGuess) at 🟡 through further brief blocks. Name and exits that agree
+// step after step prove nothing a recall into an unmapped twin of a mapped
+// room would not also show: that twin's neighbours have the same names and
+// exits as the mapped ones. Only a full block — a look — confirms it (step 0);
+// a loss (🔴) ends it.
+func (t *Tracker) holdBriefGuess(ev RoomEvent, wasGuess bool) {
+	if !wasGuess || !ev.Brief || strings.TrimSpace(ev.Hint) == "" || !t.pos.Valid || t.pos.Confidence == Red {
+		return
+	}
+	if t.pos.Confidence == Green {
+		t.pos.Confidence = Yellow
+		t.pos.Reason = briefGuessReason(t.pos.Coord)
+	}
+	t.briefGuess = true
+}
+
+func briefMovedReason(c Coord) string {
+	return "assumed " + coordStr(c) + " — a brief room answered a command and fits the cell next door too; look to confirm"
+}
+
+func descriptionDiffersReason(c Coord) string {
+	return "assumed " + coordStr(c) + " — the look's description differs from the map (map may be outdated)"
+}
+
+func briefGuessReason(c Coord) string {
+	return "assumed " + coordStr(c) + " by name and exits only (brief room) — look to confirm"
 }
 
 // snapshot is a comparable summary for change detection.
@@ -547,7 +578,29 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 				t.pos = Position{Valid: true, Coord: current.Coord, Confidence: Green, EventDescribesCell: true}
 				return
 			}
-			t.briefGuess = briefGuess
+			// A BRIEF block answering a command is, in brief mode, almost always a
+			// move: a look prints the full room. It names the room only by name and
+			// exits, so it confirms "nothing moved" only when no cell next door has
+			// the same name and exits. Otherwise the command (a flee, a portal word
+			// the tracker does not know) may have carried the player into that
+			// twin, and holding the old cell would also judge the next step — the
+			// death-trap guard included — from the wrong place.
+			//
+			// The cell the last step left is no exception here (unlike for a look
+			// reprinting the same block): a flee can lead straight back into it.
+			if brief {
+				if nb, ambiguous := t.neighborMatch(current.Coord, matchFP, false, nil); nb != nil {
+					t.pos = Position{Valid: true, Coord: nb.Coord, Confidence: Yellow,
+						Reason:             briefMovedReason(nb.Coord),
+						EventDescribesCell: true}
+					t.briefGuess = true
+					return
+				} else if ambiguous {
+					t.pos = Position{Valid: true, Coord: current.Coord, Confidence: Yellow,
+						Reason: "ambiguous match (multiple adjacent cells) — dead-reckoning"}
+					return
+				}
+			}
 			return
 		}
 	}
@@ -646,7 +699,7 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 		if r := t.idx.resolveFingerprint(fp); r != nil && (except == nil || r.Coord != *except) {
 			if brief {
 				t.pos = Position{Valid: true, Coord: r.Coord, Confidence: Yellow,
-					Reason:             "assumed " + coordStr(r.Coord) + " by name and exits only (brief room) — look to confirm",
+					Reason:             briefGuessReason(r.Coord),
 					EventDescribesCell: true}
 				t.pending = t.pending[:0]
 				t.briefGuess = true
@@ -837,7 +890,6 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	//    "edge/cell not in map" state «Записать комнату» writes from and force the
 	//    player to walk out and back in; nothing moved, so nothing changes.
 	if t.lookInPlace(matchFP) && matchFP == t.lastFP {
-		t.briefGuess = briefGuess
 		return
 	}
 	// THE FIRST LOOK AFTER AN ANCHOR ON AN UNMAPPED CELL. The same reasoning with
@@ -888,6 +940,23 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 		if ambiguous {
 			t.pos = Position{Valid: true, Coord: t.pos.Coord, Confidence: Yellow,
 				Reason: "ambiguous match (multiple adjacent cells) — dead-reckoning"}
+			return
+		}
+	}
+
+	// 5.6) A LOOK AFTER BRIEF STEPS, ON A CELL WHOSE STORED DESCRIPTION IS OUTDATED.
+	//    Steps in brief mode confirmed this cell by name and exits; the look's full
+	//    block has that name and those exits but another description, and nothing
+	//    else in the map explains it. Full mode walking into the same cell holds it
+	//    at 🟡 "map may be outdated" (step 5a); a brief walker must not pay a 🔴 for
+	//    having looked. The look still describes the cell (EventDescribesCell), so
+	//    «Записать комнату» can bring the description up to date. A cell a brief
+	//    block only GUESSED (no movement context) is not this case: there the
+	//    mismatch disproves the guess and the loss below stands.
+	if !brief && !briefGuess && t.lookInPlace(matchFP) && strings.HasPrefix(t.lastFP, briefPrefix) {
+		if current := t.idx.Room(t.pos.Coord); current != nil && current.BriefFingerprint == BriefFingerprint(ev.Hint, ev.Exits) {
+			t.pos = Position{Valid: true, Coord: current.Coord, Confidence: Yellow,
+				Reason: descriptionDiffersReason(current.Coord), EventDescribesCell: true}
 			return
 		}
 	}
