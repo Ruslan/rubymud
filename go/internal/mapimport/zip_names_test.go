@@ -226,13 +226,13 @@ func TestParseZipPrefersUnicodePathExtraField(t *testing.T) {
 	data := buildZipRaw(t, []rawZipEntry{
 		// The extra field names the file differently from its legacy bytes; the
 		// field is authoritative when its CRC matches the legacy name.
-		{name: raw, body: synthRoom(1, "a"), nonUTF8: true, extra: unicodePathExtraField(raw, "Лесная Тропа.mm2")},
+		{name: raw, body: synthRoom(1, "a"), nonUTF8: true, extra: unicodePathExtraField(raw, "Шуврина Тропа.mm2")},
 	})
 	pa, err := ParseZip(data, "unicode-path.zip")
 	if err != nil {
 		t.Fatalf("ParseZip: %v", err)
 	}
-	if got, want := pa.Summary.Zones, []string{"Лесная Тропа"}; !strSliceEq(got, want) {
+	if got, want := pa.Summary.Zones, []string{"Шуврина Тропа"}; !strSliceEq(got, want) {
 		t.Fatalf("zones = %q, want %q", got, want)
 	}
 }
@@ -258,7 +258,7 @@ func TestParseZipIgnoresUnicodePathExtraFieldWithStaleCRC(t *testing.T) {
 // of another version is not understood and must be ignored.
 func TestParseZipIgnoresUnicodePathExtraFieldOfUnknownVersion(t *testing.T) {
 	raw := cp866Name(t, "Тихая Заводь.mm2")
-	field := unicodePathExtraField(raw, "Лесная Тропа.mm2")
+	field := unicodePathExtraField(raw, "Шуврина Тропа.mm2")
 	field[4] = 2 // version byte, after the 4-byte field header
 	data := buildZipRaw(t, []rawZipEntry{
 		{name: raw, body: synthRoom(1, "a"), nonUTF8: true, extra: field},

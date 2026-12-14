@@ -499,8 +499,8 @@ func init() {
 	deathTrapRooms[31] = Room{ID: 31, Hint: NoFlyCellHint, Desc: "Под вами зияет провал без дна; держаться здесь можно только в воздухе.", Exits: "E W"}
 	deathTrapRooms[32] = Room{ID: 32, Hint: NoFlyFarHint, Desc: "Узкий уступ по ту сторону провала, заросший жёстким мхом.", Exits: "E S"}
 	deathTrapRooms[33] = Room{ID: 33, Hint: "Осыпь под краем провала", Desc: "Мелкие камни шуршат под ногами на крутой осыпи.", Exits: "N W"}
-	deathTrapRooms[34] = Room{ID: 34, Hint: "Дно расщелины", Desc: "Узкое дно расщелины тянется с востока на запад под самым провалом.", Exits: "E W"}
-	deathTrapRooms[35] = Room{ID: 35, Hint: "Подъём к уступу", Desc: "Вырубленные в скале ступени ведут на север, к дальнему уступу.", Exits: "E N"}
+	deathTrapRooms[34] = Room{ID: 34, Hint: "Дно расщелины", Desc: "Узкое дно расщелины лежит под самым провалом, проходы открыты в обе стороны вдоль неё.", Exits: "E W"}
+	deathTrapRooms[35] = Room{ID: 35, Hint: "Подъём к уступу", Desc: "Вырубленные в скале ступени поднимаются к дальнему уступу, он севернее.", Exits: "E N"}
 }
 
 // noFlyTransitions are the chasm's ways, added to the death-trap world's.
