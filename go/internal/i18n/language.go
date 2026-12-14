@@ -96,56 +96,67 @@ type Detector struct {
 	PlatformFirst bool
 }
 
-// localeEnvVars are read in this order; the first one that names a
-// language decides.
-var localeEnvVars = []string{"LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"}
+// localeEnvVars name one locale each and are read in this order: the first
+// that names a language decides, English when it is not one RubyMUD has.
+// LANGUAGE, a preference list, comes after them (languageListVar).
+var localeEnvVars = []string{"LC_ALL", "LC_MESSAGES", "LANG"}
 
-// Detect returns Russian when the first language found is ru*, English for
-// any other language and when nothing is found.
+const languageListVar = "LANGUAGE"
+
+// Detect returns the detected locale, English when nothing is found.
 func (d Detector) Detect() Locale {
-	sources := []func() (string, bool){d.fromEnv, d.fromPlatform}
+	sources := []func() (Locale, bool){d.fromEnv, d.fromPlatform}
 	if d.PlatformFirst {
 		sources[0], sources[1] = sources[1], sources[0]
 	}
 	for _, source := range sources {
-		if tag, ok := source(); ok {
-			return localeOfTag(tag)
+		if locale, ok := source(); ok {
+			return locale
 		}
 	}
 	return English
 }
 
-func (d Detector) fromEnv() (string, bool) {
+func (d Detector) fromEnv() (Locale, bool) {
 	if d.Getenv == nil {
-		return "", false
+		return English, false
 	}
 	for _, name := range localeEnvVars {
-		value := d.Getenv(name)
-		if name == "LANGUAGE" {
-			// A priority list such as "ru:en".
-			value, _, _ = strings.Cut(value, ":")
-		}
-		if tag, ok := envLanguageTag(value); ok {
-			return tag, true
+		if tag, ok := envLanguageTag(d.Getenv(name)); ok {
+			if locale, supported := supportedLocaleOfTag(tag); supported {
+				return locale, true
+			}
+			return English, true
 		}
 	}
-	return "", false
+	// A priority list such as "uk:ru:en": its first language RubyMUD has;
+	// a list with none of them leaves the decision to the next source.
+	for _, value := range strings.Split(d.Getenv(languageListVar), ":") {
+		if tag, ok := envLanguageTag(value); ok {
+			if locale, supported := supportedLocaleOfTag(tag); supported {
+				return locale, true
+			}
+		}
+	}
+	return English, false
 }
 
-func (d Detector) fromPlatform() (string, bool) {
+// fromPlatform takes the first preferred language RubyMUD has; a list with
+// none of them leaves the decision to the next source.
+func (d Detector) fromPlatform() (Locale, bool) {
 	if d.Platform == nil {
-		return "", false
+		return English, false
 	}
 	for _, value := range d.Platform() {
-		if value = strings.TrimSpace(value); value != "" {
-			return value, true
+		if locale, ok := supportedLocaleOfTag(value); ok {
+			return locale, true
 		}
 	}
-	return "", false
+	return English, false
 }
 
 // envLanguageTag returns the language part of a POSIX locale value
-// ("ru_RU.UTF-8@euro" → "ru_RU"), or false for an empty value and for the
+// ("ru_RU.UTF-8@euro" -> "ru_RU"), or false for an empty value and for the
 // C and POSIX locales, which name no language.
 func envLanguageTag(value string) (string, bool) {
 	tag := strings.TrimSpace(value)
@@ -159,13 +170,22 @@ func envLanguageTag(value string) (string, bool) {
 	return tag, true
 }
 
-// localeOfTag maps a language tag (ru_RU, ru-RU, Russian_Russia) to a
-// supported locale: any ru* is Russian, anything else English.
-func localeOfTag(tag string) Locale {
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(tag)), "ru") {
-		return Russian
+// supportedLocaleOfTag reads the language of a tag (ru, ru_RU, ru-RU,
+// ru.UTF-8, or Russian_Russia.1251 as Windows C runtimes write it) and
+// reports whether RubyMUD has it. Only the whole language subtag counts:
+// rue_UA (Rusyn) is neither Russian nor English.
+func supportedLocaleOfTag(tag string) (Locale, bool) {
+	language := strings.ToLower(strings.TrimSpace(tag))
+	if i := strings.IndexAny(language, "_-.@"); i >= 0 {
+		language = language[:i]
 	}
-	return English
+	switch language {
+	case "ru", "russian":
+		return Russian, true
+	case "en", "english":
+		return English, true
+	}
+	return English, false
 }
 
 // parseAppleLanguages reads the output of `defaults read -g AppleLanguages`,

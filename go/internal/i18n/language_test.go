@@ -32,6 +32,14 @@ func TestDetectorEnvironmentPrecedence(t *testing.T) {
 		{"de_DE", map[string]string{"LANG": "de_DE.UTF-8"}, English},
 		{"nothing set", map[string]string{}, English},
 		{"only C", map[string]string{"LC_ALL": "C", "LANG": "POSIX"}, English},
+		{"LANGUAGE: first supported entry", map[string]string{"LANGUAGE": "uk:ru"}, Russian},
+		{"LANGUAGE: English before Russian", map[string]string{"LANGUAGE": "de:en:ru"}, English},
+		{"LANGUAGE: C entries skipped", map[string]string{"LANGUAGE": "C:ru_RU"}, Russian},
+		{"LANGUAGE: no supported entry", map[string]string{"LANGUAGE": "uk:de"}, English},
+		{"LANG=C.UTF-8 with a Russian LANGUAGE", map[string]string{"LANG": "C.UTF-8", "LANGUAGE": "uk:ru"}, Russian},
+		{"Windows C runtime name", map[string]string{"LANG": "Russian_Russia.1251"}, Russian},
+		{"rue_UA is not Russian", map[string]string{"LANG": "rue_UA.UTF-8"}, English},
+		{"ru.UTF-8", map[string]string{"LANG": "ru.UTF-8"}, Russian},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,12 +83,62 @@ func TestDetectorPlatformFirst(t *testing.T) {
 	}
 }
 
+// A preferred-language list (AppleLanguages, the Windows list) gives its
+// first language RubyMUD has; a list without one falls through.
+func TestDetectorPlatformListTakesTheFirstSupportedLanguage(t *testing.T) {
+	cases := []struct {
+		name string
+		list []string
+		env  map[string]string
+		want Locale
+	}{
+		{"uk-UA, ru-RU", []string{"uk-UA", "ru-RU"}, nil, Russian},
+		{"de, en, ru", []string{"de", "en", "ru"}, nil, English},
+		{"rue-UA is skipped", []string{"rue-UA", "ru"}, nil, Russian},
+		{"en-RU before ru", []string{"en-RU", "ru-RU"}, nil, English},
+		{"no supported entry falls to the environment", []string{"uk-UA", "de-DE"}, map[string]string{"LANGUAGE": "ru"}, Russian},
+		{"no supported entry, no environment", []string{"uk-UA", "de-DE"}, nil, English},
+		{"empty list falls to the environment", nil, map[string]string{"LANG": "ru_RU.UTF-8"}, Russian},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := Detector{Getenv: envOf(tc.env), Platform: platformOf(tc.list...), PlatformFirst: true}
+			if got := d.Detect(); got != tc.want {
+				t.Fatalf("Detect(%v, %v) = %q, want %q", tc.list, tc.env, got, tc.want)
+			}
+		})
+	}
+	// macOS order: a LANGUAGE list without a supported entry leaves it to
+	// AppleLanguages.
+	d := Detector{Getenv: envOf(map[string]string{"LANGUAGE": "uk:de"}), Platform: platformOf("uk-UA", "ru-RU")}
+	if got := d.Detect(); got != Russian {
+		t.Fatalf("LANGUAGE without a match = %q, want the platform's ru", got)
+	}
+}
+
+func TestSupportedLocaleOfTag(t *testing.T) {
+	for tag, want := range map[string]Locale{
+		"ru": Russian, "RU": Russian, "ru_RU": Russian, "ru-RU": Russian, "ru.UTF-8": Russian, "ru@petr1708": Russian,
+		"Russian_Russia": Russian, "russian": Russian,
+		"en": English, "en_US": English, "en-GB": English, "English_United States": English,
+	} {
+		if got, ok := supportedLocaleOfTag(tag); !ok || got != want {
+			t.Fatalf("supportedLocaleOfTag(%q) = %q, %v; want %q", tag, got, ok, want)
+		}
+	}
+	for _, tag := range []string{"", "rue_UA", "rue", "rus", "eng", "enx", "uk_UA", "de", "C", "r"} {
+		if got, ok := supportedLocaleOfTag(tag); ok {
+			t.Fatalf("supportedLocaleOfTag(%q) = %q, want unsupported", tag, got)
+		}
+	}
+}
+
 func TestDetectorFailureIsEnglish(t *testing.T) {
 	for name, d := range map[string]Detector{
 		"no sources":           {},
 		"platform fails":       {Platform: func() []string { return nil }},
 		"blank platform entry": {Platform: platformOf("", "  ")},
-		"platform other":       {Platform: platformOf("uk-UA", "ru-RU")},
+		"platform no match":    {Platform: platformOf("uk-UA", "rue-UA")},
 	} {
 		if got := d.Detect(); got != English {
 			t.Fatalf("%s: Detect = %q, want en", name, got)
