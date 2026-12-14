@@ -70,6 +70,9 @@ const (
 	MapperRecordingBriefRoom           Key = "mapper.recording.brief_room"
 	MapperRecordingBriefLiveRoom       Key = "mapper.recording.brief_live_room"
 	MapperRecordBriefRoom              Key = "mapper.record.brief_room"
+	MapperRecordingNoColumnRoom        Key = "mapper.recording.no_column_room"
+	MapperRecordingNoColumnLiveRoom    Key = "mapper.recording.no_column_live_room"
+	MapperRecordNoColumnRoom           Key = "mapper.record.no_column_room"
 	MapperPositionBriefLost            Key = "mapper.position.brief_lost"
 	MapperPositionBriefUnknown         Key = "mapper.position.brief_unknown"
 	MapperRecordingStopped             Key = "mapper.recording.stopped"
@@ -262,6 +265,9 @@ var catalogs = map[Locale]map[Key]string{
 		MapperRecordingBriefRoom:           "room shown in brief mode (name and exits only); OBS needs full room descriptions — turn brief mode off and restart OBS",
 		MapperRecordingBriefLiveRoom:       "the latest room is shown in brief mode (name and exits only); OBS needs full room descriptions — turn brief mode off",
 		MapperRecordBriefRoom:              "the latest room block is shown in brief mode (name and exits only) — look first, so the record keeps the description",
+		MapperRecordingNoColumnRoom:        "room block without the minimap; OBS records only full room blocks — look, or turn brief mode off, and restart OBS",
+		MapperRecordingNoColumnLiveRoom:    "the latest room block has no minimap; OBS records only full room blocks — look first",
+		MapperRecordNoColumnRoom:           "the latest room block has no minimap, so its name and description are not certain — look first",
 		MapperPositionBriefLost:            "lost — a brief room (name and exits only) fits no single cell here; look to relocate",
 		MapperPositionBriefUnknown:         "unknown position — a brief room (name and exits only) fits no single cell; look to relocate",
 		MapperRecordingStopped:             "{detail}",
@@ -450,6 +456,9 @@ var catalogs = map[Locale]map[Key]string{
 		MapperRecordingBriefRoom:           "запись карты остановлена: комната пришла в кратком режиме (только название и выходы), а НАБЛ нужны полные описания — выключите краткий режим и снова включите НАБЛ",
 		MapperRecordingBriefLiveRoom:       "последняя комната пришла в кратком режиме (только название и выходы), а НАБЛ нужны полные описания — выключите краткий режим",
 		MapperRecordBriefRoom:              "последний блок комнаты пришёл в кратком режиме (только название и выходы) — сначала осмотритесь, чтобы запись сохранила описание",
+		MapperRecordingNoColumnRoom:        "запись карты остановлена: в блоке комнаты нет миникарты, а НАБЛ записывает только полные блоки — осмотритесь или выключите краткий режим и снова включите НАБЛ",
+		MapperRecordingNoColumnLiveRoom:    "в последнем блоке комнаты нет миникарты, а НАБЛ записывает только полные блоки — сначала осмотритесь",
+		MapperRecordNoColumnRoom:           "в последнем блоке комнаты нет миникарты, поэтому название и описание не надёжны — сначала осмотритесь",
 		MapperPositionBriefLost:            "позиция потеряна — комнате в кратком режиме (только название и выходы) здесь не соответствует ни одна клетка однозначно; осмотритесь, чтобы найти себя",
 		MapperPositionBriefUnknown:         "позиция неизвестна — комнате в кратком режиме (только название и выходы) не соответствует ни одна клетка однозначно; осмотритесь, чтобы найти себя",
 		MapperRecordingStopped:             "запись карты остановлена: {detail}",

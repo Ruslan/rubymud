@@ -101,12 +101,25 @@ const (
 	mapRecordingMoveTimeout = 12 * time.Second
 )
 
-// The reasons OBS gives for not recording a room shown in brief mode (name and
-// exits only): it stops at the first such block, and does not start on one.
+// The reasons OBS gives for not recording a room block that is not recordable
+// (mapper.RoomEvent.Recordable): shown in brief mode (name and exits only), or
+// printed without the minimap column the format always draws in full mode. It
+// stops at the first such block, and does not start on one.
 const (
-	MapRecordingBriefRoomReason     = "room shown in brief mode (name and exits only); OBS needs full room descriptions — turn brief mode off and restart OBS"
-	MapRecordingBriefLiveRoomReason = "the latest room is shown in brief mode (name and exits only); OBS needs full room descriptions — turn brief mode off"
+	MapRecordingBriefRoomReason        = "room shown in brief mode (name and exits only); OBS needs full room descriptions — turn brief mode off and restart OBS"
+	MapRecordingBriefLiveRoomReason    = "the latest room is shown in brief mode (name and exits only); OBS needs full room descriptions — turn brief mode off"
+	MapRecordingNoColumnRoomReason     = "room block without the minimap; OBS records only full room blocks — look, or turn brief mode off, and restart OBS"
+	MapRecordingNoColumnLiveRoomReason = "the latest room block has no minimap; OBS records only full room blocks — look first"
 )
+
+// unrecordableRoomReasons picks the stop and start-refusal reasons for a block
+// that is not recordable.
+func unrecordableRoomReasons(ev mapper.RoomEvent) (stop, start string) {
+	if ev.Brief {
+		return MapRecordingBriefRoomReason, MapRecordingBriefLiveRoomReason
+	}
+	return MapRecordingNoColumnRoomReason, MapRecordingNoColumnLiveRoomReason
+}
 
 type MapRecordingMode string
 
@@ -245,8 +258,9 @@ func (s *Session) StartMapRecording() (MapRecordingState, error) {
 	if !pos.Valid || pos.Confidence != mapper.Green || !pos.EventDescribesCell {
 		return s.mapRecordingStateLocked(), fmt.Errorf("green confirmed anchor required")
 	}
-	if s.lastRoomOK && s.lastRoom.Brief {
-		return s.mapRecordingStateLocked(), fmt.Errorf("%s", MapRecordingBriefLiveRoomReason)
+	if s.lastRoomOK && !s.lastRoom.Recordable() {
+		_, reason := unrecordableRoomReasons(s.lastRoom)
+		return s.mapRecordingStateLocked(), fmt.Errorf("%s", reason)
 	}
 	if !s.lastRoomOK || !mapRecordingRoomComplete(s.lastRoom) {
 		return s.mapRecordingStateLocked(), fmt.Errorf("complete live room required")
@@ -759,14 +773,17 @@ func (s *Session) observeMapRecordingRoomLockedForAutorecord(ev mapper.RoomEvent
 		s.stopMapRecordingLocked("room obscured; restore visibility and restart OBS")
 		return false, nil
 	}
-	if ev.Brief {
+	if !ev.Recordable() {
 		// Brief mode (name and exits only): the description is unknown, not
 		// empty. OBS writes rooms and judges occupied targets by their full text,
 		// so it can do neither here: a room created now would never match the
 		// same room seen in full mode, and a conflict would offer to replace a
-		// stored description with nothing. Stop with a reason that says so; the
-		// tracker still follows the step below.
-		s.stopMapRecordingLocked(MapRecordingBriefRoomReason)
+		// stored description with nothing. A block read without the minimap
+		// column is no better: its name and description are heuristic guesses
+		// (RMUD's full mode always prints the minimap). Stop with a reason that
+		// says so; the tracker still follows the step below.
+		stop, _ := unrecordableRoomReasons(ev)
+		s.stopMapRecordingLocked(stop)
 		return false, nil
 	}
 	complete := mapRecordingRoomComplete(ev)

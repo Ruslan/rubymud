@@ -110,8 +110,12 @@ func BriefRoomLines(room Room) []string {
 // FullRoomLines is a room as a look shows it: the name, the description to the
 // right of a minimap column, exits.
 func FullRoomLines(room Room) []string {
-	return []string{room.Hint, ".....[ ]-[*]-[ ]....      " + room.Desc, exitsLine(room.Exits)}
+	return []string{room.Hint, MinimapColumn + room.Desc, exitsLine(room.Exits)}
 }
+
+// MinimapColumn is the left column every full room block of this fake MUD
+// prints before the description, the way RMUD's full mode prints its minimap.
+const MinimapColumn = ".....[ ]-[*]-[ ]....      "
 
 func exitsLine(exits string) string {
 	if exits == "" {

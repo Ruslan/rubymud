@@ -43,6 +43,35 @@ func TestMapRecordingBriefLandingStopsWithoutConflictAndTheStepIsFollowed(t *tes
 	}
 }
 
+// A block without the minimap column that the heuristics read as a name and a
+// description (here a prompt they do not recognise above the name) is followed
+// as usual, but OBS records nothing from it and does not start on it: RMUD's
+// full mode always prints the minimap.
+func TestMapRecordingNoColumnBlockStopsAndRefusesToStart(t *testing.T) {
+	s := recordingHarness()
+	if _, err := s.StartMapRecording(); err != nil {
+		t.Fatal(err)
+	}
+	s.observeOutgoingMove("s", "input")
+	for _, line := range []string{"", "HP:404 MV:127 $", "Expected", "[ Exits: N ]"} {
+		s.observeIncomingLine(line, line)
+	}
+	state := s.MapRecordingState()
+	if state.Mode != MapRecordingOff || state.Conflict != nil || state.Reason != MapRecordingNoColumnRoomReason {
+		t.Fatalf("no-column landing state=%+v", state)
+	}
+	if s.mapRecordingWrites != 0 {
+		t.Fatal("a no-column block reserved an autorecord write")
+	}
+	// The misread name lost the position; anchor again, as the player would.
+	s.mapMu.Lock()
+	s.mapTracker.Anchor(mapper.Coord{Zone: "Z", X: 1})
+	s.mapMu.Unlock()
+	if _, err := s.StartMapRecording(); err == nil || err.Error() != MapRecordingNoColumnLiveRoomReason {
+		t.Fatalf("start on a no-column live room: err=%v", err)
+	}
+}
+
 // A brief block onto a cell the map does not have must not create a room: it
 // would carry an empty description and never match the room seen in full mode.
 func TestMapRecordingBriefLandingOnUnknownCellCreatesNothing(t *testing.T) {

@@ -929,7 +929,7 @@ func (s *Server) mapLiveRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{
-		"seen": true, "hint": ev.Hint, "desc": ev.Desc, "exits": ev.Exits, "brief": ev.Brief,
+		"seen": true, "hint": ev.Hint, "desc": ev.Desc, "exits": ev.Exits, "brief": ev.Brief, "no_column": ev.NoColumn,
 	})
 }
 
@@ -1053,6 +1053,12 @@ func (s *Server) mapRecordRoom(w http.ResponseWriter, r *http.Request) {
 	// seen in full mode never matches. A look prints the full room first.
 	if ev.Brief {
 		writeJSON(w, recordRefusalLocale(locale, appi18n.MapperRecordBriefRoom, nil))
+		return
+	}
+	// A block read without the minimap column (RMUD's full mode always prints
+	// it): its name and description are heuristic guesses, not room text.
+	if !ev.Recordable() {
+		writeJSON(w, recordRefusalLocale(locale, appi18n.MapperRecordNoColumnRoom, nil))
 		return
 	}
 	if st.Pending > 0 {

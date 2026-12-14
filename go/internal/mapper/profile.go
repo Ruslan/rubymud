@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -1118,18 +1119,30 @@ func (p *Profile) glyphRun(line string) (end, runes int) {
 // HasLeftColumn reports whether a line begins with a left-column run of at
 // least Header.ColumnRun glyphs. Used only by HeaderLastBeforeStripped to
 // locate the block header.
+//
+// Two shapes that start with glyphs are not a column. An ellipsis — a run of
+// dots straight into a word («...и тут пол уходит из-под ног») — is prose: a
+// minimap row is set off from its prose by spaces. A line ending in '>' is a
+// prompt («[ 404H 127M ]>»): a minimap row never ends that way. Without these a
+// brief block (no column at all) took the line above such a line as its name.
 func (p *Profile) HasLeftColumn(line string) bool {
-	n := 0
+	n, dotsOnly := 0, true
 	for _, r := range line {
 		if !p.isGlyph(r) {
-			return false
+			if dotsOnly && n > 0 && unicode.IsLetter(r) {
+				return false
+			}
+			break
 		}
 		n++
-		if n >= p.spec.Header.ColumnRun {
-			return true
+		if r != '.' {
+			dotsOnly = false
 		}
 	}
-	return false
+	if n < p.spec.Header.ColumnRun {
+		return false
+	}
+	return !strings.HasSuffix(strings.TrimSpace(line), ">")
 }
 
 // StripColumn removes the left column from a body line per the profile's strip
@@ -1341,8 +1354,35 @@ func endsLikeProse(line string) bool {
 }
 
 // endsLikeChatter reports whether a trimmed line reads as something other than
-// a room name: a sentence (a mob line, a movement preamble) or a prompt, which
-// ends in '>' however the player customised it.
+// a room name: a sentence (a mob line, a movement preamble), a mob line closed
+// by its state in brackets («…(летает)», «…[в отряде]»), a quotation, or a
+// prompt, which ends in '>' however the player customised it. Only the FIRST
+// line of a block with no column is asked, and a block whose last line closes
+// a sentence keeps the old reading whatever this says.
 func endsLikeChatter(line string) bool {
-	return endsLikeProse(line) || strings.HasSuffix(line, ">")
+	if endsLikeProse(line) {
+		return true
+	}
+	r, _ := utf8.DecodeLastRuneInString(line)
+	switch r {
+	case '>', ')', ']', '»':
+		return true
+	}
+	return false
+}
+
+// readsWithoutColumn reports a block that the last_before_stripped rule had to
+// read without its left column (headerWithoutColumn). On RMUD full mode always
+// prints the minimap, so such a block — brief, or one the heuristics read as a
+// name and a description — is followed but never written to the map.
+func (p *Profile) readsWithoutColumn(block []bufferedLine) bool {
+	if p.spec.Header.Rule != HeaderLastBeforeStripped {
+		return false
+	}
+	for _, l := range block {
+		if p.HasLeftColumn(l.stripped) {
+			return false
+		}
+	}
+	return true
 }

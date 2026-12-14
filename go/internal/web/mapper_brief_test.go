@@ -42,7 +42,43 @@ func TestRecordRoomRefusesABriefRoomAndKeepsTheDescription(t *testing.T) {
 	}
 }
 
+// A block read without the minimap column is refused too: its name and
+// description are heuristic guesses.
+func TestRecordRoomRefusesANoColumnRoom(t *testing.T) {
+	s, sess := setupMcpTestServer(t)
+	ts := httptest.NewServer(s.httpServer.Handler)
+	defer ts.Close()
+	sid := sess.SessionID()
+
+	seedTrackerSet(t, s, sid)
+	sess.LoadActiveMapSet()
+	sess.AnchorMapPosition(mapper.Coord{Zone: "Z", X: 0, Y: 0, L: 0})
+	setMcpUnexportedField(t, sess, "lastRoom", mapper.RoomEvent{Hint: "HP:404 MV:127 $", Desc: "Первая", Exits: "S", NoColumn: true})
+	setMcpUnexportedField(t, sess, "lastRoomOK", true)
+
+	out := postRecordRoom(t, ts, s.apiToken, sid, "{}")
+	if out["applied"] != false || out["reason_code"] != string(appi18n.MapperRecordNoColumnRoom) {
+		t.Fatalf("record of a no-column room should refuse: %#v", out)
+	}
+	setID, _, _ := s.store.GetActiveMapSetID(sid)
+	if room := storeRoomAt(t, s, setID, "Z", 0, 0, 0); room.Hint != "Первая" || room.Desc != "one" {
+		t.Errorf("stored room = %q / %q, want it kept", room.Hint, room.Desc)
+	}
+}
+
 func TestBriefReasonsLocalize(t *testing.T) {
+	if key, _, _ := mapperRecordingRuntimeReason(session.MapRecordingNoColumnRoomReason); key != appi18n.MapperRecordingNoColumnRoom {
+		t.Errorf("no-column stop key = %q", key)
+	}
+	if got := appi18n.Message(appi18n.English, appi18n.MapperRecordingNoColumnRoom, nil); got != session.MapRecordingNoColumnRoomReason {
+		t.Errorf("English no-column stop = %q", got)
+	}
+	if key, ok := mapperRecordingReasonKey(session.MapRecordingNoColumnLiveRoomReason); !ok || key != appi18n.MapperRecordingNoColumnLiveRoom {
+		t.Errorf("no-column start key = %q, %v", key, ok)
+	}
+	if got := appi18n.Message(appi18n.English, appi18n.MapperRecordingNoColumnLiveRoom, nil); got != session.MapRecordingNoColumnLiveRoomReason {
+		t.Errorf("English no-column start = %q", got)
+	}
 	for _, reason := range []string{session.MapRecordingBriefRoomReason} {
 		state := session.MapRecordingState{Mode: session.MapRecordingOff, Reason: reason}
 		en := localizeMapRecordingState(appi18n.English, state)

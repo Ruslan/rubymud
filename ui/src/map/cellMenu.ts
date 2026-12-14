@@ -223,6 +223,10 @@ export function recordAction(
   if (live.brief) {
     return { label, enabled: false, reason: i18n.t('recordBriefRoom') };
   }
+  // No minimap column: name and description are heuristic guesses.
+  if (live.noColumn) {
+    return { label, enabled: false, reason: i18n.t('recordNoColumnRoom') };
+  }
   // Recording re-anchors, and anchoring flushes the pending queue — doing that
   // mid-speedwalk would silently drop the in-flight moves.
   if (pos.pendingMoves > 0) {

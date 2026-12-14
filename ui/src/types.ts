@@ -104,6 +104,9 @@ export interface ServerMessage {
   // The room came in brief mode (name and exits only): its description is
   // unknown, so it cannot be recorded.
   room_brief?: boolean;
+  // The block had no minimap column (brief, or read by heuristics): it is
+  // followed but cannot be recorded.
+  room_no_column?: boolean;
   // Change-notification scope. A positive id on map_sets_changed identifies the
   // COW fork that became active; missing/zero is a generic map-set invalidation.
   map_set_id?: number;

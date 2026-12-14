@@ -212,8 +212,9 @@ func (a *Accumulator) reconstruct(inner string) (RoomEvent, bool) {
 	if !found {
 		return RoomEvent{Exits: inner}, true
 	}
+	noColumn := a.profile.readsWithoutColumn(block)
 	if brief {
-		return RoomEvent{Hint: hint, Exits: inner, Brief: true}, true
+		return RoomEvent{Hint: hint, Exits: inner, Brief: true, NoColumn: noColumn}, true
 	}
 	var descParts []string
 	for _, l := range block[bodyStart:] {
@@ -223,5 +224,5 @@ func (a *Accumulator) reconstruct(inner string) (RoomEvent, bool) {
 		}
 	}
 	desc := strings.Join(descParts, " ")
-	return RoomEvent{Hint: hint, Desc: desc, Exits: inner}, true
+	return RoomEvent{Hint: hint, Desc: desc, Exits: inner, NoColumn: noColumn}, true
 }

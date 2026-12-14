@@ -252,8 +252,10 @@ func TestMapRecordingAutoScanStartsAfterReturnedRoomBoundary(t *testing.T) {
 			s.observeIncomingLine(line, line)
 		}
 	}
-	feedRoom("e", "B", "b", "[ Exits: W ]", "")
-	feedRoom("w", "A", "a", "[ Exits: E U ]")
+	// RMUD's full-mode blocks carry the minimap column; a block without one is
+	// not recordable and would stop OBS.
+	feedRoom("e", "B", ".[*]..      b", "[ Exits: W ]", "")
+	feedRoom("w", "A", ".[*]..      a", "[ Exits: E U ]")
 	time.Sleep(10 * time.Millisecond)
 	if got := conn.String(); got != "scan\n" {
 		t.Fatalf("scan written before returned room boundary: %q", got)

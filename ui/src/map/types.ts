@@ -165,6 +165,9 @@ export interface LiveRoom {
   // Brief mode (name and exits only): desc is unknown, not empty, and the room
   // cannot be recorded until a look prints it in full.
   brief?: boolean;
+  // The block had no minimap column (RMUD's full mode always prints one): its
+  // name and description are heuristic, so it cannot be recorded either.
+  noColumn?: boolean;
 }
 
 export interface RoomScan {

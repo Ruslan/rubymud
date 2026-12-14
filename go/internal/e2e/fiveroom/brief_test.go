@@ -83,7 +83,7 @@ func TestBriefWorldAnswersParseAsBriefAndFullRooms(t *testing.T) {
 		room    int
 	}{{"E", 2}, {"E", 3}, {"E", 4}, {"S", 5}, {"N", 4}, {"W", 3}, {"W", 2}} {
 		room, _, _, _, _ := BriefRoom(step.room)
-		if got := send(step.command); len(got) != 1 || got[0] != (mapper.RoomEvent{Hint: room.Hint, Exits: room.Exits, Brief: true}) {
+		if got := send(step.command); len(got) != 1 || got[0] != (mapper.RoomEvent{Hint: room.Hint, Exits: room.Exits, Brief: true, NoColumn: true}) {
 			t.Fatalf("step %s into %d = %+v", step.command, step.room, got)
 		}
 	}
@@ -92,10 +92,10 @@ func TestBriefWorldAnswersParseAsBriefAndFullRooms(t *testing.T) {
 		t.Fatalf("look = %+v", got)
 	}
 	east, _, _, _, _ := BriefRoom(BriefTwinEast)
-	if got := send(BriefScrollCommand); len(got) != 1 || got[0] != (mapper.RoomEvent{Hint: east.Hint, Exits: east.Exits, Brief: true}) {
+	if got := send(BriefScrollCommand); len(got) != 1 || got[0] != (mapper.RoomEvent{Hint: east.Hint, Exits: east.Exits, Brief: true, NoColumn: true}) {
 		t.Fatalf("scroll recall = %+v", got)
 	}
-	if got := send(BriefAmuletCommand); len(got) != 1 || got[0] != (mapper.RoomEvent{Hint: gate.Hint, Exits: gate.Exits, Brief: true}) {
+	if got := send(BriefAmuletCommand); len(got) != 1 || got[0] != (mapper.RoomEvent{Hint: gate.Hint, Exits: gate.Exits, Brief: true, NoColumn: true}) {
 		t.Fatalf("amulet recall = %+v", got)
 	}
 	if got := send("W"); len(got) != 0 {

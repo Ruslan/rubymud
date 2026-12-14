@@ -137,6 +137,17 @@ describe("recordAction", () => {
     expect(brief.enabled).toBe(false);
     expect(brief.reason).toContain("brief mode");
   });
+
+  it("refuses a room block read without the minimap column", () => {
+    const guessed = recordAction(
+      pos(),
+      { hint: live.hint, desc: live.desc, exits: live.exits, noColumn: true },
+      here,
+      true,
+    );
+    expect(guessed.enabled).toBe(false);
+    expect(guessed.reason).toContain("no minimap");
+  });
 });
 
 describe("clampMenuPosition", () => {

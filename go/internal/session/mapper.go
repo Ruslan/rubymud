@@ -688,11 +688,12 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 
 	// Room event to clients (UI current-room signal).
 	toBroadcast = append(toBroadcast, ServerMsg{
-		Type:      "room",
-		RoomHint:  ev.Hint,
-		RoomDesc:  ev.Desc,
-		RoomExits: ev.Exits,
-		RoomBrief: ev.Brief,
+		Type:         "room",
+		RoomHint:     ev.Hint,
+		RoomDesc:     ev.Desc,
+		RoomExits:    ev.Exits,
+		RoomBrief:    ev.Brief,
+		RoomNoColumn: ev.NoColumn,
 	})
 
 	var autorecordJob *mapAutorecordJob

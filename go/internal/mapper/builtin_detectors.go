@@ -65,7 +65,7 @@ func newRMUDDetector() RoomDetector {
 					"Простая комната.",
 					"[ Exits: ]",
 				),
-				Want: []RoomEvent{{Hint: "Глухая каморка", Desc: "Простая комната.", Exits: "none"}},
+				Want: []RoomEvent{{Hint: "Глухая каморка", Desc: "Простая комната.", Exits: "none", NoColumn: true}},
 			},
 			ConformanceCase{
 				Name: "doors_are_preserved_verbatim",
@@ -100,7 +100,7 @@ func newRMUDDetector() RoomDetector {
 					"Жмыхорная галерея",
 					"[ Exits: E W ]",
 				),
-				Want: []RoomEvent{{Hint: "Жмыхорная галерея", Exits: "E W", Brief: true}},
+				Want: []RoomEvent{{Hint: "Жмыхорная галерея", Exits: "E W", Brief: true, NoColumn: true}},
 			},
 			ConformanceCase{
 				// The previous room's trailing lines (who is here) stay in the ring when
@@ -116,8 +116,8 @@ func newRMUDDetector() RoomDetector {
 					"[ Exits: E W ]",
 				),
 				Want: []RoomEvent{
-					{Hint: "Сторожка шуврина", Exits: "E", Brief: true},
-					{Hint: "Жмыхорная галерея", Exits: "E W", Brief: true},
+					{Hint: "Сторожка шуврина", Exits: "E", Brief: true, NoColumn: true},
+					{Hint: "Жмыхорная галерея", Exits: "E W", Brief: true, NoColumn: true},
 				},
 			},
 			ConformanceCase{
@@ -131,7 +131,7 @@ func newRMUDDetector() RoomDetector {
 					"Жмыхорная галерея",
 					"[ Exits: (E) W ]",
 				),
-				Want: []RoomEvent{{Hint: "Жмыхорная галерея", Exits: "(E) W", Brief: true}},
+				Want: []RoomEvent{{Hint: "Жмыхорная галерея", Exits: "(E) W", Brief: true, NoColumn: true}},
 			},
 			ConformanceCase{
 				// Nothing but a prompt before the exits line: no name is visible, so
@@ -164,10 +164,34 @@ func newRMUDDetector() RoomDetector {
 					"[ Exits: E W ]",
 				),
 				Want: []RoomEvent{
-					{Hint: "Жмыхорная галерея", Exits: "E W", Brief: true},
+					{Hint: "Жмыхорная галерея", Exits: "E W", Brief: true, NoColumn: true},
 					{Hint: "Жмыхорная галерея", Desc: "Вдоль стены тянутся рамы из зябрины.", Exits: "E W"},
-					{Hint: "Жмыхорная галерея", Exits: "E W", Brief: true},
+					{Hint: "Жмыхорная галерея", Exits: "E W", Brief: true, NoColumn: true},
 				},
+			},
+			ConformanceCase{
+				// Lines that begin with minimap glyphs but are no column: an ellipsis
+				// running straight into a word, and a bracketed prompt ending in '>'.
+				Name: "ellipsis_and_bracketed_prompt_are_not_a_column",
+				Feed: strippedLines(
+					"",
+					"[ 912H 377M ]>",
+					"...и пол под ногами дрогнул.",
+					"Жмыхорная галерея",
+					"[ Exits: E W ]",
+				),
+				Want: []RoomEvent{{Hint: "Жмыхорная галерея", Exits: "E W", Brief: true, NoColumn: true}},
+			},
+			ConformanceCase{
+				// A mob line closed by its state in brackets is chatter, not a name.
+				Name: "mob_line_closed_by_brackets_is_chatter",
+				Feed: strippedLines(
+					"",
+					"Шуврин кружит под потолком (летает)",
+					"Жмыхорная галерея",
+					"[ Exits: E W ]",
+				),
+				Want: []RoomEvent{{Hint: "Жмыхорная галерея", Exits: "E W", Brief: true, NoColumn: true}},
 			},
 			ConformanceCase{
 				// A description printed without the map column, after a prompt: the
@@ -179,7 +203,7 @@ func newRMUDDetector() RoomDetector {
 					"Простая комната.",
 					"[ Exits: N ]",
 				),
-				Want: []RoomEvent{{Hint: "Глухая каморка", Desc: "Простая комната.", Exits: "N"}},
+				Want: []RoomEvent{{Hint: "Глухая каморка", Desc: "Простая комната.", Exits: "N", NoColumn: true}},
 			},
 		)
 }

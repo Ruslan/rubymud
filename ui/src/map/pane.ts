@@ -873,6 +873,7 @@ export class MapPaneController {
         desc?: string;
         exits?: string;
         brief?: boolean;
+        no_column?: boolean;
       } = await res.json();
       if (!this.isCurrentLoad(generation, mapSetID) || !data.seen) return;
       // A `room` broadcast that landed while this request was in flight is
@@ -883,6 +884,7 @@ export class MapPaneController {
         desc: data.desc ?? "",
         exits: data.exits ?? "",
         brief: data.brief === true,
+        noColumn: data.no_column === true,
       };
       this.refreshGhost();
     } catch {
@@ -1570,7 +1572,7 @@ export class MapPaneController {
     this.recordingState = state;
     this.renderRecordingControl(state);
     if (state.mode === "off") this.onRoomScan(null);
-    if (state.mode === "off" && previousMode !== "off" && state.reason && (state.reason_code === "mapper.recording.room_obscured" || state.reason_code === "mapper.recording.brief_room")) {
+    if (state.mode === "off" && previousMode !== "off" && state.reason && (state.reason_code === "mapper.recording.room_obscured" || state.reason_code === "mapper.recording.brief_room" || state.reason_code === "mapper.recording.no_column_room")) {
       this.setStatus(state.reason, { sticky: true });
     }
     if (state.mode === "conflict" && state.conflict) {

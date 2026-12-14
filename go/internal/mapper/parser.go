@@ -22,7 +22,18 @@ type RoomEvent struct {
 	// block by name and exits plus the movement context, and nothing may write
 	// its empty Desc over a stored description.
 	Brief bool `json:"brief,omitempty"`
+	// NoColumn marks a block read without the left column its format always
+	// draws in full mode (last_before_stripped; on RMUD, the minimap). Its name
+	// and description were found by heuristics (a brief block, or a prompt or
+	// chatter the heuristics did not recognise), so the tracker follows it as
+	// usual but nothing records it into the map.
+	NoColumn bool `json:"no_column,omitempty"`
 }
+
+// Recordable reports whether the block may be written into the map as a
+// room's text: it shows a description (not Brief) read by the format's own
+// column (not NoColumn).
+func (ev RoomEvent) Recordable() bool { return !ev.Brief && !ev.NoColumn }
 
 // ParseExits normalizes a raw exits line (already ANSI/CR-stripped) into the
 // inner token string, or returns ok=false if the line is not an exits line.

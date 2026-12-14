@@ -118,6 +118,8 @@ func mapperRecordingReasonKey(reason string) (appi18n.Key, bool) {
 		return appi18n.MapperRecordingLiveRoomRequired, true
 	case session.MapRecordingBriefLiveRoomReason:
 		return appi18n.MapperRecordingBriefLiveRoom, true
+	case session.MapRecordingNoColumnLiveRoomReason:
+		return appi18n.MapperRecordingNoColumnLiveRoom, true
 	case "reconciliation apply is in progress":
 		return appi18n.MapperRecordingReconcileInProgress, true
 	case "room autorecord requires an editable map set":
@@ -394,6 +396,8 @@ func mapperRecordingRuntimeReason(reason string) (appi18n.Key, map[string]any, s
 		return appi18n.MapperRecordingObscured, nil, ""
 	case session.MapRecordingBriefRoomReason:
 		return appi18n.MapperRecordingBriefRoom, nil, ""
+	case session.MapRecordingNoColumnRoomReason:
+		return appi18n.MapperRecordingNoColumnRoom, nil, ""
 	default:
 		return appi18n.MapperRecordingStopped, map[string]any{"detail": reason}, reason
 	}

@@ -356,7 +356,9 @@ func writeRoomBlock(conn net.Conn, room Room) error {
 	if err := conn.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(conn, "%s\r\n%s\r\n[ Exits: %s ]\r\n", room.Hint, room.Desc, room.Exits)
+	// The description sits right of a minimap column, as in RMUD's full mode: a
+	// block without the column is read as brief or heuristic and never recorded.
+	_, err := fmt.Fprintf(conn, "%s\r\n%s%s\r\n[ Exits: %s ]\r\n", room.Hint, MinimapColumn, room.Desc, room.Exits)
 	return err
 }
 
