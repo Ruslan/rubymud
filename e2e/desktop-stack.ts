@@ -14,6 +14,9 @@ import { readJSONLine, repoRoot, stopChild, waitForHTTP } from "./live-stack";
 export type DesktopStackOptions = {
   // Start the loopback five-room MUD too (for a custom-server session).
   mud?: boolean;
+  // Extra environment for the desktop host (e.g. LC_ALL for its system
+  // language).
+  env?: Record<string, string>;
 };
 
 export class DesktopStack {
@@ -65,8 +68,10 @@ export class DesktopStack {
       mudPort = ready.port;
     }
 
+    // A new database's language is "auto" (the system's): pin the locale so
+    // the wizard starts in English whatever the machine runs (LC_ALL wins).
     const host = spawn(join(repoRoot, "bin", "e2e-desktop-host"), ["--data-dir", dataDir], {
-      cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"],
+      cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LC_ALL: "en_US.UTF-8", ...options.env },
     });
     host.stderr!.pipe(createWriteStream(join(artifactsDir, "desktop-host.log")));
     let url: string;

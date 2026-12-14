@@ -38,6 +38,10 @@ function marker(stack: DesktopStack): string {
   return stack.query<{ value: string }>("SELECT value FROM app_settings WHERE key = 'desktop.first_run_preset'")[0]?.value ?? "";
 }
 
+function language(stack: DesktopStack): string {
+  return stack.query<{ value: string }>("SELECT value FROM app_settings WHERE key = 'language'")[0]?.value ?? "";
+}
+
 async function expectNoWizardAfterReload(page: Page): Promise<void> {
   await page.reload();
   await expect(page.locator("#connection-status")).toBeVisible();
@@ -114,9 +118,32 @@ test("RMUD: wizard in Russian → RMUD session and key hint, never connected", a
     { name: "RMUD", mud_host: "rmud.org", mud_port: 4000, last_connected_at: null },
   ]);
   expect(marker(stack)).toBe("rmud");
+  // Russian on an English system is the player's own pick: kept as ru.
+  expect(language(stack)).toBe("ru");
 
   await expectNoWizardAfterReload(page);
   await expect(page.locator(".first-run-hint")).toBeVisible();
+});
+
+test("system language: the wizard starts in it and finishing keeps auto", async ({ page }) => {
+  const stack = await startStack(page, { env: { LC_ALL: "ru_RU.UTF-8" } });
+  await page.goto(`${stack.baseURL}/`);
+  // The browser says en-US; the machine RubyMUD runs on says Russian.
+  const dialog = wizard(page, "Добро пожаловать в RubyMUD");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Русский" })).toHaveAttribute("aria-pressed", "true");
+  await dialog.getByRole("radio", { name: /Пустой профиль/ }).check();
+  await dialog.getByRole("button", { name: "Готово" }).click();
+
+  await expect(page.locator(".first-run-wizard")).toHaveCount(0);
+  await expect(page.locator("html")).toHaveAttribute("lang", "ru");
+  expect(language(stack)).toBe("auto");
+
+  // Settings → App shows System, resolved to Russian, as the choice.
+  await page.goto(`${stack.baseURL}/settings#app`);
+  const select = page.locator('select:has(option[value="auto"])');
+  await expect(select).toHaveValue("auto");
+  await expect(select.locator("option")).toHaveText(["Как в системе (Русский)", "English", "Русский"]);
 });
 
 test("empty profile: no session, map empty state, Settings reachable", async ({ page }) => {
@@ -135,6 +162,8 @@ test("empty profile: no session, map empty state, Settings reachable", async ({ 
   await expect(page.locator(".first-run-hint")).toHaveCount(0);
   expect(stack.query("SELECT id FROM sessions")).toEqual([]);
   expect(marker(stack)).toBe("empty");
+  // Finished in the system language (English here): it follows the system.
+  expect(language(stack)).toBe("auto");
 
   await expectNoWizardAfterReload(page);
 });

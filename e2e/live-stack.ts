@@ -274,7 +274,9 @@ export class LiveStack {
         "--config-dir", join(this.runDir, "config"),
         "--listen", `127.0.0.1:${this.webPort}`,
         "--mcp",
-      ], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...this.mudhostEnv } });
+      // A new database's language is "auto" (the system's): pin the locale so
+      // the specs see English whatever the machine runs (LC_ALL wins).
+      ], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LC_ALL: "en_US.UTF-8", ...this.mudhostEnv } });
       child.stdout!.pipe(out, { end: false });
       child.stderr!.pipe(out, { end: false });
       try {
