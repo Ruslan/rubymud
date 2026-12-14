@@ -1,6 +1,10 @@
 package storage
 
-import "errors"
+import (
+	"errors"
+
+	"rubymud/go/internal/hotkeyname"
+)
 
 func (s *HotkeyRule) TableName() string {
 	return "hotkey_rules"
@@ -19,7 +23,7 @@ func (s *Store) CreateHotkey(profileID int64, shortcut, command string, mobileRo
 	h := HotkeyRule{
 		ProfileID:   profileID,
 		Position:    maxPos + 1,
-		Shortcut:    shortcut,
+		Shortcut:    hotkeyname.Canonical(shortcut),
 		Command:     command,
 		MobileRow:   mobileRow,
 		MobileOrder: mobileOrder,
@@ -33,7 +37,7 @@ func (s *Store) UpdateHotkey(h HotkeyRule) error {
 		Where("id = ? AND profile_id = ?", h.ID, h.ProfileID).
 		Updates(map[string]interface{}{
 			"position":     h.Position,
-			"shortcut":     h.Shortcut,
+			"shortcut":     hotkeyname.Canonical(h.Shortcut),
 			"command":      h.Command,
 			"mobile_row":   h.MobileRow,
 			"mobile_order": h.MobileOrder,

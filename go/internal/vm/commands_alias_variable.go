@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"rubymud/go/internal/hotkeyname"
 	"rubymud/go/internal/storage"
 )
 
@@ -174,7 +175,7 @@ func (v *VM) cmdUnvariable(rest string, depth int) []Result {
 
 func (v *VM) cmdHotkey(rest string, depth int) []Result {
 	shortcut, afterShortcut := splitBraceArg(strings.TrimSpace(rest))
-	shortcut = v.substituteVars(shortcut)
+	shortcut = hotkeyname.Canonical(v.substituteVars(shortcut))
 	command, _ := splitBraceArg(strings.TrimSpace(afterShortcut))
 	if shortcut == "" || command == "" {
 		return echoResults([]string{"#hotkey: usage: #hotkey {shortcut} {command}"}, depth)

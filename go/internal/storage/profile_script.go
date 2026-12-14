@@ -12,6 +12,7 @@ import (
 
 	"gorm.io/gorm"
 	"rubymud/go/internal/colorreg"
+	"rubymud/go/internal/hotkeyname"
 	"rubymud/go/internal/rulepattern"
 )
 
@@ -588,9 +589,11 @@ func ParseProfileScript(text string) (*ProfileScript, error) {
 				hlPos++
 			}
 			pendingMeta = nil
-		} else if strings.HasPrefix(line, "#hotkey ") {
-			rest := strings.TrimSpace(strings.TrimPrefix(line, "#hotkey "))
+		} else if strings.HasPrefix(line, "#hotkey ") || strings.HasPrefix(line, "#hot ") {
+			// JMC writes #hot and its own key names (NUM8, ADD, PGUP...).
+			rest := strings.TrimSpace(line[strings.Index(line, " "):])
 			shortcut, rest := splitBraceArg(rest)
+			shortcut = hotkeyname.Canonical(shortcut)
 			command, _ := splitBraceArg(rest)
 
 			mRow := 0
@@ -612,8 +615,9 @@ func ParseProfileScript(text string) (*ProfileScript, error) {
 				hkPos++
 			}
 			pendingMeta = nil
-		} else if strings.HasPrefix(line, "#var ") {
-			rest := strings.TrimSpace(strings.TrimPrefix(line, "#var "))
+		} else if strings.HasPrefix(line, "#var ") || strings.HasPrefix(line, "#variable ") {
+			// JMC writes #variable.
+			rest := strings.TrimSpace(line[strings.Index(line, " "):])
 			name, rest := splitBraceArg(rest)
 			defaultValue, _ := splitBraceArg(rest)
 
