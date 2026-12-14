@@ -109,7 +109,7 @@ Notes:
 
 ### Maps
 
-The map pane works with `.mm2` maps. Import them in Settings → Map Sets as a ZIP archive. The repository ships no maps. The RMUD maps come from the `rmud.rar` archive (81 zones, 565 KB) posted in the RMUD chat on 2021-08-30: https://t.me/rmudchat/66454. Repack it as a ZIP before you import it.
+The map pane works with `.mm2` maps. Import them in Settings → Map Sets as a ZIP archive. The repository ships no maps. The RMUD maps come from the `rmud.rar` archive (81 zones, 565 KB) posted in the RMUD chat on 2021-08-30: https://t.me/rmudchat/66454. Repack it as a ZIP before you import it. Any zipper will do, including Windows' "Compressed (zipped) folder": Russian file names in the DOS (CP866) or Windows-1251 code page are recognised. A `.mm2` without rooms, or a second file for the same zone (such as `Zone .mm2` next to `Zone.mm2`), is skipped and listed in the import summary; the rest of the archive is imported.
 
 Install frontend dependencies once after cloning:
 
