@@ -10,6 +10,9 @@
 [`lua-porting-prompt.md`](lua-porting-prompt.md). Он повторяет раздел «API v1»
 отсюда и должен меняться вместе с ним.
 
+Состояние скрипта, хранимые таблицы и панели в стиле Svelte —
+[`lua-reactive.md`](lua-reactive.md).
+
 **Источники.** Пути вида `mudclient/src/...`, `plugins/...`, `sdk/...` — от
 корня исходников Tortilla (вне репозитория; git `tmud/tortilla`, коммит
 `cdea0f3`, 2022-04-16). Короткие имена `plugin*.cpp`, `plugins*.cpp/.h` —
