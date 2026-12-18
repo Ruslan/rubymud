@@ -625,6 +625,23 @@ one-sided. These change the room exit layer and can later be overwritten by a
 room re-record/upsert. Both return a confirmation or a soft error for bad
 direction, missing room, or no active set.
 
+**A mapped passage that does not exist.** When the MUD refuses a step the map
+offers, there are two fixes, and the player chooses; the agent describes both
+and asks instead of picking one:
+
+1. `mud_room_unlink` — the map's record of the exits is wrong (typically an
+   imported legacy exit, kept in the room's `ch` mask, that the room's exits
+   line does not print). The exit goes from both rooms, the passage disappears,
+   nothing is drawn, and re-recording the room keeps it gone while the room's
+   exits line does not print it.
+2. `mud_room_mark_edge mark="blocked"` — the record stays and a wall lies over
+   it: a red bar across the face that survives re-recording the room. For
+   an exit the room does print, or one that opens and closes, that the player
+   wants closed.
+
+If a wall already holds the face and the player picks unlink, lift it first
+with `mark="auto"`: re-derivation never touches a face a hand-drawn mark holds.
+
 ### `mud_room_mark_edge`
 
 Arguments: required `zone`, `x`, `y`, `l`, `dir`; optional `session_id`,
