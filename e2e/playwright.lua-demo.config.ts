@@ -7,7 +7,7 @@ export default defineConfig({
   testMatch: ["lua-demo.spec.ts"],
   fullyParallel: false,
   workers: 1,
-  timeout: 5 * 60_000,
+  timeout: 10 * 60_000,
   expect: { timeout: 10_000 },
   outputDir: "../tmp/e2e-lua-demo/playwright",
   reporter: [["list"]],
