@@ -145,7 +145,7 @@ describe('renderer buffer catalog', () => {
     renderer.setAvailableBuffers(['kills']);
 
     // The reserved `~map` buffer is always mountable (sorts last after letters).
-    expect(paneSelectOptions()).toEqual(['kills', 'main', '~map']);
+    expect(paneSelectOptions()).toEqual(['kills', 'main', '~map', '~panels']);
   });
 
   it('keeps the selected pane buffer visible when restore does not list it', () => {
@@ -161,7 +161,7 @@ describe('renderer buffer catalog', () => {
 
     const select = document.querySelector<HTMLSelectElement>('.pane-select');
     expect(select?.value).toBe('kills');
-    expect(paneSelectOptions()).toEqual(['kills', 'main', '~map']);
+    expect(paneSelectOptions()).toEqual(['kills', 'main', '~map', '~panels']);
   });
 });
 

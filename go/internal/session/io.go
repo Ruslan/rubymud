@@ -213,6 +213,16 @@ func (s *Session) processLine(line string) {
 		return s.sendTriggerCommandInBatch(batch, cmd, entryID, buffer)
 	}
 	buttons, variablesChanged := s.vm.ApplyEffects(effects, id, routing.TargetBuffer, sendTrigger, s.BroadcastResult)
+	var luaEchoes []string
+	if s.lua != nil && processed != "" {
+		luaOut := s.lua.OnLine(plainText)
+		for _, cmd := range luaOut.Commands {
+			if err := sendTrigger(cmd, id, routing.TargetBuffer); err != nil {
+				log.Printf("lua send %q: %v", cmd, err)
+			}
+		}
+		luaEchoes = luaOut.Echoes
+	}
 	batch.finishPass(s)
 	if variablesChanged {
 		s.BroadcastVariables()
@@ -268,6 +278,10 @@ func (s *Session) processLine(line string) {
 			s.broadcastEntryWithTextAt(echoEntry, echoHighlighted, lineStartedAt)
 			wsQueueDuration += time.Since(phaseStartedAt)
 		}
+	}
+
+	for _, text := range luaEchoes {
+		s.BroadcastResult(vm.Result{Text: text, Kind: vm.ResultEcho, TargetBuffer: routing.TargetBuffer})
 	}
 
 	s.finishLineLatency("line", len(line), mudRTT, parseDuration, vmGagDuration, vmTriggersDuration, vmSubsDuration, dbMainDuration, dbExtraDuration, effectsDuration, highlightDuration, wsQueueDuration, time.Since(lineStartedAt))

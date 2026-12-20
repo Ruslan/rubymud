@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Lua scripting prototype demo (branch proto/lua). Builds mudhost and the
+# scripting test MUD, runs e2e/lua-demo.spec.ts with a Playwright video and
+# converts it to tmp/e2e-lua-demo/lua-demo.mp4. Never touches the live service
+# or data/mudhost.db.
+set -euo pipefail
+
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+out_dir="$repo_dir/tmp/e2e-lua-demo"
+
+command -v ffmpeg >/dev/null || { echo "e2e-lua-demo: ffmpeg is required" >&2; exit 1; }
+
+make -C "$repo_dir" build
+(
+  cd "$repo_dir/go"
+  go build -tags=e2e -o ../bin/e2e-mapper-fixture ./cmd/e2e-mapper-fixture
+  go build -tags=e2e -o ../bin/e2e-script-mud ./cmd/e2e-script-mud
+)
+if [[ ! -d "$repo_dir/e2e/node_modules" ]]; then
+  npm --prefix "$repo_dir/e2e" ci
+fi
+
+mkdir -p "$out_dir"
+rm -f "$out_dir/lua-demo.webm" "$out_dir/lua-demo.mp4"
+(cd "$repo_dir/e2e" && ./node_modules/.bin/playwright test --config playwright.lua-demo.config.ts)
+
+ffmpeg -loglevel error -y -i "$out_dir/lua-demo.webm" \
+  -c:v libx264 -pix_fmt yuv420p -crf 22 -preset medium -movflags +faststart \
+  "$out_dir/lua-demo.mp4"
+duration="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$out_dir/lua-demo.mp4" 2>/dev/null || echo "?")"
+echo "e2e-lua-demo: $out_dir/lua-demo.mp4 (${duration}s)"

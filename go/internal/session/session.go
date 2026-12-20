@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm"
 
 	appi18n "rubymud/go/internal/i18n"
+	"rubymud/go/internal/luascript"
 	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/storage"
 	"rubymud/go/internal/vm"
@@ -250,6 +251,8 @@ type Session struct {
 	mapWalkBeforeDispatchWrite func()
 	// Test-only hook after the opener is written and before delayed-wait state is published.
 	mapWalkAfterOpenWrite func()
+	// lua is the prototype Lua engine (MUDHOST_LUA_DIR), nil when off.
+	lua *luascript.Engine
 }
 
 func New(sessionID int64, mudAddr string, store *storage.Store, v *vm.VM, initCmds string, mccpOn bool) (*Session, error) {
@@ -281,6 +284,7 @@ func New(sessionID int64, mudAddr string, store *storage.Store, v *vm.VM, initCm
 	s.restoreTimers()
 
 	v.SetTimerControl(s)
+	s.startLua()
 
 	go s.runTimerLoop()
 	go s.runCommandDispatcher()
@@ -1175,6 +1179,9 @@ func (s *Session) BroadcastResult(res vm.Result) {
 }
 
 func (s *Session) Close() error {
+	if s.lua != nil {
+		s.lua.Close()
+	}
 	// A closed transport can never confirm its outstanding hop. Stop the timer
 	// before notifying clients so reconnect/restore cannot replay a stale route.
 	s.invalidateMapWalk("session disconnected")
