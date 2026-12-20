@@ -9,7 +9,7 @@ type Cell =
   | string
   | number
   | { t: "text"; v: string; level?: string }
-  | { t: "bar"; v: number; max: number; level?: string }
+  | { t: "bar"; v: number; max: number; level?: string; label?: string }
   | { t: "badge"; v: string; level?: string }
   | { t: "button"; v: string; cmd: string; level?: string }
   | { t: "stat"; v: string; label?: string; level?: string };
@@ -127,7 +127,7 @@ export class ScriptPanelsView {
         fill.style.width = `${pct}%`;
         const label = document.createElement("span");
         label.className = "script-bar__label";
-        label.textContent = `${Math.round(cell.v)}/${Math.round(max)}`;
+        label.textContent = cell.label ?? `${Math.round(cell.v)}/${Math.round(max)}`;
         el.append(fill, label);
         return el;
       }

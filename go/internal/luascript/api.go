@@ -13,7 +13,7 @@ import (
 //	echo(text)              print a local line (ANSI allowed)
 //	watch(select, fn)       fn(new, old) after a handler when select() changed
 //	panel(name, render)     render() returns blocks: grid{}, flex{}, lines{}
-//	text/bar/badge/button/stat   panel cells
+//	text/bar/badge/button/stat   panel cells; bar(value, max, level?, label?)
 func (e *Engine) installAPI() {
 	L := e.L
 	paramMeta := L.NewTable()
@@ -111,6 +111,7 @@ func (e *Engine) installAPI() {
 			}
 		}
 		t.RawSetString("level", lua.LString(level))
+		optString(L, t, "label", 4)
 	}))
 	set("badge", cell("badge", func(L *lua.LState, t *lua.LTable) {
 		t.RawSetString("v", lua.LString(L.CheckString(1)))
