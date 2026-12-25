@@ -215,6 +215,32 @@ func TestApplyCustomServerDefaults(t *testing.T) {
 	}
 }
 
+// With no format sent, a server in mapref's host table gets its format and any
+// other host (RMUD's included) the default; a format sent explicitly wins.
+func TestApplyCustomServerFormatByHost(t *testing.T) {
+	for _, tc := range []struct{ host, format, want string }{
+		{"alteraeon.com", "", "builtin:alter-aeon"},
+		{"www.AlterAeon.com", "", "builtin:alter-aeon"},
+		{"alteraeon.com", "builtin:diku-en", "builtin:diku-en"},
+		{"rmud.org", "", ""},
+		{"test.invalid", "", ""},
+	} {
+		store := openTestStore(t)
+		if err := Apply(store, Choice{Preset: Custom, Language: "en", Server: &Server{
+			Name: "Test Location", Host: tc.host, Port: 3000, MapperFormat: tc.format,
+		}}); err != nil {
+			t.Fatalf("%s: %v", tc.host, err)
+		}
+		sessions, _ := store.ListSessions()
+		if len(sessions) != 1 {
+			t.Fatalf("sessions = %+v", sessions)
+		}
+		if ref, _ := store.GetSessionMapperFormat(sessions[0].ID); ref != tc.want {
+			t.Errorf("host %q format %q: mapper_format = %q, want %q", tc.host, tc.format, ref, tc.want)
+		}
+	}
+}
+
 // An IPv6 address is accepted bare or in brackets and stored in brackets, so
 // the session's "host:port" dial address is valid; host names and IPv4 stay
 // as typed.

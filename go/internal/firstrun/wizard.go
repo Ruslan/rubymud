@@ -39,7 +39,8 @@ type Server struct {
 	// typed, in plain text (the wizard says so).
 	InitialCommands string `json:"initial_commands"`
 	MCCP            bool   `json:"mccp"`
-	// MapperFormat is "" (the default room format) or "builtin:<key>".
+	// MapperFormat is "" (the default room format, or the host's own per
+	// mapref.DefaultFormatForHost) or "builtin:<key>".
 	MapperFormat string `json:"mapper_format"`
 }
 
@@ -156,6 +157,11 @@ func (s Server) session() (storage.FirstRunSession, error) {
 		return storage.FirstRunSession{}, inputError("initial_commands", "commands_too_long")
 	}
 	format := strings.TrimSpace(s.MapperFormat)
+	if format == "" {
+		// No pick sent: a server with a known room format gets it, any other
+		// host the default (stored NULL).
+		format = mapref.DefaultFormatForHost(host)
+	}
 	if format != "" {
 		kind, key, _, ok := mapref.ParseFormatRef(format)
 		if !ok || kind != mapref.RefBuiltin || !registeredDetector(key) {

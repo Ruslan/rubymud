@@ -32,6 +32,7 @@ import (
 	"rubymud/go/internal/colorreg"
 	"rubymud/go/internal/firstrun"
 	appi18n "rubymud/go/internal/i18n"
+	"rubymud/go/internal/mapref"
 	"rubymud/go/internal/rulepattern"
 	"rubymud/go/internal/session"
 	"rubymud/go/internal/storage"
@@ -2871,13 +2872,19 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A server with a known room format (mapref's host table) starts with it;
+	// any other host keeps the default (NULL).
+	if _, err := s.store.SetSessionMapperFormatIfUnset(record.ID, mapref.DefaultFormatForHost(record.MudHost)); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(record)
 }
 
 func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
-	_, id, err := s.getSession(r)
+	sess, id, err := s.getSession(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -2888,9 +2895,24 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record.ID = id
+	before, _ := s.store.GetSession(id)
 	if err := s.manager.UpdateSession(record); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	// Pointing a session at a server with a known room format picks that format,
+	// but only when the host really moved to it and the session stores no format
+	// of its own: an explicit choice (or "Default" re-picked after the switch)
+	// is never overwritten by a later save.
+	if format := mapref.DefaultFormatForHost(record.MudHost); format != "" && format != mapref.DefaultFormatForHost(before.MudHost) {
+		wrote, err := s.store.SetSessionMapperFormatIfUnset(id, format)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if wrote && sess != nil {
+			sess.LoadMapperProfile()
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

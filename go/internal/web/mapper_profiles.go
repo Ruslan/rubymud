@@ -12,6 +12,7 @@ import (
 
 	appi18n "rubymud/go/internal/i18n"
 	"rubymud/go/internal/mapper"
+	"rubymud/go/internal/mapref"
 	"rubymud/go/internal/storage"
 )
 
@@ -74,6 +75,10 @@ type mapperProfileJSON struct {
 	// the builtins, but a db row is editable and NOT a Go detector, so the UI needs
 	// both bits to render the right note.
 	GoDetector bool `json:"go_detector"`
+	// Hosts are the MUD servers whose new sessions start with this format
+	// (mapref's host table, normalized). Builtins only; omitted when none. The
+	// first-run wizard reads it so the table lives in one place.
+	Hosts []string `json:"hosts,omitempty"`
 }
 
 // registeredDetectorEntries renders every compiled-in detector as a list entry.
@@ -108,6 +113,7 @@ func registeredDetectorEntries() []mapperProfileJSON {
 			Description: info.Description,
 			Editable:    info.Editable,
 			GoDetector:  !info.Editable,
+			Hosts:       mapref.HostsForFormat(mapper.BuiltinRef(info.Key)),
 		}
 		if det, ok := mapper.NewDetector(info.Key); ok {
 			if sp, ok := det.(mapper.SpecProvider); ok {

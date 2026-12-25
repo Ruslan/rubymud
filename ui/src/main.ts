@@ -522,7 +522,7 @@ if (window.APP_FIRST_RUN_WIZARD) {
     loadFormats: async () => {
       const res = await fetchWithToken("/api/mapper-profiles");
       if (!res.ok) throw new Error(res.statusText);
-      const formats = (await res.json()) as { ref: string; title: string; builtin: boolean }[];
+      const formats = (await res.json()) as { ref: string; title: string; builtin: boolean; hosts?: string[] | null }[];
       return formats.filter((format) => format.builtin);
     },
     // The page behind follows the wizard's language, map panes included.

@@ -255,6 +255,63 @@ describe('first-run wizard', () => {
     expect(submit.mock.calls[0]![0].server?.mapper_format).toBe('builtin:diku-en');
   });
 
+  describe('room format by host', () => {
+    const withAlterAeon = async () => [
+      { ref: 'builtin:rmud', title: 'RMUD' },
+      { ref: 'builtin:diku-en', title: 'Diku-family (English) — starter' },
+      { ref: 'builtin:alter-aeon', title: 'Alter Aeon', hosts: ['alteraeon.com'] },
+    ];
+    const typeHost = (byLabel: (text: string) => HTMLInputElement, value: string) => {
+      byLabel('Host').value = value;
+      byLabel('Host').dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    it('picks alter-aeon for alteraeon.com; rmud.org and unknown hosts keep the generic default', async () => {
+      const { choose, byLabel, finish, submit } = setup({ loadFormats: withAlterAeon });
+      choose('custom');
+      await flush();
+      const format = byLabel('Room format') as unknown as HTMLSelectElement;
+      expect(format.value).toBe('builtin:diku-en');
+      typeHost(byLabel, 'WWW.AlterAeon.com');
+      expect(format.value).toBe('builtin:alter-aeon');
+      typeHost(byLabel, 'rmud.org');
+      expect(format.value).toBe('builtin:diku-en');
+      typeHost(byLabel, 'test.invalid');
+      expect(format.value).toBe('builtin:diku-en');
+      typeHost(byLabel, 'alteraeon.com');
+      byLabel('Name').value = 'Test Location';
+      finish().click();
+      await flush();
+      expect(submit.mock.calls[0]![0].server?.mapper_format).toBe('builtin:alter-aeon');
+    });
+
+    it('never overrides a format the player picked', async () => {
+      const { choose, byLabel, finish, submit } = setup({ loadFormats: withAlterAeon });
+      choose('custom');
+      await flush();
+      const format = byLabel('Room format') as unknown as HTMLSelectElement;
+      format.value = 'builtin:rmud';
+      format.dispatchEvent(new Event('change', { bubbles: true }));
+      typeHost(byLabel, 'alteraeon.com');
+      expect(format.value).toBe('builtin:rmud');
+      byLabel('Name').value = 'Test Location';
+      finish().click();
+      await flush();
+      expect(submit.mock.calls[0]![0].server?.mapper_format).toBe('builtin:rmud');
+    });
+
+    it('applies the host typed before the formats arrived', async () => {
+      let resolve: (formats: Awaited<ReturnType<typeof withAlterAeon>>) => void = () => {};
+      const pending = new Promise<Awaited<ReturnType<typeof withAlterAeon>>>((r) => { resolve = r; });
+      const { choose, byLabel } = setup({ loadFormats: () => pending });
+      choose('custom');
+      typeHost(byLabel, 'alteraeon.com');
+      resolve(await withAlterAeon());
+      await flush();
+      expect((byLabel('Room format') as unknown as HTMLSelectElement).value).toBe('builtin:alter-aeon');
+    });
+  });
+
   it('shows a refused field in the current language and lets the player retry', async () => {
     const submit = vi.fn(async () => jsonResponse(400, { error: 'host_invalid', field: 'host' }));
     const { choose, finish, alert, byLabel, onDone, wizard } = setup({ submit, locale: 'ru' });

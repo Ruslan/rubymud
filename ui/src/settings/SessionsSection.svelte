@@ -212,6 +212,14 @@
     mapperProfiles.find((p) => mapperProfileRef(p) === mapperFormat) ??
     (mapperFormat === '' ? builtinFormats[0] : undefined);
 
+  // Saving a session can change its room format too: moving it onto a server
+  // with a known format (go/internal/mapref, hostFormats) picks that format when
+  // the session had none. Forget the loaded state so the selector shows it.
+  async function saveSessionEdit() {
+    await saveInlineSessionEdit();
+    mapperLoadedFor = null;
+  }
+
   async function onMapperProfileChange(sessionID: number, value: string) {
     // The value IS the reference: '' (the default, stored NULL), 'builtin:<key>'
     // or 'db:<id>'. No translation — the same string the backend stores.
@@ -288,7 +296,7 @@
       {#if editingSessionID === s.id}
         <tr class="inline-edit-row">
           <td colspan="5">
-            <div class="inline-edit-panel" use:inlineEditKeys={{ save: saveInlineSessionEdit, cancel: cancelInlineSessionEdit }}>
+            <div class="inline-edit-panel" use:inlineEditKeys={{ save: saveSessionEdit, cancel: cancelInlineSessionEdit }}>
               <div class="inline-edit-grid">
                 <label>{i18n.t('name')} <input type="text" bind:value={editingSessionDraft.name} aria-label={i18n.t('sessionNameAria')} /></label>
                 <label>{i18n.t('mudHost')} <input type="text" bind:value={editingSessionDraft.mud_host} aria-label={i18n.t('mudHostAria')} /></label>
@@ -325,7 +333,7 @@
                 </label>
               </div>
               <div class="inline-edit-actions">
-                <button class="btn-primary" on:click={saveInlineSessionEdit}>{i18n.t('save')}</button>
+                <button class="btn-primary" on:click={saveSessionEdit}>{i18n.t('save')}</button>
                 <button class="btn-link" on:click={cancelInlineSessionEdit}>{i18n.t('cancel')}</button>
               </div>
               {#if inlineSessionError}<div class="form-error inline-error">{inlineSessionError}</div>{/if}

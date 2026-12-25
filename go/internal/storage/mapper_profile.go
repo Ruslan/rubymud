@@ -312,6 +312,21 @@ func (s *Store) SetSessionMapperFormat(sessionID int64, ref string) error {
 		Update("mapper_format", val).Error
 }
 
+// SetSessionMapperFormatIfUnset stores ref as a session's room format only when
+// the session has none yet (NULL or blank), in one conditional UPDATE so a
+// format the player picked meanwhile is never overwritten. It reports whether
+// it wrote. Like SetSessionMapperFormat it does not validate ref: the caller
+// passes a canonical reference it already resolved (mapref.DefaultFormatForHost).
+func (s *Store) SetSessionMapperFormatIfUnset(sessionID int64, ref string) (bool, error) {
+	if strings.TrimSpace(ref) == "" {
+		return false, nil
+	}
+	res := s.db.Model(&SessionRecord{}).
+		Where("id = ? AND (mapper_format IS NULL OR TRIM(mapper_format) = '')", sessionID).
+		Update("mapper_format", ref)
+	return res.RowsAffected > 0, res.Error
+}
+
 // AssignSessionMapperFormat sets a session's room format reference, checking
 // that the session exists and — for a `db:<id>` reference — that the row exists,
 // atomically with the write.

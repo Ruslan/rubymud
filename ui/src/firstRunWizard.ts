@@ -9,6 +9,7 @@
 
 import { normalizeLocale, supportedLocale, type LanguageSetting, type Locale } from './i18n';
 import { applyUiLocale, bindUiText, createUiI18n, type UiI18n, type UiMessageKey } from './uiI18n';
+import { formatForHost } from './roomFormatHost';
 
 declare global {
   // APP_SYSTEM_LANGUAGE: what the "auto" language resolves to on the
@@ -35,6 +36,8 @@ export interface FirstRunChoice {
 export interface WizardFormat {
   ref: string;
   title: string;
+  /** Hosts whose sessions default to this format (mapref's host table). */
+  hosts?: string[] | null;
 }
 
 export interface FirstRunWizardOptions {
@@ -49,7 +52,11 @@ export interface FirstRunWizardOptions {
   systemLocale?: Locale;
   /** Sends the choice; resolves to the HTTP response. */
   submit: (choice: FirstRunChoice) => Promise<Response>;
-  /** Room formats for the own-server form; the first is the default. */
+  /**
+   * Room formats for the own-server form. The generic format is the default;
+   * a host listed in a format's `hosts` selects that one instead, until the
+   * player picks a format by hand.
+   */
   loadFormats?: () => Promise<WizardFormat[]>;
   onLocaleChange?: (locale: Locale) => void;
   /** Called once setup is applied (or found already done). */
@@ -294,8 +301,20 @@ export function mountFirstRunWizard(opts: FirstRunWizardOptions): FirstRunWizard
   const mccpLabel = el('label', 'first-run-wizard__check');
   mccpLabel.append(mccpInput, bindUiText(el('span', ''), { text: 'wizardMccp' }, i18n));
   // Filled by loadFormats; until then (or if it fails) the select is empty and
-  // the server's default applies.
+  // the server's default applies (which also follows the host table).
   const formatSelect = el('select', 'first-run-wizard__input');
+  let formats: WizardFormat[] = [];
+  // Once the player picks a format, the host no longer changes it.
+  let formatPicked = false;
+  formatSelect.addEventListener('change', () => { formatPicked = true; });
+  // The host's own format when it has one, else the generic one.
+  const followHost = () => {
+    if (formatPicked || formats.length === 0) return;
+    const ref = formatForHost(hostInput.value, formats) ?? GENERIC_FORMAT_REF;
+    if (formats.some((format) => format.ref === ref)) formatSelect.value = ref;
+    else if (formatSelect.options[0]) formatSelect.value = formatSelect.options[0].value;
+  };
+  hostInput.addEventListener('input', followHost);
 
   const serverRow = el('div', 'first-run-wizard__row');
   serverRow.append(labelled('wizardHost', hostInput, i18n), labelled('wizardPort', portInput, i18n));
@@ -406,12 +425,12 @@ export function mountFirstRunWizard(opts: FirstRunWizardOptions): FirstRunWizard
   }
 
   if (opts.loadFormats) {
-    opts.loadFormats().then((formats) => {
-      // The generic format first and selected; every format under its own
-      // name (data, not translated).
+    opts.loadFormats().then((loaded) => {
+      // The generic format first; every format under its own name (data, not
+      // translated). The selection follows the host typed so far.
       const ordered = [
-        ...formats.filter((format) => format.ref === GENERIC_FORMAT_REF),
-        ...formats.filter((format) => format.ref !== GENERIC_FORMAT_REF),
+        ...loaded.filter((format) => format.ref === GENERIC_FORMAT_REF),
+        ...loaded.filter((format) => format.ref !== GENERIC_FORMAT_REF),
       ];
       for (const format of ordered) {
         const option = el('option', '');
@@ -419,7 +438,8 @@ export function mountFirstRunWizard(opts: FirstRunWizardOptions): FirstRunWizard
         option.textContent = format.title;
         formatSelect.appendChild(option);
       }
-      if (ordered[0]) formatSelect.value = ordered[0].ref;
+      formats = ordered;
+      followHost();
     }).catch(() => { /* no list: the server's default format applies */ });
   }
 
