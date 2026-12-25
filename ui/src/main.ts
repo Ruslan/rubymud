@@ -848,6 +848,11 @@ function attachSocketHandlers(target: WebSocket) {
 
     // Mapper: live tracker position → map panes update the "you are here"
     // marker, confidence badge, and (if following) re-center.
+    // Lua script panels (prototype): the latest frame for every `~panels` pane.
+    if (message.type === "script_panels") {
+      renderer.handleScriptPanels((message as unknown as { panels?: unknown }).panels as never ?? null);
+    }
+
     if (message.type === "room_position") {
       renderer.handleRoomPosition(
         parseRoomPosition(message as unknown as RoomPositionMessage),

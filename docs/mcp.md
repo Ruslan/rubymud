@@ -250,6 +250,15 @@ The following block is intentionally machine-checked against `tools/list`.
 - `mud_map_move_rooms`
 - `mud_map_rename_zone`
 - `mud_room_delete`
+- `mud_lua_help`
+- `mud_lua_list`
+- `mud_lua_get`
+- `mud_lua_put`
+- `mud_lua_set_mode`
+- `mud_lua_delete`
+- `mud_lua_reload`
+- `mud_lua_status`
+- `mud_lua_test`
 <!-- MCP-TOOL-INVENTORY: end -->
 
 `mud_room` is an accepted compatibility alias for `mud_look_map`; it is not
@@ -720,3 +729,110 @@ annotations and images can remain dangling by design. `mud_map_undo` restores
 the room's fields, exits, and fingerprint. No active set or missing room is a
 soft error. A death-trap room (native `is_dt` or a `dt` annotation) is not
 deleted: only the player removes a death trap.
+
+## Lua Scripts (prototype)
+
+Lua scripts are stored per profile; a connected session runs the scripts of all
+its active profiles (primary profile first, then by name), each in its own
+sandboxed Lua state with a per-call time limit and a command rate limit. The
+script API is returned by `mud_lua_help` (source:
+`go/internal/luascript/API.md`). Every write reloads the connected sessions that
+use the profile. `profile_id` is optional everywhere and defaults to the
+session's primary profile.
+
+A script's `mode` is `off` (not loaded), `dry` (runs on the live stream, but its
+commands and variable writes are only recorded as `dry_command`, with the
+side-effect-free expansion typed input would give them) or `live`. A new script
+is `dry` unless a mode is given.
+
+Scripts can define aliases (`createAlias`): `mud_send_command` runs them like
+typed input when no VM alias of that name exists. `#lua reload` and
+`#lua status` are local client commands. A script may not change a death trap's
+safety-condition variable, the same rule as for `mud_send_command` and
+`mud_set_variable`.
+
+### `mud_lua_help`
+
+Arguments: none. Returns the API reference (markdown).
+
+### `mud_lua_list`
+
+Arguments: optional `session_id`, `profile_id`. Lists the scripts of the
+session's profiles (or of one profile) with mode, size and `updated_at`, plus,
+for a connected session, each script's running state (loaded, load error,
+stopped), counters, panels and aliases.
+
+### `mud_lua_get`
+
+Arguments: required `name`; optional `session_id`, `profile_id`. Returns the
+source.
+
+### `mud_lua_put`
+
+Arguments: required `name`, `source`; optional `mode`, `session_id`,
+`profile_id`. Compiles first: a syntax error saves nothing and is returned
+(with the line) as a soft error. Otherwise creates or replaces the script (a
+replaced script keeps its mode unless `mode` is given), reloads the connected
+sessions and reports how it loaded; a load-time runtime error is a soft error
+(the script stays saved).
+
+### `mud_lua_set_mode`
+
+Arguments: required `name`, `mode`; optional `session_id`, `profile_id`.
+Switches the mode and reloads.
+
+### `mud_lua_delete`
+
+Arguments: required `name`; optional `session_id`, `profile_id`. Deletes and
+reloads.
+
+### `mud_lua_reload`
+
+Arguments: optional `session_id`. Reloads every script of a connected session
+(in-memory state and timers reset) and reports the result.
+
+### `mud_lua_status`
+
+Arguments: optional `session_id`, `since`. Returns the per-script state and
+counters, the activity entries after the `since` cursor (command,
+`dry_command`, echo, gag, var, error, load, stopped; each with time, script,
+cause and the MUD line that caused it; the last 300 are kept), the current
+panels frame as JSON and the cursor to pass next time. Entry texts are cut to
+2 KB and the result to about 200 KB: when the entries do not fit, the cursor
+returned is the last entry shown, so the next call continues there. A frame
+over 64 KB is cut. Scripts of the same name in two profiles are shown as
+`name@profile`.
+
+### `mud_lua_test`
+
+Runs one script (saved `name`, or inline `source`) in a fresh isolated engine
+with no MUD or session connection: `send()` is only captured, variables come
+from the optional `vars` object. Exactly one input:
+
+- `lines`: strings, or `{text, at, input}` objects. `at` is an ISO-8601 time or
+  seconds after the first line; lines without `at` come `line_interval` seconds
+  (default 0.1) after the previous one. `input:true` makes it a line the player
+  types (it runs a script alias).
+- `log`: `{session_id, from, to}` — stored MUD output between two times
+  (inclusive, archives included).
+- `output`: `{session_id, from_id, to_id}` — stored MUD output by log entry id.
+
+Recorded input contains only genuine server output in its own buffer: local
+echoes, copies in other buffers and lines hidden by a `#gag` rule (which a live
+script never sees) are left out; a line a script hid with `gag()` is kept. At
+most 20,000 lines are read (a note says when the range was cut). While log ids
+are being renumbered after an archive rotation (some ids are briefly shared by
+an archived line and a newer one), `output` id ranges are refused; `log` date
+ranges still work.
+
+Time is virtual: `os.time`, `os.clock`, `os.date`, `now()`, the frame throttle,
+the rate limits and `after()` timers follow the input timestamps, and due timers
+fire between lines in time order (after the last line up to `run_until`, an
+ISO time or seconds after the first line). Optional `stop_after_errors` ends the
+run early; `max_trace` (default 300, max 2000) bounds the trace; `time_limit`
+(seconds, default 20, max 120) bounds the whole run's wall-clock time, and a
+cancelled request ends it too (the result then says how far it got). The result
+is cut to about 200 KB (final variables to 16 KB, the frame to 64 KB). The result lists
+lines processed, the trace of inputs and timers that did something (time,
+line, commands, echoes, gag, variable writes, errors), totals, the script state,
+final variables and the final panels frame.

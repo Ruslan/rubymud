@@ -14,6 +14,7 @@ RUN make ui-install
 
 # Cache Go module dependencies
 COPY go/go.mod go/go.sum ./go/
+COPY go/third_party ./go/third_party
 RUN cd go && go mod download
 
 # Copy source code and build

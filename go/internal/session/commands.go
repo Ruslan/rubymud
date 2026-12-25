@@ -220,10 +220,15 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 		}
 	}
 
+	if e := s.luaEngine(); e != nil {
+		// one typed line: the script alias calls it causes share a budget
+		e.BeginInput()
+	}
 	var results []vm.Result
-	if source == "mcp" {
+	if source == "mcp" || source == "lua" {
 		// An agent may not change the variable of a death trap's safety
-		// condition: that would make the trap passable on its say-so.
+		// condition: that would make the trap passable on its say-so. Lua
+		// scripts may be written by an agent, so the same holds for them.
 		var refusedVars []string
 		results, refusedVars = s.vm.ProcessInputDetailedProtected(command, s.dtConditionVarGuard())
 		batch.noteProtectedVars(refusedVars)
@@ -249,7 +254,7 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 		switch r.Kind {
 		case vm.ResultEcho:
 			echoMessages = append(echoMessages, echoMsg{Text: r.Text, TargetBuffer: r.TargetBuffer})
-		case vm.ResultExec, vm.ResultWebFetch:
+		case vm.ResultExec, vm.ResultWebFetch, vm.ResultLua:
 			for _, line := range s.runLocalResult(r) {
 				echoMessages = append(echoMessages, echoMsg{Text: line, TargetBuffer: r.TargetBuffer})
 			}

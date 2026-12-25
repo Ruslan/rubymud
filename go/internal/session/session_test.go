@@ -1230,6 +1230,7 @@ func newTestStore(t *testing.T) *storage.Store {
 		&storage.LogRecord{}, &storage.LogOverlay{}, &storage.HistoryEntry{},
 		&storage.TimerRecord{}, &storage.TimerSubscriptionRecord{},
 		&storage.ProfileTimer{}, &storage.ProfileTimerSubscription{},
+		&storage.LuaScript{},
 	)
 	if err != nil {
 		t.Fatalf("AutoMigrate: %v", err)

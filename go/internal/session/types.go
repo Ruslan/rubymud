@@ -1,5 +1,7 @@
 package session
 
+import "encoding/json"
+
 type ServerMsg struct {
 	Type            string                      `json:"type"`
 	Buffers         map[string][]ClientLogEntry `json:"buffers,omitempty"`
@@ -128,6 +130,10 @@ type ServerMsg struct {
 	// Update is the "a new version is out" notice of an update_notice event;
 	// absent means there is nothing to show (any shown notice goes away).
 	Update *UpdateNotice `json:"update,omitempty"`
+
+	// Panels is a Lua script panel frame (Type:"script_panels", prototype):
+	// {"panels":[{"name":..,"blocks":[..]}]}, data only, never HTML.
+	Panels json.RawMessage `json:"panels,omitempty"`
 }
 
 // UpdateNotice names a newer RubyMUD release and its page on github.com.

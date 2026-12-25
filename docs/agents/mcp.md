@@ -7,6 +7,8 @@ when changing the shipped tool surface, endpoint behavior, or security model.
 
 - HTTP JSON-RPC handler and tool registration: `go/internal/web/mcp.go`.
 - Mapper tools and their text formatting: `go/internal/web/mcp_mapper.go`.
+- Lua script tools (`mud_lua_*`): `go/internal/web/mcp_lua.go`; the engine is
+  `go/internal/luascript`, the session side `go/internal/session/lua.go`.
 - Ephemeral MCP session/cursor store: `go/internal/web/mcp_session_store.go`.
 - Enable/token override resolution: `go/cmd/mudhost/main.go`.
 - Persistent singleton state: `go/internal/storage/migrations/022_mcp_settings.sql`
@@ -20,7 +22,7 @@ when changing the shipped tool surface, endpoint behavior, or security model.
 The endpoint is optional, `POST /mcp`, Streamable HTTP request/response. It is
 not SSE, browser CORS, or a WebSocket MCP transport. `initialize` creates an
 opaque `Mcp-Session-Id`; the id carries only best-effort continuity state, not
-authentication. The listed surface currently contains 35 tools. `mud_room` is
+authentication. The listed surface currently contains 44 tools. `mud_room` is
 a handler-only compatibility alias for `mud_look_map`, not a `tools/list` item.
 
 ## Invariants

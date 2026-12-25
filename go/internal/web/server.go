@@ -3307,6 +3307,11 @@ func (s *Server) sendRestoreState(sess *session.Session, writeJSON func(session.
 			return err
 		}
 	}
+	if panels, ok := sess.ScriptPanelsFrame(); ok {
+		if err := writeJSONMeasured(panels); err != nil {
+			return err
+		}
+	}
 	// The one-step death-trap permission is session state; a reloaded or new
 	// tab must show the same armed/disarmed state as the others.
 	if err := writeJSONMeasured(sess.DeathTrapStepMsg()); err != nil {

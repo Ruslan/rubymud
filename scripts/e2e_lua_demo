@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Lua scripting prototype demo (branch proto/lua). Builds mudhost and the
+# scripting test MUD, runs e2e/lua-demo.spec.ts with a Playwright video and
+# builds tmp/e2e-lua-demo/lua-demo-presentation.mp4 (cards, frames, voice-over
+# from the local GigaEdge TTS on 127.0.0.1:9110). Never touches the live service
+# or data/mudhost.db.
+set -euo pipefail
+
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+out_dir="$repo_dir/tmp/e2e-lua-demo"
+
+command -v ffmpeg >/dev/null || { echo "e2e-lua-demo: ffmpeg is required" >&2; exit 1; }
+
+make -C "$repo_dir" build
+(
+  cd "$repo_dir/go"
+  go build -tags=e2e -o ../bin/e2e-mapper-fixture ./cmd/e2e-mapper-fixture
+  go build -tags=e2e -o ../bin/e2e-script-mud ./cmd/e2e-script-mud
+)
+if [[ ! -d "$repo_dir/e2e/node_modules" ]]; then
+  npm --prefix "$repo_dir/e2e" ci
+fi
+
+mkdir -p "$out_dir"
+rm -f "$out_dir/lua-demo.webm" "$out_dir/timeline.json" "$out_dir/lua-demo-presentation.mp4"
+(cd "$repo_dir/e2e" && ./node_modules/.bin/playwright test --config playwright.lua-demo.config.ts)
+python3 "$repo_dir/scripts/lua_demo_present.py" "$out_dir"

@@ -69,6 +69,13 @@ func (v *VM) evalStatement(stmt string, depth int, captures []string) []Result {
 		return nil
 	}
 
+	if v.previewing && strings.HasPrefix(stmt, "#") {
+		if len(captures) > 0 {
+			stmt = ExpandCaptures(stmt, captures)
+		}
+		return []Result{{Text: stmt + " (client command, not run in a preview)", Kind: ResultEcho, Depth: depth}}
+	}
+
 	if isExecCommand(stmt) {
 		return v.dispatchCommand(stmt, depth, captures)
 	}
@@ -100,6 +107,7 @@ func (v *VM) evalStatement(stmt string, depth int, captures []string) []Result {
 	}
 
 	// 3. Alias expansion
+	var luaPrefix []Result
 	parsed := parseArgs(stmt)
 	if len(parsed) > 0 {
 		cmd := parsed[0]
@@ -112,15 +120,22 @@ func (v *VM) evalStatement(stmt string, depth int, captures []string) []Result {
 				return v.evalLine(a.Template, depth+1, aliasCaptures)
 			}
 		}
+		res, handled := v.runLuaAlias(cmd, args, stmt, depth)
+		if handled {
+			return res
+		}
+		// A dry script alias only reported what it would do (res): the
+		// statement goes on as if it did not exist.
+		luaPrefix = res
 	}
 
 	// 4. Speedwalk expansion
 	if expanded, ok := expandSpeedwalk(stmt); ok {
-		return commandResults(expanded, depth)
+		return append(luaPrefix, commandResults(expanded, depth)...)
 	}
 
 	// 5. Default: send to MUD
-	return []Result{{Text: stmt, Kind: ResultCommand, TargetBuffer: "main", IsInternal: false, Depth: depth}}
+	return append(luaPrefix, Result{Text: stmt, Kind: ResultCommand, TargetBuffer: "main", IsInternal: false, Depth: depth})
 }
 
 func (v *VM) dispatchCommand(input string, depth int, captures []string) []Result {
@@ -223,6 +238,8 @@ func (v *VM) dispatchCommand(input string, depth int, captures []string) []Resul
 		return v.cmdSend(rest, depth)
 	case "dtallow":
 		return cmdDTAllow(rest, depth)
+	case "lua":
+		return cmdLua(rest, depth)
 	case "woutput":
 		buffer, afterBuffer := splitBraceArg(rest)
 		text, _ := splitBraceArg(afterBuffer)

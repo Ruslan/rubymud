@@ -10,6 +10,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/klauspost/compress v1.18.7
+	github.com/yuin/gopher-lua v1.1.2
 	golang.org/x/crypto v0.40.0
 	golang.org/x/sys v0.34.0
 	golang.org/x/text v0.27.0
@@ -29,3 +30,6 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
 )
+
+// Patched copy (a length cap on Lua's ".." operator), see third_party/gopher-lua/README.rubymud.md.
+replace github.com/yuin/gopher-lua => ./third_party/gopher-lua

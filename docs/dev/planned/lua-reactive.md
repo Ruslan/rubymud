@@ -1,6 +1,14 @@
 # Lua: реактивное состояние и панели в стиле Svelte
 
-Статус на **2026-12-15**. План, ничего не реализовано. Дополняет
+Статус на **2026-12-25**: прототип в ветке `proto/lua` (движок gopher-lua,
+`go/internal/luascript`, справочник API — `go/internal/luascript/API.md`).
+Скрипты хранятся в `lua_scripts` по профилям, режимы off/dry/live, своё
+Lua-состояние на скрипт, лимит времени на вызов и частоты команд, `gag()`,
+журнал активности сессии, MCP-инструменты `mud_lua_*` (см. `docs/mcp.md`),
+`mud_lua_test` на виртуальных часах, таймеры `after`/`cancel`, алиасы
+`createAlias` (после алиасов VM), `getVar`/`setVar`, `#lua reload|status`.
+`store()` пока только в памяти; `derived`, `on(...)`, `logs.find` не сделаны.
+Ниже — исходный план 2026-12-15. Дополняет
 [`lua-tortilla-compat.md`](lua-tortilla-compat.md) (API v1) и гипотезу про Lua
 в [`scripting.md`](scripting.md). Решения ниже приняты с пользователем в
 разговоре 2026-12-14…15; движок Lua по-прежнему выбирается отдельно.

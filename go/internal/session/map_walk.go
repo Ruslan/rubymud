@@ -787,6 +787,9 @@ func (s *Session) expandMapWalkScript(script string) (commands []string, variabl
 	if strings.TrimSpace(script) == "" {
 		return nil, false, nil
 	}
+	if e := s.luaEngine(); e != nil {
+		e.BeginInput() // one route step: its script alias calls share a budget
+	}
 	results, asyncEffects := s.vm.ProcessInputDetailedNoAsync(script)
 	type echoMsg struct {
 		text   string

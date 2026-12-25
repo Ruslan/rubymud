@@ -11,6 +11,7 @@ import type {
 } from "./types";
 import { fetchWithToken } from "./dom";
 import { MapPaneController, MAP_BUFFER, dtAllowNewer, type MapWalkState } from "./map/pane";
+import { ScriptPanelsView, PANELS_BUFFER, type PanelsFrame } from "./scriptPanels";
 import type { LiveRoom, MapRecordingState, PlayerPosition, RoomScan } from "./map/types";
 import { createMapperI18n } from './map/i18n';
 import { readBootLocale, supportedLocale, type Locale } from './i18n';
@@ -102,7 +103,11 @@ export function createRenderer({
 
   // The reserved `~map` buffer is always selectable so a user can mount the map
   // pane into any split. It carries no text entries.
-  const knownBuffers = new Set<string>(["main", MAP_BUFFER]);
+  const knownBuffers = new Set<string>(["main", MAP_BUFFER, PANELS_BUFFER]);
+  // Lua script panels (prototype): one view per `~panels` pane, all fed the
+  // last frame the server sent.
+  const panelViews = new Map<string, ScriptPanelsView>();
+  let lastPanelsFrame: PanelsFrame | null = null;
   const bufferData = new Map<string, LogEntry[]>();
   const pendingCommandHints = new Map<
     string,
@@ -180,8 +185,12 @@ export function createRenderer({
   function isMapBuffer(buffer: string): boolean {
     return buffer === MAP_BUFFER;
   }
+  // A non-text pane: the map canvas or the Lua panels. Every text path skips it.
+  function isSpecialBuffer(buffer: string): boolean {
+    return buffer === MAP_BUFFER || buffer === PANELS_BUFFER;
+  }
   function isMapPane(pane: RenderedPane): boolean {
-    return isMapBuffer(pane.node.buffer);
+    return isSpecialBuffer(pane.node.buffer);
   }
   // The pane most recently interacted with; target for app-level scrollback
   // shortcuts (PageUp/PageDown/End). Falls back to the first pane in the layout.
@@ -215,6 +224,7 @@ export function createRenderer({
     knownBuffers.clear();
     knownBuffers.add("main");
     knownBuffers.add(MAP_BUFFER); // keep the map buffer always mountable
+    knownBuffers.add(PANELS_BUFFER);
     for (const name of names) {
       if (name) {
         knownBuffers.add(name);
@@ -248,6 +258,7 @@ export function createRenderer({
     mapControllers.forEach((c) => c.dispose());
     pendingMapPositions.clear();
     mapControllers.clear();
+    panelViews.clear();
     elements.panesContainer.innerHTML = "";
     renderedPanes.clear();
 
@@ -305,7 +316,7 @@ export function createRenderer({
       // Switching into or out of the map pane restructures the pane body
       // (canvas vs text output), so do a full rebuild in that case. Text↔text
       // switches keep the fast in-place path.
-      if (isMapBuffer(prev) || isMapBuffer(node.buffer)) {
+      if (isSpecialBuffer(prev) || isSpecialBuffer(node.buffer)) {
         closeScrollbackRegion(node.id);
         resetPaneSearch(node.id);
         saveLayout();
@@ -320,7 +331,7 @@ export function createRenderer({
       setTimeout(() => scrollPaneToBottom(node.id), 0);
     });
     headerEl.appendChild(selectEl);
-    const paneIsMap = isMapBuffer(node.buffer);
+    const paneIsMap = isSpecialBuffer(node.buffer);
 
     const liveSplitBtn = document.createElement("button");
     liveSplitBtn.className = "pane-btn pane-live-split-btn";
@@ -513,6 +524,17 @@ export function createRenderer({
       searchCountEl,
       ansiUp: paneAnsiUp,
     };
+
+    if (node.buffer === PANELS_BUFFER) {
+      bodyEl.classList.add("pane-body_panels");
+      const view = new ScriptPanelsView((command) => { sendCommand(command, "lua-panel"); });
+      view.setFrame(lastPanelsFrame);
+      panelViews.set(node.id, view);
+      bodyEl.appendChild(view.root);
+      el.appendChild(bodyEl);
+      renderedPanes.set(node.id, pane);
+      return el;
+    }
 
     if (paneIsMap) {
       // Map pane: mount a MapPaneController (canvas + its own state) into the
@@ -2461,7 +2483,13 @@ export function createRenderer({
   }
 
   // Expose API
+  function handleScriptPanels(frame: PanelsFrame | null) {
+    lastPanelsFrame = frame;
+    panelViews.forEach((view) => view.setFrame(frame));
+  }
+
   return {
+    handleScriptPanels,
     appendCommandHint,
     addCommandHint,
     resolveCommandTrace,
