@@ -363,11 +363,9 @@ func formatLuaStatus(rep session.LuaReport, entries []session.LuaActivity, next,
 			fmt.Fprintf(&line, " <- line %q", e.Line)
 		}
 		line.WriteString("\n")
-		if act.Len()+line.Len() > budget {
+		// the first entry is always shown, so the cursor always moves on
+		if shown > 0 && act.Len()+line.Len() > budget {
 			cursor = entries[i-1].Seq
-			if i == 0 {
-				cursor = since
-			}
 			fmt.Fprintf(&act, "  … %d more entries not shown (output limit); call again with since=%d\n", len(entries)-i, cursor)
 			break
 		}

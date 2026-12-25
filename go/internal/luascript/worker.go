@@ -7,93 +7,93 @@ import (
 	"log"
 	"runtime/metrics"
 	"time"
+	"unsafe"
 
 	lua "github.com/yuin/gopher-lua"
 )
 
-// Every script's Lua state is driven by its own goroutine (worker). The engine
-// hands it one call at a time and waits:
+// Every script's Lua state is driven by its own goroutine (worker). Two rules
+// keep a script from ever holding the session hostage:
 //
-//   - the call's context has the time budget; the Lua VM checks it between
-//     instructions and the bounded string functions (strlib.go) inside their
-//     loops, so an ordinary overrun ends as a "time limit exceeded" error;
-//   - while waiting, the engine watches the heap: a call that allocates more
-//     than Options.MemLimit has its context cancelled (a s = s .. s loop stops
-//     after one more doubling);
-//   - if a call still has not returned budget + Options.HardGrace later (stuck
-//     in some Go code that does not look at the context), the script is
-//     abandoned: marked stopped, dropped from the engine, its API made inert.
-//     The engine lock is released; the stuck goroutine closes its state and
-//     exits whenever its call ends. No caller ever waits on it.
+// P1 — no lock waits on a script. The engine lock is held while the engine
+// waits for a call's result, but that wait always ends: the call's context
+// has the time budget (the Lua VM and the bounded library functions check
+// it), a watchdog cancels a call that allocates past Options.MemLimit, and a
+// hard timer (budget + Options.HardGrace) abandons a call stuck in Go code
+// that ignores the context. Nothing else is shared: there is no lock between
+// the engine and the worker at all.
 //
-// Lua API functions run on the worker; they touch engine state only under the
-// script's apiMu and only while the script is not abandoned, so a goroutine
-// that wakes up after being abandoned cannot race with the engine.
+//   - A script's Lua state and everything the Lua API writes (handlers,
+//     timers, stores, stats, rate buckets: the "worker-owned" fields of
+//     script) belong to the engine between calls and to the worker during
+//     a call; sending the request and receiving its result hand them over.
+//   - The API never writes engine state: it writes the call's callCtx
+//     (actions, gag, variables), which the engine merges when the call
+//     returns. What the API reads of the engine (the batch, the pending
+//     variables) is a copy made when the call starts.
+//   - Abandoning a script only sets an atomic flag. From then on the engine
+//     never touches the script's worker-owned fields; the stuck goroutine
+//     may still write them and its callCtx, which nobody reads, and closes
+//     the Lua state when its call finally returns.
+//
+// P2 — everything that walks or converts Lua values runs on the worker under
+// a call's budget and hard timer: watch snapshots and panel conversion
+// (convert.go, bounded in values and bytes too), tostring/__tostring in
+// print, and the kept-memory estimate.
 
 var (
 	errMemoryLimit = errors.New("memory limit")
 	errAbandoned   = errors.New("script abandoned")
 )
 
-type callReq struct {
-	ctx   context.Context
-	fn    *lua.LFunction
-	build func(L *lua.LState) []lua.LValue
-	done  chan callRes
+// callCtx is one call's view of the engine and what the call did.
+type callCtx struct {
+	inLine bool
+	gagged bool // the line was already hidden when the call started
+	batch  uint64
+	cause  string
+	vars   map[string]string // the engine's pending variables; never mutated
+	own    map[string]string // this call's setVar values
+	out    Output
 }
 
-type callRes struct {
-	vals []lua.LValue
-	err  error
+type callReq struct {
+	ctx  context.Context
+	cc   *callCtx
+	run  func(L *lua.LState) error
+	done chan error // buffered: a worker never blocks on an engine that left
 }
 
 func (sc *script) startWorker() {
-	sc.reqs = make(chan *callReq)
+	reqs := make(chan *callReq)
+	sc.reqs = reqs
 	L := sc.L
-	reqs := sc.reqs
 	go func() {
+		defer L.Close()
 		for req := range reqs {
-			req.done <- runCall(L, req)
-			if sc.isAbandoned() {
-				L.Close()
+			sc.cur = req.cc
+			err := runReq(L, req)
+			sc.cur = nil
+			req.done <- err
+			if sc.abandoned.Load() {
 				return
 			}
 		}
-		L.Close()
 	}()
 }
 
-func runCall(L *lua.LState, req *callReq) (res callRes) {
+func runReq(L *lua.LState, req *callReq) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("lua: panic in a script call: %v", r)
-			res = callRes{err: fmt.Errorf("internal error: %v", r)}
+			err = fmt.Errorf("internal error: %v", r)
 		}
 	}()
 	L.SetContext(req.ctx)
 	defer L.RemoveContext()
-	var args []lua.LValue
-	if req.build != nil {
-		args = req.build(L)
-	}
 	top := L.GetTop()
-	err := L.CallByParam(lua.P{Fn: req.fn, NRet: lua.MultRet, Protect: true}, args...)
-	if err == nil {
-		n := L.GetTop() - top
-		res.vals = make([]lua.LValue, n)
-		for i := 0; i < n; i++ {
-			res.vals[i] = L.Get(top + 1 + i)
-		}
-	}
-	L.SetTop(top)
-	res.err = err
-	return res
-}
-
-func (sc *script) isAbandoned() bool {
-	sc.apiMu.Lock()
-	defer sc.apiMu.Unlock()
-	return sc.abandoned
+	defer L.SetTop(top)
+	return req.run(L)
 }
 
 // heapAllocs is the process's cumulative heap allocation in bytes.
@@ -108,17 +108,31 @@ func heapAllocs() uint64 {
 
 const memPoll = 2 * time.Millisecond
 
-// call runs fn in sc's state under a time budget and the memory watchdog. A
-// limit hit counts toward stopping the script; any success resets that count.
-func (e *Engine) call(sc *script, budget time.Duration, fn *lua.LFunction, build func(L *lua.LState) []lua.LValue) ([]lua.LValue, bool) {
+type outcome int
+
+const (
+	outOK outcome = iota
+	outError
+	outTime
+	outMemory
+	outAbandoned
+	outNotRunning
+)
+
+// run hands f to sc's worker and waits for it under the time budget, the
+// memory watchdog and the hard timer. What the call's API did is merged into
+// the engine's output whenever the call returned.
+func (e *Engine) run(sc *script, budget time.Duration, f func(L *lua.LState) error) (outcome, error) {
 	if sc.state != StateLoaded || sc.reqs == nil {
-		return nil, false
+		return outNotRunning, nil
 	}
 	base, cancelCause := context.WithCancelCause(context.Background())
 	ctx, cancel := context.WithTimeout(base, budget)
 	defer cancel()
 	defer cancelCause(nil)
-	req := &callReq{ctx: ctx, fn: fn, build: build, done: make(chan callRes, 1)}
+	cc := &callCtx{inLine: e.inLine, gagged: e.out.Gag, batch: e.batch, cause: e.cause, vars: e.pendingVars}
+	req := &callReq{ctx: ctx, cc: cc, run: f, done: make(chan error, 1)}
+	sc.frozen = sc.stats
 	startAlloc := heapAllocs()
 	sc.reqs <- req
 	hard := time.NewTimer(budget + e.opts.HardGrace)
@@ -126,11 +140,11 @@ func (e *Engine) call(sc *script, budget time.Duration, fn *lua.LFunction, build
 	poll := time.NewTimer(memPoll)
 	defer poll.Stop()
 	memHit := false
-	var res callRes
+	var err error
 wait:
 	for {
 		select {
-		case res = <-req.done:
+		case err = <-req.done:
 			break wait
 		case <-poll.C:
 			if !memHit && heapAllocs()-startAlloc > e.opts.MemLimit {
@@ -140,44 +154,99 @@ wait:
 			poll.Reset(memPoll)
 		case <-hard.C:
 			e.abandonLocked(sc, budget+e.opts.HardGrace)
-			return nil, false
+			return outAbandoned, nil
 		}
 	}
-	if res.err != nil {
-		timedOut := ctx.Err() == context.DeadlineExceeded
-		switch {
-		case memHit:
-			e.limitHitLocked(sc, fmt.Sprintf("memory limit exceeded (more than %d MB allocated in one call) in %s", e.opts.MemLimit>>20, e.cause))
-		case timedOut:
-			e.limitHitLocked(sc, fmt.Sprintf("time limit exceeded (%v) in %s", budget, e.cause))
-		default:
-			sc.err = errText(res.err)
-			e.errorf(sc, "%s", sc.err)
-		}
-		return nil, false
+	e.mergeLocked(cc)
+	switch {
+	case err == nil:
+		return outOK, nil
+	case memHit:
+		return outMemory, err
+	case ctx.Err() == context.DeadlineExceeded:
+		return outTime, err
 	}
-	sc.timeouts = 0
-	e.maybeCheckRetainedLocked(sc)
-	return res.vals, true
+	return outError, err
 }
 
-func (e *Engine) limitHitLocked(sc *script, msg string) {
-	sc.stats.Timeouts++
-	sc.timeouts++
-	sc.err = msg
+func (e *Engine) mergeLocked(cc *callCtx) {
+	e.out.Actions = append(e.out.Actions, cc.out.Actions...)
+	if cc.out.Gag {
+		e.out.Gag = true
+	}
+	if len(cc.out.Vars) > 0 {
+		// copy on write: a call that started earlier may still hold the old map
+		nv := make(map[string]string, len(e.pendingVars)+len(cc.out.Vars))
+		for k, v := range e.pendingVars {
+			nv[k] = v
+		}
+		for _, v := range cc.out.Vars {
+			nv[v.Name] = v.Value
+		}
+		e.pendingVars = nv
+		e.out.Vars = append(e.out.Vars, cc.out.Vars...)
+	}
+}
+
+// call runs fn (args from build, made on the worker) and then post on its
+// results, also on the worker and within the same budget. Limit hits count
+// toward stopping the script; a success resets the counts.
+func (e *Engine) call(sc *script, budget time.Duration, fn *lua.LFunction, build func(L *lua.LState) []lua.LValue, post func(L *lua.LState, res []lua.LValue) error) bool {
+	oc, err := e.run(sc, budget, func(L *lua.LState) error {
+		var args []lua.LValue
+		if build != nil {
+			args = build(L)
+		}
+		top := L.GetTop()
+		if err := L.CallByParam(lua.P{Fn: fn, NRet: lua.MultRet, Protect: true}, args...); err != nil {
+			return err
+		}
+		if post == nil {
+			return nil
+		}
+		res := make([]lua.LValue, L.GetTop()-top)
+		for i := range res {
+			res[i] = L.Get(top + 1 + i)
+		}
+		return post(L, res)
+	})
+	switch oc {
+	case outOK:
+		sc.timeouts, sc.memHits = 0, 0
+		e.maybeCheckRetainedLocked(sc)
+		return true
+	case outTime:
+		sc.stats.Timeouts++
+		sc.timeouts++
+		e.limitHitLocked(sc, sc.timeouts, fmt.Sprintf("time limit exceeded (%v) in %s", budget, e.cause))
+	case outMemory:
+		// The watchdog sees the whole process's allocation, so another
+		// script or the server may have caused this one: it counts toward
+		// stopping only when it repeats.
+		sc.stats.Timeouts++
+		sc.memHits++
+		e.limitHitLocked(sc, sc.memHits, fmt.Sprintf("memory limit exceeded (more than %d MB allocated during one call) in %s", e.opts.MemLimit>>20, e.cause))
+	case outError:
+		e.setErr(sc, errText(err))
+		e.errorf(sc, "%s", sc.err)
+	}
+	return false
+}
+
+func (e *Engine) limitHitLocked(sc *script, inARow int, msg string) {
+	e.setErr(sc, msg)
 	e.errorf(sc, "%s", msg)
-	if sc.timeouts >= e.opts.MaxTimeouts {
-		e.stopLocked(sc, fmt.Sprintf("stopped after %d limit hits in a row (last: %s)", sc.timeouts, msg))
+	if inARow >= e.opts.MaxTimeouts {
+		e.stopLocked(sc, fmt.Sprintf("stopped after %d limit hits in a row (last: %s)", inARow, msg))
 	}
 }
 
-// abandonLocked gives up a script whose call did not return in time.
+// abandonLocked gives up a script whose call did not return in time. It
+// waits for nothing and never touches the script's worker-owned fields.
 func (e *Engine) abandonLocked(sc *script, waited time.Duration) {
-	sc.apiMu.Lock()
-	sc.abandoned = true
-	sc.apiMu.Unlock()
-	sc.stats.Timeouts++
-	sc.stats.Errors++
+	sc.abandoned.Store(true)
+	sc.frozen.Timeouts++
+	sc.frozen.Errors++
 	msg := fmt.Sprintf("hung: a call did not return within %v (stuck in a library call); the script is abandoned until the next reload", waited)
 	sc.state = StateStopped
 	sc.err = msg
@@ -187,21 +256,32 @@ func (e *Engine) abandonLocked(sc *script, waited time.Duration) {
 
 // --- retained memory ---
 
-const retainMaxNodes = 200_000
+// retainMaxNodes caps the values (tables, functions, table entries) one
+// script may keep, and the walk that counts them.
+const retainMaxNodes = 1_000_000
 
 // retainCheckEvery is how often a script's kept memory is estimated (a
 // variable for tests).
 var retainCheckEvery = 5 * time.Second
 
-// maybeCheckRetainedLocked estimates, every few seconds, how much the script
-// keeps (its globals, state and store tables, handlers and timers) and stops
-// it when that grows past Options.RetainLimit or retainMaxNodes values.
+// maybeCheckRetainedLocked estimates, every few seconds and on the worker,
+// how much the script keeps (its globals, state and store tables, handlers
+// and timers) and stops it when that grows past Options.RetainLimit or
+// retainMaxNodes values. A walk that does not finish in time is skipped.
 func (e *Engine) maybeCheckRetainedLocked(sc *script) {
-	if time.Since(sc.lastRetainCheck) < retainCheckEvery || sc.L == nil {
+	if time.Since(sc.lastRetainCheck) < retainCheckEvery {
 		return
 	}
 	sc.lastRetainCheck = time.Now()
-	bytes, nodes := retainedSize(sc)
+	var bytes uint64
+	var nodes int
+	oc, _ := e.run(sc, e.opts.LoadBudget, func(L *lua.LState) error {
+		bytes, nodes = retainedSize(L, sc)
+		return nil
+	})
+	if oc != outOK {
+		return
+	}
 	if nodes > retainMaxNodes || bytes > e.opts.RetainLimit {
 		e.stopLocked(sc, fmt.Sprintf("memory: the script keeps more than %d values or %d MB (about %d values, %d MB)",
 			retainMaxNodes, e.opts.RetainLimit>>20, nodes, bytes>>20))
@@ -209,18 +289,32 @@ func (e *Engine) maybeCheckRetainedLocked(sc *script) {
 }
 
 // retainedSize walks the values reachable from the script and estimates
-// their size, giving up past retainMaxNodes.
-func retainedSize(sc *script) (bytes uint64, nodes int) {
+// their size, stopping past retainMaxNodes. Runs on the worker.
+func retainedSize(L *lua.LState, sc *script) (bytes uint64, nodes int) {
 	seen := map[any]struct{}{}
+	seenStr := map[*byte]struct{}{}
+	ctx := L.Context()
+	over := func() bool {
+		return nodes > retainMaxNodes || (nodes&4095 == 0 && ctx != nil && ctx.Err() != nil)
+	}
+	str := func(s lua.LString) {
+		if len(s) >= 64 {
+			p := unsafe.StringData(string(s))
+			if _, ok := seenStr[p]; ok {
+				return
+			}
+			seenStr[p] = struct{}{}
+		}
+		bytes += uint64(len(s)) + 16
+	}
 	var visit func(v lua.LValue)
 	visit = func(v lua.LValue) {
-		if nodes > retainMaxNodes {
+		if over() {
 			return
 		}
 		switch x := v.(type) {
 		case lua.LString:
-			bytes += uint64(len(x)) + 16
-			nodes++
+			str(x)
 		case *lua.LTable:
 			if _, ok := seen[x]; ok {
 				return
@@ -229,8 +323,11 @@ func retainedSize(sc *script) (bytes uint64, nodes int) {
 			nodes++
 			bytes += 64
 			x.ForEach(func(k, val lua.LValue) {
-				bytes += 32
+				if over() {
+					return
+				}
 				nodes++
+				bytes += 40
 				visit(k)
 				visit(val)
 			})
@@ -254,7 +351,7 @@ func retainedSize(sc *script) (bytes uint64, nodes int) {
 			bytes += 64
 		}
 	}
-	visit(sc.L.G.Global)
+	visit(L.G.Global)
 	for _, t := range sc.stores {
 		visit(t)
 	}

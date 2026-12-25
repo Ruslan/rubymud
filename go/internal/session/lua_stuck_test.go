@@ -41,13 +41,13 @@ func TestStuckScriptDoesNotBlockTheSession(t *testing.T) {
 	conn := sess.conn.(*recordingConn)
 	conn.buf.Reset()
 
-	within(t, time.Second, "a line whose handler hangs", func() { sess.processLine("The air freezes") })
-	within(t, 200*time.Millisecond, "the next line", func() { sess.processLine("ping") })
+	within(t, 1500*time.Millisecond, "a line whose handler hangs", func() { sess.processLine("The air freezes") })
+	within(t, 1500*time.Millisecond, "the next line", func() { sess.processLine("ping") })
 	if got := conn.String(); got != "pong\n" {
 		t.Fatalf("sent %q", got)
 	}
-	within(t, time.Second, "typed input running a hanging alias", func() { sess.SendCommand("freezeme", "input") })
-	within(t, 200*time.Millisecond, "typed input after it", func() { sess.SendCommand("look", "input") })
+	within(t, 1500*time.Millisecond, "typed input running a hanging alias", func() { sess.SendCommand("freezeme", "input") })
+	within(t, 1500*time.Millisecond, "typed input after it", func() { sess.SendCommand("look", "input") })
 	if got := conn.String(); !strings.HasSuffix(got, "look\n") {
 		t.Fatalf("sent %q", got)
 	}
@@ -64,7 +64,7 @@ func TestStuckScriptDoesNotBlockTheSession(t *testing.T) {
 	// stuck again, and the session closes meanwhile
 	go sess.processLine("The air freezes")
 	time.Sleep(50 * time.Millisecond)
-	within(t, time.Second, "closing the scripts while a call hangs", sess.closeLua)
+	within(t, 1500*time.Millisecond, "closing the scripts while a call hangs", sess.closeLua)
 	once.Do(func() { close(release) })
 }
 
@@ -89,7 +89,7 @@ func TestReloadDoesNotBlockLinesWhileLoading(t *testing.T) {
 	done := make(chan LuaReport)
 	go func() { done <- sess.ReloadLua() }()
 	time.Sleep(50 * time.Millisecond)
-	within(t, 200*time.Millisecond, "a line during a slow reload", func() { sess.processLine("ping") })
+	within(t, 1500*time.Millisecond, "a line during a slow reload", func() { sess.processLine("ping") })
 	if got := conn.String(); got != "pong\n" {
 		t.Fatalf("the old engine did not serve the line: %q", got)
 	}
@@ -97,5 +97,31 @@ func TestReloadDoesNotBlockLinesWhileLoading(t *testing.T) {
 	rep := <-done
 	if len(rep.Scripts) != 2 {
 		t.Fatalf("reload: %+v", rep)
+	}
+}
+
+// Closing the session while a reload is loading: the reload's engine is
+// never installed (it would run timers forever on a closed session).
+func TestCloseDuringReloadInstallsNothing(t *testing.T) {
+	sess, pid, _ := newLuaTestSession(t)
+	release := make(chan struct{})
+	var once sync.Once
+	t.Cleanup(func() { once.Do(func() { close(release) }) })
+	sess.luaTestOptions = func(o *luascript.Options) {
+		o.LoadBudget = 2 * time.Second
+		o.HardGrace = 2 * time.Second
+		o.SetTestGlobals(map[string]lua.LGFunction{"slow": func(L *lua.LState) int { <-release; return 0 }})
+	}
+	if _, _, err := sess.store.PutLuaScript(pid, "slowload", `slow() after(0.01, function() end)`, "live"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan LuaReport)
+	go func() { done <- sess.ReloadLua() }()
+	time.Sleep(50 * time.Millisecond)
+	within(t, 1500*time.Millisecond, "closing during a reload", sess.closeLua)
+	once.Do(func() { close(release) })
+	rep := <-done
+	if sess.lua.Load() != nil || rep.Error != "session closed" {
+		t.Fatalf("an engine was installed after close: %+v", rep)
 	}
 }

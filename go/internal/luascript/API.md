@@ -203,27 +203,35 @@ Levels: `good`, `warn`, `bad`, `info` (the theme picks the colours).
 
 - **Time limit**: every call into Lua (a trigger handler, alias, timer,
   watcher, render) may run 50 ms, loading a script 500 ms. A script over the
-  limit is aborted with the error `time limit exceeded`. The pattern
-  functions (`string.find`, `match`, `gmatch`, `gsub`) obey the limit too and
-  also stop after 20 million matcher steps (`pattern/input too complex`).
-- **Memory**: one call may allocate at most 256 MB (a `s = s .. s` loop stops
-  with `memory limit exceeded`). `string.rep`, `string.gsub`, `string.format`
-  and `table.concat` refuse results over 1 MB, and `string.format` refuses
-  widths or precisions over 99. What a script keeps between calls (globals,
-  `state{}`/`store()` tables, handlers) is estimated every few seconds; over
-  200 000 values or 64 MB the script is stopped.
-- **Stops**: after 3 time or memory limit hits in a row the script is stopped
-  (`stopped` in the status, its handlers, timers and panels removed) until the
-  next reload. A call that still has not returned 750 ms after its limit
+  limit is aborted with the error `time limit exceeded`. This covers
+  everything the call does: library functions, `__tostring` run by
+  `print`, and turning a watch or panel value into data. The pattern
+  functions (`string.find`, `match`, `gmatch`, `gsub`) also stop after
+  20 million matcher steps (`pattern/input too complex`).
+- **Sizes**: `string.rep`, `string.gsub`, `string.format`, `table.concat`
+  and `print` refuse results over 1 MB; `string.format` refuses widths or
+  precisions over 99; `unpack` and `string.byte` return at most 8000 values.
+  A watch value or a panel's render result may hold at most 100 000 values
+  and 1 MB of text (a table that contains itself is shown as null).
+- **Memory**: the server cancels a call during which more than 256 MB is
+  allocated (a `s = s .. s` loop stops with `memory limit exceeded`). What a
+  script keeps between calls (globals, `state{}`/`store()` tables, handlers)
+  is estimated every few seconds; over 1 000 000 values or 64 MB the script
+  is stopped.
+- **Stops**: after 3 time-limit hits in a row, or 3 memory-limit hits in a
+  row, the script is stopped (`stopped` in the status, its handlers, timers
+  and panels removed) until the next reload. (The memory watchdog sees the
+  whole server, so a single hit may be someone else's; it only counts when
+  it repeats.) A call that still has not returned 750 ms after its limit
   (stuck in a library call) is abandoned: the script is stopped as `hung` and
-  the session goes on without waiting for it. A timer that re-arms itself
-  with no delay more than 10 000 times at one instant stops its script
-  (`timer storm`).
+  the session goes on without waiting for it. A script whose timers fire
+  more than 1000 times in one second (on the script clock: real time live,
+  the recorded time in `mud_lua_test`) is stopped (`timer storm`).
 - **Commands**: at most 10 `send()` per second per script, bursts up to 20;
   the excess is dropped and reported as an error. `echo()`: 20 per second,
   bursts up to 50. A command or a `setVar` value may be at most 4096 bytes; an
-  echo or error text over 16 KB is cut. Activity log entries keep 2 KB of
-  text.
+  echo over 16 KB is cut, an error message over 2 KB. Activity log entries
+  keep 2 KB of text.
 - Recursion depth is limited (deep recursion is an error, not a crash).
 - Repeated identical errors are printed at most once every 2 seconds per
   script (all are still in the activity log).
@@ -233,6 +241,8 @@ Levels: `good`, `warn`, `bad`, `info` (the theme picks the colours).
 Available: the base library (`pairs`, `ipairs`, `pcall`, `error`, `type`,
 `tostring`, `tonumber`, `select`, `setmetatable`, `rawget`, …), `string`,
 `table`, `math`, and `os.time`, `os.clock`, `os.date`, `os.difftime`.
+Lua 5.1 string patterns work as in the reference manual, the frontier
+pattern `%f[set]` included.
 
 Not available: `io`, `os.execute`/`remove`/`rename`/`exit`/`getenv`/…,
 `require`, `package`, `module`, `dofile`, `loadfile`, `load`, `loadstring`

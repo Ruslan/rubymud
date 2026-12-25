@@ -31,10 +31,9 @@ import (
 )
 
 const (
-	EOS      = -1
-	_UNKNOWN = -2
-	// rubymud: 50000 (was 1000000) keeps the matcher's Go stack small.
-	maxRecursionLevel = 50000
+	EOS               = -1
+	_UNKNOWN          = -2
+	maxRecursionLevel = 1000000
 )
 
 /* Error {{{ */
@@ -196,6 +195,7 @@ const (
 	opPSave
 	opBrace
 	opNumber
+	opFrontier // rubymud: %f[set]
 )
 
 type inst struct {
@@ -425,6 +425,12 @@ func parsePattern(sc *scanner, toplevel bool) *seqPattern {
 			case 'b':
 				sc.Next()
 				pat.Patterns = append(pat.Patterns, &bracePattern{sc.Next(), sc.Next()})
+			case 'f': // rubymud: the Lua 5.1 frontier pattern
+				sc.Next()
+				if sc.Peek() != '[' {
+					panic(newError(sc.CurrentPos(), "missing '[' after '%%f' in pattern"))
+				}
+				pat.Patterns = append(pat.Patterns, &frontierPattern{parseClass(sc, true)})
 			default:
 				sc.Restore()
 				pat.Patterns = append(pat.Patterns, &singlePattern{parseClass(sc, true)})
@@ -479,6 +485,11 @@ func parsePattern(sc *scanner, toplevel bool) *seqPattern {
 	}
 exit:
 	return pat
+}
+
+// frontierPattern is %f[set] (rubymud).
+type frontierPattern struct {
+	Class class
 }
 
 type iptr struct {
@@ -537,6 +548,8 @@ func compilePattern(p pattern, ps ...*iptr) []inst {
 		ptr.insts = append(ptr.insts, inst{opBrace, nil, pat.Begin, pat.End})
 	case *numberPattern:
 		ptr.insts = append(ptr.insts, inst{opNumber, nil, pat.N, -1})
+	case *frontierPattern:
+		ptr.insts = append(ptr.insts, inst{opFrontier, pat.Class, -1, -1})
 	}
 	if toplevel {
 		if p.(*seqPattern).MustTail {
@@ -628,6 +641,7 @@ redo:
 		}
 		count := 1
 		for sp = sp + 1; sp < len(src); sp++ {
+			b.step() // rubymud
 			if int(src[sp]) == inst.Operand2 {
 				count--
 			}
@@ -641,6 +655,21 @@ redo:
 			}
 		}
 		return false, sp, m
+	case opFrontier:
+		// the previous character (or \0 at the start) is not in the set,
+		// the current one (or \0 at the end) is
+		prev, cur := 0, 0
+		if sp > 0 {
+			prev = int(src[sp-1])
+		}
+		if sp < len(src) {
+			cur = int(src[sp])
+		}
+		if inst.Class.Matches(prev) || !inst.Class.Matches(cur) {
+			return false, sp, m
+		}
+		pc++
+		goto redo
 	case opNumber:
 		idx := inst.Operand1 * 2
 		if idx >= m.CaptureLength()-1 {
@@ -648,6 +677,7 @@ redo:
 		}
 		capture := src[m.Capture(idx):m.Capture(idx+1)]
 		for i := 0; i < len(capture); i++ {
+			b.step() // rubymud
 			if i+sp >= len(src) || capture[i] != src[i+sp] {
 				return false, sp, m
 			}
@@ -697,3 +727,60 @@ func Find(p string, src []byte, offset, limit, maxSteps int, stop func() bool) (
 }
 
 /* }}} */
+
+// Matcher finds the matches of one pattern in one subject one at a time
+// (gmatch, gsub), sharing one step budget. rubymud.
+type Matcher struct {
+	pat   *seqPattern
+	insts []inst
+	src   []byte
+	sp    int
+	done  bool
+	b     budget
+}
+
+// NewMatcher compiles p for src, starting at offset.
+func NewMatcher(p string, src []byte, offset, maxSteps int) (m *Matcher, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			if perr, ok := v.(*Error); ok {
+				err = perr
+			} else {
+				panic(v)
+			}
+		}
+	}()
+	pat := parsePattern(newScanner([]byte(p)), true)
+	return &Matcher{pat: pat, insts: compilePattern(pat), src: src, sp: offset, b: budget{steps: maxSteps}}, nil
+}
+
+// Next returns the next match, or nil at the end; stop (may be nil) is
+// polled every 1024 steps.
+func (m *Matcher) Next(stop func() bool) (md *MatchData, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			if perr, ok := v.(*Error); ok {
+				err = perr
+				m.done = true
+			} else {
+				panic(v)
+			}
+		}
+	}()
+	m.b.stop = stop
+	for !m.done && m.sp <= len(m.src) {
+		ok, nsp, ms := recursiveVM(&m.b, m.src, m.insts, 0, m.sp, 0)
+		m.sp++
+		if m.pat.MustHead {
+			m.done = true
+		}
+		if ok {
+			if m.sp < nsp {
+				m.sp = nsp
+			}
+			return ms, nil
+		}
+	}
+	m.done = true
+	return nil, nil
+}

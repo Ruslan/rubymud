@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	lua "github.com/yuin/gopher-lua"
@@ -280,41 +281,51 @@ type luaTimer struct {
 	fn  *lua.LFunction
 }
 
+// script is one loaded script. See worker.go for who may touch what.
 type script struct {
-	src      Source
-	L        *lua.LState
-	state    string
-	err      string
-	triggers []trigger
-	aliases  []alias
-	watchers []*watcher
-	panels   []panelDef
-	stores   map[string]*lua.LTable
-	timers   map[string]*luaTimer
-	autoID   int
-	cmds     bucket
-	echoes   bucket
-	timeouts int // consecutive
-	stats    Stats
+	src Source // immutable
 
-	// worker (worker.go): reqs feeds the goroutine that owns L; apiMu and
-	// abandoned guard the Lua API against a goroutine given up as hung.
+	// Engine-owned (under e.mu only).
+	state           string
+	err             string
+	timeouts        int // consecutive time-limit hits
+	memHits         int // consecutive memory-limit hits
 	reqs            chan *callReq
-	apiMu           sync.Mutex
-	abandoned       bool
+	abandoned       atomic.Bool // also read by the worker's API guard
+	frozen          Stats       // stats when the last call started (all an abandoned script shows)
 	lastRetainCheck time.Time
+	ran             bool // a handler ran in the current batch: watchers due
+	panelCache      []any
+	fireWindow      time.Time // timer storm detection
+	fireCount       int
+
+	// Worker-owned: the engine's between calls, the worker's during one,
+	// never the engine's again once the script is abandoned.
+	L            *lua.LState
+	cur          *callCtx // the call in progress (worker side)
+	triggers     []trigger
+	aliases      []alias
+	watchers     []*watcher
+	panels       []panelDef
+	stores       map[string]*lua.LTable
+	timers       map[string]*luaTimer
+	autoID       int
+	cmds         bucket
+	echoes       bucket
+	stats        Stats
+	panelsDirty  bool
+	lastErrEcho  time.Time
+	hadErrorEcho bool
+	paramMeta    *lua.LTable
 	// dryVars: a dry script's own setVar values, visible only to itself and
 	// only for the batch dryBatch.
 	dryVars  map[string]string
 	dryBatch uint64
-
-	ran          bool // a handler ran in the current batch: watchers due
-	panelsDirty  bool
-	panelCache   []any
-	lastErrEcho  time.Time
-	paramMeta    *lua.LTable
-	hadErrorEcho bool
 }
+
+// live reports whether the engine may touch sc's worker-owned fields and
+// run it.
+func (sc *script) live() bool { return sc.state == StateLoaded }
 
 // Engine runs the scripts of one session (or one mud_lua_test).
 type Engine struct {
@@ -335,8 +346,9 @@ type Engine struct {
 	renderPending bool
 	renderTimer   *time.Timer
 	tickTimer     *time.Timer
-	timerSeq      uint64
+	timerSeq      atomic.Uint64 // also advanced by workers (after())
 	closed        bool
+	dirty         bool // a script went away: its panels must leave the frame
 }
 
 // New makes an engine without scripts; Load adds them.
@@ -402,7 +414,8 @@ func (e *Engine) loadScript(sc *script) {
 	fn, err := sc.L.Load(strings.NewReader(sc.src.Code), sc.src.Name)
 	if err != nil {
 		sc.stats.Errors++
-		sc.state, sc.err = StateError, errText(withEOFLine(err, sc.src.Code))
+		sc.state = StateError
+		e.setErr(sc, errText(withEOFLine(err, sc.src.Code)))
 		e.add(sc, KindError, sc.err, false)
 		e.dropScriptLocked(sc)
 		return
@@ -410,7 +423,7 @@ func (e *Engine) loadScript(sc *script) {
 	sc.state = StateLoaded
 	sc.startWorker()
 	sc.lastRetainCheck = time.Time{} // check right after the load
-	if _, ok := e.call(sc, e.opts.LoadBudget, fn, nil); !ok {
+	if !e.call(sc, e.opts.LoadBudget, fn, nil, nil) {
 		// call reported the error (or stopped the script)
 		if sc.state == StateLoaded {
 			sc.state = StateError
@@ -428,17 +441,20 @@ func (e *Engine) loadScript(sc *script) {
 }
 
 // dropScriptLocked forgets a script's handlers and lets its state go: the
-// worker closes it (an abandoned worker when its stuck call ends).
+// worker closes it (an abandoned worker when its stuck call ends). It never
+// waits for the worker.
 func (e *Engine) dropScriptLocked(sc *script) {
+	sc.panelCache = nil
+	e.dirty = true
+	if sc.abandoned.Load() {
+		sc.reqs = nil // the worker leaves after its call; its fields are its own
+		return
+	}
 	sc.triggers, sc.aliases, sc.watchers, sc.panels = nil, nil, nil, nil
 	sc.timers = map[string]*luaTimer{}
-	sc.panelCache = nil
-	sc.panelsDirty = true
 	switch {
 	case sc.reqs != nil:
-		if !sc.abandoned {
-			close(sc.reqs)
-		}
+		close(sc.reqs)
 	case sc.L != nil:
 		sc.L.Close() // never started
 	}
@@ -446,13 +462,26 @@ func (e *Engine) dropScriptLocked(sc *script) {
 	sc.L = nil
 }
 
+// touched marks that sc ran in this batch (watchers and panels are due).
+func (sc *script) touched() {
+	if sc.live() {
+		sc.ran = true
+		sc.panelsDirty = true
+	}
+}
+
+// MaxErrorText caps a stored error (the status, an error action).
+const MaxErrorText = 2048
+
+func (e *Engine) setErr(sc *script, msg string) { sc.err = TruncateText(msg, MaxErrorText) }
+
 func (e *Engine) stopLocked(sc *script, reason string) {
 	if sc.state != StateLoaded {
 		return
 	}
 	sc.state = StateStopped
-	sc.err = reason
-	e.add(sc, KindStopped, reason, false)
+	e.setErr(sc, reason)
+	e.add(sc, KindStopped, sc.err, false)
 	e.dropScriptLocked(sc)
 }
 
@@ -468,7 +497,7 @@ func (e *Engine) OnLine(plain string) Output {
 		if sc.state != StateLoaded || len(sc.triggers) == 0 {
 			continue
 		}
-		for i := 0; i < len(sc.triggers) && sc.state == StateLoaded; i++ {
+		for i := 0; sc.live() && i < len(sc.triggers); i++ {
 			t := sc.triggers[i]
 			m := t.re.FindStringSubmatch(plain)
 			if m == nil {
@@ -488,9 +517,8 @@ func (e *Engine) OnLine(plain string) Output {
 				args.RawSetString("line", lua.LString(plain))
 				L.SetMetatable(args, meta)
 				return []lua.LValue{args}
-			})
-			sc.ran = true
-			sc.panelsDirty = true
+			}, nil)
+			sc.touched()
 		}
 	}
 	if fired {
@@ -574,9 +602,8 @@ func (e *Engine) RunAlias(name string, args []string, line string) (out Output, 
 			t.RawSetString("name", lua.LString(name))
 			L.SetMetatable(t, meta)
 			return []lua.LValue{t}
-		})
-		sc.ran = true
-		sc.panelsDirty = true
+		}, nil)
+		sc.touched()
 		if sc.src.Mode == ModeLive {
 			handled = true
 			break
@@ -619,8 +646,12 @@ func (e *Engine) NextTimer() (time.Time, bool) {
 	return tm.due, true
 }
 
-// maxFiresPerAdvance stops a timer that re-arms itself with no delay from
-// spinning forever inside one AdvanceTo.
+// maxTimerFiresPerSecond: a script whose timers fire more often (on the
+// engine clock: real live, virtual in mud_lua_test) is stopped. A timer
+// re-armed with after(0) would otherwise pin a core.
+const maxTimerFiresPerSecond = 1000
+
+// maxFiresPerAdvance ends one AdvanceTo whatever the scripts do.
 const maxFiresPerAdvance = 10000
 
 func (e *Engine) fireDueLocked(upTo time.Time) {
@@ -645,10 +676,18 @@ func (e *Engine) fireDueLocked(upTo time.Time) {
 			mc.Set(tm.due)
 		}
 		e.beginBatch("timer " + lua.LVAsString(tm.ret))
+		if now := e.clock.Now(); now.Sub(sc.fireWindow) >= time.Second {
+			sc.fireWindow, sc.fireCount = now, 0
+		}
+		sc.fireCount++
+		if sc.fireCount > maxTimerFiresPerSecond {
+			e.stopLocked(sc, fmt.Sprintf("timer storm: more than %d timer callbacks in one second (an after(0, f) that re-arms itself?)", maxTimerFiresPerSecond))
+			e.afterBatch(false)
+			continue
+		}
 		sc.stats.TimersFired++
-		e.call(sc, e.opts.CallBudget, tm.fn, nil)
-		sc.ran = true
-		sc.panelsDirty = true
+		e.call(sc, e.opts.CallBudget, tm.fn, nil, nil)
+		sc.touched()
 		e.afterBatch(false)
 	}
 }
@@ -731,8 +770,13 @@ func (e *Engine) Status() []ScriptStatus {
 	defer e.mu.Unlock()
 	out := make([]ScriptStatus, 0, len(e.scripts))
 	for _, sc := range e.scripts {
-		st := ScriptStatus{Name: sc.src.Name, Label: sc.src.label(), ProfileID: sc.src.ProfileID, Mode: sc.src.Mode, State: sc.state, Error: sc.err,
-			Triggers: len(sc.triggers), Timers: len(sc.timers), Stats: sc.stats}
+		st := ScriptStatus{Name: sc.src.Name, Label: sc.src.label(), ProfileID: sc.src.ProfileID, Mode: sc.src.Mode, State: sc.state, Error: sc.err}
+		if sc.abandoned.Load() {
+			st.Stats = sc.frozen
+			out = append(out, st)
+			continue
+		}
+		st.Triggers, st.Timers, st.Stats = len(sc.triggers), len(sc.timers), sc.stats
 		for _, a := range sc.aliases {
 			st.Aliases = append(st.Aliases, a.name)
 		}
@@ -781,8 +825,14 @@ func (e *Engine) take() Output {
 const MaxActionText = 16 << 10
 
 func (e *Engine) add(sc *script, kind Kind, text string, silent bool) {
-	e.out.Actions = append(e.out.Actions, Action{At: e.clock.Now(), Script: sc.src.label(), Name: sc.src.Name, ProfileID: sc.src.ProfileID,
-		Kind: kind, Text: TruncateText(text, MaxActionText), Cause: e.cause, Silent: silent})
+	e.addTo(&e.out, e.cause, sc, kind, text, silent)
+}
+
+// addTo appends an action to out: the engine's output, or (from the Lua API,
+// on the worker) the call's own.
+func (e *Engine) addTo(out *Output, cause string, sc *script, kind Kind, text string, silent bool) {
+	out.Actions = append(out.Actions, Action{At: e.clock.Now(), Script: sc.src.label(), Name: sc.src.Name, ProfileID: sc.src.ProfileID,
+		Kind: kind, Text: TruncateText(text, MaxActionText), Cause: cause, Silent: silent})
 }
 
 // TruncateText cuts s to at most max bytes (on a UTF-8 boundary) and says so.
@@ -798,6 +848,10 @@ func TruncateText(s string, max int) string {
 }
 
 func (e *Engine) errorf(sc *script, format string, args ...any) {
+	e.errorTo(&e.out, e.cause, sc, format, args...)
+}
+
+func (e *Engine) errorTo(out *Output, cause string, sc *script, format string, args ...any) {
 	sc.stats.Errors++
 	now := e.clock.Now()
 	silent := sc.hadErrorEcho && now.Sub(sc.lastErrEcho) < 2*time.Second
@@ -805,14 +859,17 @@ func (e *Engine) errorf(sc *script, format string, args ...any) {
 		sc.lastErrEcho = now
 		sc.hadErrorEcho = true
 	}
-	e.add(sc, KindError, fmt.Sprintf(format, args...), silent)
+	e.addTo(out, cause, sc, KindError, TruncateText(fmt.Sprintf(format, args...), MaxErrorText), silent)
 }
 
 func errText(err error) string {
+	var s string
 	if ae, ok := err.(*lua.ApiError); ok && ae.Object != nil {
-		return strings.TrimSpace(ae.Object.String())
+		s = ae.Object.String() // a string or number error value: no metamethods run
+	} else {
+		s = err.Error()
 	}
-	return strings.TrimSpace(err.Error())
+	return TruncateText(strings.TrimSpace(s), MaxErrorText)
 }
 
 // afterBatch runs the watchers of the scripts that ran, then renders panels
@@ -828,19 +885,26 @@ func (e *Engine) afterBatch(force bool) {
 		}
 		cause := e.cause
 		for _, w := range append([]*watcher(nil), sc.watchers...) {
-			if sc.state != StateLoaded {
+			if !sc.live() {
 				break
 			}
 			e.cause = cause + " watch"
-			res, ok := e.call(sc, e.opts.CallBudget, w.sel, nil)
+			var v lua.LValue = lua.LNil
+			var key string
+			ok := e.call(sc, e.opts.CallBudget, w.sel, nil, func(L *lua.LState, res []lua.LValue) error {
+				if len(res) > 0 {
+					v = res[0]
+				}
+				var err error
+				key, err = snapshot(L, v)
+				if err != nil {
+					return fmt.Errorf("watch: %v", err)
+				}
+				return nil
+			})
 			if !ok {
 				continue
 			}
-			var v lua.LValue = lua.LNil
-			if len(res) > 0 {
-				v = res[0]
-			}
-			key := snapshot(v)
 			if !w.primed {
 				w.primed, w.last = true, key
 				continue
@@ -848,7 +912,7 @@ func (e *Engine) afterBatch(force bool) {
 			if key != w.last {
 				old := w.last
 				w.last = key
-				e.call(sc, e.opts.CallBudget, w.fn, func(*lua.LState) []lua.LValue { return []lua.LValue{v, lua.LString(old)} })
+				e.call(sc, e.opts.CallBudget, w.fn, func(*lua.LState) []lua.LValue { return []lua.LValue{v, lua.LString(old)} }, nil)
 			}
 		}
 		e.cause = cause
@@ -886,8 +950,11 @@ func (e *Engine) flushPendingRenderIfDue() {
 }
 
 func (e *Engine) anyPanelsDirty() bool {
+	if e.dirty {
+		return true
+	}
 	for _, sc := range e.scripts {
-		if sc.panelsDirty {
+		if sc.live() && sc.panelsDirty {
 			return true
 		}
 	}
@@ -899,32 +966,43 @@ func (e *Engine) anyPanelsDirty() bool {
 func (e *Engine) renderLocked() {
 	e.lastRender = e.clock.Now()
 	e.renderPending = false
+	e.dirty = false
 	cause := e.cause
 	e.cause = "render"
 	panels := []any{}
 	for _, sc := range e.scripts {
-		if sc.panelsDirty && sc.state == StateLoaded {
+		if !sc.live() {
+			continue
+		}
+		if sc.panelsDirty {
 			cache := make([]any, 0, len(sc.panels))
 			for i, p := range sc.panels {
-				res, ok := e.call(sc, e.opts.CallBudget, p.render, nil)
+				var blocks any = []any{}
+				ok := e.call(sc, e.opts.CallBudget, p.render, nil, func(L *lua.LState, res []lua.LValue) error {
+					if len(res) == 0 {
+						return nil
+					}
+					g, err := toGo(L, res[0])
+					if err != nil {
+						return fmt.Errorf("panel %q: %v", p.name, err)
+					}
+					blocks = toBlocks(g)
+					return nil
+				})
 				if !ok {
 					if i < len(sc.panelCache) {
 						cache = append(cache, sc.panelCache[i]) // keep the last good one
 					}
 					continue
 				}
-				var blocks any = []any{}
-				if len(res) > 0 {
-					blocks = toBlocks(toGo(res[0]))
-				}
 				cache = append(cache, map[string]any{"name": p.name, "script": sc.src.Name, "blocks": blocks})
 			}
-			if sc.state == StateLoaded {
+			if sc.live() {
 				sc.panelCache = cache
+				sc.panelsDirty = false // a render that calls panel() does not re-render itself
 			}
 		}
-		sc.panelsDirty = false
-		if sc.state == StateLoaded {
+		if sc.live() {
 			panels = append(panels, sc.panelCache...)
 		}
 	}

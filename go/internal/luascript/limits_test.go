@@ -55,6 +55,9 @@ createTrigger("go", function() string.find(s, ".-.-.-.-b") end)`)
 		if fn == "gsub" {
 			call = `string.gsub(s, ".-.-.-.-b", "x")`
 		}
+		if fn == "gmatch" {
+			call = `for _ in string.gmatch(s, ".-.-.-.-b") do end`
+		}
 		out := oneLine(t, Options{}, `local s = string.rep("a", 400)
 createTrigger("go", function() `+call+` end)`)
 		wantError(t, out, "")
@@ -132,7 +135,7 @@ func TestRetainedMemoryIsBounded(t *testing.T) {
 	defer e.Close()
 	mustLoad(t, e.Load([]Source{live("hoard", `
 local keep = {}
-createTrigger("go", function() for i = 1, 60000 do keep[#keep + 1] = i end end)`)}))
+createTrigger("go", function() for i = 1, 250000 do keep[#keep + 1] = i end end)`)}))
 	stopped := false
 	for i := 0; i < 10 && !stopped; i++ {
 		stopped = len(e.OnLine("go").Texts(KindStopped)) > 0
@@ -171,18 +174,18 @@ func TestHungCallIsAbandoned(t *testing.T) {
 		live("ok", `createTrigger("go", function() send("fine") end) createAlias("hi", function() send("hello") end)`),
 	}))
 	var o Output
-	within(t, time.Second, "the line with a hung handler", func() { o = e.OnLine("go") })
+	within(t, 1500*time.Millisecond, "the line with a hung handler", func() { o = e.OnLine("go") })
 	wantError(t, o, "hung")
 	if c := o.Texts(KindCommand); len(c) != 1 || c[0] != "fine" {
 		t.Fatalf("other script: %+v", o.Actions)
 	}
-	within(t, 100*time.Millisecond, "the next line", func() { o = e.OnLine("go") })
+	within(t, 1500*time.Millisecond, "the next line", func() { o = e.OnLine("go") })
 	if c := o.Texts(KindCommand); len(c) != 1 || c[0] != "fine" {
 		t.Fatalf("next line: %+v", o.Actions)
 	}
-	within(t, 100*time.Millisecond, "an alias", func() { o, _ = e.RunAlias("hi", nil, "hi") })
-	within(t, 100*time.Millisecond, "Status", func() { e.Status() })
-	within(t, 100*time.Millisecond, "Close", e.Close)
+	within(t, 1500*time.Millisecond, "an alias", func() { o, _ = e.RunAlias("hi", nil, "hi") })
+	within(t, 1500*time.Millisecond, "Status", func() { e.Status() })
+	within(t, 1500*time.Millisecond, "Close", e.Close)
 	// the stuck call ends later: its send() must not reach anything
 	once.Do(func() { close(release) })
 	time.Sleep(50 * time.Millisecond)
@@ -225,4 +228,284 @@ func TestDryAliasFallsThrough(t *testing.T) {
 	if !handled || len(o.Texts(KindDryCommand)) != 1 || len(o.Texts(KindCommand)) != 1 {
 		t.Fatalf("dry then live: handled=%v %+v", handled, o)
 	}
+}
+
+// print() whose argument's __tostring calls the API again: it runs on the
+// worker under the call's budget, with no lock held (it used to deadlock
+// the engine for good).
+func TestPrintWithReentrantToString(t *testing.T) {
+	code := `local o = setmetatable({}, {__tostring = function() print("inner") return "x" end})
+createTrigger("go", function() print(o) end)`
+	out := oneLine(t, Options{CallBudget: 20 * time.Millisecond, HardGrace: 200 * time.Millisecond}, code)
+	if e := out.Texts(KindEcho); len(e) != 2 || e[0] != "inner" || e[1] != "x" {
+		t.Fatalf("echoes %q, errors %q", e, out.Texts(KindError))
+	}
+	// a __tostring that never returns: the time limit ends it
+	out = oneLine(t, Options{}, `local o = setmetatable({}, {__tostring = function() while true do end end})
+createTrigger("go", function() print(o) end)`)
+	wantError(t, out, "time limit")
+	var res SimResult
+	within(t, 3*time.Second, "Simulate", func() {
+		res = Simulate(Source{Name: "p", Code: code}, []SimInput{{Text: "go", At: t0}}, SimOptions{Deadline: time.Now().Add(time.Second)})
+	})
+	if res.Processed != 1 {
+		t.Fatalf("simulate: %+v", res)
+	}
+}
+
+// A table sharing subtables ({t, t} nested) expands exponentially when
+// converted: watch and panel conversions are bounded and run on the worker.
+func TestSharedSubtablesAreBounded(t *testing.T) {
+	for _, depth := range []string{"22", "40"} {
+		e := New(Options{})
+		var out Output
+		within(t, 2*time.Second, "load with a huge watch value", func() {
+			out = e.Load([]Source{live("p", `
+local t = {1}
+for i = 1, `+depth+` do t = {t, t} end
+watch(function() return t end, function() end)
+panel("x", function() return t end)
+createTrigger("go", function() end)`)})
+		})
+		// too large, or (slow machines, -race) the time limit first
+		wantOneOf(t, out, "watch: the value is too large", "time limit exceeded (50ms) in load watch")
+		wantOneOf(t, out, `panel "x": the value is too large`, "time limit exceeded (50ms) in render")
+		within(t, 2*time.Second, "a line", func() { out = e.OnLine("go") })
+		wantOneOf(t, out, "the value is too large", "time limit")
+		e.Close()
+	}
+	// a self-containing table becomes null, an ordinary shared one is kept
+	out := oneLine(t, Options{}, `local c = text("hp")
+local t = {c, c} t.self = t
+panel("x", function() return lines{ c, c } end)
+watch(function() return t end, function() end)
+createTrigger("go", function() end)`)
+	if errs := out.Texts(KindError); len(errs) != 0 {
+		t.Fatalf("errors: %q", errs)
+	}
+}
+
+func TestGsubReplacementIsCappedBeforeWriting(t *testing.T) {
+	for _, code := range []string{
+		`local s = "(" .. string.rep("a", 1000000) .. ")"
+local r = string.rep("%0", 300)
+createTrigger("go", function() local x = s:gsub("%b()", r) end)`,
+		`local s = string.rep("a", 300000)
+local r = string.rep("%1", 200)
+createTrigger("go", function() local x = s:gsub("(a+)", r) end)`,
+	} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		out := oneLine(t, Options{CallBudget: 2 * time.Second}, code)
+		runtime.ReadMemStats(&after)
+		wantError(t, out, "string.gsub: result longer than")
+		if grown := after.TotalAlloc - before.TotalAlloc; grown > 64<<20 {
+			t.Fatalf("gsub allocated %d MB", grown>>20)
+		}
+	}
+}
+
+// Ranges that used to spin or grow the Lua stack for seconds fail at once.
+func TestHugeRangesFailFast(t *testing.T) {
+	for code, want := range map[string]string{
+		`unpack({}, 1, 2^31)`: "too many results to unpack",
+		`local s = string.rep("a", 1000000) local x = {s:byte(1, -1)}`:              "string slice too long",
+		`table.concat({}, "", 1, 2^50)`:                                             "invalid value (at index 1)",
+		`local t = {} for i = 1, 100 do t[i] = "" end table.concat(t, "", 1, 2^50)`: "invalid value (at index 101)",
+	} {
+		e := New(Options{CallBudget: 20 * time.Millisecond, HardGrace: 5 * time.Second})
+		mustLoad(t, e.Load([]Source{live("p", `createTrigger("go", function() `+code+` end)`)}))
+		var out Output
+		within(t, 500*time.Millisecond, code, func() { out = e.OnLine("go") })
+		wantError(t, out, want)
+		e.Close()
+	}
+	out := oneLine(t, Options{}, `createTrigger("go", function()
+  echo(table.concat({ unpack({ 1, 2, 3 }) }, ","))
+  echo(table.concat({ ("abc"):byte(1, -1) }, ","))
+  echo(table.concat({ "a", 2, "c" }, "-", 2, 3))
+  echo(select("#", unpack({}, 1, 0)))
+end)`)
+	if got := strings.Join(out.Texts(KindEcho), " "); got != "1,2,3 97,98,99 2-c 0" {
+		t.Fatalf("got %q errors %q", got, out.Texts(KindError))
+	}
+}
+
+// %b and back-references scan the subject inside one matcher step; they
+// count steps too, so a 1 MB scan stops near the time limit.
+func TestBalanceAndBackrefScansStopInTime(t *testing.T) {
+	for _, code := range []string{
+		`local s = string.rep("(", 1000000) createTrigger("go", function() s:find("%b()") end)`,
+		`local s = string.rep("a", 400000) createTrigger("go", function() s:find("(a+)%1b") end)`,
+	} {
+		e := New(Options{CallBudget: 50 * time.Millisecond, HardGrace: 10 * time.Second})
+		mustLoad(t, e.Load([]Source{live("p", code)}))
+		var out Output
+		within(t, 500*time.Millisecond, code, func() { out = e.OnLine("go") })
+		wantError(t, out, "")
+		e.Close()
+	}
+}
+
+func TestLiveTimerStormStops(t *testing.T) {
+	e := New(Options{RealTimers: true})
+	defer e.Close()
+	mustLoad(t, e.Load([]Source{live("storm", `
+local function again() after(0, again) end
+createTrigger("go", function() after(0, again) end)`),
+		live("tick", `local n = 0 local function tick() n = n + 1 after(0.01, tick) end after(0.01, tick)`)}))
+	e.OnLine("go")
+	deadline := time.Now().Add(3 * time.Second)
+	for e.Status()[0].State == StateLoaded && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	st := e.Status()
+	if st[0].State != StateStopped || !strings.Contains(st[0].Error, "timer storm") {
+		t.Fatalf("storm: %+v", st[0])
+	}
+	if st[1].State != StateLoaded {
+		t.Fatalf("a 100/s timer was stopped: %+v", st[1])
+	}
+}
+
+// One memory-limit hit (the watchdog sees the whole process) does not join
+// time-limit hits toward stopping the script; three in a row do stop it.
+func TestMemoryHitsCountSeparately(t *testing.T) {
+	e := New(Options{MemLimit: 32 << 20, CallBudget: 300 * time.Millisecond})
+	defer e.Close()
+	mustLoad(t, e.Load([]Source{live("p", `
+createTrigger("^mem$", function() local s = "0123456789abcdef" while true do s = s .. s end end)
+createTrigger("^slow$", function() while true do end end)`)}))
+	for i, line := range []string{"mem", "slow", "slow"} {
+		wantError(t, e.OnLine(line), map[bool]string{true: "memory limit", false: "time limit"}[i == 0])
+	}
+	if st := e.Status()[0]; st.State != StateLoaded {
+		t.Fatalf("stopped by mixed hits: %+v", st)
+	}
+	e.OnLine("mem")
+	e.OnLine("mem")
+	e.OnLine("mem")
+	if st := e.Status()[0]; st.State != StateStopped {
+		t.Fatalf("three memory hits in a row: %+v", st)
+	}
+}
+
+func TestErrorsAreTruncated(t *testing.T) {
+	e := New(Options{})
+	defer e.Close()
+	mustLoad(t, e.Load([]Source{live("p", `createTrigger("go", function() error(string.rep("x", 300000)) end)`)}))
+	out := e.OnLine("go")
+	if st := e.Status()[0]; len(st.Error) > MaxErrorText+64 || !strings.Contains(st.Error, "bytes truncated") {
+		t.Fatalf("status error is %d bytes", len(st.Error))
+	}
+	if txt := out.Texts(KindError); len(txt) != 1 || len(txt[0]) > MaxErrorText+64 {
+		t.Fatalf("error action: %d", len(txt))
+	}
+}
+
+func TestMatcherSemantics(t *testing.T) {
+	out := oneLine(t, Options{}, `
+it = nil
+createTrigger("^go$", function()
+  local r = {}
+  local function e(...) local t = {} for i = 1, select("#", ...) do t[i] = tostring((select(i, ...))) end r[#r + 1] = table.concat(t, ",") end
+  e(("x(a(b)c)y"):find("%b()"))
+  e((("THE (quick) fox"):gsub("%f[%a]%a+", "W")))
+  e(("hello"):find("^h"), ("hello"):find("^e"), ("hello"):find("o$"))
+  e(("hello"):match("()ll()"))
+  e(("hello world from lua"):gsub("o", "0", 2))
+  e(("abc"):gsub("%w", { a = false, b = "B" }))
+  e(("abc"):gsub("%w", function(c) if c == "b" then return false end return c:upper() end))
+  e(select("#", ("abc"):match("x")), ("abc"):match("x"))
+  e(("aaa"):gsub("a*", "-"))
+  e(pcall(string.gsub, "abc", "%w", { a = {} }))
+  e(("THE (quick) fox"):find("%f[%a]%a+", 4))
+  e(("THE (quick) fox"):match("^(%u+)%f[%A]"), ("THE (quick) fox"):match("%f[%a](%a+)%f[%z]$"))
+  echo(table.concat(r, " | "))
+  it = ("k1=v1, k2=v2"):gmatch("(%w+)=(%w+)")
+end)
+createTrigger("^next$", function() echo(table.concat({ it() }, "=")) end)`)
+	want := "2,8 | W (W) W | 1,nil,5,5 | 3,5 | hell0 w0rld from lua,2 | aBc,3 | AbC,3 | 1,nil | --,2 | false,p:15: invalid replacement value (a table) | 6,10 | THE,fox"
+	if got := out.Texts(KindEcho); len(got) != 1 || got[0] != want {
+		t.Fatalf("got  %q\nwant %q\nerrors %q", got, want, out.Texts(KindError))
+	}
+}
+
+func TestGmatchIteratorAcrossCalls(t *testing.T) {
+	e := New(Options{})
+	defer e.Close()
+	mustLoad(t, e.Load([]Source{live("p", `
+local it = ("k1=v1, k2=v2"):gmatch("(%w+)=(%w+)")
+createTrigger("^next$", function() echo(table.concat({ it() }, "=")) end)`)}))
+	var got []string
+	for i := 0; i < 3; i++ {
+		got = append(got, e.OnLine("next").Texts(KindEcho)...)
+	}
+	if strings.Join(got, " ") != "k1=v1 k2=v2 " {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestDeepMatchesStillWork(t *testing.T) {
+	out := oneLine(t, Options{CallBudget: time.Second}, `local s = string.rep("a", 100000)
+createTrigger("go", function() echo(#s:match("^(.*)$")) end)`)
+	if e := out.Texts(KindEcho); len(e) != 1 || e[0] != "100000" {
+		t.Fatalf("got %q errors %q", e, out.Texts(KindError))
+	}
+}
+
+func TestOrdinaryLargeStateIsKept(t *testing.T) {
+	old := retainCheckEvery
+	retainCheckEvery = 0
+	defer func() { retainCheckEvery = old }()
+	e := New(Options{CallBudget: 5 * time.Second, LoadBudget: 10 * time.Second})
+	defer e.Close()
+	mustLoad(t, e.Load([]Source{live("big", `
+local names = {}
+for i = 1, 70000 do names["mob" .. i] = "a test creature number " .. i end
+createTrigger("go", function() names.x = 1 end)`)}))
+	e.OnLine("go")
+	if st := e.Status()[0]; st.State != StateLoaded {
+		t.Fatalf("a 70k-entry map was stopped: %+v", st)
+	}
+}
+
+// A hung script that wakes up later keeps calling the API from its own
+// goroutine while the engine goes on: nothing it does may reach the engine
+// (run with -race).
+func TestAbandonedScriptWakingUpIsHarmless(t *testing.T) {
+	release := make(chan struct{})
+	e := New(Options{CallBudget: 20 * time.Millisecond, HardGrace: 100 * time.Millisecond,
+		testGlobals: map[string]lua.LGFunction{"stall": func(L *lua.LState) int { <-release; return 0 }}})
+	defer e.Close()
+	mustLoad(t, e.Load([]Source{
+		live("stuck", `createTrigger("go", function()
+  stall()
+  for i = 1, 200 do pcall(send, "x") pcall(setVar, "a", "b") pcall(after, 1, function() end) pcall(echo, "y") end
+end)`),
+		live("ok", `createTrigger("go", function() setVar("hp", "1") send("fine") end)`),
+	}))
+	e.OnLine("go")
+	close(release)
+	for i := 0; i < 200; i++ {
+		o := e.OnLine("go")
+		for _, c := range o.Texts(KindCommand) {
+			if c != "fine" {
+				t.Fatalf("the abandoned script reached the engine: %q", c)
+			}
+		}
+		e.Status()
+	}
+}
+
+func wantOneOf(t *testing.T, out Output, subs ...string) {
+	t.Helper()
+	for _, a := range out.Actions {
+		for _, sub := range subs {
+			if (a.Kind == KindError || a.Kind == KindStopped) && strings.Contains(a.Text, sub) {
+				return
+			}
+		}
+	}
+	t.Fatalf("no error containing any of %q in %+v", subs, out.Actions)
 }

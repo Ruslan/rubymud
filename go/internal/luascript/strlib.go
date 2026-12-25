@@ -48,28 +48,96 @@ func installBoundedStringLib(L *lua.LState) {
 		}
 		return 1
 	})
+	set("byte", strByte)
 	tabT := L.GetGlobal("table").(*lua.LTable)
-	origConcat := tabT.RawGetString("concat").(*lua.LFunction)
-	tabT.RawSetString("concat", L.NewFunction(func(L *lua.LState) int {
-		t := L.CheckTable(1)
-		sep := L.OptString(2, "")
-		i := L.OptInt(3, 1)
-		j := L.OptInt(4, t.Len())
-		total := 0
-		for k := i; k <= j; k++ {
-			total += len(lua.LVAsString(t.RawGetInt(k))) + len(sep)
-			if total > MaxStringResult {
-				L.RaiseError("table.concat: result longer than %d bytes", MaxStringResult)
-			}
+	tabT.RawSetString("concat", L.NewFunction(tabConcat))
+	unpack := L.NewFunction(tabUnpack)
+	L.SetGlobal("unpack", unpack)
+	if tabT.RawGetString("unpack") != lua.LNil {
+		tabT.RawSetString("unpack", unpack)
+	}
+}
+
+// maxResults caps the values one call may return (unpack, string.byte), as
+// Lua 5.1's C stack limit does: a huge range would grow the Lua stack for
+// seconds before failing.
+const maxResults = 8000
+
+func tabConcat(L *lua.LState) int {
+	t := L.CheckTable(1)
+	sep := L.OptString(2, "")
+	i := L.OptInt(3, 1)
+	j := L.OptInt(4, t.Len())
+	ctx := L.Context()
+	var b strings.Builder
+	for k := i; k <= j && k >= i; k++ {
+		v := t.RawGetInt(k)
+		switch v.(type) {
+		case lua.LString, lua.LNumber:
+		default:
+			L.RaiseError("invalid value (at index %d) in table for 'concat'", k)
 		}
-		top := L.GetTop()
-		L.Push(origConcat)
-		for k := 1; k <= top; k++ {
-			L.Push(L.Get(k))
+		s := lua.LVAsString(v)
+		if b.Len()+len(s)+len(sep) > MaxStringResult {
+			L.RaiseError("table.concat: result longer than %d bytes", MaxStringResult)
 		}
-		L.Call(top, 1)
-		return 1
-	}))
+		b.WriteString(s)
+		if k < j {
+			b.WriteString(sep)
+		}
+		if k&4095 == 0 && ctx != nil && ctx.Err() != nil {
+			L.RaiseError("%v", ctx.Err())
+		}
+	}
+	L.Push(lua.LString(b.String()))
+	return 1
+}
+
+func tabUnpack(L *lua.LState) int {
+	t := L.CheckTable(1)
+	i := L.OptInt(2, 1)
+	j := L.OptInt(3, t.Len())
+	if i > j {
+		return 0
+	}
+	n := j - i + 1
+	if n <= 0 || n > maxResults {
+		L.RaiseError("too many results to unpack")
+	}
+	for k := i; k <= j; k++ {
+		L.Push(t.RawGetInt(k))
+	}
+	return n
+}
+
+func strByte(L *lua.LState) int {
+	str := L.CheckString(1)
+	l := len(str)
+	rel := func(p int) int {
+		if p < 0 {
+			p = l + p + 1
+		}
+		return p
+	}
+	i := rel(L.OptInt(2, 1))
+	j := rel(L.OptInt(3, i))
+	if i < 1 {
+		i = 1
+	}
+	if j > l {
+		j = l
+	}
+	if i > j {
+		return 0
+	}
+	n := j - i + 1
+	if n > maxResults {
+		L.RaiseError("string slice too long")
+	}
+	for k := i; k <= j; k++ {
+		L.Push(lua.LNumber(str[k-1]))
+	}
+	return n
 }
 
 // checkFormatWidths refuses widths and precisions over two digits, as Lua 5.1
@@ -217,17 +285,40 @@ func strMatch(L *lua.LState) int {
 	return pushCaptures(L, mds[0], str, true)
 }
 
+// ctxStop is the matcher's stop function for the call running now (a
+// gmatch iterator may be called in a later call than the one that made it).
+func ctxStop(L *lua.LState) func() bool {
+	ctx := L.Context()
+	if ctx == nil {
+		return nil
+	}
+	return func() bool { return ctx.Err() != nil }
+}
+
+func newMatcher(L *lua.LState, pattern, str string) *lpm.Matcher {
+	m, err := lpm.NewMatcher(pattern, []byte(str), 0, maxPatternSteps)
+	if err != nil {
+		L.RaiseError("%s", err.Error())
+	}
+	return m
+}
+
+func nextMatch(L *lua.LState, m *lpm.Matcher) *lpm.MatchData {
+	md, err := m.Next(ctxStop(L))
+	if err != nil {
+		L.RaiseError("%s", err.Error())
+	}
+	return md
+}
+
 func strGmatch(L *lua.LState) int {
 	str := L.CheckString(1)
-	pattern := L.CheckString(2)
-	mds := find(L, pattern, str, 0, -1)
-	pos := 0
+	m := newMatcher(L, L.CheckString(2), str)
 	L.Push(L.NewFunction(func(L *lua.LState) int {
-		if pos >= len(mds) {
+		md := nextMatch(L, m)
+		if md == nil {
 			return 0
 		}
-		md := mds[pos]
-		pos++
 		return pushCaptures(L, md, str, true)
 	}))
 	return 1
@@ -253,62 +344,60 @@ func strGsub(L *lua.LState) int {
 	L.CheckTypes(3, lua.LTString, lua.LTNumber, lua.LTTable, lua.LTFunction)
 	repl := L.Get(3)
 	limit := L.OptInt(4, -1)
-	mds := find(L, pat, str, 0, limit)
+	m := newMatcher(L, pat, str)
 	var b strings.Builder
-	last := 0
-	grow := func(s string) {
+	// every write is checked first: a "%0%0%0..." replacement must not build
+	// a huge string before the cap is noticed
+	write := func(s string) {
 		if b.Len()+len(s) > MaxStringResult {
 			L.RaiseError("string.gsub: result longer than %d bytes", MaxStringResult)
 		}
 		b.WriteString(s)
 	}
-	for _, md := range mds {
+	last, n := 0, 0
+	for limit < 0 || n < limit {
+		md := nextMatch(L, m)
+		if md == nil {
+			break
+		}
+		n++
 		start, end := md.Capture(0), md.Capture(1)
-		grow(str[last:start])
+		write(str[last:start])
 		whole := str[start:end]
-		var out string
-		keep := true
 		switch r := repl.(type) {
 		case lua.LString, lua.LNumber:
 			rs := lua.LVAsString(r)
-			var rb strings.Builder
 			for i := 0; i < len(rs); i++ {
 				c := rs[i]
-				if c == '%' && i+1 < len(rs) {
-					i++
-					if d := rs[i]; d >= '0' && d <= '9' {
-						if d == '0' {
-							rb.WriteString(whole)
-						} else {
-							rb.WriteString(captured(L, md, str, 2*int(d-'0')))
-						}
-					} else {
-						rb.WriteByte(d)
-					}
+				if c != '%' || i+1 == len(rs) {
+					write(rs[i : i+1])
 					continue
 				}
-				rb.WriteByte(c)
-				if rb.Len() > MaxStringResult {
-					L.RaiseError("string.gsub: result longer than %d bytes", MaxStringResult)
+				i++
+				switch d := rs[i]; {
+				case d == '0':
+					write(whole)
+				case d >= '1' && d <= '9':
+					write(captured(L, md, str, 2*int(d-'0')))
+				default:
+					write(rs[i : i+1])
 				}
 			}
-			out = rb.String()
 		case *lua.LTable:
-			key := captured(L, md, str, 2)
 			var v lua.LValue
 			if md.CaptureLength() > 2 && md.IsPosCapture(2) {
 				v = L.GetTable(r, lua.LNumber(md.Capture(2)))
 			} else {
-				v = L.GetField(r, key)
+				v = L.GetField(r, captured(L, md, str, 2))
 			}
 			if lua.LVIsFalse(v) {
-				keep = false
+				write(whole)
 			} else {
-				out = lua.LVAsString(v)
+				write(gsubValue(L, v))
 			}
 		case *lua.LFunction:
 			L.Push(r)
-			n := 0
+			k := 0
 			if md.CaptureLength() > 2 {
 				for i := 2; i < md.CaptureLength(); i += 2 {
 					if md.IsPosCapture(i) {
@@ -316,32 +405,37 @@ func strGsub(L *lua.LState) int {
 					} else {
 						L.Push(lua.LString(str[md.Capture(i):md.Capture(i+1)]))
 					}
-					n++
+					k++
 				}
 			} else {
 				L.Push(lua.LString(whole))
-				n = 1
+				k = 1
 			}
-			L.Call(n, 1)
+			L.Call(k, 1)
 			v := L.Get(-1)
 			L.Pop(1)
 			if lua.LVIsFalse(v) {
-				keep = false
+				write(whole)
 			} else {
-				out = lua.LVAsString(v)
+				write(gsubValue(L, v))
 			}
-		}
-		if keep {
-			grow(out)
-		} else {
-			grow(whole)
 		}
 		last = end
 	}
-	grow(str[last:])
+	write(str[last:])
 	L.Push(lua.LString(b.String()))
-	L.Push(lua.LNumber(len(mds)))
+	L.Push(lua.LNumber(n))
 	return 2
+}
+
+// gsubValue is a table or function replacement: a string or a number.
+func gsubValue(L *lua.LState, v lua.LValue) string {
+	switch v.(type) {
+	case lua.LString, lua.LNumber:
+		return lua.LVAsString(v)
+	}
+	L.RaiseError("invalid replacement value (a %s)", v.Type().String())
+	return ""
 }
 
 func strRep(L *lua.LState) int {

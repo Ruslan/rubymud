@@ -27,7 +27,7 @@ var removedGlobals = []string{
 // script API. No io, os.execute/remove/rename/exit/getenv, package/require,
 // debug or coroutine (a coroutine would escape the per-call time budget).
 func newSandbox(e *Engine, sc *script) *lua.LState {
-	L := lua.NewState(lua.Options{SkipOpenLibs: true, CallStackSize: 200, RegistrySize: 1024 * 4, RegistryMaxSize: 1024 * 256})
+	L := lua.NewState(lua.Options{SkipOpenLibs: true, CallStackSize: 200, RegistrySize: 1024 * 4, RegistryMaxSize: 1024 * 256, RegistryGrowStep: 1024})
 	for _, lib := range []struct {
 		name string
 		fn   lua.LGFunction
@@ -107,17 +107,22 @@ func installAPI(e *Engine, sc *script, L *lua.LState) {
 	paramMeta.RawSetString("__index", paramIdx)
 	sc.paramMeta = paramMeta
 
-	// Every API function runs under the script's apiMu and refuses to run
-	// for an abandoned script (worker.go).
+	// API functions run on the worker during a call. They write only the
+	// script's worker-owned fields and the call's callCtx (never engine
+	// state, see worker.go); an abandoned script's calls fail.
 	set := func(name string, fn lua.LGFunction) {
 		L.SetGlobal(name, L.NewFunction(func(L *lua.LState) int {
-			sc.apiMu.Lock()
-			defer sc.apiMu.Unlock()
-			if sc.abandoned {
+			if sc.cur == nil || sc.abandoned.Load() {
 				L.RaiseError("%v", errAbandoned)
 			}
 			return fn(L)
 		}))
+	}
+	emit := func(kind Kind, text string, silent bool) {
+		e.addTo(&sc.cur.out, sc.cur.cause, sc, kind, text, silent)
+	}
+	fail := func(format string, args ...any) {
+		e.errorTo(&sc.cur.out, sc.cur.cause, sc, format, args...)
 	}
 
 	set("state", func(L *lua.LState) int {
@@ -167,19 +172,19 @@ func installAPI(e *Engine, sc *script, L *lua.LState) {
 		text := L.CheckString(1)
 		for _, cmd := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
 			if len(cmd) > MaxCommandLength {
-				e.errorf(sc, "send: a command longer than %d bytes was dropped", MaxCommandLength)
+				fail("send: a command longer than %d bytes was dropped", MaxCommandLength)
 				continue
 			}
 			if !sc.cmds.take(e.clock.Now()) {
-				e.errorf(sc, "rate limit: send(%q) dropped (at most %g commands/s, burst %d)", cmd, e.opts.CommandRate, e.opts.CommandBurst)
+				fail("rate limit: send(%q) dropped (at most %g commands/s, burst %d)", cmd, e.opts.CommandRate, e.opts.CommandBurst)
 				continue
 			}
 			if sc.src.Mode == ModeDry {
 				sc.stats.DryCommands++
-				e.add(sc, KindDryCommand, cmd, false)
+				emit(KindDryCommand, cmd, false)
 			} else {
 				sc.stats.Commands++
-				e.add(sc, KindCommand, cmd, false)
+				emit(KindCommand, cmd, false)
 			}
 		}
 		return 0
@@ -187,36 +192,41 @@ func installAPI(e *Engine, sc *script, L *lua.LState) {
 	echo := func(text string) {
 		if !sc.echoes.take(e.clock.Now()) {
 			sc.stats.Errors++
-			e.add(sc, KindError, "rate limit: echo dropped", true)
+			emit(KindError, "rate limit: echo dropped", true)
 			return
 		}
 		sc.stats.Echoes++
-		e.add(sc, KindEcho, text, false)
+		emit(KindEcho, text, false)
 	}
 	set("echo", func(L *lua.LState) int {
 		echo(lua.LVAsString(L.CheckAny(1)))
 		return 0
 	})
 	set("print", func(L *lua.LState) int {
+		// __tostring runs Lua here: on the worker, under the call's budget
 		parts := make([]string, L.GetTop())
+		size := 0
 		for i := range parts {
 			parts[i] = L.ToStringMeta(L.Get(i + 1)).String()
+			if size += len(parts[i]); size > MaxStringResult {
+				L.RaiseError("print: text longer than %d bytes", MaxStringResult)
+			}
 		}
 		echo(strings.Join(parts, "\t"))
 		return 0
 	})
 	set("gag", func(L *lua.LState) int {
-		if !e.inLine {
+		if !sc.cur.inLine {
 			L.RaiseError("gag() works only in a trigger handler (or a watch it caused)")
 		}
 		sc.stats.Gags++
 		if sc.src.Mode == ModeDry {
-			e.add(sc, KindGag, "dry: the line is not hidden", false)
+			emit(KindGag, "dry: the line is not hidden", false)
 			return 0
 		}
-		if !e.out.Gag {
-			e.out.Gag = true
-			e.add(sc, KindGag, "line hidden", false)
+		if c := sc.cur; !c.gagged && !c.out.Gag {
+			c.out.Gag = true
+			emit(KindGag, "line hidden", false)
 		}
 		return 0
 	})
@@ -252,8 +262,7 @@ func installAPI(e *Engine, sc *script, L *lua.LState) {
 		if _, replacing := sc.timers[id]; !replacing && len(sc.timers) >= e.opts.MaxTimers {
 			L.RaiseError("after: too many pending timers (%d)", e.opts.MaxTimers)
 		}
-		e.timerSeq++
-		sc.timers[id] = &luaTimer{id: id, ret: ret, due: e.clock.Now().Add(time.Duration(sec * float64(time.Second))), seq: e.timerSeq, fn: fn}
+		sc.timers[id] = &luaTimer{id: id, ret: ret, due: e.clock.Now().Add(time.Duration(sec * float64(time.Second))), seq: e.timerSeq.Add(1), fn: fn}
 		L.Push(ret)
 		return 1
 	})
@@ -272,13 +281,18 @@ func installAPI(e *Engine, sc *script, L *lua.LState) {
 	})
 	set("getVar", func(L *lua.LState) int {
 		name := L.CheckString(1)
-		if sc.dryBatch == e.batch {
+		c := sc.cur
+		if sc.dryBatch == c.batch {
 			if v, ok := sc.dryVars[name]; ok {
 				L.Push(lua.LString(v))
 				return 1
 			}
 		}
-		if v, ok := e.pendingVars[name]; ok {
+		if v, ok := c.own[name]; ok {
+			L.Push(lua.LString(v))
+			return 1
+		}
+		if v, ok := c.vars[name]; ok {
 			L.Push(lua.LString(v))
 			return 1
 		}
@@ -304,23 +318,24 @@ func installAPI(e *Engine, sc *script, L *lua.LState) {
 		if len(value) > MaxCommandLength {
 			L.RaiseError("setVar %q: the value is longer than %d bytes", name, MaxCommandLength)
 		}
+		c := sc.cur
 		if sc.src.Mode == ModeDry {
 			// Visible to this script only, for this handler run: a dry
 			// write must never reach live scripts or the VM.
-			if sc.dryBatch != e.batch {
-				sc.dryVars, sc.dryBatch = map[string]string{}, e.batch
+			if sc.dryBatch != c.batch {
+				sc.dryVars, sc.dryBatch = map[string]string{}, c.batch
 			}
 			sc.dryVars[name] = value
 			sc.stats.DryCommands++
-			e.add(sc, KindDryCommand, fmt.Sprintf("setVar(%s, %s)", name, value), false)
+			emit(KindDryCommand, fmt.Sprintf("setVar(%s, %s)", name, value), false)
 			return 0
 		}
-		if e.pendingVars == nil {
-			e.pendingVars = map[string]string{}
+		if c.own == nil {
+			c.own = map[string]string{}
 		}
-		e.pendingVars[name] = value
-		e.out.Vars = append(e.out.Vars, VarSet{Script: sc.src.label(), Name: name, Value: value})
-		e.add(sc, KindVar, name+" = "+value, false)
+		c.own[name] = value
+		c.out.Vars = append(c.out.Vars, VarSet{Script: sc.src.label(), Name: name, Value: value})
+		emit(KindVar, name+" = "+value, false)
 		return 0
 	})
 	set("watch", func(L *lua.LState) int {

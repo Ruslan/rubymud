@@ -158,7 +158,10 @@ func (s *Session) ReloadLua() LuaReport {
 		return report
 	}
 	if len(srcs) == 0 {
-		if old := s.swapLua(nil); old != nil {
+		s.luaMu.Lock()
+		old := s.lua.Swap(nil)
+		s.luaMu.Unlock()
+		if old != nil {
 			old.Close()
 			s.broadcastMsg(ServerMsg{Type: "script_panels", Panels: json.RawMessage(`{"panels":[]}`)})
 		}
@@ -193,17 +196,21 @@ func (s *Session) ReloadLua() LuaReport {
 	if s.vm != nil {
 		s.vm.SetLuaAliases(s)
 	}
+	// the closed check and the swap are one step under luaMu, as is
+	// closeLua's swap: an engine is never installed after the close
 	s.luaMu.Lock()
 	closed := s.luaClosed
+	var old *luascript.Engine
+	if !closed {
+		old = s.lua.Swap(engine)
+	}
 	s.luaMu.Unlock()
+	close(published)
 	if closed {
-		close(published)
 		engine.Close()
 		report.Error = "session closed"
 		return report
 	}
-	old := s.swapLua(engine)
-	close(published)
 	if old != nil {
 		old.Close()
 	}
@@ -215,10 +222,6 @@ func (s *Session) ReloadLua() LuaReport {
 	report.Scripts = engine.Status()
 	report.Frame = json.RawMessage(engine.Frame())
 	return report
-}
-
-func (s *Session) swapLua(e *luascript.Engine) *luascript.Engine {
-	return s.lua.Swap(e)
 }
 
 func (l *luaActivityLog) nextSeqSnapshot() int64 {
@@ -577,8 +580,9 @@ func (s *Session) ScriptPanelsFrame() (ServerMsg, bool) {
 func (s *Session) closeLua() {
 	s.luaMu.Lock()
 	s.luaClosed = true
+	e := s.lua.Swap(nil)
 	s.luaMu.Unlock()
-	if e := s.lua.Swap(nil); e != nil {
+	if e != nil {
 		e.Close()
 	}
 }

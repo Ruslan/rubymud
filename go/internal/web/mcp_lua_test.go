@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"rubymud/go/internal/luascript"
+	"rubymud/go/internal/session"
 )
 
 func luaArgs(t *testing.T, v map[string]any) string {
@@ -238,5 +241,16 @@ func TestMCPLuaSameNameInTwoProfiles(t *testing.T) {
 	status := toolText(t, callTool(t, s, "mud_lua_status", fmt.Sprintf(`{"session_id":%d}`, sid)))
 	if !strings.Contains(status, "dup@Shared") || !strings.Contains(status, `dup@Shared echo "from shared"`) {
 		t.Fatalf("labels: %s", status)
+	}
+}
+
+// A huge script error in the header (and an entry that does not fit) must
+// not panic, and the cursor still moves past the first entry.
+func TestFormatLuaStatusHugeHeader(t *testing.T) {
+	rep := session.LuaReport{SessionID: 1, Scripts: []luascript.ScriptStatus{{Name: "x", Label: "x", State: luascript.StateError, Error: strings.Repeat("e", 300<<10)}}}
+	entries := []session.LuaActivity{{Seq: 1, Time: time.Now(), Script: "x", Kind: "error", Text: "boom"}, {Seq: 2, Time: time.Now(), Script: "x", Kind: "error", Text: "bang"}}
+	s := formatLuaStatus(rep, entries, 2, 0, time.UTC)
+	if len(s) > mcpLuaMaxOutput+64 || !strings.Contains(s, "cursor=1") {
+		t.Fatalf("len %d: %.300s", len(s), s)
 	}
 }
