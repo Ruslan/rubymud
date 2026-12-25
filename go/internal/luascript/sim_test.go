@@ -25,7 +25,7 @@ panel("Fight", function() return lines{ f.on and "fighting" or "idle" } end)
 	in := []SimInput{
 		{Text: "You attack the clay sentinel", At: t0},
 		{Text: "Group status: ok", At: t0.Add(1 * time.Second)},
-		{Text: "Group status: ok", At: t0.Add(2 * time.Second)},     // within 3 s of the last poll: gagged
+		{Text: "Group status: ok", At: t0.Add(2 * time.Second)},         // within 3 s of the last poll: gagged
 		{Text: "Group status: ok", At: t0.Add(5500 * time.Millisecond)}, // after the kick timer (3.9 s)
 		{Text: "tg mossling", At: t0.Add(6 * time.Second), Input: true},
 		{Text: "You attack the reed mossling", At: t0.Add(7 * time.Second)},

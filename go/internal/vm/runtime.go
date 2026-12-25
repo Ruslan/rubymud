@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"strings"
 	"time"
 
 	"rubymud/go/internal/storage"
@@ -243,6 +244,10 @@ func (v *VM) Aliases() []storage.AliasRule {
 // SetVariable sets a session variable the way #variable does (persisted, the
 // $var matchers rebuilt). Lua's setVar uses it.
 func (v *VM) SetVariable(name, value string) error {
+	name = strings.TrimSpace(name)
+	if err := storage.ValidateVariableName(name); err != nil {
+		return err
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.ensureFresh()

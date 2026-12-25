@@ -69,6 +69,13 @@ func (v *VM) evalStatement(stmt string, depth int, captures []string) []Result {
 		return nil
 	}
 
+	if v.previewing && strings.HasPrefix(stmt, "#") {
+		if len(captures) > 0 {
+			stmt = ExpandCaptures(stmt, captures)
+		}
+		return []Result{{Text: stmt + " (client command, not run in a preview)", Kind: ResultEcho, Depth: depth}}
+	}
+
 	if isExecCommand(stmt) {
 		return v.dispatchCommand(stmt, depth, captures)
 	}
@@ -111,6 +118,9 @@ func (v *VM) evalStatement(stmt string, depth int, captures []string) []Result {
 				aliasCaptures = append(aliasCaptures, args...)
 				return v.evalLine(a.Template, depth+1, aliasCaptures)
 			}
+		}
+		if res, ok := v.runLuaAlias(cmd, args, stmt, depth); ok {
+			return res
 		}
 	}
 
@@ -223,6 +233,8 @@ func (v *VM) dispatchCommand(input string, depth int, captures []string) []Resul
 		return v.cmdSend(rest, depth)
 	case "dtallow":
 		return cmdDTAllow(rest, depth)
+	case "lua":
+		return cmdLua(rest, depth)
 	case "woutput":
 		buffer, afterBuffer := splitBraceArg(rest)
 		text, _ := splitBraceArg(afterBuffer)

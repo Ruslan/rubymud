@@ -116,4 +116,8 @@ type VM struct {
 	compiledTriggers    []compiledTrigger
 	compiledHighlights  []compiledHighlight
 	compiledSubstitutes []compiledSubstitute
+	// luaAliases is the session's Lua alias hook (lua_hook.go), nil without.
+	luaAliases LuaAliases
+	// previewing: evalLine only expands (PreviewInput); nothing runs.
+	previewing bool
 }

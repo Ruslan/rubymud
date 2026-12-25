@@ -741,8 +741,15 @@ use the profile. `profile_id` is optional everywhere and defaults to the
 session's primary profile.
 
 A script's `mode` is `off` (not loaded), `dry` (runs on the live stream, but its
-commands and variable writes are only recorded as `dry_command`) or `live`. A
-new script is `dry` unless a mode is given.
+commands and variable writes are only recorded as `dry_command`, with the
+side-effect-free expansion typed input would give them) or `live`. A new script
+is `dry` unless a mode is given.
+
+Scripts can define aliases (`createAlias`): `mud_send_command` runs them like
+typed input when no VM alias of that name exists. `#lua reload` and
+`#lua status` are local client commands. A script may not change a death trap's
+safety-condition variable, the same rule as for `mud_send_command` and
+`mud_set_variable`.
 
 ### `mud_lua_help`
 

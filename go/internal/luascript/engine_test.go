@@ -316,9 +316,9 @@ end)`))
 	if c := o.Texts(KindCommand); len(c) != 1 || c[0] != "kick 3.9" || o.Actions[0].Cause != "timer kick" {
 		t.Fatalf("at 5s: %+v", o.Actions)
 	}
-	h.e.OnLine("start")                   // at 5 s: kick due 8.9 s
-	h.clock.Set(t0.Add(6 * time.Second))  //
-	h.e.OnLine("again")                   // replaces it: due 7 s
+	h.e.OnLine("start")                  // at 5 s: kick due 8.9 s
+	h.clock.Set(t0.Add(6 * time.Second)) //
+	h.e.OnLine("again")                  // replaces it: due 7 s
 	o = h.e.AdvanceTo(t0.Add(10 * time.Second))
 	if c := o.Texts(KindCommand); len(c) != 2 || c[0] != "first" || c[1] != "kick replaced" {
 		t.Fatalf("replace: %v", c)

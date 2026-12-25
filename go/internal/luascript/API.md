@@ -7,8 +7,8 @@ each profile's scripts by name. Every script has its own Lua state: globals,
 script never affects another.
 
 A script's top level runs once when it loads (session connect, `mud_lua_put`,
-`mud_lua_set_mode`, `mud_lua_reload`). There it registers handlers: triggers,
-watchers, panels, timers. Reloading resets all in-memory state and cancels
+`mud_lua_set_mode`, `mud_lua_reload`, `#lua reload`). There it registers
+handlers: triggers, aliases, watchers, panels, timers. Reloading resets all in-memory state and cancels
 pending timers.
 
 ## Modes
@@ -16,7 +16,7 @@ pending timers.
 | mode | what happens |
 |---|---|
 | `off`  | not loaded |
-| `dry`  | runs on the live stream, but `send()` and `setVar()` are only recorded as `dry_command` (and printed as `[lua dry] <script> would send: …`); `gag()` is recorded but the line stays visible. Panels and `echo()` work. |
+| `dry`  | runs on the live stream (triggers, aliases, timers), but `send()` and `setVar()` are only recorded as `dry_command` and printed as `[lua dry] <script> would send: cmd => expansion`. The expansion is what typed input would make of the command (aliases, `$variables`, `;` lists, speedwalk), computed without running anything: `#` client commands and script aliases in it are listed as "not run". `gag()` is recorded but the line stays visible. Panels and `echo()` work. |
 | `live` | acts |
 
 A new script saved through MCP is `dry` unless a mode is given. Recommended
@@ -53,11 +53,43 @@ Pattern syntax:
 Lua's own string patterns (`string.match`, `gmatch`, `gsub`) work inside
 handlers as usual.
 
+## Aliases
+
+```lua
+createAlias("mk", function(a) ... end)
+```
+
+Runs when the player types `mk goblin now` (or an agent sends it with
+`mud_send_command`, or a VM alias, a trigger or a script `send()` produces it).
+`a[1]`, `a[2]`, … are the words after the name (a `{…}` group is one
+word, as for VM aliases), `a.all` all of them joined with spaces, `a.line` the whole
+statement, `a.name` the alias name; `a:getParameter(n)` is `a[n]`. An alias may
+be one word, not starting with `#`.
+
+Order: an enabled VM alias (`#alias`, Settings) with the same name wins; the
+script alias runs only when no VM alias of that name exists (a warning is
+printed at load when a VM alias hides one). Among scripts the first loaded wins.
+The alias replaces the typed statement: what it `send()`s is expanded like typed
+input one level deeper, so `mk x;look` works, a script alias may call VM
+aliases and VM aliases may call it. The VM's expansion depth limit (10) also
+ends a loop (an alias that sends itself): the innermost statement is then sent
+as is. `gag()` is not available in an alias.
+
+## Client commands
+
+- `#lua reload` — reload this session's scripts (state and timers reset); load
+  errors are printed.
+- `#lua status` — one line per script: mode, state, counters, aliases, last
+  error.
+
+They never reach the MUD and work from the input line, VM aliases, triggers
+and `send()`.
+
 ## Acting
 
 | function | effect |
 |---|---|
-| `send(cmd)` | send a command. It goes through the same pipeline as typed input: aliases, `$variables`, `;` lists, speedwalk and `#` client commands (`#var`, `#group off x`, …). A text with newlines is several commands. Commands from a trigger handler are sent right after the line (like VM trigger commands, shown as a command hint on that line); commands from timers go through the session's command queue. |
+| `send(cmd)` | send a command. It goes through the same pipeline as typed input: VM and script aliases, `$variables`, `;` lists, speedwalk and `#` client commands (`#var`, `#group off x`, `#lua status`, …). A text with newlines is several commands. Commands from a trigger handler are sent right after the line (like VM trigger commands, shown as a command hint on that line); commands from an alias replace the typed statement; commands from timers go through the session's command queue. |
 | `echo(text)` | print a local line in the main window (ANSI allowed: `"\27[1;33mtext\27[0m"`) |
 | `print(...)` | `echo` of the arguments joined with tabs |
 | `gag()` | hide the current MUD line (only inside a trigger handler or a watcher it caused). The line is still stored in the log (hidden, as `#gag` does) and other triggers still see it. Use it so a status poll every few seconds does not flood the window. |
@@ -74,7 +106,13 @@ that caused it.
 | `setVar(name, value)` | set `$name` like `#var {name} {value}` (persisted, shared with aliases and triggers). The value is converted to a string. In `dry` mode it is only recorded. |
 
 A `setVar` is visible to `getVar` at once, in every script, for the rest of the
-handler; the VM sees it right after the handler returns.
+handler; the VM sees it right after the handler returns (in an alias: before the
+alias's commands are expanded, so `send("kick $t1")` after `setVar("t1", …)`
+uses the new value).
+
+A death trap's safety-condition variable (see the map's death traps) can only
+be changed by the player: a script's `setVar` or `send("#var …")` of it is
+refused and reported, as for an agent's `mud_send_command`.
 
 ## Time and timers
 
@@ -182,7 +220,8 @@ after 8 s" or "poll at most every 3 s" behave as in the recorded fight), and due
 timers fire between lines. Input: `lines` (invented lines, optionally with
 `at`), `log` (stored MUD output between two times) or `output` (a range of log
 entry ids; only server output, never your own commands or echoes). Lines with
-`input: true` are typed by the player and run script aliases. The result lists
+`input: true` are typed by the player and run script aliases (in a test there
+is no VM: an alias's `send()` is captured as written, not expanded). The result lists
 every line or timer that made the script do something, totals, errors, final
 variables and the final panels frame. `vars` seeds `getVar()`.
 

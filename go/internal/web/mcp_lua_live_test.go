@@ -179,3 +179,22 @@ end)`
 		t.Fatalf("live status: %s", status)
 	}
 }
+
+// An agent's mud_send_command runs a script alias like typed input; #lua
+// commands stay local.
+func TestMCPSendCommandRunsLuaAlias(t *testing.T) {
+	s, sid, mud := setupLiveLuaServer(t)
+	src := `createAlias("salute", function(a) setVar("saluted", a[1]) ; send("bow to $saluted") end)`
+	if res := callTool(t, s, "mud_lua_put", luaArgs(t, map[string]any{"session_id": sid, "name": "salute", "source": src, "mode": "live"})); res["isError"] == true {
+		t.Fatal(toolText(t, res))
+	}
+	mud.push(t, "Welcome to the test hall.") // the client is connected and reading
+	res := callTool(t, s, "mud_send_command", luaArgs(t, map[string]any{"session_id": sid, "command": "salute Tilda;#lua status", "sync": 0}))
+	if res["isError"] == true {
+		t.Fatal(toolText(t, res))
+	}
+	waitFor(t, "the alias command at the MUD", func() bool { return strings.Contains(mud.received(), "bow to Tilda\n") })
+	if strings.Contains(mud.received(), "#lua") || strings.Contains(mud.received(), "salute") {
+		t.Fatalf("the MUD got %q", mud.received())
+	}
+}

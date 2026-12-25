@@ -4,7 +4,9 @@
 `go/internal/luascript`, справочник API — `go/internal/luascript/API.md`).
 Скрипты хранятся в `lua_scripts` по профилям, режимы off/dry/live, своё
 Lua-состояние на скрипт, лимит времени на вызов и частоты команд, `gag()`,
-журнал активности сессии, MCP-инструменты `mud_lua_*` (см. `docs/mcp.md`).
+журнал активности сессии, MCP-инструменты `mud_lua_*` (см. `docs/mcp.md`),
+`mud_lua_test` на виртуальных часах, таймеры `after`/`cancel`, алиасы
+`createAlias` (после алиасов VM), `getVar`/`setVar`, `#lua reload|status`.
 `store()` пока только в памяти; `derived`, `on(...)`, `logs.find` не сделаны.
 Ниже — исходный план 2026-12-15. Дополняет
 [`lua-tortilla-compat.md`](lua-tortilla-compat.md) (API v1) и гипотезу про Lua

@@ -22,13 +22,15 @@ func (s *Session) runLocalResult(res vm.Result) []string {
 		}
 		queryKey, queryValue := webFetchArgs(res.Args)
 		return s.runLocalWebFetch(res.Text, queryKey, queryValue)
+	case vm.ResultLua:
+		return s.runLuaClientCommand(res.Text)
 	default:
 		return nil
 	}
 }
 
 func isLocalResultKind(kind vm.ResultKind) bool {
-	return kind == vm.ResultExec || kind == vm.ResultWebFetch
+	return kind == vm.ResultExec || kind == vm.ResultWebFetch || kind == vm.ResultLua
 }
 
 // localError is a #exec/#webfetch refusal authored by RubyMUD. It is built

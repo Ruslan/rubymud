@@ -4,6 +4,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"rubymud/go/internal/storage"
+	"rubymud/go/internal/vm"
+
+	"github.com/glebarez/sqlite"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 type msgSink struct {
@@ -42,14 +51,34 @@ func (m *msgSink) panels() []string {
 	return out
 }
 
+// newLuaTestSession is a session on the real schema (storage migrations), so
+// the death-trap variable guard reads real (empty) map tables.
 func newLuaTestSession(t *testing.T) (*Session, int64, *msgSink) {
 	t.Helper()
-	store, sess, profileID, _ := newSubTestSession(t)
+	db, err := gorm.Open(sqlite.Open("file:"+uuid.New().String()+"?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.MigrateForTest(db); err != nil {
+		t.Fatal(err)
+	}
+	store := storage.NewTestStore(db)
+	rec, err := store.CreateSession("lua", "localhost", 4000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := store.CreateProfile("Main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddProfileToSession(rec.ID, profile.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	sess := &Session{sessionID: rec.ID, conn: &recordingConn{}, store: store, vm: vm.New(store, rec.ID), clients: map[int]clientSink{}}
 	sink := &msgSink{}
 	sess.AttachClient("lua-test", sink.add)
 	t.Cleanup(sess.closeLua)
-	_ = store
-	return sess, profileID, sink
+	return sess, profile.ID, sink
 }
 
 func TestLuaDBScriptSendsCommandAttributedToLine(t *testing.T) {
@@ -89,7 +118,7 @@ func TestLuaGagHidesLineButStoresIt(t *testing.T) {
 	if strings.Contains(out, "Party status") || !strings.Contains(out, "summary") || !strings.Contains(out, "A visible line") {
 		t.Fatalf("broadcast: %q", out)
 	}
-	logs, err := sess.store.RecentLogs(1, 20)
+	logs, err := sess.store.RecentLogs(sess.sessionID, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,3 +205,5 @@ func TestLuaReloadClearsPanels(t *testing.T) {
 		t.Fatalf("panels after delete: %v", p)
 	}
 }
+
+func timeAfter(sec int) <-chan time.Time { return time.After(time.Duration(sec) * time.Second) }
