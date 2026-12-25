@@ -280,3 +280,72 @@ func (s *Store) LogRangeBeforeAcrossArchives(sessionID int64, buffer string, bef
 	}
 	return out, set.report(), nil
 }
+
+// MudLine is one line of server output, for replaying a stretch of a session
+// through a script (mud_lua_test).
+type MudLine struct {
+	ID   int64
+	Text string // plain text
+	At   time.Time
+}
+
+// mudReplaySQL selects genuine server output in its canonical buffer (no
+// local echoes, sent-command rows or second-buffer copies) that a script saw
+// live: a line hidden by a #gag rule never reached Lua, a line a script hid
+// with gag() did.
+const mudReplaySQL = "source_type = 'mud' AND (source_id IS NULL OR source_id NOT LIKE 'copy:%') AND raw_text <> '' AND " +
+	"NOT EXISTS (SELECT 1 FROM log_overlays gag WHERE gag.log_entry_id = log_entries.id AND gag.overlay_type = 'gag' AND gag.source_type <> 'lua_script')"
+
+// StreamMudLines calls fn for the server output lines between from and to
+// (inclusive, zero: unbounded) and with ids in [fromID, toID] (0: unbounded),
+// in time order, archives included, at most limit lines (0: no limit).
+// truncated reports that the limit cut the range.
+func (s *Store) StreamMudLines(sessionID int64, from, to SQLiteTime, fromID, toID int64, limit int, fn func(MudLine) error) (report ArchiveReadReport, truncated bool, err error) {
+	n := 0
+	report, err = s.forEachLogSourceInRange(from, to, func(src logSource) (bool, error) {
+		if limit > 0 && n >= limit {
+			return false, nil
+		}
+		q := src.db.Model(&LogRecord{}).Select("id, plain_text, created_at").
+			Where("session_id = ?", sessionID).Where(mudReplaySQL)
+		if !from.Time.IsZero() {
+			q = q.Where("created_at >= ?", from)
+		}
+		if !to.Time.IsZero() {
+			q = q.Where("created_at <= ?", to)
+		}
+		if fromID > 0 {
+			q = q.Where("id >= ?", fromID)
+		}
+		if toID > 0 {
+			q = q.Where("id <= ?", toID)
+		}
+		if cond, args := src.mainFilter(""); cond != "" {
+			q = q.Where(cond, args...)
+		}
+		if limit > 0 {
+			q = q.Limit(limit - n + 1)
+		}
+		rows, err := q.Order("created_at ASC, id ASC").Rows()
+		if err != nil {
+			return true, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var record LogRecord
+			if err := src.db.ScanRows(rows, &record); err != nil {
+				return true, err
+			}
+			if limit > 0 && n >= limit {
+				truncated = true
+				return false, nil
+			}
+			n++
+			if err := fn(MudLine{ID: record.ID, Text: record.PlainText, At: record.CreatedAt.Time}); err != nil {
+				return false, err
+			}
+		}
+		return true, rows.Err()
+	})
+	return report, truncated, err
+}

@@ -22,7 +22,7 @@ when changing the shipped tool surface, endpoint behavior, or security model.
 The endpoint is optional, `POST /mcp`, Streamable HTTP request/response. It is
 not SSE, browser CORS, or a WebSocket MCP transport. `initialize` creates an
 opaque `Mcp-Session-Id`; the id carries only best-effort continuity state, not
-authentication. The listed surface currently contains 43 tools. `mud_room` is
+authentication. The listed surface currently contains 44 tools. `mud_room` is
 a handler-only compatibility alias for `mud_look_map`, not a `tools/list` item.
 
 ## Invariants

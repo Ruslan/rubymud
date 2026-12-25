@@ -181,8 +181,10 @@ captured, time is virtual and follows the input lines' timestamps (so "retry
 after 8 s" or "poll at most every 3 s" behave as in the recorded fight), and due
 timers fire between lines. Input: `lines` (invented lines, optionally with
 `at`), `log` (stored MUD output between two times) or `output` (a range of log
-entry ids). The result lists every line that made the script do something,
-totals, errors and the final panels frame.
+entry ids; only server output, never your own commands or echoes). Lines with
+`input: true` are typed by the player and run script aliases. The result lists
+every line or timer that made the script do something, totals, errors, final
+variables and the final panels frame. `vars` seeds `getVar()`.
 
 ## Worked example
 

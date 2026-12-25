@@ -258,6 +258,7 @@ The following block is intentionally machine-checked against `tools/list`.
 - `mud_lua_delete`
 - `mud_lua_reload`
 - `mud_lua_status`
+- `mud_lua_test`
 <!-- MCP-TOOL-INVENTORY: end -->
 
 `mud_room` is an accepted compatibility alias for `mud_look_map`; it is not
@@ -790,3 +791,31 @@ counters, the activity entries after the `since` cursor (command,
 `dry_command`, echo, gag, var, error, load, stopped; each with time, script,
 cause and the MUD line that caused it; the last 300 are kept), the current
 panels frame as JSON and the cursor to pass next time.
+
+### `mud_lua_test`
+
+Runs one script (saved `name`, or inline `source`) in a fresh isolated engine
+with no MUD or session connection: `send()` is only captured, variables come
+from the optional `vars` object. Exactly one input:
+
+- `lines`: strings, or `{text, at, input}` objects. `at` is an ISO-8601 time or
+  seconds after the first line; lines without `at` come `line_interval` seconds
+  (default 0.1) after the previous one. `input:true` makes it a line the player
+  types (it runs a script alias).
+- `log`: `{session_id, from, to}` — stored MUD output between two times
+  (inclusive, archives included).
+- `output`: `{session_id, from_id, to_id}` — stored MUD output by log entry id.
+
+Recorded input contains only genuine server output in its own buffer: local
+echoes, copies in other buffers and lines hidden by a `#gag` rule (which a live
+script never sees) are left out; a line a script hid with `gag()` is kept. At
+most 20,000 lines are read (a note says when the range was cut).
+
+Time is virtual: `os.time`, `os.clock`, `os.date`, `now()`, the frame throttle,
+the rate limits and `after()` timers follow the input timestamps, and due timers
+fire between lines in time order (after the last line up to `run_until`, an
+ISO time or seconds after the first line). Optional `stop_after_errors` ends the
+run early; `max_trace` (default 300, max 2000) bounds the trace. The result lists
+lines processed, the trace of inputs and timers that did something (time,
+line, commands, echoes, gag, variable writes, errors), totals, the script state,
+final variables and the final panels frame.

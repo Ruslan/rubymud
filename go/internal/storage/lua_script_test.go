@@ -93,3 +93,51 @@ func TestLuaScriptsDeletedWithProfile(t *testing.T) {
 		t.Fatalf("scripts survived their profile: %+v", list)
 	}
 }
+
+func TestStreamMudLinesFeedsOnlyServerOutputALuaScriptSaw(t *testing.T) {
+	s := newProfileTestStore(t)
+	sess, _ := s.CreateSession("test", "localhost", 4000)
+	mud := func(text string, overlays ...LogOverlay) int64 {
+		id, err := s.AppendLogEntryWithOverlays(sess.ID, "main", text, text, overlays)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first := mud("A quiet test hall.")
+	if _, err := s.AppendLogEntry(sess.ID, "main", "local echo", "local echo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AppendCopiedMudLogEntryWithOverlays(sess.ID, "chat", "A quiet test hall.", "A quiet test hall.", first, nil); err != nil {
+		t.Fatal(err)
+	}
+	mud("spam from a gag rule", LogOverlay{OverlayType: "gag", SourceType: "substitute_rule", SourceID: "1"})
+	mud("Group status: hidden by a script", LogOverlay{OverlayType: "gag", SourceType: "lua_script", SourceID: "poll"})
+	last := mud("The lamp flickers.")
+
+	var got []string
+	_, truncated, err := s.StreamMudLines(sess.ID, SQLiteTime{}, SQLiteTime{}, first, last, 0, func(l MudLine) error {
+		got = append(got, l.Text)
+		if l.At.IsZero() {
+			t.Fatal("line without time")
+		}
+		return nil
+	})
+	if err != nil || truncated {
+		t.Fatal(err, truncated)
+	}
+	want := []string{"A quiet test hall.", "Group status: hidden by a script", "The lamp flickers."}
+	if len(got) != len(want) {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %q want %q", got, want)
+		}
+	}
+	got = nil
+	_, truncated, _ = s.StreamMudLines(sess.ID, SQLiteTime{}, SQLiteTime{}, 0, 0, 2, func(l MudLine) error { got = append(got, l.Text); return nil })
+	if len(got) != 2 || !truncated {
+		t.Fatalf("limit: %q %v", got, truncated)
+	}
+}

@@ -69,6 +69,27 @@ func mcpLuaToolSchemas(sessionIDProp map[string]any) []any {
 			"description": "Lua activity of a live session since a cursor: every command, dry_command, echo, gag, var, error, load and stopped entry with its script, cause and the MUD line that caused it (ring of the last 300); per-script state (loaded/error/stopped, mode, counters) and the current panels frame (JSON). Pass the returned cursor as since next time.",
 			"inputSchema": obj(map[string]any{"session_id": sessionIDProp, "since": map[string]any{"type": "integer", "minimum": 0, "description": "Activity cursor from the previous call (0: all retained entries)."}}),
 		},
+		map[string]any{
+			"name":        "mud_lua_test",
+			"description": "Run a Lua script in a fresh isolated engine with no MUD or session connection: send() is only captured. Input is one of lines (strings or {text, at, input}), log {session_id, from, to} (stored MUD output by date, archives included) or output {session_id, from_id, to_id} (log entry ids). Time is virtual: os.time/os.clock/os.date/now() and after() timers follow each line's timestamp, and due timers fire between lines. Returns the trace of lines that produced something, totals, the final panels frame and any errors.",
+			"inputSchema": obj(map[string]any{
+				"session_id": sessionIDProp,
+				"profile_id": profileProp,
+				"name":       map[string]any{"type": "string", "description": "Saved script to test (or give source)."},
+				"source":     map[string]any{"type": "string", "maxLength": storage.LuaScriptMaxSource, "description": "Inline Lua source to test instead of a saved script."},
+				"lines": map[string]any{"type": "array", "maxItems": mcpLuaTestMaxLines, "description": "MUD lines: a string, or {text, at, input}. at is an ISO-8601 time or seconds from the first line; lines without at come line_interval seconds after the previous one. input=true makes it a line the player types (runs a script alias).",
+					"items": map[string]any{"anyOf": []any{map[string]any{"type": "string"}, map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string"}, "at": map[string]any{"type": []string{"string", "number"}}, "input": map[string]any{"type": "boolean"}}, "required": []string{"text"}}}}},
+				"log": map[string]any{"type": "object", "additionalProperties": false, "description": "Stored MUD output (not the client's commands or echoes) between from and to (ISO-8601, inclusive).",
+					"properties": map[string]any{"session_id": map[string]any{"type": "integer"}, "from": map[string]any{"type": "string"}, "to": map[string]any{"type": "string"}}, "required": []string{"from", "to"}},
+				"output": map[string]any{"type": "object", "additionalProperties": false, "description": "Stored MUD output with log entry ids from_id..to_id (inclusive).",
+					"properties": map[string]any{"session_id": map[string]any{"type": "integer"}, "from_id": map[string]any{"type": "integer", "minimum": 1}, "to_id": map[string]any{"type": "integer", "minimum": 1}}, "required": []string{"from_id", "to_id"}},
+				"vars":              map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Initial variables for getVar()."},
+				"line_interval":     map[string]any{"type": "number", "minimum": 0, "description": "Seconds between lines without at (default 0.1)."},
+				"run_until":         map[string]any{"type": []string{"string", "number"}, "description": "Keep firing timers after the last line up to this time (ISO-8601 or seconds from the first line)."},
+				"stop_after_errors": map[string]any{"type": "integer", "minimum": 1, "description": "End the run after this many script errors."},
+				"max_trace":         map[string]any{"type": "integer", "minimum": 1, "maximum": 2000, "description": "Trace entries to return (default 300)."},
+			}),
+		},
 	}
 }
 
@@ -89,6 +110,8 @@ func (s *Server) mcpLuaCall(ctx context.Context, name string, raw json.RawMessag
 	switch name {
 	case "mud_lua_help":
 		return luascript.APIReference, false, nil
+	case "mud_lua_test":
+		return s.mcpLuaTest(raw)
 	case "mud_lua_reload":
 		sid, err := s.mcpResolveSessionID(args.SessionID)
 		if err != nil {

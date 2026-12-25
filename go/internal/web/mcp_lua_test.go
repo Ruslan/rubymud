@@ -98,3 +98,74 @@ func TestMCPLuaStatusCursor(t *testing.T) {
 		t.Fatalf("since cursor: %s", again)
 	}
 }
+
+func TestMCPLuaTestLinesWithVirtualTime(t *testing.T) {
+	s, _ := setupMcpTestServer(t)
+	src := `createTrigger("^You attack %1$", function(v)
+  send("kick " .. v[1])
+  after(3.9, function() send("kick again") end, "kick")
+end)
+panel("P", function() return lines{ "x" } end)`
+	res := callTool(t, s, "mud_lua_test", luaArgs(t, map[string]any{
+		"source": src,
+		"lines": []any{
+			map[string]any{"text": "You attack a test dummy", "at": "2026-03-01T12:00:00Z"},
+			map[string]any{"text": "Nothing happens.", "at": 2},
+			"Still nothing.",
+		},
+		"run_until": 10,
+	}))
+	text := toolText(t, res)
+	if res["isError"] == true {
+		t.Fatal(text)
+	}
+	for _, want := range []string{"3 input line(s) processed", "> kick a test dummy", "[timer kick] +3.900s 12:00:03.900", "> kick again",
+		"totals: commands=2", `final panels frame: {"panels":[{"blocks"`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "Nothing happens") {
+		t.Fatalf("a line that did nothing is in the trace:\n%s", text)
+	}
+}
+
+func TestMCPLuaTestRecordedOutputFeedsOnlyMUDLines(t *testing.T) {
+	s, sess := setupMcpTestServer(t)
+	sid := sess.SessionID()
+	first, _ := s.store.AppendLogEntryWithOverlays(sid, "main", "A test bell rings.", "A test bell rings.", nil)
+	s.store.AppendLogEntry(sid, "main", "A test bell rings. (echo)", "A test bell rings. (echo)")
+	last, _ := s.store.AppendLogEntryWithOverlays(sid, "main", "A test bell rings.", "A test bell rings.", nil)
+	src := `createTrigger("bell rings", function(v) send("listen") end)`
+	res := callTool(t, s, "mud_lua_test", luaArgs(t, map[string]any{"session_id": sid, "source": src, "output": map[string]any{"from_id": first, "to_id": last}}))
+	text := toolText(t, res)
+	if res["isError"] == true || !strings.Contains(text, "2 input line(s) processed") || !strings.Contains(text, "commands=2") {
+		t.Fatalf("output range:\n%s", text)
+	}
+	res = callTool(t, s, "mud_lua_test", luaArgs(t, map[string]any{"session_id": sid, "source": src,
+		"log": map[string]any{"from": "2000-01-01T00:00:00Z", "to": "2100-01-01T00:00:00Z"}}))
+	if text := toolText(t, res); !strings.Contains(text, "2 input line(s) processed") {
+		t.Fatalf("log range:\n%s", text)
+	}
+}
+
+func TestMCPLuaTestSavedScriptAndErrors(t *testing.T) {
+	s, sess := setupMcpTestServer(t)
+	sid := sess.SessionID()
+	callTool(t, s, "mud_lua_put", luaArgs(t, map[string]any{"session_id": sid, "name": "saved", "source": `createTrigger("ping", function() send("pong") end)`}))
+	res := callTool(t, s, "mud_lua_test", luaArgs(t, map[string]any{"session_id": sid, "name": "saved", "lines": []string{"ping"}}))
+	if text := toolText(t, res); !strings.Contains(text, "> pong") || !strings.Contains(text, `Test of "saved"`) {
+		t.Fatalf("saved: %s", text)
+	}
+	if res := callTool(t, s, "mud_lua_test", luaArgs(t, map[string]any{"source": "if", "lines": []string{"x"}})); res["isError"] != true {
+		t.Fatal("syntax error accepted")
+	}
+	if res := callTool(t, s, "mud_lua_test", luaArgs(t, map[string]any{"source": "x=1"})); res["isError"] != true {
+		t.Fatal("missing input accepted")
+	}
+	res = callTool(t, s, "mud_lua_test", luaArgs(t, map[string]any{"source": `createTrigger("x", function() error("bad thing") end)`,
+		"lines": []string{"x", "x", "x"}, "stop_after_errors": 1}))
+	if text := toolText(t, res); !strings.Contains(text, "ERROR: ") || !strings.Contains(text, "bad thing") || !strings.Contains(text, "stopped early") || !strings.Contains(text, "1 input line(s)") {
+		t.Fatalf("errors: %s", text)
+	}
+}
