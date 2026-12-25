@@ -70,6 +70,16 @@ export interface MapperProfileForm {
   scan_prefix_nw: string;
   scan_prefix_se: string;
   scan_prefix_sw: string;
+  scan_near_n: string;
+  scan_near_e: string;
+  scan_near_s: string;
+  scan_near_w: string;
+  scan_near_u: string;
+  scan_near_d: string;
+  scan_near_ne: string;
+  scan_near_nw: string;
+  scan_near_se: string;
+  scan_near_sw: string;
   // Optional regex with one group (the distance); only distance 1 is a hint.
   scan_distance_pattern: string;
   // Exact visibility-loss markers, one server line per textarea line.
@@ -158,6 +168,16 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     scan_prefix_nw: '',
     scan_prefix_se: '',
     scan_prefix_sw: '',
+    scan_near_n: '',
+    scan_near_e: '',
+    scan_near_s: '',
+    scan_near_w: '',
+    scan_near_u: '',
+    scan_near_d: '',
+    scan_near_ne: '',
+    scan_near_nw: '',
+    scan_near_se: '',
+    scan_near_sw: '',
     scan_distance_pattern: '',
     obscured_lines: '',
     look_commands: '',
@@ -187,6 +207,7 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
   if (!spec) return { ...form, name };
   const stops = spec.block?.stops || [];
   const scanPrefixes = new Map((spec.scan?.directions ?? []).map((rule) => [rule.dir, rule.prefix]));
+  const scanNear = new Map((spec.scan?.near_directions ?? []).map((rule) => [rule.dir, rule.prefix]));
   return {
     name: name || spec.name || '',
     guard: spec.exits?.guard ?? '',
@@ -220,6 +241,16 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     scan_prefix_nw: scanPrefixes.get('NW') ?? '',
     scan_prefix_se: scanPrefixes.get('SE') ?? '',
     scan_prefix_sw: scanPrefixes.get('SW') ?? '',
+    scan_near_n: scanNear.get('N') ?? '',
+    scan_near_e: scanNear.get('E') ?? '',
+    scan_near_s: scanNear.get('S') ?? '',
+    scan_near_w: scanNear.get('W') ?? '',
+    scan_near_u: scanNear.get('U') ?? '',
+    scan_near_d: scanNear.get('D') ?? '',
+    scan_near_ne: scanNear.get('NE') ?? '',
+    scan_near_nw: scanNear.get('NW') ?? '',
+    scan_near_se: scanNear.get('SE') ?? '',
+    scan_near_sw: scanNear.get('SW') ?? '',
     scan_distance_pattern: spec.scan?.distance_pattern ?? '',
     obscured_lines: (spec.obscured_lines ?? []).join('\n'),
     look_commands: (spec.look_commands ?? []).join('\n'),
@@ -298,7 +329,12 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
     ['W', form.scan_prefix_w], ['U', form.scan_prefix_u], ['D', form.scan_prefix_d],
     ['NE', form.scan_prefix_ne], ['NW', form.scan_prefix_nw], ['SE', form.scan_prefix_se], ['SW', form.scan_prefix_sw],
   ] as const;
-  if (form.scan_command || scanDirections.some(([, prefix]) => prefix) || form.scan_distance_pattern) {
+  const scanNear = [
+    ['N', form.scan_near_n], ['E', form.scan_near_e], ['S', form.scan_near_s],
+    ['W', form.scan_near_w], ['U', form.scan_near_u], ['D', form.scan_near_d],
+    ['NE', form.scan_near_ne], ['NW', form.scan_near_nw], ['SE', form.scan_near_se], ['SW', form.scan_near_sw],
+  ] as const;
+  if (form.scan_command || scanDirections.some(([, prefix]) => prefix) || scanNear.some(([, prefix]) => prefix) || form.scan_distance_pattern) {
     spec.scan = {
       command: form.scan_command,
       directions: scanDirections
@@ -306,6 +342,8 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
         .map(([dir, prefix]) => ({ dir, prefix })),
     };
     if (form.scan_distance_pattern) spec.scan.distance_pattern = form.scan_distance_pattern;
+    const near = scanNear.filter(([, prefix]) => prefix !== '').map(([dir, prefix]) => ({ dir, prefix }));
+    if (near.length > 0) spec.scan.near_directions = near;
   }
   const obscuredLines = form.obscured_lines
     .split(/\r?\n/)

@@ -88,7 +88,11 @@ func TestDescriptionEndCompileRules(t *testing.T) {
 		edit func(*ProfileSpec)
 		want string
 	}{
-		{"blank stop makes the run dead", func(s *ProfileSpec) { s.Block.Stops = []BlockStop{StopBlank, StopPrompt} }, "desc_blank_run needs"},
+		{"blank stop makes the run dead", func(s *ProfileSpec) {
+			s.Block.Stops = []BlockStop{StopBlank, StopPrompt}
+			s.Block.DescBlankRun = 2
+		}, "desc_blank_run needs"},
+		{"reset inside a content colour", func(s *ProfileSpec) { s.Block.ContentSGR = []string{"0;35"} }, "without resets"},
 		{"run too long", func(s *ProfileSpec) { s.Block.DescBlankRun = 9 }, "between 1 and 8"},
 		{"negative run", func(s *ProfileSpec) { s.Block.DescBlankRun = -1 }, "between 1 and 8"},
 		{"bad sgr", func(s *ProfileSpec) { s.Block.ContentSGR = []string{"3x"} }, "content SGR"},
@@ -156,7 +160,7 @@ func TestAlterAeonSpecJSONRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{`"desc_blank_run":2`, `"content_sgr":["35","36"]`, `"ansi_line_start":true`} {
+	for _, key := range []string{`"content_sgr":["1;33","35","36"]`, `"ansi_line_start":true`} {
 		if !strings.Contains(string(b), key) {
 			t.Errorf("spec JSON lacks %s: %s", key, b)
 		}
@@ -176,5 +180,35 @@ func BenchmarkAlterAeonFeedNonExitsLine(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		acc.FeedLine(l)
+	}
+}
+
+func TestLeadingSGRState(t *testing.T) {
+	for raw, want := range map[string]string{
+		"\x1b[35mA pail":               "35",
+		"\x1b[0m\x1b[35mA pail":        "35",
+		"\x1b[1m\x1b[33mDawn light":    "1;33",
+		"\x1b[1;33mDawn light":         "1;33",
+		"\x1b[33m\x1b[0m\x1b[36mA dog": "36",
+		"\x1b[0mPlain description":     "",
+		"\x1b[mPlain":                  "",
+		"No colour at all":             "",
+		"\x1b[2JClear screen":          "",
+	} {
+		got, ok := leadingSGRState(raw)
+		if got != want || ok != (want != "") {
+			t.Errorf("%q = %q,%v want %q", raw, got, ok, want)
+		}
+	}
+}
+
+// The blank-line rule remains available as an option for other formats.
+func TestDescBlankRunStillWorksAsAnOption(t *testing.T) {
+	spec := AlterAeonSpec()
+	spec.Block.ContentSGR = nil
+	spec.Block.DescBlankRun = 2
+	got := feedAll(t, MustCompile(spec), aaRoomLines())
+	if len(got) != 1 || strings.Contains(got[0].Desc, "tinker") || !strings.Contains(got[0].Desc, "gutter") {
+		t.Fatalf("desc_blank_run = %+v", got)
 	}
 }

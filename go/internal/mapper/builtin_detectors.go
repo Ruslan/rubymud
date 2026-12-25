@@ -429,9 +429,10 @@ func AlterAeonDetectorInfo() DetectorInfo {
 		Description: "STARTER — derived from the layout of a real session log; the " +
 			"fixtures are synthetic and nobody has mapped a live server with it yet. " +
 			"The room name is the line that starts bold (SGR 1); the description runs " +
-			"until two blank lines in a row (a single blank line inside it is kept) " +
-			"or until an object (magenta) or creature (cyan) line; those contents are " +
-			"never part of the room's identity. The `[Exits: east west northeast ]` " +
+			"until the first line that opens with a non-description colour — the " +
+			"bold yellow time-of-day line, an object (magenta) or a creature (cyan) — " +
+			"and none of those is ever part of the room's identity. The " +
+			"`[Exits: east west northeast ]` " +
 			"line comes after the contents, and the `<62hp 66m 161mv>` prompt bounds " +
 			"the block, so a customised prompt needs the prompt pattern adjusted.",
 	}
@@ -443,15 +444,17 @@ func AlterAeonDetectorInfo() DetectorInfo {
 //
 //	<1>prompt<0>          bold prompt, blank lines around it
 //	<1>Room name          bold, alone on its line, reset on the next line
-//	<0>description...     one or more lines; a single blank line may occur
-//	                      two blank lines end the description
-//	<35>an object         objects, one per line (inline colours possible)
+//	<0>description...     one or more lines; single blank lines may occur and
+//	                      words may be highlighted mid-line (<1><33>…<37><0>)
+//	<1><33>time of day    optional ambient line, changes with the hour
+//	<0><35>an object      objects; a following line may carry no SGR at all
 //	<36>a creature        creatures and players
 //	<37><0>[Exits: east west ]
 //
-// The exits line comes AFTER the contents, so no backward stop can split the
-// description from them: the prompt bounds the block and DescBlankRun /
-// ContentSGR end the description inside it.
+// The blank lines between those parts vary (one, two, or none), so the exits
+// line coming AFTER the contents is split from the description by COLOUR: the
+// prompt bounds the block and ContentSGR ends the description at the first
+// line opening with the ambient, object or creature colour.
 func AlterAeonSpec() ProfileSpec {
 	return ProfileSpec{
 		Name: "alter-aeon",
@@ -464,10 +467,9 @@ func AlterAeonSpec() ProfileSpec {
 			// Blank lines are inside the block (around the name, inside and after
 			// the description), so the prompt is the boundary. Contents can be long
 			// in a busy room; 64 keeps the ring bounded.
-			Stops:        []BlockStop{StopPrompt, StopMaxLines},
-			MaxLines:     64,
-			DescBlankRun: 2,
-			ContentSGR:   []string{"35", "36"},
+			Stops:      []BlockStop{StopPrompt, StopMaxLines},
+			MaxLines:   64,
+			ContentSGR: []string{"1;33", "35", "36"},
 		},
 		Prompt: `^<-?[0-9]+hp -?[0-9]+m -?[0-9]+mv>`,
 		Strip: StripSpec{
@@ -480,9 +482,12 @@ func AlterAeonSpec() ProfileSpec {
 			ANSIStart:     "1",
 			ANSILineStart: true,
 		},
-		// "Northeast 1 - an old man": one line per thing seen, the direction
-		// repeated, the distance after it. Only distance 1 is about the
-		// neighbouring room. Whole-word prefixes keep North off Northeast.
+		// Outdoors, "Northeast 1 - an old man": one line per thing seen, the
+		// direction repeated, the distance after it; only distance 1 is about
+		// the neighbouring room, and whole-word prefixes keep North off
+		// Northeast. Indoors / at short range, "(east) A cave mouth opens.":
+		// the direction lowercase in parentheses, no distance, always the
+		// neighbour (NearDirections).
 		Scan: &ScanSpec{
 			Command: "scan",
 			Directions: []ScanDirectionSpec{
@@ -493,6 +498,13 @@ func AlterAeonSpec() ProfileSpec {
 				{Dir: "SE", Prefix: "Southeast"}, {Dir: "SW", Prefix: "Southwest"},
 			},
 			DistancePattern: `^([0-9]+)\s*-\s*`,
+			NearDirections: []ScanDirectionSpec{
+				{Dir: "N", Prefix: "(north)"}, {Dir: "E", Prefix: "(east)"},
+				{Dir: "S", Prefix: "(south)"}, {Dir: "W", Prefix: "(west)"},
+				{Dir: "U", Prefix: "(up)"}, {Dir: "D", Prefix: "(down)"},
+				{Dir: "NE", Prefix: "(northeast)"}, {Dir: "NW", Prefix: "(northwest)"},
+				{Dir: "SE", Prefix: "(southeast)"}, {Dir: "SW", Prefix: "(southwest)"},
+			},
 		},
 		LookCommands: []string{"look", "l"},
 		MoveCommands: map[string][]string{
@@ -640,6 +652,41 @@ func newAlterAeonDetector() RoomDetector {
 					Desc:  "Rows of unlit lanterns hang from the beams.",
 					Exits: "east west northeast",
 				}},
+			},
+			ConformanceCase{
+				// The time-of-day line changes with the hour: never description.
+				// Contents open with a reset and later lines carry no colour of
+				// their own; a highlighted word inside the description stays.
+				Name: "ambient_line_and_uncoloured_content_continuation",
+				Feed: ansiLines(
+					aaPrompt,
+					"",
+					"\x1b[1mThe Mouth of a Burrow",
+					"\x1b[0mA low opening yawns in the hillside.",
+					"",
+					"Roots hang over a \x1b[1m\x1b[33mcarved marker\x1b[37m\x1b[0m half sunk in clay.",
+					"",
+					"\x1b[1m\x1b[33mPale morning light seeps in from outside.",
+					"",
+					"\x1b[0m\x1b[35mA pair of muddy clogs rests here.",
+					"A bent spade lies here.",
+					aaExits,
+					"",
+					aaPrompt,
+					"",
+					"\x1b[1mThe Mouth of a Burrow",
+					"\x1b[0mA low opening yawns in the hillside.",
+					"",
+					"Roots hang over a \x1b[1m\x1b[33mcarved marker\x1b[37m\x1b[0m half sunk in clay.",
+					"",
+					"\x1b[1m\x1b[33mThe last of the dusk fades away.",
+					"",
+					aaExits,
+				),
+				Want: []RoomEvent{
+					{Hint: "The Mouth of a Burrow", Desc: "A low opening yawns in the hillside. Roots hang over a carved marker half sunk in clay.", Exits: "east west northeast"},
+					{Hint: "The Mouth of a Burrow", Desc: "A low opening yawns in the hillside. Roots hang over a carved marker half sunk in clay.", Exits: "east west northeast"},
+				},
 			},
 			ConformanceCase{
 				Name: "ordinary_output_emits_nothing",

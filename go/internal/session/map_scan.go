@@ -158,8 +158,8 @@ func (s *Session) prepareMapScanLocked() (mapScanJob, bool) {
 		return mapScanJob{}, false
 	}
 	configured := make(map[string]bool, len(config.Directions))
-	for _, rule := range config.Directions {
-		configured[rule.Dir] = true
+	for _, dir := range config.Dirs() {
+		configured[dir] = true
 	}
 	unknown := make(map[string]bool, len(room.EDirs))
 	liveDirs := room.EDirs
@@ -240,10 +240,10 @@ func (s *Session) writeManualMapScan(command string) (bool, error) {
 		return false, nil
 	}
 	unknown := make(map[string]bool, len(config.Directions))
-	for _, rule := range config.Directions {
-		edge := room.GridEdge(rule.Dir)
+	for _, dir := range config.Dirs() {
+		edge := room.GridEdge(dir)
 		if edge == nil || (edge.Passable && edge.To == nil) {
-			unknown[rule.Dir] = true
+			unknown[dir] = true
 		}
 	}
 	if len(unknown) == 0 {
@@ -410,9 +410,9 @@ func (s *Session) finishMapScanLocked(token uint64) *ServerMsg {
 		return nil
 	}
 	hints := make([]RoomScanHint, 0, len(capture.hints))
-	for _, rule := range capture.config.Directions {
-		if hint, ok := capture.hints[rule.Dir]; ok {
-			hints = append(hints, RoomScanHint{Dir: rule.Dir, Hint: hint})
+	for _, dir := range capture.config.Dirs() {
+		if hint, ok := capture.hints[dir]; ok {
+			hints = append(hints, RoomScanHint{Dir: dir, Hint: hint})
 		}
 	}
 	msg := &ServerMsg{Type: "room_scan", MapSetID: capture.key.setID, Zone: capture.key.coord.Zone, RoomX: capture.key.coord.X, RoomY: capture.key.coord.Y, RoomL: capture.key.coord.L, RoomScan: hints, RoomScanRecordingRevision: s.mapRecordingRevision}

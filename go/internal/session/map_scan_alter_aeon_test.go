@@ -57,3 +57,45 @@ func TestMapScanAlterAeonRepeatedLinesDistanceAndDiagonals(t *testing.T) {
 		t.Fatalf("a distance-2 line became a neighbour hint: %v", hints)
 	}
 }
+
+// The short-range reply form (synthetic text): the direction lowercase in
+// parentheses, no distance, every line about the neighbouring room.
+func TestMapScanAlterAeonShortRangeForm(t *testing.T) {
+	s, conn, messages := scanHarness(t)
+	tag := 1
+	room := storage.Room{Zone: "Z", X: 0, Y: 0, L: 0, Tag: &tag, Hint: "Damp Gallery", Desc: "a gallery", Exits: "east west", EDirs: `["E","W"]`, Doors: `[]`}
+	tr := mapper.NewTracker(buildTestMapIndex(7, []storage.Room{room}))
+	tr.Anchor(mapper.Coord{Zone: "Z"})
+	s.mapTracker = tr
+	s.mapDetector = mapper.NewSpecDetector(mapper.BuiltinAlterAeon(), mapper.DetectorInfo{Key: "alter-aeon"})
+	s.lastRoom = mapper.RoomEvent{Hint: "Damp Gallery", Desc: "a gallery", Exits: "east west"}
+	if _, err := s.StartMapRecording(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return conn.String() == "scan\n" })
+	for _, line := range []string{
+		"You scan the surrounding area...",
+		"(east) A cave mouth opens onto a grotto.",
+		"(west) A narrow stair climbs into the dark.",
+		"<120hp 80m 150mv>",
+	} {
+		s.observeIncomingLine(line, line)
+	}
+	var got ServerMsg
+	waitFor(t, func() bool {
+		for _, msg := range messages.snapshot() {
+			if msg.Type == "room_scan" {
+				got = msg
+				return true
+			}
+		}
+		return false
+	})
+	hints := map[string]string{}
+	for _, h := range got.RoomScan {
+		hints[h.Dir] = h.Hint
+	}
+	if hints["E"] != "A cave mouth opens onto a grotto." || hints["W"] != "A narrow stair climbs into the dark." || len(hints) != 2 {
+		t.Fatalf("hints = %v", hints)
+	}
+}

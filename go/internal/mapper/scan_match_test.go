@@ -28,6 +28,12 @@ func TestAlterAeonScanMatch(t *testing.T) {
 		{"Upstairs someone laughs.", "", "", false, false},
 		{"You scan the surrounding area...", "", "", false, false},
 		{"East - no distance", "E", "", true, false},
+		// The short-range form: no distance, always the neighbouring room.
+		{"(east) A cave mouth opens onto a grotto.", "E", "A cave mouth opens onto a grotto.", true, true},
+		{"(northeast) a rope bridge", "NE", "a rope bridge", true, true},
+		{"(north) a reed bed", "N", "a reed bed", true, true},
+		{"(up)", "U", "", true, true},
+		{"(eastward) not a prefix", "", "", false, false},
 	}
 	for _, tc := range cases {
 		dir, hint, ok, neighbour := scan.MatchNeighbour(tc.line)
@@ -87,5 +93,41 @@ func TestScanPrefixOverlapAndDistanceValidation(t *testing.T) {
 	b, _ := MarshalSpec(AlterAeonSpec())
 	if !strings.Contains(string(b), `"distance_pattern"`) {
 		t.Fatalf("distance pattern not serialized: %s", b)
+	}
+}
+
+func TestNearScanDirectionsValidation(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mut  func(*ScanSpec)
+		want string
+	}{
+		"near prefix repeats a far one": {func(s *ScanSpec) { s.NearDirections = []ScanDirectionSpec{{Dir: "E", Prefix: "East"}} }, "duplicate scan prefix"},
+		"near direction twice": {func(s *ScanSpec) {
+			s.NearDirections = []ScanDirectionSpec{{Dir: "E", Prefix: "(e)"}, {Dir: "E", Prefix: "(east)"}}
+		}, "duplicate near scan direction"},
+		"near bad direction": {func(s *ScanSpec) { s.NearDirections = []ScanDirectionSpec{{Dir: "NNE", Prefix: "(x)"}} }, "not one of"},
+		"near prefixes overlap": {func(s *ScanSpec) {
+			s.NearDirections = []ScanDirectionSpec{{Dir: "E", Prefix: "(east)"}, {Dir: "W", Prefix: "(east) far"}}
+		}, "overlap"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec := AlterAeonSpec()
+			spec.Scan.NearDirections = nil
+			tc.mut(spec.Scan)
+			if _, err := Compile(spec); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	// Only the near form is enough on its own.
+	spec := AlterAeonSpec()
+	spec.Scan.Directions = nil
+	p, err := Compile(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan, _ := p.Scan()
+	if got := strings.Join(scan.Dirs(), ","); got != "N,E,S,W,U,D,NE,NW,SE,SW" {
+		t.Fatalf("Dirs = %s", got)
 	}
 }

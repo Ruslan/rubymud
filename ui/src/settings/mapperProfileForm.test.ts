@@ -253,6 +253,30 @@ describe('mapper profile form <-> spec', () => {
     expect(formToSpec({ ...form, scan_distance_pattern: '' }).scan).not.toHaveProperty('distance_pattern');
   });
 
+  it('round-trips the short-range scan form and omits it when empty', () => {
+    const spec: MapperSpec = {
+      ...rmudSpec,
+      scan: {
+        command: 'scan',
+        directions: [{ dir: 'NE', prefix: 'Northeast' }],
+        distance_pattern: '^([0-9]+)\\s*-\\s*',
+        near_directions: [{ dir: 'E', prefix: '(east)' }, { dir: 'SW', prefix: '(southwest)' }],
+      },
+    };
+    const form = specToForm(spec);
+    expect(form.scan_near_e).toBe('(east)');
+    expect(form.scan_near_sw).toBe('(southwest)');
+    expect(formToSpec(form)).toEqual(spec);
+    expect(formToSpec({ ...form, scan_near_e: '', scan_near_sw: '' }).scan).not.toHaveProperty('near_directions');
+  });
+
+  it('keeps a compound non-description colour such as 1;33', () => {
+    const spec: MapperSpec = { ...rmudSpec, block: { ...rmudSpec.block, content_sgr: ['1;33', '35', '36'] } };
+    const form = specToForm(spec);
+    expect(form.content_sgr).toBe('1;33 35 36');
+    expect(formToSpec(form)).toEqual(spec);
+  });
+
   it('round-trips optional diagonal movement commands and omits the empty ones', () => {
     const spec: MapperSpec = {
       ...rmudSpec,

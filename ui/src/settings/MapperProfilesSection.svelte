@@ -47,6 +47,11 @@
     ['W', 'scan_prefix_w'], ['U', 'scan_prefix_u'], ['D', 'scan_prefix_d'],
     ['NE', 'scan_prefix_ne'], ['NW', 'scan_prefix_nw'], ['SE', 'scan_prefix_se'], ['SW', 'scan_prefix_sw'],
   ] as const;
+  const scanNearFields = [
+    ['N', 'scan_near_n'], ['E', 'scan_near_e'], ['S', 'scan_near_s'],
+    ['W', 'scan_near_w'], ['U', 'scan_near_u'], ['D', 'scan_near_d'],
+    ['NE', 'scan_near_ne'], ['NW', 'scan_near_nw'], ['SE', 'scan_near_se'], ['SW', 'scan_near_sw'],
+  ] as const;
 
   const moveFields = [
     ['N', 'move_n'], ['E', 'move_e'], ['S', 'move_s'],
@@ -59,7 +64,7 @@
     mapperForm = mapperForm;
   }
 
-  function setScanPrefix(field: typeof scanPrefixFields[number][1], value: string) {
+  function setScanPrefix(field: typeof scanPrefixFields[number][1] | typeof scanNearFields[number][1], value: string) {
     mapperForm[field] = value;
     mapperForm = mapperForm;
   }
@@ -284,6 +289,19 @@
           {i18n.t('scanDistanceLabel')}
           <input type="text" bind:value={mapperForm.scan_distance_pattern} on:blur={validateMapperProfileDraft} placeholder={i18n.t('scanDistancePlaceholder')} aria-label={i18n.t('scanDistanceAria')} />
         </label>
+        <p class="section-note wide">{i18n.t('scanNearHelp')}</p>
+        {#each scanNearFields as [dir, field]}
+          <label class="field">
+            {i18n.t('scanNearLabel', { dir })}
+            <input
+              type="text"
+              value={mapperForm[field]}
+              on:input={(event) => setScanPrefix(field, (event.currentTarget as HTMLInputElement).value)}
+              on:blur={validateMapperProfileDraft}
+              aria-label={i18n.t('scanNearAria', { dir })}
+            />
+          </label>
+        {/each}
       </div>
 
       <h4 class="group-title">{i18n.t('obscuredHeading')}</h4>

@@ -181,11 +181,16 @@ type BlockSpec struct {
 	// every format stored before the field existed) keeps the whole body as the
 	// description. It needs a block that can hold blank lines, i.e. no StopBlank.
 	DescBlankRun int `json:"desc_blank_run,omitempty"`
-	// ContentSGR, when set, also ends the description at the first body line
-	// whose LEADING ANSI SGR sequences include one of these parameter lists
-	// ("35", "1;36"): the colour a server gives its object and creature lines.
-	// It covers a room whose contents follow the description without the blank
-	// lines DescBlankRun waits for. Compared exactly, against the raw line only.
+	// ContentSGR, when set, ends the description at the first body line that
+	// OPENS with one of these colours — the colour a server gives what is not
+	// the room's description: objects, creatures, a time-of-day line. The
+	// line's leading SGR sequences are read as a colour state: everything up to
+	// the last reset (0 or an empty sequence) is dropped and the remaining
+	// parameters are joined with ';', so "\x1b[0m\x1b[35m" reads "35" and
+	// "\x1b[1m\x1b[33m" reads "1;33"; that must equal an entry exactly. Colour
+	// changes inside a line (a highlighted word) do not count. Compared against
+	// the raw line only. This is the robust rule where the blank lines around
+	// the contents vary (Alter Aeon).
 	ContentSGR []string `json:"content_sgr,omitempty"`
 }
 
@@ -235,6 +240,13 @@ type ScanSpec struct {
 	// no hint. The hint text is what follows the pattern's match. Absent (every
 	// format stored before the field existed): the whole remainder is the hint.
 	DistancePattern string `json:"distance_pattern,omitempty"`
+	// NearDirections are the prefixes of a second reply form whose lines always
+	// describe the neighbouring room — Alter Aeon's short-range
+	// "(east) The cave mouth opens up onto a grotto." next to its outdoor
+	// "Northeast 1 - a tall fir tree". DistancePattern is never applied to them
+	// and the whole remainder is the hint. A direction may appear both here and
+	// in Directions; prefixes are unique across both lists.
+	NearDirections []ScanDirectionSpec `json:"near_directions,omitempty"`
 }
 
 // ProfileSpec is the pure-data description of one server's room format. It is
@@ -413,6 +425,9 @@ func (s ProfileSpec) clone() ProfileSpec {
 	if s.Scan != nil {
 		scan := *s.Scan
 		scan.Directions = append([]ScanDirectionSpec(nil), s.Scan.Directions...)
+		if s.Scan.NearDirections != nil {
+			scan.NearDirections = append([]ScanDirectionSpec(nil), s.Scan.NearDirections...)
+		}
 		out.Scan = &scan
 	}
 	out.ObscuredLines = append([]string(nil), s.ObscuredLines...)
@@ -482,8 +497,12 @@ type Profile struct {
 type ScanConfig struct {
 	Command    string
 	Directions []ScanDirectionSpec
-	// byLength is Directions ordered longest prefix first (Match's order).
-	byLength []ScanDirectionSpec
+	// Near are ScanSpec.NearDirections (no distance, always the neighbour).
+	Near []ScanDirectionSpec
+	// dirs is every configured direction once: Directions' order, then Near's.
+	dirs []string
+	// byLength is Directions and Near ordered longest prefix first (Match's order).
+	byLength []scanRule
 	// distanceRE is the compiled ScanSpec.DistancePattern, nil when unset.
 	distanceRE *regexp.Regexp
 	MaxLines   int
@@ -491,6 +510,24 @@ type ScanConfig struct {
 	promptRE   *regexp.Regexp
 	// exitsRules are the profile's own compiled exits rules (shared, immutable).
 	exitsRules []compiledExitsRule
+}
+
+// scanRule is one compiled scan prefix; near marks a NearDirections prefix.
+type scanRule struct {
+	ScanDirectionSpec
+	near bool
+}
+
+// Dirs is every direction the scan reports, once each, in configured order.
+func (s ScanConfig) Dirs() []string {
+	if s.dirs == nil {
+		out := make([]string, 0, len(s.Directions))
+		for _, rule := range s.Directions {
+			out = append(out, rule.Dir)
+		}
+		return out
+	}
+	return append([]string(nil), s.dirs...)
 }
 
 // Match recognizes one configured scan line. It never treats unprefixed MUD
@@ -508,14 +545,16 @@ func (s ScanConfig) MatchNeighbour(line string) (dir, hint string, ok, neighbour
 	line = strings.TrimSpace(line)
 	rules := s.byLength
 	if rules == nil {
-		rules = s.Directions
+		for _, rule := range s.Directions {
+			rules = append(rules, scanRule{ScanDirectionSpec: rule})
+		}
 	}
 	for _, rule := range rules {
 		if !scanPrefixMatches(line, rule.Prefix) {
 			continue
 		}
 		rest := strings.TrimSpace(line[len(rule.Prefix):])
-		if s.distanceRE != nil {
+		if s.distanceRE != nil && !rule.near {
 			m := s.distanceRE.FindStringSubmatchIndex(rest)
 			if m == nil || m[2] < 0 || strings.TrimLeft(rest[m[2]:m[3]], "0") != "1" {
 				return rule.Dir, "", true, false
@@ -613,7 +652,11 @@ func (p Profile) Scan() (ScanConfig, bool) {
 	}
 	out := *p.scan
 	out.Directions = append([]ScanDirectionSpec(nil), p.scan.Directions...)
-	out.byLength = append([]ScanDirectionSpec(nil), p.scan.byLength...)
+	if p.scan.Near != nil {
+		out.Near = append([]ScanDirectionSpec(nil), p.scan.Near...)
+	}
+	out.dirs = append([]string(nil), p.scan.dirs...)
+	out.byLength = append([]scanRule(nil), p.scan.byLength...)
 	return out, true
 }
 
@@ -726,6 +769,10 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		if !validSGRParams(sgr) {
 			return fail("content SGR %q must contain only SGR parameters such as %q", sgr, "35")
 		}
+		if state, ok := leadingSGRState("\x1b[" + sgr + "m"); !ok || state != sgr {
+			// A reset inside an entry ("0;35") could never equal a line's state.
+			return fail("content SGR %q must be a colour state without resets, such as %q", sgr, "1;33")
+		}
 		if p.contentSGR[sgr] {
 			return fail("duplicate content SGR %q", sgr)
 		}
@@ -827,34 +874,62 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		if _, movement := p.moves.MoveDir(command); movement {
 			return fail("scan command %q is a movement command", command)
 		}
-		if len(spec.Scan.Directions) == 0 || len(spec.Scan.Directions) > len(dirOrder) {
-			return fail("scan needs between 1 and %d direction prefixes", len(dirOrder))
+		if len(spec.Scan.Directions)+len(spec.Scan.NearDirections) == 0 ||
+			len(spec.Scan.Directions) > len(dirOrder) || len(spec.Scan.NearDirections) > len(dirOrder) {
+			return fail("scan needs between 1 and %d direction prefixes per form", len(dirOrder))
 		}
-		seenDir := make(map[string]bool, len(spec.Scan.Directions))
-		seenPrefix := make(map[string]bool, len(spec.Scan.Directions))
-		rules := make([]ScanDirectionSpec, 0, len(spec.Scan.Directions))
-		for _, rule := range spec.Scan.Directions {
-			dir := strings.ToUpper(strings.TrimSpace(rule.Dir))
-			prefix := strings.TrimSpace(rule.Prefix)
-			if _, ok := dirDelta[dir]; !ok {
-				return fail("scan direction %q is not one of N/E/S/W/U/D/NE/NW/SE/SW", rule.Dir)
-			}
-			if seenDir[dir] {
-				return fail("duplicate scan direction %q", dir)
-			}
-			if prefix == "" {
-				return fail("scan prefix for %s must not be empty", dir)
-			}
-			if seenPrefix[prefix] {
-				return fail("duplicate scan prefix %q", prefix)
-			}
-			for other := range seenPrefix {
-				if scanPrefixesOverlap(other, prefix) {
-					return fail("scan prefixes %q and %q overlap", other, prefix)
+		seenPrefix := make(map[string]bool, len(spec.Scan.Directions)+len(spec.Scan.NearDirections))
+		var dirs []string
+		seenAny := make(map[string]bool, len(dirOrder))
+		scanErr := func(format string, args ...any) error {
+			_, err := fail(format, args...)
+			return err
+		}
+		compileRules := func(list []ScanDirectionSpec, near bool) ([]ScanDirectionSpec, error) {
+			seenDir := make(map[string]bool, len(list))
+			rules := make([]ScanDirectionSpec, 0, len(list))
+			for _, rule := range list {
+				dir := strings.ToUpper(strings.TrimSpace(rule.Dir))
+				prefix := strings.TrimSpace(rule.Prefix)
+				if _, ok := dirDelta[dir]; !ok {
+					return nil, scanErr("scan direction %q is not one of N/E/S/W/U/D/NE/NW/SE/SW", rule.Dir)
 				}
+				if seenDir[dir] {
+					if near {
+						return nil, scanErr("duplicate near scan direction %q", dir)
+					}
+					return nil, scanErr("duplicate scan direction %q", dir)
+				}
+				if prefix == "" {
+					return nil, scanErr("scan prefix for %s must not be empty", dir)
+				}
+				if seenPrefix[prefix] {
+					return nil, scanErr("duplicate scan prefix %q", prefix)
+				}
+				for other := range seenPrefix {
+					if scanPrefixesOverlap(other, prefix) {
+						return nil, scanErr("scan prefixes %q and %q overlap", other, prefix)
+					}
+				}
+				seenDir[dir], seenPrefix[prefix] = true, true
+				if !seenAny[dir] {
+					seenAny[dir] = true
+					dirs = append(dirs, dir)
+				}
+				rules = append(rules, ScanDirectionSpec{Dir: dir, Prefix: prefix})
 			}
-			seenDir[dir], seenPrefix[prefix] = true, true
-			rules = append(rules, ScanDirectionSpec{Dir: dir, Prefix: prefix})
+			return rules, nil
+		}
+		rules, err := compileRules(spec.Scan.Directions, false)
+		if err != nil {
+			return Profile{}, err
+		}
+		nearRules, err := compileRules(spec.Scan.NearDirections, true)
+		if err != nil {
+			return Profile{}, err
+		}
+		if len(nearRules) == 0 {
+			nearRules = nil
 		}
 		var distanceRE *regexp.Regexp
 		if pattern := spec.Scan.DistancePattern; pattern != "" {
@@ -870,13 +945,19 @@ func Compile(spec ProfileSpec) (Profile, error) {
 			}
 			distanceRE = re
 		}
-		byLength := append([]ScanDirectionSpec(nil), rules...)
+		byLength := make([]scanRule, 0, len(rules)+len(nearRules))
+		for _, rule := range rules {
+			byLength = append(byLength, scanRule{ScanDirectionSpec: rule})
+		}
+		for _, rule := range nearRules {
+			byLength = append(byLength, scanRule{ScanDirectionSpec: rule, near: true})
+		}
 		sort.SliceStable(byLength, func(i, j int) bool { return len(byLength[i].Prefix) > len(byLength[j].Prefix) })
 		var scanPromptRE *regexp.Regexp
 		if p.stopPrompt {
 			scanPromptRE = p.promptRE
 		}
-		p.scan = &ScanConfig{Command: command, Directions: rules, byLength: byLength, distanceRE: distanceRE, MaxLines: spec.Block.MaxLines, StopBlank: p.stopBlank, promptRE: scanPromptRE, exitsRules: p.exitsRules}
+		p.scan = &ScanConfig{Command: command, Directions: rules, Near: nearRules, dirs: dirs, byLength: byLength, distanceRE: distanceRE, MaxLines: spec.Block.MaxLines, StopBlank: p.stopBlank, promptRE: scanPromptRE, exitsRules: p.exitsRules}
 	}
 
 	// --- strip ---
@@ -1563,21 +1644,40 @@ func (p *Profile) endsDescription(l bufferedLine, blankRun *int) bool {
 // leadingSGRIsContent reports whether one of the SGR sequences that open a raw
 // line is a configured content colour.
 func (p *Profile) leadingSGRIsContent(raw string) bool {
+	state, ok := leadingSGRState(raw)
+	return ok && p.contentSGR[state]
+}
+
+// leadingSGRState reads the SGR sequences that open a raw line as one colour
+// state (see BlockSpec.ContentSGR): parameters after the last reset, joined
+// with ';'. ok=false when the line opens with no SGR at all or the state is
+// empty (a bare reset).
+func leadingSGRState(raw string) (string, bool) {
+	var params []string
+	opened := false
 	for strings.HasPrefix(raw, "\x1b[") {
 		end := strings.IndexByte(raw, 'm')
 		if end < 0 {
-			return false
+			break
 		}
-		params := raw[2:end]
-		if strings.ContainsAny(params, "\x1b") || !validSGRParams(params) {
-			return false
+		seq := raw[2:end]
+		if seq != "" && !validSGRParams(seq) {
+			break
 		}
-		if p.contentSGR[params] {
-			return true
+		opened = true
+		for _, param := range strings.Split(seq, ";") {
+			if param == "" || strings.TrimLeft(param, "0") == "" {
+				params = params[:0]
+				continue
+			}
+			params = append(params, param)
 		}
 		raw = raw[end+1:]
 	}
-	return false
+	if !opened || len(params) == 0 {
+		return "", false
+	}
+	return strings.Join(params, ";"), true
 }
 
 // readsWithoutColumn reports a block that the last_before_stripped rule had to

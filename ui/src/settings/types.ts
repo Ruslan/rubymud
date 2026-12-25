@@ -228,6 +228,8 @@ export interface MapperSpecScan {
   directions: Array<{ dir: MapperScanDirection; prefix: string }>;
   /** Regex with one capture group, the distance; only distance 1 gives a hint. */
   distance_pattern?: string;
+  /** A second reply form: no distance, every line about the neighbouring room. */
+  near_directions?: Array<{ dir: MapperScanDirection; prefix: string }>;
 }
 
 export interface MapperSpec {
