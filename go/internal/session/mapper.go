@@ -125,6 +125,10 @@ func (s *Session) LoadActiveMapSetUnlocked() {
 func (s *Session) syncFormatRulesLocked() {
 	moves := detectorMoves(s.mapDetector)
 	s.mapMoves.Store(moves)
+	if s.vm != nil {
+		// A movement word the input speedwalk would split ("ne") goes as typed.
+		s.vm.SetLiteralCommands(moves.Words())
+	}
 	if s.mapTracker == nil {
 		return
 	}

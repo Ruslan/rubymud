@@ -110,6 +110,29 @@ var sentenceSpaceReplacer = strings.NewReplacer(
 
 // normExits parses an exits string into (canonical dirs, door dirs).
 // Parenthesised groups are doors.
+// AllDirectionWords reports whether every space-separated token of an exits
+// capture names a direction (surrounding punctuation such as a door's
+// parentheses ignored), so in-game help that prints "[Exits: <directions> ]"
+// is not taken for a room's exits. An empty capture is not a direction list.
+func AllDirectionWords(tokens string) bool {
+	fields := strings.Fields(strings.ToLower(tokens))
+	if len(fields) == 0 {
+		return false
+	}
+	for _, field := range fields {
+		words := wordRE.FindAllString(field, -1)
+		if len(words) == 0 {
+			return false
+		}
+		for _, w := range words {
+			if _, ok := dirMap[w]; !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func normExits(exits string) (dirs []string, doors []string) {
 	if exits == "" {
 		return nil, nil

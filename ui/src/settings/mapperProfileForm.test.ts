@@ -270,6 +270,14 @@ describe('mapper profile form <-> spec', () => {
     expect(formToSpec({ ...form, scan_near_e: '', scan_near_sw: '' }).scan).not.toHaveProperty('near_directions');
   });
 
+  it('round-trips known_tokens and omits it when off', () => {
+    const spec: MapperSpec = { ...rmudSpec, exits: { ...rmudSpec.exits, known_tokens: true } };
+    const form = specToForm(spec);
+    expect(form.known_tokens).toBe(true);
+    expect(formToSpec(form)).toEqual(spec);
+    expect(formToSpec({ ...form, known_tokens: false }).exits).not.toHaveProperty('known_tokens');
+  });
+
   it('keeps a compound non-description colour such as 1;33', () => {
     const spec: MapperSpec = { ...rmudSpec, block: { ...rmudSpec.block, content_sgr: ['1;33', '35', '36'] } };
     const form = specToForm(spec);

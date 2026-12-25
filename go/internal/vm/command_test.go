@@ -402,3 +402,29 @@ func TestSpeedwalkSingleDir(t *testing.T) {
 		t.Errorf("single n = %v, want [n]", result)
 	}
 }
+
+// A room format whose movement words include "ne"/"sw" (a mud with diagonals)
+// gets them sent as typed; everything else still speedwalks.
+func TestSpeedwalkKeepsLiteralMovementWords(t *testing.T) {
+	v := New(nil, 1)
+	if got := v.ProcessInput("ne"); len(got) != 2 {
+		t.Fatalf("before: ne = %v, want split", got)
+	}
+	v.SetLiteralCommands([]string{"north", "n", "northeast", "ne", "sw", "down", "в"})
+	for input, want := range map[string]string{
+		"ne":  "ne",
+		"sw":  "sw",
+		"nne": "n,n,e",
+		"3n":  "n,n,n",
+		"es":  "e,s",
+	} {
+		got := v.ProcessInput(input)
+		if s := strings.Join(got, ","); s != want {
+			t.Errorf("%q = %q, want %q", input, s, want)
+		}
+	}
+	v.SetLiteralCommands(nil)
+	if got := v.ProcessInput("ne"); len(got) != 2 {
+		t.Fatalf("after reset: ne = %v, want split", got)
+	}
+}

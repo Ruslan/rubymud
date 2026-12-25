@@ -37,6 +37,7 @@ export interface MapperProfileForm {
   guard: string;
   pattern: string;
   none_token: string;
+  known_tokens: boolean;
   exits_alt: MapperExitsRule[];
   // block
   stop_blank: boolean;
@@ -138,6 +139,7 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     guard: '',
     pattern: '',
     none_token: 'none',
+    known_tokens: false,
     exits_alt: [],
     stop_blank: true,
     stop_prompt: false,
@@ -213,6 +215,7 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     guard: spec.exits?.guard ?? '',
     pattern: spec.exits?.pattern ?? '',
     none_token: spec.exits?.none_token ?? 'none',
+    known_tokens: spec.exits?.known_tokens === true,
     exits_alt: (spec.exits?.alt ?? []).map((rule) => ({ ...rule })),
     stop_blank: stops.includes('blank'),
     stop_prompt: stops.includes('prompt'),
@@ -302,6 +305,7 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
       guard: form.guard,
       pattern: form.pattern,
       none_token: form.none_token,
+      ...(form.known_tokens ? { known_tokens: true } : {}),
     },
     block: { stops, max_lines: Number(form.max_lines) },
     strip,

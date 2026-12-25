@@ -157,6 +157,10 @@
             aria-label={i18n.t('exitsNoneAria')}
           />
         </label>
+        <label class="checkbox-label">
+          <input type="checkbox" bind:checked={mapperForm.known_tokens} on:change={validateMapperProfileDraft} />
+          {i18n.t('exitsKnownTokens')}
+        </label>
       </div>
       <div class="form-row">
         <label class="field wide">

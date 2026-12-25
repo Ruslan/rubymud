@@ -194,6 +194,8 @@ export interface MapperSpecExits {
   guard: string;
   pattern: string;
   none_token: string;
+  /** Accept a matched line only when every token is a direction word or the none token. */
+  known_tokens?: boolean;
   alt?: MapperExitsRule[];
 }
 

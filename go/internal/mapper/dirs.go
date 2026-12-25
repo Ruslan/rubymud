@@ -2,6 +2,7 @@ package mapper
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -254,6 +255,20 @@ func (t *MoveTable) StepCommand(dir string) string {
 		return word
 	}
 	return diagonalWords[dir]
+}
+
+// Words is every movement word of this vocabulary, lowercased and sorted. A
+// nil table is the default vocabulary.
+func (t *MoveTable) Words() []string {
+	if t == nil {
+		t = defaultMoves
+	}
+	out := make([]string, 0, len(t.dirOf))
+	for word := range t.dirOf {
+		out = append(out, word)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // HasDiagonals reports whether this vocabulary names any diagonal step.

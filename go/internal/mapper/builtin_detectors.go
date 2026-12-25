@@ -462,6 +462,8 @@ func AlterAeonSpec() ProfileSpec {
 			Guard:     "[Exits:",
 			Pattern:   `^\[Exits:\s*(.*?)\s*\]$`,
 			NoneToken: "none",
+			// In-game help prints "[Exits: <directions> ]": not a room.
+			KnownTokens: true,
 		},
 		Block: BlockSpec{
 			// Blank lines are inside the block (around the name, inside and after

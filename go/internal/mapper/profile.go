@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"rubymud/go/internal/mapimport"
 )
 
 // ---------------------------------------------------------------------------
@@ -143,6 +145,13 @@ type ExitsSpec struct {
 	// NoneToken is the canonical dead-end token, returned verbatim both when the
 	// capture is empty and when it case-insensitively equals this token.
 	NoneToken string `json:"none_token"`
+	// KnownTokens, when true, accepts a matched line only if every captured
+	// token is a direction word ("east", "ne", "northeast", a door's "(west)")
+	// or the none token. Alter Aeon's in-game help prints
+	// "[Exits: <directions> ]", which must not become a room. Absent (every
+	// format stored before the field existed, RMUD) keeps the capture as is.
+	// Checked only after the pattern matched, never on the per-line guard.
+	KnownTokens bool `json:"known_tokens,omitempty"`
 }
 
 // StripSpec describes the per-line left-column removal.
@@ -203,12 +212,15 @@ type HeaderSpec struct {
 	// ANSIStart is the SGR parameter list without CSI and the final m, for
 	// example "1;36" or "38;5;45". Used only by HeaderANSIDelimited.
 	ANSIStart string `json:"ansi_start,omitempty"`
-	// ANSILineStart narrows HeaderANSIDelimited to a line that BEGINS with the
-	// start sequence, and lets the name run to the end of the line when no
+	// ANSILineStart narrows HeaderANSIDelimited to a line that OPENS with the
+	// start colour, and lets the name run to the end of the line when no
 	// escape follows it (Alter Aeon prints "\x1b[1mRoom name" and resets on the
-	// next line). The same colour inside a line — a bold word in an object
-	// line — is then never a room name. False (absent) keeps the original rule:
-	// anywhere in the line, closed by the next escape.
+	// next line). The opening colour is read as a state, as ContentSGR reads
+	// it: resets dropped, the rest joined with ';', so "\x1b[37m\x1b[0m\x1b[1m"
+	// opens with "1" and a bold yellow "\x1b[1m\x1b[33m" line does not. The
+	// same colour inside a line — a bold word in an object line — is never a
+	// room name. False (absent) keeps the original rule: anywhere in the line,
+	// closed by the next escape.
 	ANSILineStart bool `json:"ansi_line_start,omitempty"`
 }
 
@@ -464,6 +476,8 @@ type Profile struct {
 	exitsRules       []compiledExitsRule
 	promptRE         *regexp.Regexp // compiled whenever spec.Prompt is set, used only when stopPrompt
 	ansiHeaderPrefix string
+	// ansiHeaderState is ANSIStart as a leading colour state (ANSILineStart).
+	ansiHeaderState string
 
 	glyphASCII [128]bool
 	glyphWide  []rune // non-ASCII glyphs, expected empty in practice
@@ -510,6 +524,9 @@ type ScanConfig struct {
 	promptRE   *regexp.Regexp
 	// exitsRules are the profile's own compiled exits rules (shared, immutable).
 	exitsRules []compiledExitsRule
+	// knownTokens and noneToken mirror ExitsSpec.KnownTokens for RoomLine.
+	knownTokens bool
+	noneToken   string
 }
 
 // scanRule is one compiled scan prefix; near marks a NearDirections prefix.
@@ -594,8 +611,20 @@ func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) 
 func (s ScanConfig) RoomLine(line string) bool {
 	trimmed := strings.TrimSpace(line)
 	for _, rule := range s.exitsRules {
-		if strings.HasPrefix(trimmed, rule.guard) && rule.re.MatchString(trimmed) {
-			return true
+		if !strings.HasPrefix(trimmed, rule.guard) {
+			continue
+		}
+		if !s.knownTokens {
+			if rule.re.MatchString(trimmed) {
+				return true
+			}
+			continue
+		}
+		if m := rule.re.FindStringSubmatch(trimmed); m != nil {
+			inner := strings.TrimSpace(m[1])
+			if inner == "" || strings.EqualFold(inner, s.noneToken) || mapimport.AllDirectionWords(inner) {
+				return true
+			}
 		}
 	}
 	return false
@@ -957,7 +986,7 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		if p.stopPrompt {
 			scanPromptRE = p.promptRE
 		}
-		p.scan = &ScanConfig{Command: command, Directions: rules, Near: nearRules, dirs: dirs, byLength: byLength, distanceRE: distanceRE, MaxLines: spec.Block.MaxLines, StopBlank: p.stopBlank, promptRE: scanPromptRE, exitsRules: p.exitsRules}
+		p.scan = &ScanConfig{Command: command, Directions: rules, Near: nearRules, dirs: dirs, byLength: byLength, distanceRE: distanceRE, MaxLines: spec.Block.MaxLines, StopBlank: p.stopBlank, promptRE: scanPromptRE, exitsRules: p.exitsRules, knownTokens: spec.Exits.KnownTokens, noneToken: spec.Exits.NoneToken}
 	}
 
 	// --- strip ---
@@ -1020,6 +1049,13 @@ func Compile(spec ProfileSpec) (Profile, error) {
 	}
 	if spec.Header.ANSILineStart && spec.Header.Rule != HeaderANSIDelimited {
 		return fail("header ansi_line_start needs the %q rule", HeaderANSIDelimited)
+	}
+	if spec.Header.ANSILineStart {
+		state, ok := leadingSGRState(p.ansiHeaderPrefix)
+		if !ok || state != spec.Header.ANSIStart {
+			return fail("header ansi_line_start needs ansi_start to be a colour state without resets, such as %q", "1")
+		}
+		p.ansiHeaderState = state
 	}
 
 	return p, nil
@@ -1324,6 +1360,9 @@ func (p *Profile) ParseExits(stripped string) (inner string, ok bool) {
 	if inner == "" || strings.EqualFold(inner, p.spec.Exits.NoneToken) {
 		return p.spec.Exits.NoneToken, true
 	}
+	if p.spec.Exits.KnownTokens && !mapimport.AllDirectionWords(inner) {
+		return "", false
+	}
 	return inner, true
 }
 
@@ -1481,11 +1520,13 @@ func (p *Profile) selectHeader(block []bufferedLine) (name string, bodyStart int
 	case HeaderANSIDelimited:
 		if p.spec.Header.ANSILineStart {
 			for i, l := range block {
-				raw := strings.TrimLeft(l.raw, " \r")
-				if !strings.HasPrefix(raw, p.ansiHeaderPrefix) {
+				// The line's opening colour STATE, read as content_sgr reads it:
+				// "\x1b[37m\x1b[0m\x1b[1mName" opens with "1", while a bold
+				// yellow narration line before the name opens with "1;33".
+				state, remaining, ok := leadingSGR(strings.TrimLeft(l.raw, " \r"))
+				if !ok || state != p.ansiHeaderState {
 					continue
 				}
-				remaining := raw[len(p.ansiHeaderPrefix):]
 				if end := strings.IndexByte(remaining, '\x1b'); end >= 0 {
 					remaining = remaining[:end]
 				}
@@ -1653,6 +1694,12 @@ func (p *Profile) leadingSGRIsContent(raw string) bool {
 // with ';'. ok=false when the line opens with no SGR at all or the state is
 // empty (a bare reset).
 func leadingSGRState(raw string) (string, bool) {
+	state, _, ok := leadingSGR(raw)
+	return state, ok
+}
+
+// leadingSGR is leadingSGRState plus the text after the leading sequences.
+func leadingSGR(raw string) (state, rest string, ok bool) {
 	var params []string
 	opened := false
 	for strings.HasPrefix(raw, "\x1b[") {
@@ -1675,9 +1722,9 @@ func leadingSGRState(raw string) (string, bool) {
 		raw = raw[end+1:]
 	}
 	if !opened || len(params) == 0 {
-		return "", false
+		return "", raw, false
 	}
-	return strings.Join(params, ";"), true
+	return strings.Join(params, ";"), raw, true
 }
 
 // readsWithoutColumn reports a block that the last_before_stripped rule had to

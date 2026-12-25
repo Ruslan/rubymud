@@ -3,6 +3,7 @@ package vm
 import (
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -68,6 +69,36 @@ func ExpandCaptures(template string, captures []string) string {
 		}
 		return match
 	})
+}
+
+// speedwalkLetters are the step letters expandSpeedwalk splits a word into.
+const speedwalkLetters = "nsewud"
+
+// SetLiteralCommands names the session's movement words that must reach the
+// MUD as typed: the words of its room format's movement vocabulary that the
+// speedwalk would otherwise split ("ne" is a northeast step on a mud with
+// diagonals, not "n" then "e"). Only such words are kept, so a vocabulary
+// without them (RMUD's) leaves the speedwalk exactly as it was. Lock-free: the
+// session calls it while holding its own mapper lock.
+func (v *VM) SetLiteralCommands(words []string) {
+	set := map[string]bool{}
+	for _, word := range words {
+		word = strings.ToLower(strings.TrimSpace(word))
+		if len(word) > 1 && strings.Trim(word, speedwalkLetters) == "" {
+			set[word] = true
+		}
+	}
+	if len(set) == 0 {
+		v.literalCommands.Store(nil)
+		return
+	}
+	v.literalCommands.Store(&set)
+}
+
+// isLiteralCommand reports a SetLiteralCommands word.
+func (v *VM) isLiteralCommand(stmt string) bool {
+	set := v.literalCommands.Load()
+	return set != nil && (*set)[stmt]
 }
 
 func expandSpeedwalk(input string) ([]string, bool) {
