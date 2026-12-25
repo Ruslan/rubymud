@@ -29,6 +29,7 @@ require (
 	github.com/ncruces/go-strftime v1.0.0 // indirect
 	github.com/nfnt/resize v0.0.0-20180221191011-83c6a9932646 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
+	github.com/yuin/gopher-lua v1.1.2 // indirect
 	golang.org/x/crypto v0.57.0 // indirect
 	golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f // indirect
 	golang.org/x/term v0.46.0 // indirect
@@ -42,3 +43,6 @@ require (
 
 // The desktop app wraps the server module from this checkout.
 replace rubymud/go => ../..
+
+// The server's patched gopher-lua (see ../../third_party/gopher-lua/README.rubymud.md).
+replace github.com/yuin/gopher-lua => ../../third_party/gopher-lua

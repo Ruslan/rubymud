@@ -42,12 +42,12 @@ func TestStuckScriptDoesNotBlockTheSession(t *testing.T) {
 	conn.buf.Reset()
 
 	within(t, 1500*time.Millisecond, "a line whose handler hangs", func() { sess.processLine("The air freezes") })
-	within(t, 1500*time.Millisecond, "the next line", func() { sess.processLine("ping") })
+	within(t, 300*time.Millisecond, "the next line", func() { sess.processLine("ping") })
 	if got := conn.String(); got != "pong\n" {
 		t.Fatalf("sent %q", got)
 	}
 	within(t, 1500*time.Millisecond, "typed input running a hanging alias", func() { sess.SendCommand("freezeme", "input") })
-	within(t, 1500*time.Millisecond, "typed input after it", func() { sess.SendCommand("look", "input") })
+	within(t, 300*time.Millisecond, "typed input after it", func() { sess.SendCommand("look", "input") })
 	if got := conn.String(); !strings.HasSuffix(got, "look\n") {
 		t.Fatalf("sent %q", got)
 	}
@@ -89,7 +89,7 @@ func TestReloadDoesNotBlockLinesWhileLoading(t *testing.T) {
 	done := make(chan LuaReport)
 	go func() { done <- sess.ReloadLua() }()
 	time.Sleep(50 * time.Millisecond)
-	within(t, 1500*time.Millisecond, "a line during a slow reload", func() { sess.processLine("ping") })
+	within(t, 300*time.Millisecond, "a line during a slow reload", func() { sess.processLine("ping") })
 	if got := conn.String(); got != "pong\n" {
 		t.Fatalf("the old engine did not serve the line: %q", got)
 	}
@@ -118,10 +118,30 @@ func TestCloseDuringReloadInstallsNothing(t *testing.T) {
 	done := make(chan LuaReport)
 	go func() { done <- sess.ReloadLua() }()
 	time.Sleep(50 * time.Millisecond)
-	within(t, 1500*time.Millisecond, "closing during a reload", sess.closeLua)
+	within(t, time.Second, "closing during a reload", sess.closeLua)
 	once.Do(func() { close(release) })
 	rep := <-done
 	if sess.lua.Load() != nil || rep.Error != "session closed" {
 		t.Fatalf("an engine was installed after close: %+v", rep)
+	}
+}
+
+// A close that comes right after the reload checked "not closed" but before
+// it swapped the engine in: the swap and closeLua's swap are one step each
+// under luaMu, so closeLua either runs first (the reload sees it) or after
+// the swap (and closes the new engine). Never an engine left installed.
+func TestCloseBetweenCheckAndSwap(t *testing.T) {
+	sess, pid, _ := newLuaTestSession(t)
+	putLua(t, sess, pid, "ticker", "live", `local function t() after(0.01, t) end after(0.01, t)`)
+	closed := make(chan struct{})
+	sess.luaTestAfterCheck = func() {
+		sess.luaTestAfterCheck = nil
+		go func() { sess.closeLua(); close(closed) }()
+		time.Sleep(50 * time.Millisecond) // closeLua runs now if nothing holds it off
+	}
+	sess.ReloadLua()
+	<-closed
+	if e := sess.lua.Load(); e != nil {
+		t.Fatalf("an engine is installed after close (status %+v)", e.Status())
 	}
 }

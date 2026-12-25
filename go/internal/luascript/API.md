@@ -175,7 +175,8 @@ panel("Group", function()
 end)
 ```
 
-`render()` returns one block or a list of blocks. The host re-renders a
+`panel()` with a name the script already used replaces that panel (calling
+it from a handler does not add one per line). `render()` returns one block or a list of blocks. The host re-renders a
 script's panels after its handlers ran, at most every 100 ms, and sends the
 browser a frame only when it changed. Panels of all scripts are shown together
 in the `~panels` buffer, in script order; `mud_lua_status` returns the frame as
@@ -201,32 +202,51 @@ Levels: `good`, `warn`, `bad`, `info` (the theme picks the colours).
 
 ## Limits
 
-- **Time limit**: every call into Lua (a trigger handler, alias, timer,
-  watcher, render) may run 50 ms, loading a script 500 ms. A script over the
-  limit is aborted with the error `time limit exceeded`. This covers
-  everything the call does: library functions, `__tostring` run by
-  `print`, and turning a watch or panel value into data. The pattern
-  functions (`string.find`, `match`, `gmatch`, `gsub`) also stop after
-  20 million matcher steps (`pattern/input too complex`).
-- **Sizes**: `string.rep`, `string.gsub`, `string.format`, `table.concat`
-  and `print` refuse results over 1 MB; `string.format` refuses widths or
-  precisions over 99; `unpack` and `string.byte` return at most 8000 values.
-  A watch value or a panel's render result may hold at most 100 000 values
-  and 1 MB of text (a table that contains itself is shown as null).
+- **Time per call**: every call into Lua (a trigger handler, alias, timer,
+  watcher, render) may run 50 ms, loading a script 500 ms; a call over it is
+  aborted with `time limit exceeded`. This covers everything the call does:
+  library functions (`table.sort` included), `__tostring` run by `print`,
+  and turning a watch or panel value into data. The pattern functions also
+  stop after 20 million matcher steps or 200 000 levels of backtracking
+  (`pattern/input too complex`; `"^(.*)$"` still works on 200 000
+  characters).
+- **Time per batch**: a batch is one MUD line (its triggers, the watchers
+  they wake, the panels they redraw), one typed input (all the script alias
+  calls it causes), one timer tick, or one panel redraw. In a batch each
+  script may spend 100 ms, and all scripts together 200 ms (a timer tick:
+  100 ms). A call starts only if its whole limit still fits; otherwise it is
+  skipped and reported as `busy`: a line's remaining handlers do not run, a
+  tick's remaining timers fire in the next tick (a little later), a redraw
+  keeps the panel's last frame and draws it again soon.
+- **Stops**: running over a limit is a time hit (at most one per batch: a
+  timeout, the script's 100 ms used up, or the most expensive script when
+  all scripts' time ran out). 3 batches in a row with a time hit, or 3
+  memory-limit hits in a row, stop the script (`stopped` in the status, its
+  handlers, timers and panels removed) until the next reload; a batch
+  without one clears the count, so an occasional slow line is fine. A call
+  that still has not returned 750 ms after its limit (stuck in a library
+  call) is abandoned: the script is stopped as `hung` and the session goes
+  on without waiting for it. A script whose timers fire more than 1000
+  times in one second (on the script clock: real time live, the recorded
+  time in `mud_lua_test`) is stopped (`timer storm`).
+- **Sizes**: no string can be longer than 16 MB (`..` refuses longer:
+  `string length overflow`); `string.rep`, `string.gsub`, `string.format`,
+  `table.concat` and `print` refuse results over 1 MB (`string.format`
+  checks before it formats, and refuses widths or precisions over 99);
+  `os.date` formats are at most 1024 bytes; `unpack` and `string.byte`
+  return at most 8000 values. A watch value or a panel's render result may
+  hold at most 100 000 values and 1 MB of text (a table that contains itself
+  is shown as null). One script's panels may take 256 KB of the frame (a
+  panel past that shows a notice instead) and the whole frame 1 MB (panels
+  past that are left out, with an error).
+- **Counts**: a script may have 256 triggers, 256 aliases, 256 watchers, 64
+  panels and 256 pending timers.
 - **Memory**: the server cancels a call during which more than 256 MB is
-  allocated (a `s = s .. s` loop stops with `memory limit exceeded`). What a
-  script keeps between calls (globals, `state{}`/`store()` tables, handlers)
-  is estimated every few seconds; over 1 000 000 values or 64 MB the script
-  is stopped.
-- **Stops**: after 3 time-limit hits in a row, or 3 memory-limit hits in a
-  row, the script is stopped (`stopped` in the status, its handlers, timers
-  and panels removed) until the next reload. (The memory watchdog sees the
-  whole server, so a single hit may be someone else's; it only counts when
-  it repeats.) A call that still has not returned 750 ms after its limit
-  (stuck in a library call) is abandoned: the script is stopped as `hung` and
-  the session goes on without waiting for it. A script whose timers fire
-  more than 1000 times in one second (on the script clock: real time live,
-  the recorded time in `mud_lua_test`) is stopped (`timer storm`).
+  allocated (`memory limit exceeded`; the watchdog sees the whole server, so
+  a single hit may be someone else's and only repeats stop the script).
+  What a script keeps between calls (globals, `state{}`/`store()` tables,
+  handlers) is counted every few seconds; over 1 000 000 values or 64 MB the
+  script is stopped.
 - **Commands**: at most 10 `send()` per second per script, bursts up to 20;
   the excess is dropped and reported as an error. `echo()`: 20 per second,
   bursts up to 50. A command or a `setVar` value may be at most 4096 bytes; an
@@ -242,7 +262,8 @@ Available: the base library (`pairs`, `ipairs`, `pcall`, `error`, `type`,
 `tostring`, `tonumber`, `select`, `setmetatable`, `rawget`, …), `string`,
 `table`, `math`, and `os.time`, `os.clock`, `os.date`, `os.difftime`.
 Lua 5.1 string patterns work as in the reference manual, the frontier
-pattern `%f[set]` included.
+pattern `%f[set]` included (and, as in 5.1, `gmatch` treats a leading `^` as
+a plain character).
 
 Not available: `io`, `os.execute`/`remove`/`rename`/`exit`/`getenv`/…,
 `require`, `package`, `module`, `dofile`, `loadfile`, `load`, `loadstring`

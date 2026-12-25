@@ -11,6 +11,19 @@ import (
 	lua "github.com/yuin/gopher-lua"
 )
 
+// MaxLuaString is the longest string a script can make: ".." refuses longer
+// results (patched gopher-lua, see go/third_party/gopher-lua), and every
+// library function that builds strings is capped lower (MaxStringResult).
+// So one instruction never allocates more than a few times this.
+const MaxLuaString = 16 << 20
+
+// MaxHandlers caps a script's triggers, aliases and watchers each;
+// MaxPanels its panels.
+const (
+	MaxHandlers = 256
+	MaxPanels   = 64
+)
+
 // MaxCommandLength caps one send() command and one setVar() value.
 const MaxCommandLength = 4096
 
@@ -27,7 +40,8 @@ var removedGlobals = []string{
 // script API. No io, os.execute/remove/rename/exit/getenv, package/require,
 // debug or coroutine (a coroutine would escape the per-call time budget).
 func newSandbox(e *Engine, sc *script) *lua.LState {
-	L := lua.NewState(lua.Options{SkipOpenLibs: true, CallStackSize: 200, RegistrySize: 1024 * 4, RegistryMaxSize: 1024 * 256, RegistryGrowStep: 1024})
+	L := lua.NewState(lua.Options{SkipOpenLibs: true, CallStackSize: 200, RegistrySize: 1024 * 4, RegistryMaxSize: 1024 * 256, RegistryGrowStep: 1024,
+		MaxStringLength: MaxLuaString})
 	for _, lib := range []struct {
 		name string
 		fn   lua.LGFunction
@@ -77,6 +91,10 @@ func installClockOS(e *Engine, L *lua.LState) {
 	}))
 	osT.RawSetString("date", L.NewFunction(func(L *lua.LState) int {
 		format := L.OptString(1, "%c")
+		if len(format) > 1024 {
+			// a strftime directive expands to up to ~25 bytes
+			L.RaiseError("os.date: the format is longer than 1024 bytes")
+		}
 		t := float64(L.OptNumber(2, lua.LNumber(e.clock.Now().Unix())))
 		L.Push(origDate)
 		L.Push(lua.LString(format))
@@ -150,6 +168,9 @@ func installAPI(e *Engine, sc *script, L *lua.LState) {
 		if err != nil {
 			L.RaiseError("createTrigger %q: %v", pattern, err)
 		}
+		if len(sc.triggers) >= MaxHandlers {
+			L.RaiseError("createTrigger: a script may have at most %d triggers", MaxHandlers)
+		}
 		sc.triggers = append(sc.triggers, trigger{re: re, fn: fn})
 		return 0
 	})
@@ -164,6 +185,9 @@ func installAPI(e *Engine, sc *script, L *lua.LState) {
 				sc.aliases[i].fn = fn
 				return 0
 			}
+		}
+		if len(sc.aliases) >= MaxHandlers {
+			L.RaiseError("createAlias: a script may have at most %d aliases", MaxHandlers)
 		}
 		sc.aliases = append(sc.aliases, alias{name: name, fn: fn})
 		return 0
@@ -339,12 +363,26 @@ func installAPI(e *Engine, sc *script, L *lua.LState) {
 		return 0
 	})
 	set("watch", func(L *lua.LState) int {
-		sc.watchers = append(sc.watchers, &watcher{sel: L.CheckFunction(1), fn: L.CheckFunction(2)})
+		sel, fn := L.CheckFunction(1), L.CheckFunction(2)
+		if len(sc.watchers) >= MaxHandlers {
+			L.RaiseError("watch: a script may have at most %d watchers", MaxHandlers)
+		}
+		sc.watchers = append(sc.watchers, &watcher{sel: sel, fn: fn})
 		return 0
 	})
 	set("panel", func(L *lua.LState) int {
-		sc.panels = append(sc.panels, panelDef{name: L.CheckString(1), render: L.CheckFunction(2)})
+		name, render := L.CheckString(1), L.CheckFunction(2)
 		sc.panelsDirty = true
+		for i := range sc.panels {
+			if sc.panels[i].name == name { // the same name replaces the panel
+				sc.panels[i].render = render
+				return 0
+			}
+		}
+		if len(sc.panels) >= MaxPanels {
+			L.RaiseError("panel: a script may have at most %d panels", MaxPanels)
+		}
+		sc.panels = append(sc.panels, panelDef{name: name, render: render})
 		return 0
 	})
 

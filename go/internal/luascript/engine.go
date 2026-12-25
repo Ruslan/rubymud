@@ -166,6 +166,16 @@ type Options struct {
 	MemLimit uint64
 	// RetainLimit: estimated bytes a script may keep between calls (64 MB).
 	RetainLimit uint64
+	// Batch budgets (see "Limits" in API.md). A batch is one line (its
+	// triggers, watchers and the render it causes), one typed input (its
+	// alias calls), one timer tick, one render pass or one script's load.
+	// BatchBudget is one script's time in a batch (100 ms, at least twice
+	// CallBudget); LineBudget all scripts' time in a line, typed input or
+	// render (200 ms, at least twice BatchBudget); TickBudget all scripts'
+	// time in a timer tick (100 ms, at least BatchBudget).
+	BatchBudget time.Duration
+	LineBudget  time.Duration
+	TickBudget  time.Duration
 	// Interrupt, when it returns true, stops a burst of timer firings
 	// (mud_lua_test's overall deadline).
 	Interrupt func() bool
@@ -214,6 +224,15 @@ func (o *Options) defaults() {
 	}
 	if o.MaxTimers <= 0 {
 		o.MaxTimers = 256
+	}
+	if o.BatchBudget <= 0 {
+		o.BatchBudget = max(100*time.Millisecond, 2*o.CallBudget)
+	}
+	if o.LineBudget <= 0 {
+		o.LineBudget = max(200*time.Millisecond, 2*o.BatchBudget)
+	}
+	if o.TickBudget <= 0 {
+		o.TickBudget = max(100*time.Millisecond, o.BatchBudget)
 	}
 	if o.HardGrace <= 0 {
 		o.HardGrace = 750 * time.Millisecond
@@ -295,9 +314,15 @@ type script struct {
 	frozen          Stats       // stats when the last call started (all an abandoned script shows)
 	lastRetainCheck time.Time
 	ran             bool // a handler ran in the current batch: watchers due
-	panelCache      []any
+	panelCache      []json.RawMessage
 	fireWindow      time.Time // timer storm detection
 	fireCount       int
+	// its share of the current batch (budget.go)
+	batchID   uint64
+	batchLeft time.Duration
+	batchUsed time.Duration
+	batchHit  bool // had a time hit in this batch
+	walkFails int  // kept-memory walks in a row that ran out of time
 
 	// Worker-owned: the engine's between calls, the worker's during one,
 	// never the engine's again once the script is abandoned.
@@ -347,6 +372,10 @@ type Engine struct {
 	renderTimer   *time.Timer
 	tickTimer     *time.Timer
 	timerSeq      atomic.Uint64 // also advanced by workers (after())
+	bat           batch         // the current batch's budget (budget.go)
+	batSeq        uint64
+	tickBackoff   bool // a tick ran out of time: the next one waits a little
+	skipped       bool // a call was skipped for lack of time since this was reset
 	closed        bool
 	dirty         bool // a script went away: its panels must leave the frame
 }
@@ -401,9 +430,11 @@ func (e *Engine) Load(srcs []Source) Output {
 			continue
 		}
 		e.beginBatch("load")
+		e.beginBudget("load", 0, e.opts.LoadBudget)
 		e.loadScript(sc)
 		e.afterBatch(false)
 	}
+	e.beginBudget("render", e.opts.LineBudget, e.opts.BatchBudget)
 	e.renderLocked()
 	e.rescheduleLocked()
 	return e.take()
@@ -447,7 +478,13 @@ func (e *Engine) dropScriptLocked(sc *script) {
 	sc.panelCache = nil
 	e.dirty = true
 	if sc.abandoned.Load() {
-		sc.reqs = nil // the worker leaves after its call; its fields are its own
+		// The worker's fields are its own now. Closing reqs (only the
+		// engine sends) also ends a worker whose call returned just as it
+		// was abandoned and that went back to wait for the next request.
+		if sc.reqs != nil {
+			close(sc.reqs)
+		}
+		sc.reqs = nil
 		return
 	}
 	sc.triggers, sc.aliases, sc.watchers, sc.panels = nil, nil, nil, nil
@@ -506,6 +543,7 @@ func (e *Engine) OnLine(plain string) Output {
 			if !fired {
 				fired = true
 				e.beginBatch("line")
+				e.beginBudget("line", e.opts.LineBudget, e.opts.BatchBudget)
 				e.inLine = true
 			}
 			meta := sc.paramMeta
@@ -590,6 +628,12 @@ func (e *Engine) RunAlias(name string, args []string, line string) (out Output, 
 		if !ran {
 			ran = true
 			e.beginBatch("alias " + name)
+			// the alias calls of one typed input (an alias that sends
+			// another alias comes back here) share one budget: calls less
+			// than a second apart count as one input
+			if e.bat.kind != "input" || time.Since(e.bat.start) > time.Second {
+				e.beginBudget("input", e.opts.LineBudget, e.opts.BatchBudget)
+			}
 		}
 		meta := sc.paramMeta
 		e.call(sc, e.opts.CallBudget, fn, func(L *lua.LState) []lua.LValue {
@@ -639,7 +683,7 @@ func (e *Engine) AdvanceTo(t time.Time) Output {
 func (e *Engine) NextTimer() (time.Time, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	_, tm := e.earliestTimer()
+	_, tm := e.earliestTimer(nil)
 	if tm == nil {
 		return time.Time{}, false
 	}
@@ -654,14 +698,30 @@ const maxTimerFiresPerSecond = 1000
 // maxFiresPerAdvance ends one AdvanceTo whatever the scripts do.
 const maxFiresPerAdvance = 10000
 
+// fireDueLocked fires due timers within a tick's budget. Live, one call is
+// one tick; with a ManualClock (mud_lua_test) every due instant is one. A
+// script out of time for this tick keeps its timers for the next tick; when
+// the tick is out of time, the rest wait for the next one (a little later).
 func (e *Engine) fireDueLocked(upTo time.Time) {
+	_, manual := e.clock.(*ManualClock)
+	e.tickBackoff = false
+	if !manual {
+		e.beginBudget("tick", e.opts.TickBudget, e.opts.BatchBudget)
+	}
+	skip := map[*script]bool{}
+	var lastDue time.Time
 	for n := 0; ; n++ {
-		sc, tm := e.earliestTimer()
+		sc, tm := e.earliestTimer(skip)
 		if tm == nil || tm.due.After(upTo) {
 			return
 		}
 		if e.opts.Interrupt != nil && n%64 == 0 && e.opts.Interrupt() {
 			return
+		}
+		if manual && (n == 0 || !tm.due.Equal(lastDue)) {
+			lastDue = tm.due
+			e.beginBudget("tick", e.opts.TickBudget, e.opts.BatchBudget)
+			clear(skip)
 		}
 		if n >= maxFiresPerAdvance {
 			// The same instant keeps producing due timers: an after(0) that
@@ -671,11 +731,20 @@ func (e *Engine) fireDueLocked(upTo time.Time) {
 			n = 0
 			continue
 		}
+		e.beginBatch("timer " + lua.LVAsString(tm.ret))
+		if why := e.outOfTime(sc, e.opts.CallBudget); why != "" {
+			e.skipLocked(sc, why)
+			e.tickBackoff = true
+			if why == whyBatch {
+				return
+			}
+			skip[sc] = true
+			continue
+		}
 		delete(sc.timers, tm.id)
 		if mc, ok := e.clock.(*ManualClock); ok {
 			mc.Set(tm.due)
 		}
-		e.beginBatch("timer " + lua.LVAsString(tm.ret))
 		if now := e.clock.Now(); now.Sub(sc.fireWindow) >= time.Second {
 			sc.fireWindow, sc.fireCount = now, 0
 		}
@@ -692,11 +761,12 @@ func (e *Engine) fireDueLocked(upTo time.Time) {
 	}
 }
 
-func (e *Engine) earliestTimer() (*script, *luaTimer) {
+// earliestTimer is the next timer of a loaded script not in skip.
+func (e *Engine) earliestTimer(skip map[*script]bool) (*script, *luaTimer) {
 	var bestSc *script
 	var best *luaTimer
 	for _, sc := range e.scripts {
-		if sc.state != StateLoaded {
+		if sc.state != StateLoaded || skip[sc] {
 			continue
 		}
 		for _, tm := range sc.timers {
@@ -708,6 +778,10 @@ func (e *Engine) earliestTimer() (*script, *luaTimer) {
 	return bestSc, best
 }
 
+// tickBackoffDelay is how long due timers wait after a tick ran out of time,
+// so lines and typed input get the engine in between.
+const tickBackoffDelay = 20 * time.Millisecond
+
 // rescheduleLocked arms the real timer for the earliest after() timer.
 func (e *Engine) rescheduleLocked() {
 	if !e.opts.RealTimers || e.closed {
@@ -717,13 +791,16 @@ func (e *Engine) rescheduleLocked() {
 		e.tickTimer.Stop()
 		e.tickTimer = nil
 	}
-	_, tm := e.earliestTimer()
+	_, tm := e.earliestTimer(nil)
 	if tm == nil {
 		return
 	}
 	d := tm.due.Sub(e.clock.Now())
 	if d < 0 {
 		d = 0
+	}
+	if e.tickBackoff && d < tickBackoffDelay {
+		d = tickBackoffDelay
 	}
 	e.tickTimer = time.AfterFunc(d, e.onTick)
 }
@@ -752,6 +829,7 @@ func (e *Engine) FlushRender() Output {
 		return Output{}
 	}
 	if e.renderPending || e.anyPanelsDirty() {
+		e.beginBudget("render", e.opts.LineBudget, e.opts.BatchBudget)
 		e.renderLocked()
 	}
 	return e.take()
@@ -923,15 +1001,22 @@ func (e *Engine) afterBatch(force bool) {
 	}
 	since := e.clock.Now().Sub(e.lastRender)
 	if force || since >= e.opts.FrameInterval {
-		e.renderLocked()
+		e.renderLocked() // in the batch that caused it
 		return
 	}
+	e.scheduleRender(e.opts.FrameInterval - since)
+}
+
+// scheduleRender renders in its own batch after d (live) or at the next
+// flushPendingRenderIfDue (mud_lua_test).
+func (e *Engine) scheduleRender(d time.Duration) {
 	e.renderPending = true
-	if e.opts.RealTimers && e.renderTimer == nil {
-		e.renderTimer = time.AfterFunc(e.opts.FrameInterval-since, func() {
+	if e.opts.RealTimers && e.renderTimer == nil && !e.closed {
+		e.renderTimer = time.AfterFunc(d, func() {
 			e.mu.Lock()
 			e.renderTimer = nil
 			if !e.closed && e.renderPending {
+				e.beginBudget("render", e.opts.LineBudget, e.opts.BatchBudget)
 				e.renderLocked()
 			}
 			out := e.take()
@@ -945,6 +1030,7 @@ func (e *Engine) afterBatch(force bool) {
 
 func (e *Engine) flushPendingRenderIfDue() {
 	if e.renderPending && e.clock.Now().Sub(e.lastRender) >= e.opts.FrameInterval {
+		e.beginBudget("render", e.opts.LineBudget, e.opts.BatchBudget)
 		e.renderLocked()
 	}
 }
@@ -961,33 +1047,47 @@ func (e *Engine) anyPanelsDirty() bool {
 	return false
 }
 
+// Panel size caps: one script's panels and the whole frame (every browser
+// gets every frame, up to 10 times a second).
+const (
+	MaxScriptPanelBytes = 256 << 10
+	MaxFrameBytes       = 1 << 20
+)
+
 // renderLocked re-renders the panels of the scripts that changed and sends
-// the combined frame if it differs from the last one.
+// the combined frame if it differs from the last one. Panels skipped for
+// lack of time keep their last frame and are rendered again later.
 func (e *Engine) renderLocked() {
 	e.lastRender = e.clock.Now()
 	e.renderPending = false
 	e.dirty = false
 	cause := e.cause
 	e.cause = "render"
-	panels := []any{}
+	var panels []json.RawMessage
+	total := 0
+	retry := false
 	for _, sc := range e.scripts {
 		if !sc.live() {
 			continue
 		}
 		if sc.panelsDirty {
-			cache := make([]any, 0, len(sc.panels))
+			e.skipped = false
+			cache := make([]json.RawMessage, 0, len(sc.panels))
+			used := 0
 			for i, p := range sc.panels {
-				var blocks any = []any{}
+				var raw json.RawMessage
 				ok := e.call(sc, e.opts.CallBudget, p.render, nil, func(L *lua.LState, res []lua.LValue) error {
-					if len(res) == 0 {
-						return nil
+					var blocks any = []any{}
+					if len(res) > 0 {
+						g, err := toGo(L, res[0])
+						if err != nil {
+							return fmt.Errorf("panel %q: %v", p.name, err)
+						}
+						blocks = toBlocks(g)
 					}
-					g, err := toGo(L, res[0])
-					if err != nil {
-						return fmt.Errorf("panel %q: %v", p.name, err)
-					}
-					blocks = toBlocks(g)
-					return nil
+					var err error
+					raw, err = json.Marshal(map[string]any{"name": p.name, "script": sc.src.Name, "blocks": blocks})
+					return err
 				})
 				if !ok {
 					if i < len(sc.panelCache) {
@@ -995,18 +1095,40 @@ func (e *Engine) renderLocked() {
 					}
 					continue
 				}
-				cache = append(cache, map[string]any{"name": p.name, "script": sc.src.Name, "blocks": blocks})
+				if used+len(raw) > MaxScriptPanelBytes {
+					e.errorf(sc, "panel %q: the script's panels are larger than %d KB; it is not shown", p.name, MaxScriptPanelBytes>>10)
+					raw = placeholderPanel(sc, p.name, fmt.Sprintf("too large to show (the script's panels may have %d KB)", MaxScriptPanelBytes>>10))
+				}
+				used += len(raw)
+				cache = append(cache, raw)
 			}
 			if sc.live() {
 				sc.panelCache = cache
-				sc.panelsDirty = false // a render that calls panel() does not re-render itself
+				// a render that calls panel() does not re-render itself;
+				// one skipped for lack of time does, later
+				sc.panelsDirty = e.skipped
+				retry = retry || e.skipped
 			}
 		}
-		if sc.live() {
-			panels = append(panels, sc.panelCache...)
+		if !sc.live() {
+			continue
+		}
+		for _, raw := range sc.panelCache {
+			if total+len(raw) > MaxFrameBytes {
+				e.errorf(sc, "panels: the frame would be larger than %d KB; some panels are not shown", MaxFrameBytes>>10)
+				break
+			}
+			total += len(raw)
+			panels = append(panels, raw)
 		}
 	}
 	e.cause = cause
+	if retry {
+		e.scheduleRender(e.opts.FrameInterval)
+	}
+	if panels == nil {
+		panels = []json.RawMessage{}
+	}
 	frame, err := json.Marshal(map[string]any{"panels": panels})
 	if err != nil || string(frame) == string(e.frame) {
 		return
@@ -1015,4 +1137,10 @@ func (e *Engine) renderLocked() {
 	if e.opts.OnFrame != nil {
 		e.opts.OnFrame(frame)
 	}
+}
+
+func placeholderPanel(sc *script, name, text string) json.RawMessage {
+	raw, _ := json.Marshal(map[string]any{"name": name, "script": sc.src.Name, "blocks": []any{
+		map[string]any{"block": "lines", "items": []any{map[string]any{"t": "text", "v": text, "level": "bad"}}}}})
+	return raw
 }

@@ -2,6 +2,7 @@ package luascript
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -34,8 +35,13 @@ func installBoundedStringLib(L *lua.LState) {
 	set("gsub", strGsub)
 	set("rep", strRep)
 	set("format", func(L *lua.LState) int {
-		if err := checkFormatWidths(L.CheckString(1)); err != nil {
+		f := L.CheckString(1)
+		size, err := formatSize(f, func(i int) lua.LValue { return L.Get(i + 1) }, L.GetTop()-1)
+		if err != nil {
 			L.RaiseError("%v", err)
+		}
+		if size > MaxStringResult {
+			L.RaiseError("string.format: result longer than %d bytes", MaxStringResult)
 		}
 		top := L.GetTop()
 		L.Push(origFormat)
@@ -43,14 +49,27 @@ func installBoundedStringLib(L *lua.LState) {
 			L.Push(L.Get(i))
 		}
 		L.Call(top, 1)
-		if s := L.Get(-1); len(lua.LVAsString(s)) > MaxStringResult {
-			L.RaiseError("string.format: result longer than %d bytes", MaxStringResult)
-		}
 		return 1
 	})
 	set("byte", strByte)
 	tabT := L.GetGlobal("table").(*lua.LTable)
 	tabT.RawSetString("concat", L.NewFunction(tabConcat))
+	origSort := tabT.RawGetString("sort").(*lua.LFunction)
+	tabT.RawSetString("sort", L.NewFunction(func(L *lua.LState) int {
+		if L.GetTop() >= 2 && L.Get(2) != lua.LNil {
+			// with a comparator every comparison is a Lua call, which
+			// checks the call's context
+			top := L.GetTop()
+			L.Push(origSort)
+			for i := 1; i <= top; i++ {
+				L.Push(L.Get(i))
+			}
+			L.Call(top, 0)
+			return 0
+		}
+		tabSort(L)
+		return 0
+	}))
 	unpack := L.NewFunction(tabUnpack)
 	L.SetGlobal("unpack", unpack)
 	if tabT.RawGetString("unpack") != lua.LNil {
@@ -91,6 +110,28 @@ func tabConcat(L *lua.LState) int {
 	}
 	L.Push(lua.LString(b.String()))
 	return 1
+}
+
+// tabSort sorts t[1..#t] with Lua's < (metamethods included), checking the
+// call's context: the stock sort without a comparator runs in Go throughout.
+func tabSort(L *lua.LState) {
+	t := L.CheckTable(1)
+	n := t.Len()
+	vals := make([]lua.LValue, n)
+	for i := range vals {
+		vals[i] = t.RawGetInt(i + 1)
+	}
+	ctx := L.Context()
+	cmp := 0
+	sort.Slice(vals, func(i, j int) bool {
+		if cmp++; cmp&4095 == 0 && ctx != nil && ctx.Err() != nil {
+			L.RaiseError("%v", ctx.Err())
+		}
+		return L.LessThan(vals[i], vals[j])
+	})
+	for i, v := range vals {
+		t.RawSetInt(i+1, v)
+	}
 }
 
 func tabUnpack(L *lua.LState) int {
@@ -140,9 +181,13 @@ func strByte(L *lua.LState) int {
 	return n
 }
 
-// checkFormatWidths refuses widths and precisions over two digits, as Lua 5.1
-// does ("%99999999d" would allocate a huge string).
-func checkFormatWidths(f string) error {
+// formatSize bounds the length of string.format's result before it is built
+// (the formatter is Go's fmt on the Lua values: Go verbs, and explicit
+// argument indexes such as %[1]s that can repeat one big argument). Widths
+// and precisions over two digits are refused, as Lua 5.1 does.
+func formatSize(f string, arg func(i int) lua.LValue, nargs int) (int, error) {
+	size := len(f)
+	next := 1
 	for i := 0; i < len(f); i++ {
 		if f[i] != '%' {
 			continue
@@ -151,30 +196,58 @@ func checkFormatWidths(f string) error {
 		if i < len(f) && f[i] == '%' {
 			continue
 		}
-		for i < len(f) && strings.IndexByte("-+ #0", f[i]) >= 0 {
-			i++
-		}
-		n := 0
-		for i < len(f) && f[i] >= '0' && f[i] <= '9' {
-			i++
-			n++
-		}
-		if i < len(f) && f[i] == '.' {
-			i++
-			p := 0
-			for i < len(f) && f[i] >= '0' && f[i] <= '9' {
-				i++
-				p++
+		idx := 0
+		digits := 0
+		for i < len(f) && strings.IndexByte("-+ #0123456789.[]*", f[i]) >= 0 {
+			switch c := f[i]; {
+			case c >= '0' && c <= '9':
+				digits++
+				if digits > 2 {
+					return 0, fmt.Errorf("invalid format (width or precision too long)")
+				}
+			case c == '[':
+				j := strings.IndexByte(f[i:], ']')
+				if j < 0 {
+					return 0, fmt.Errorf("invalid format (unclosed [)")
+				}
+				n, err := strconv.Atoi(f[i+1 : i+j])
+				if err != nil {
+					return 0, fmt.Errorf("invalid format (bad argument index)")
+				}
+				idx = n
+				i += j
+				digits = 0
+			default:
+				digits = 0
 			}
-			if p > 2 {
-				n = 3
-			}
+			i++
 		}
-		if n > 2 {
-			return fmt.Errorf("invalid format (width or precision too long)")
+		if i >= len(f) {
+			break
+		}
+		if idx > 0 {
+			next = idx
+		}
+		n := next
+		next++
+		size += 99 + 32 // width and a formatted number
+		if n < 1 || n > nargs {
+			continue
+		}
+		l := len(arg(n).String()) // what fmt prints for a Lua value; no Lua runs
+		switch f[i] {
+		case 'q':
+			size += 10*l + 2
+		case 'x', 'X':
+			size += 2 * l
+		default:
+			size += l
+		}
+		if size > MaxStringResult {
+			return size, nil
 		}
 	}
-	return nil
+	return size, nil
 }
 
 // find runs the bounded matcher with the call's context as its stop.
@@ -313,7 +386,12 @@ func nextMatch(L *lua.LState, m *lpm.Matcher) *lpm.MatchData {
 
 func strGmatch(L *lua.LState) int {
 	str := L.CheckString(1)
-	m := newMatcher(L, L.CheckString(2), str)
+	pattern := L.CheckString(2)
+	if strings.HasPrefix(pattern, "^") {
+		// Lua 5.1's gmatch has no anchor: a leading ^ is a plain character
+		pattern = "%" + pattern
+	}
+	m := newMatcher(L, pattern, str)
 	L.Push(L.NewFunction(func(L *lua.LState) int {
 		md := nextMatch(L, m)
 		if md == nil {

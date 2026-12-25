@@ -30,3 +30,6 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
 )
+
+// Patched copy (a length cap on Lua's ".." operator), see third_party/gopher-lua/README.rubymud.md.
+replace github.com/yuin/gopher-lua => ./third_party/gopher-lua

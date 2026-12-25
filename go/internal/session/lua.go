@@ -200,6 +200,9 @@ func (s *Session) ReloadLua() LuaReport {
 	// closeLua's swap: an engine is never installed after the close
 	s.luaMu.Lock()
 	closed := s.luaClosed
+	if s.luaTestAfterCheck != nil {
+		s.luaTestAfterCheck() // tests: a close racing the swap
+	}
 	var old *luascript.Engine
 	if !closed {
 		old = s.lua.Swap(engine)

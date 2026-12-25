@@ -153,6 +153,11 @@ wait:
 			}
 			poll.Reset(memPoll)
 		case <-hard.C:
+			select {
+			case err = <-req.done: // it returned just in time
+				break wait
+			default:
+			}
 			e.abandonLocked(sc, budget+e.opts.HardGrace)
 			return outAbandoned, nil
 		}
@@ -192,6 +197,14 @@ func (e *Engine) mergeLocked(cc *callCtx) {
 // results, also on the worker and within the same budget. Limit hits count
 // toward stopping the script; a success resets the counts.
 func (e *Engine) call(sc *script, budget time.Duration, fn *lua.LFunction, build func(L *lua.LState) []lua.LValue, post func(L *lua.LState, res []lua.LValue) error) bool {
+	if !sc.live() || sc.reqs == nil {
+		return false
+	}
+	if why := e.outOfTime(sc, budget); why != "" {
+		e.skipLocked(sc, why)
+		return false
+	}
+	start := time.Now()
 	oc, err := e.run(sc, budget, func(L *lua.LState) error {
 		var args []lua.LValue
 		if build != nil {
@@ -210,15 +223,14 @@ func (e *Engine) call(sc *script, budget time.Duration, fn *lua.LFunction, build
 		}
 		return post(L, res)
 	})
+	e.charge(sc, time.Since(start))
 	switch oc {
 	case outOK:
-		sc.timeouts, sc.memHits = 0, 0
+		sc.memHits = 0
 		e.maybeCheckRetainedLocked(sc)
 		return true
 	case outTime:
-		sc.stats.Timeouts++
-		sc.timeouts++
-		e.limitHitLocked(sc, sc.timeouts, fmt.Sprintf("time limit exceeded (%v) in %s", budget, e.cause))
+		e.timeHitLocked(sc, fmt.Sprintf("time limit exceeded (%v) in %s", budget, e.cause))
 	case outMemory:
 		// The watchdog sees the whole process's allocation, so another
 		// script or the server may have caused this one: it counts toward
@@ -260,6 +272,10 @@ func (e *Engine) abandonLocked(sc *script, waited time.Duration) {
 // script may keep, and the walk that counts them.
 const retainMaxNodes = 1_000_000
 
+// retainWalkBudget is the kept-memory walk's time (at least twice the call
+// limit).
+const retainWalkBudget = 100 * time.Millisecond
+
 // retainCheckEvery is how often a script's kept memory is estimated (a
 // variable for tests).
 var retainCheckEvery = 5 * time.Second
@@ -272,16 +288,39 @@ func (e *Engine) maybeCheckRetainedLocked(sc *script) {
 	if time.Since(sc.lastRetainCheck) < retainCheckEvery {
 		return
 	}
+	// the walk takes its time from the batch's shared pool (later, when
+	// the pool is nearly empty)
+	full := max(retainWalkBudget, 2*e.opts.CallBudget)
+	b := full
+	if e.bat.limited && e.bat.left < b {
+		if e.bat.left < retainWalkBudget/4 {
+			return
+		}
+		b = e.bat.left
+	}
 	sc.lastRetainCheck = time.Now()
 	var bytes uint64
 	var nodes int
-	oc, _ := e.run(sc, e.opts.LoadBudget, func(L *lua.LState) error {
+	start := time.Now()
+	oc, _ := e.run(sc, b, func(L *lua.LState) error {
 		bytes, nodes = retainedSize(L, sc)
 		return nil
 	})
+	if e.bat.limited {
+		e.bat.left -= time.Since(start)
+	}
+	if oc == outTime && b == full {
+		// a walk that cannot finish in its full time: the script keeps
+		// more than can be counted (about retainMaxNodes)
+		if sc.walkFails++; sc.walkFails >= e.opts.MaxTimeouts {
+			e.stopLocked(sc, fmt.Sprintf("memory: the script keeps more values than can be counted in %v (about %d or more)", full, retainMaxNodes))
+		}
+		return
+	}
 	if oc != outOK {
 		return
 	}
+	sc.walkFails = 0
 	if nodes > retainMaxNodes || bytes > e.opts.RetainLimit {
 		e.stopLocked(sc, fmt.Sprintf("memory: the script keeps more than %d values or %d MB (about %d values, %d MB)",
 			retainMaxNodes, e.opts.RetainLimit>>20, nodes, bytes>>20))
@@ -352,6 +391,8 @@ func retainedSize(L *lua.LState, sc *script) (bytes uint64, nodes int) {
 		}
 	}
 	visit(L.G.Global)
+	// one value per handler entry, even when they share a function
+	nodes += len(sc.triggers) + len(sc.aliases) + 2*len(sc.watchers) + len(sc.panels) + len(sc.timers)
 	for _, t := range sc.stores {
 		visit(t)
 	}

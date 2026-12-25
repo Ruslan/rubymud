@@ -31,9 +31,12 @@ import (
 )
 
 const (
-	EOS               = -1
-	_UNKNOWN          = -2
-	maxRecursionLevel = 1000000
+	EOS      = -1
+	_UNKNOWN = -2
+	// rubymud: 200000 (was 1000000). Every level is a Go stack frame the
+	// heap watchdog does not see: 1000000 grew a worker's stack to ~400 MB.
+	// 200000 still matches "^(.*)$" on 200 000 characters.
+	maxRecursionLevel = 200000
 )
 
 /* Error {{{ */
@@ -428,7 +431,7 @@ func parsePattern(sc *scanner, toplevel bool) *seqPattern {
 			case 'f': // rubymud: the Lua 5.1 frontier pattern
 				sc.Next()
 				if sc.Peek() != '[' {
-					panic(newError(sc.CurrentPos(), "missing '[' after '%%f' in pattern"))
+					panic(newError(sc.CurrentPos(), "missing '[' after '%f' in pattern"))
 				}
 				pat.Patterns = append(pat.Patterns, &frontierPattern{parseClass(sc, true)})
 			default:
