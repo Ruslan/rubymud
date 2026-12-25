@@ -250,6 +250,14 @@ The following block is intentionally machine-checked against `tools/list`.
 - `mud_map_move_rooms`
 - `mud_map_rename_zone`
 - `mud_room_delete`
+- `mud_lua_help`
+- `mud_lua_list`
+- `mud_lua_get`
+- `mud_lua_put`
+- `mud_lua_set_mode`
+- `mud_lua_delete`
+- `mud_lua_reload`
+- `mud_lua_status`
 <!-- MCP-TOOL-INVENTORY: end -->
 
 `mud_room` is an accepted compatibility alias for `mud_look_map`; it is not
@@ -720,3 +728,65 @@ annotations and images can remain dangling by design. `mud_map_undo` restores
 the room's fields, exits, and fingerprint. No active set or missing room is a
 soft error. A death-trap room (native `is_dt` or a `dt` annotation) is not
 deleted: only the player removes a death trap.
+
+## Lua Scripts (prototype)
+
+Lua scripts are stored per profile; a connected session runs the scripts of all
+its active profiles (primary profile first, then by name), each in its own
+sandboxed Lua state with a per-call time limit and a command rate limit. The
+script API is returned by `mud_lua_help` (source:
+`go/internal/luascript/API.md`). Every write reloads the connected sessions that
+use the profile. `profile_id` is optional everywhere and defaults to the
+session's primary profile.
+
+A script's `mode` is `off` (not loaded), `dry` (runs on the live stream, but its
+commands and variable writes are only recorded as `dry_command`) or `live`. A
+new script is `dry` unless a mode is given.
+
+### `mud_lua_help`
+
+Arguments: none. Returns the API reference (markdown).
+
+### `mud_lua_list`
+
+Arguments: optional `session_id`, `profile_id`. Lists the scripts of the
+session's profiles (or of one profile) with mode, size and `updated_at`, plus,
+for a connected session, each script's running state (loaded, load error,
+stopped), counters, panels and aliases.
+
+### `mud_lua_get`
+
+Arguments: required `name`; optional `session_id`, `profile_id`. Returns the
+source.
+
+### `mud_lua_put`
+
+Arguments: required `name`, `source`; optional `mode`, `session_id`,
+`profile_id`. Compiles first: a syntax error saves nothing and is returned
+(with the line) as a soft error. Otherwise creates or replaces the script (a
+replaced script keeps its mode unless `mode` is given), reloads the connected
+sessions and reports how it loaded; a load-time runtime error is a soft error
+(the script stays saved).
+
+### `mud_lua_set_mode`
+
+Arguments: required `name`, `mode`; optional `session_id`, `profile_id`.
+Switches the mode and reloads.
+
+### `mud_lua_delete`
+
+Arguments: required `name`; optional `session_id`, `profile_id`. Deletes and
+reloads.
+
+### `mud_lua_reload`
+
+Arguments: optional `session_id`. Reloads every script of a connected session
+(in-memory state and timers reset) and reports the result.
+
+### `mud_lua_status`
+
+Arguments: optional `session_id`, `since`. Returns the per-script state and
+counters, the activity entries after the `since` cursor (command,
+`dry_command`, echo, gag, var, error, load, stopped; each with time, script,
+cause and the MUD line that caused it; the last 300 are kept), the current
+panels frame as JSON and the cursor to pass next time.

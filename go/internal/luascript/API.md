@@ -1,0 +1,226 @@
+# RubyMUD Lua API (prototype)
+
+Scripts are Lua 5.1 (gopher-lua). A session runs the scripts of all its active
+profiles: scripts of the primary profile first, then lower-priority profiles,
+each profile's scripts by name. Every script has its own Lua state: globals,
+`state{}` and `store()` tables are private to it, and an error or a stop in one
+script never affects another.
+
+A script's top level runs once when it loads (session connect, `mud_lua_put`,
+`mud_lua_set_mode`, `mud_lua_reload`). There it registers handlers: triggers,
+watchers, panels, timers. Reloading resets all in-memory state and cancels
+pending timers.
+
+## Modes
+
+| mode | what happens |
+|---|---|
+| `off`  | not loaded |
+| `dry`  | runs on the live stream, but `send()` and `setVar()` are only recorded as `dry_command` (and printed as `[lua dry] <script> would send: …`); `gag()` is recorded but the line stays visible. Panels and `echo()` work. |
+| `live` | acts |
+
+A new script saved through MCP is `dry` unless a mode is given. Recommended
+flow: `mud_lua_test` on recorded lines → `mud_lua_put` (dry) → watch
+`mud_lua_status` on the live game → `mud_lua_set_mode live`.
+
+## Triggers
+
+```lua
+createTrigger(pattern, function(v) ... end)
+```
+
+The handler runs for every MUD line the pattern matches (the plain text, ANSI
+colours stripped). Lines hidden by a `#gag` rule never reach Lua. Lua runs
+after the VM's triggers are matched and before the line is stored and shown,
+so the VM trigger actions of the same line run after the Lua handler.
+
+`v[1]`, `v[2]`, … are the captures, `v[0]` the whole match, `v.line` the whole
+line, and `v:getParameter(n)` is `v[n]`.
+
+Pattern syntax:
+
+- **Tortilla style** (default): `%0`…`%9` capture any text (non-greedy; a
+  capture at the very end takes the rest of the line), everything else is
+  literal (`.`, `(`, `*`, `[` are plain characters). A leading `^` anchors
+  at the line start, a trailing `$` at the end. Without anchors the pattern may
+  match anywhere in the line.
+  `"^%1 hits %2."` matches `Grumbo hits Tilda.` with `v[1]="Grumbo"`,
+  `v[2]="Tilda"`.
+- **Regexp**: a pattern written `/like this/` is a Go RE2 regular expression
+  (no backreferences or lookaround). Groups are the captures:
+  `"/^HP (\\d+)\\/(\\d+)$/"` (in a Lua string a backslash is written twice).
+
+Lua's own string patterns (`string.match`, `gmatch`, `gsub`) work inside
+handlers as usual.
+
+## Acting
+
+| function | effect |
+|---|---|
+| `send(cmd)` | send a command. It goes through the same pipeline as typed input: aliases, `$variables`, `;` lists, speedwalk and `#` client commands (`#var`, `#group off x`, …). A text with newlines is several commands. Commands from a trigger handler are sent right after the line (like VM trigger commands, shown as a command hint on that line); commands from timers go through the session's command queue. |
+| `echo(text)` | print a local line in the main window (ANSI allowed: `"\27[1;33mtext\27[0m"`) |
+| `print(...)` | `echo` of the arguments joined with tabs |
+| `gag()` | hide the current MUD line (only inside a trigger handler or a watcher it caused). The line is still stored in the log (hidden, as `#gag` does) and other triggers still see it. Use it so a status poll every few seconds does not flood the window. |
+
+Every command, echo, gag, variable write and error is recorded in the session's
+Lua activity log (`mud_lua_status`) with the script, the cause and the MUD line
+that caused it.
+
+## Variables
+
+| function | effect |
+|---|---|
+| `getVar(name)` | the session variable `$name` (the same layering as `#var`), or `nil` |
+| `setVar(name, value)` | set `$name` like `#var {name} {value}` (persisted, shared with aliases and triggers). The value is converted to a string. In `dry` mode it is only recorded. |
+
+A `setVar` is visible to `getVar` at once, in every script, for the rest of the
+handler; the VM sees it right after the handler returns.
+
+## Time and timers
+
+Time comes from the engine clock: the real clock in a session, the recorded
+lines' timestamps in `mud_lua_test`.
+
+| function | returns |
+|---|---|
+| `now()` | seconds since the epoch, with fractions (sub-second precision) |
+| `os.time()` | whole seconds since the epoch; `os.time{year=…}` converts a date table |
+| `os.clock()` | seconds since the scripts loaded (with fractions) |
+| `os.date(fmt [, t])` | formatted date of `t` (default: now); `"!%H:%M:%S"` is UTC |
+| `after(sec, fn [, id])` | run `fn()` once after `sec` seconds (fractions allowed, 0…604800); returns the timer id (`id`, or a new number). `after` with the id of a pending timer replaces it (like TinTin `#delay {name}`). |
+| `cancel(id)` | cancel a pending timer; returns `true` if one was pending |
+
+Timers run one at a time with the line handlers (never in parallel with them),
+under the same time limit, and are attributed as `timer <id>`. At most 256
+pending timers per script.
+
+```lua
+-- retry a kick 3.9 s later unless the fight ended
+after(3.9, function() if fight.on then send("kick " .. fight.target) end end, "kick")
+```
+
+## State
+
+| function | returns |
+|---|---|
+| `state{...}` | the table you pass (or a new one): temporary state, lives until the script reloads |
+| `store("name")` | a named table of the script; in this prototype it is in memory only (not yet saved to the database) |
+
+## Watchers
+
+```lua
+watch(function() return party.tank_low end, function(new, old) ... end)
+```
+
+After every handler run (trigger, timer) of the script, `select()` is called;
+when its value changed (compared as JSON) `fn(new, old)` runs. The first call
+only remembers the value. `old` is the previous value as JSON text.
+
+## Panels
+
+```lua
+panel("Group", function()
+  return grid{ columns = { "Name", "HP" }, rows = { { "Tilda", bar(120, 400) } } }
+end)
+```
+
+`render()` returns one block or a list of blocks. The host re-renders a
+script's panels after its handlers ran, at most every 100 ms, and sends the
+browser a frame only when it changed. Panels of all scripts are shown together
+in the `~panels` buffer, in script order; `mud_lua_status` returns the frame as
+JSON. A frame is data, never HTML.
+
+Blocks:
+
+- `grid{ title = "…", columns = { … }, rows = { { cell, … }, … } }` — a table
+- `flex{ title = "…", cell, cell, … }` — wrapped cards
+- `lines{ title = "…", "text", "text", … }` — text rows
+
+Cells (a plain string or number is a text cell):
+
+| cell | meaning |
+|---|---|
+| `text(v [, level])` | text |
+| `bar(value [, max=100 [, level [, label]]])` | a bar; without level: good > 60 %, warn > 30 %, else bad |
+| `badge(text [, level])` | a tag |
+| `button(text, command [, level])` | the player's click sends the command |
+| `stat(value [, label [, level]])` | a big value with a caption |
+
+Levels: `good`, `warn`, `bad`, `info` (the theme picks the colours).
+
+## Limits
+
+- **Time limit**: every call into Lua (a trigger handler, timer, watcher,
+  render) may run 50 ms, loading a script 500 ms. A script over the limit is
+  aborted with the error `time limit exceeded`; after 3 such hits in a row it
+  is stopped (`stopped` in the status, its handlers and panels removed) until
+  the next reload. Long Go-side calls (a huge `string.rep`) are not
+  interruptible: keep work small.
+- **Commands**: at most 10 `send()` per second per script, bursts up to 20;
+  the excess is dropped and reported as an error. `echo()`: 20 per second,
+  bursts up to 50.
+- Recursion depth is limited (deep recursion is an error, not a crash).
+- Repeated identical errors are printed at most once every 2 seconds per
+  script (all are still in the activity log).
+
+## Sandbox
+
+Available: the base library (`pairs`, `ipairs`, `pcall`, `error`, `type`,
+`tostring`, `tonumber`, `select`, `setmetatable`, `rawget`, …), `string`,
+`table`, `math`, and `os.time`, `os.clock`, `os.date`, `os.difftime`.
+
+Not available: `io`, `os.execute`/`remove`/`rename`/`exit`/`getenv`/…,
+`require`, `package`, `module`, `dofile`, `loadfile`, `load`, `loadstring`
+(no code or bytecode loading at run time), `debug`, `coroutine`,
+`collectgarbage`, `getfenv`/`setfenv`. There is no network or file access.
+
+## Testing
+
+`mud_lua_test` runs a script in an isolated engine with no MUD: `send()` is only
+captured, time is virtual and follows the input lines' timestamps (so "retry
+after 8 s" or "poll at most every 3 s" behave as in the recorded fight), and due
+timers fire between lines. Input: `lines` (invented lines, optionally with
+`at`), `log` (stored MUD output between two times) or `output` (a range of log
+entry ids). The result lists every line that made the script do something,
+totals, errors and the final panels frame.
+
+## Worked example
+
+```lua
+-- Polls the group status every 5 s while fighting, hides the poll's reply,
+-- heals the tank below 35 % once per drop and shows a panel.
+local cfg  = { tank = "Tilda", heal_at = 0.35 }
+local s    = state{ fighting = false, hp = {}, healing = false, polled = 0 }
+
+createTrigger("^You attack %1", function(v)
+  s.fighting = true
+  after(0, function() poll() end, "poll")
+end)
+createTrigger("^%1 is dead!", function() s.fighting = false ; cancel("poll") end)
+
+function poll()
+  if not s.fighting then return end
+  s.polled = now()
+  send("group")
+  after(5, poll, "poll")
+end
+
+-- "Group: Tilda 120/400" — the reply to our poll: remember it, hide it
+createTrigger("^Group: %1 %2/%3$", function(v)
+  s.hp[v[1]] = { hp = tonumber(v[2]), max = tonumber(v[3]) }
+  if now() - s.polled < 2 then gag() end
+end)
+
+watch(function()
+  local t = s.hp[cfg.tank]
+  return t ~= nil and t.hp / t.max < cfg.heal_at
+end, function(low)
+  if low then send("cast heal " .. cfg.tank) end
+end)
+
+panel("Group", function()
+  local rows = {}
+  for name, m in pairs(s.hp) do rows[#rows + 1] = { name, bar(m.hp, m.max) } end
+  return grid{ columns = { "Name", "HP" }, rows = rows }
+end)
+```

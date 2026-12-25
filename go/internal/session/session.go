@@ -251,8 +251,12 @@ type Session struct {
 	mapWalkBeforeDispatchWrite func()
 	// Test-only hook after the opener is written and before delayed-wait state is published.
 	mapWalkAfterOpenWrite func()
-	// lua is the prototype Lua engine (MUDHOST_LUA_DIR), nil when off.
-	lua *luascript.Engine
+	// lua is the running Lua engine (lua.go), nil without scripts. Swapped by
+	// ReloadLua under luaReloadMu; read lock-free on the line path.
+	lua         atomic.Pointer[luascript.Engine]
+	luaReloadMu sync.Mutex
+	luaMu       sync.Mutex
+	luaActivity *luaActivityLog
 }
 
 func New(sessionID int64, mudAddr string, store *storage.Store, v *vm.VM, initCmds string, mccpOn bool) (*Session, error) {
@@ -1179,9 +1183,7 @@ func (s *Session) BroadcastResult(res vm.Result) {
 }
 
 func (s *Session) Close() error {
-	if s.lua != nil {
-		s.lua.Close()
-	}
+	s.closeLua()
 	// A closed transport can never confirm its outstanding hop. Stop the timer
 	// before notifying clients so reconnect/restore cannot replay a stale route.
 	s.invalidateMapWalk("session disconnected")
@@ -1251,6 +1253,10 @@ func (s *Session) NotifySettingsChanged(domain string) {
 	// Also reload VM state and rebuild compiled caches
 	if err := s.vm.ReloadFromStore(); err != nil {
 		log.Printf("failed to reload vm after settings change: %v", err)
+	}
+
+	if domain == "lua" || domain == "profiles" {
+		s.ReloadLua()
 	}
 
 	if domain == "timers" || domain == "profiles" {

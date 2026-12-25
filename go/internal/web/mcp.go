@@ -360,7 +360,7 @@ func (s *Server) mcpListTools() any {
 		"description": "Exact, case-sensitive output buffer/window name (1-128 Unicode characters, no control characters; whitespace is preserved). Optional; defaults to main. Filters only returned output, never command routing.",
 	}
 	return map[string]any{
-		"tools": []any{
+		"tools": append([]any{
 			map[string]any{
 				"name":        "mud_list_sessions",
 				"description": "List all MUD sessions with their id, name, host, port and connection status.",
@@ -898,7 +898,7 @@ func (s *Server) mcpListTools() any {
 					"required": []string{"zone", "x", "y", "l"},
 				},
 			},
-		},
+		}, mcpLuaToolSchemas(sessionIDProp)...),
 	}
 }
 
@@ -2084,7 +2084,14 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 		content, isError = s.mcpSetActiveMapSet(sid, args.MapSet)
 
 	default:
-		return nil, fmt.Errorf("Tool not found: %s", call.Name)
+		if !strings.HasPrefix(call.Name, "mud_lua_") {
+			return nil, fmt.Errorf("Tool not found: %s", call.Name)
+		}
+		var err error
+		content, isError, err = s.mcpLuaCall(ctx, call.Name, call.Arguments)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return map[string]any{

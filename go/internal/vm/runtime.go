@@ -240,6 +240,15 @@ func (v *VM) Aliases() []storage.AliasRule {
 	return out
 }
 
+// SetVariable sets a session variable the way #variable does (persisted, the
+// $var matchers rebuilt). Lua's setVar uses it.
+func (v *VM) SetVariable(name, value string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.ensureFresh()
+	return v.storeVariable(name, value)
+}
+
 // setVariableLocked records a variable the store has just saved and publishes
 // it at once: the reload that follows may fail (it loads other rules first),
 // and a saved value must still be what Variable and $name read. Caller holds mu.

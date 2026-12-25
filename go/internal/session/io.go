@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"rubymud/go/internal/luascript"
 	"rubymud/go/internal/storage"
 	"rubymud/go/internal/vm"
 )
@@ -180,9 +181,20 @@ func (s *Session) processLine(line string) {
 	}
 	vmTriggersDuration += time.Since(phaseStartedAt)
 
+	// Lua runs before the line is stored and shown, so gag() can hide it.
+	var luaOut luascript.Output
+	if engine := s.luaEngine(); engine != nil && processed != "" {
+		phaseStartedAt = time.Now()
+		luaOut = engine.OnLine(plainText)
+		vmTriggersDuration += time.Since(phaseStartedAt)
+	}
+
 	phaseStartedAt = time.Now()
 	displayRaw, displayPlain, subOverlays := s.vm.ApplySubsAndCollectOverlays(processed, plainText)
 	overlays := append(cloneLogOverlays(bellOverlays), subOverlays...)
+	if luaOut.Gag {
+		overlays = append(overlays, luaGagOverlay(luaOut))
+	}
 	vmSubsDuration += time.Since(phaseStartedAt)
 
 	dbStartedAt := time.Now()
@@ -193,8 +205,11 @@ func (s *Session) processLine(line string) {
 		// without a stored id (as echoes are). Triggers stay off for a line
 		// that has no log entry to hang their commands and buttons on.
 		log.Printf("append log entry failed, line shown unstored: %v", err)
+		s.recordLua(luaOut, plainText)
 		unstored := storage.LogEntry{Buffer: routing.TargetBuffer, RawText: processed, PlainText: plainText, DisplayRaw: displayRaw, DisplayPlain: displayPlain, Overlays: overlays}
-		s.broadcastEntryWithTextAt(unstored, s.renderHighlightedForBuffer(routing.TargetBuffer, displayRaw, processed), lineStartedAt)
+		if !luaOut.Gag {
+			s.broadcastEntryWithTextAt(unstored, s.renderHighlightedForBuffer(routing.TargetBuffer, displayRaw, processed), lineStartedAt)
+		}
 		s.finishLineLatency("append_error", len(line), mudRTT, parseDuration, vmGagDuration, vmTriggersDuration, vmSubsDuration, dbMainDuration, dbExtraDuration, effectsDuration, highlightDuration, wsQueueDuration, time.Since(lineStartedAt))
 		return
 	}
@@ -214,14 +229,10 @@ func (s *Session) processLine(line string) {
 	}
 	buttons, variablesChanged := s.vm.ApplyEffects(effects, id, routing.TargetBuffer, sendTrigger, s.BroadcastResult)
 	var luaEchoes []string
-	if s.lua != nil && processed != "" {
-		luaOut := s.lua.OnLine(plainText)
-		for _, cmd := range luaOut.Commands {
-			if err := sendTrigger(cmd, id, routing.TargetBuffer); err != nil {
-				log.Printf("lua send %q: %v", cmd, err)
-			}
-		}
-		luaEchoes = luaOut.Echoes
+	if !luaOut.Empty() {
+		var luaVars bool
+		luaEchoes, luaVars = s.applyLuaLine(luaOut, plainText, id, routing.TargetBuffer, sendTrigger)
+		variablesChanged = variablesChanged || luaVars
 	}
 	batch.finishPass(s)
 	if variablesChanged {
@@ -235,14 +246,22 @@ func (s *Session) processLine(line string) {
 	}
 
 	phaseStartedAt = time.Now()
-	highlighted := s.renderHighlightedForBuffer(routing.TargetBuffer, displayRaw, processed)
+	highlighted := ""
+	if !luaOut.Gag {
+		highlighted = s.renderHighlightedForBuffer(routing.TargetBuffer, displayRaw, processed)
+	}
 	highlightDuration += time.Since(phaseStartedAt)
 
 	phaseStartedAt = time.Now()
-	s.broadcastEntryWithTextAt(entry, highlighted, lineStartedAt)
+	if !luaOut.Gag {
+		s.broadcastEntryWithTextAt(entry, highlighted, lineStartedAt)
+	}
 	wsQueueDuration += time.Since(phaseStartedAt)
 
 	for _, copyBuffer := range routing.CopyBuffers {
+		if luaOut.Gag {
+			break
+		}
 		dbStartedAt := time.Now()
 		copyID, err := s.store.AppendCopiedMudLogEntryWithOverlays(s.sessionID, copyBuffer, processed, plainText, id, cloneLogOverlays(overlays))
 		dbExtraDuration += time.Since(dbStartedAt)

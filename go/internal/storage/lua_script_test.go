@@ -1,0 +1,95 @@
+package storage
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestLuaScriptCRUDAndSessionOrder(t *testing.T) {
+	s := newProfileTestStore(t)
+	base, _ := s.CreateProfile("Base", "")
+	main, _ := s.CreateProfile("Main", "")
+	other, _ := s.CreateProfile("Other", "")
+	sess, err := s.CreateSession("test", "localhost", 4000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddProfileToSession(sess.ID, base.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddProfileToSession(sess.ID, main.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	sc, created, err := s.PutLuaScript(main.ID, "zeta", "send('a')", "")
+	if err != nil || !created || sc.Mode != "dry" {
+		t.Fatalf("put new: %+v %v %v", sc, created, err)
+	}
+	if _, _, err := s.PutLuaScript(main.ID, "alpha", "x", "live"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.PutLuaScript(base.ID, "base", "y", "off"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.PutLuaScript(other.ID, "unrelated", "z", "live"); err != nil {
+		t.Fatal(err)
+	}
+	// replace keeps the mode when none is given
+	sc, created, err = s.PutLuaScript(main.ID, "alpha", "x2", "")
+	if err != nil || created || sc.Mode != "live" || sc.Source != "x2" {
+		t.Fatalf("replace: %+v %v %v", sc, created, err)
+	}
+
+	list, err := s.ListLuaScriptsForSession(sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, l := range list {
+		names = append(names, l.Name)
+	}
+	if len(names) != 3 || names[0] != "alpha" || names[1] != "zeta" || names[2] != "base" {
+		t.Fatalf("session order: %v (primary profile first, then by name)", names)
+	}
+
+	if err := s.SetLuaScriptMode(main.ID, "zeta", "live"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetLuaScript(main.ID, "zeta"); got.Mode != "live" {
+		t.Fatalf("mode: %+v", got)
+	}
+	if err := s.SetLuaScriptMode(main.ID, "zeta", "loud"); err == nil {
+		t.Fatal("bad mode accepted")
+	}
+	if err := s.DeleteLuaScript(main.ID, "zeta"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetLuaScript(main.ID, "zeta"); !errors.Is(err, ErrLuaScriptNotFound) {
+		t.Fatalf("after delete: %v", err)
+	}
+	if err := s.DeleteLuaScript(main.ID, "zeta"); !errors.Is(err, ErrLuaScriptNotFound) {
+		t.Fatalf("double delete: %v", err)
+	}
+	for _, bad := range []string{"", " x", "a/b", "tab\there"} {
+		if _, _, err := s.PutLuaScript(main.ID, bad, "", ""); err == nil {
+			t.Fatalf("name %q accepted", bad)
+		}
+	}
+	if _, _, err := s.PutLuaScript(main.ID, "dup", "", "weird"); err == nil {
+		t.Fatal("bad mode accepted on put")
+	}
+}
+
+func TestLuaScriptsDeletedWithProfile(t *testing.T) {
+	s := newProfileTestStore(t)
+	p, _ := s.CreateProfile("Gone", "")
+	if _, _, err := s.PutLuaScript(p.ID, "a", "x", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteProfile(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := s.ListLuaScripts(p.ID); len(list) != 0 {
+		t.Fatalf("scripts survived their profile: %+v", list)
+	}
+}

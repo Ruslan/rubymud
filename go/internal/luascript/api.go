@@ -1,21 +1,95 @@
 package luascript
 
 import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
 	lua "github.com/yuin/gopher-lua"
 )
 
-// installAPI defines the script globals of the prototype:
+// removedGlobals are the base-library functions a script must not have: file
+// and module loading, chunk loading from strings (bytecode included),
+// environment tricks, the collector and gopher-lua's debug printer.
+var removedGlobals = []string{
+	"dofile", "loadfile", "load", "loadstring", "require", "module",
+	"getfenv", "setfenv", "collectgarbage", "_printregs", "newproxy",
+}
+
+// newSandbox makes a Lua state with only base, table, string, math and a
+// clock-only os (time, clock, date, difftime on the engine clock), then the
+// script API. No io, os.execute/remove/rename/exit/getenv, package/require,
+// debug or coroutine (a coroutine would escape the per-call time budget).
+func newSandbox(e *Engine, sc *script) *lua.LState {
+	L := lua.NewState(lua.Options{SkipOpenLibs: true, CallStackSize: 200, RegistrySize: 1024 * 4, RegistryMaxSize: 1024 * 256})
+	for _, lib := range []struct {
+		name string
+		fn   lua.LGFunction
+	}{
+		{lua.BaseLibName, lua.OpenBase},
+		{lua.TabLibName, lua.OpenTable},
+		{lua.StringLibName, lua.OpenString},
+		{lua.MathLibName, lua.OpenMath},
+		{lua.OsLibName, lua.OpenOs},
+	} {
+		L.Push(L.NewFunction(lib.fn))
+		L.Push(lua.LString(lib.name))
+		L.Call(1, 0)
+	}
+	for _, name := range removedGlobals {
+		L.SetGlobal(name, lua.LNil)
+	}
+	installClockOS(e, L)
+	installAPI(e, sc, L)
+	return L
+}
+
+func installClockOS(e *Engine, L *lua.LState) {
+	orig := L.GetGlobal("os").(*lua.LTable)
+	origTime := orig.RawGetString("time").(*lua.LFunction)
+	origDate := orig.RawGetString("date").(*lua.LFunction)
+	osT := L.NewTable()
+	osT.RawSetString("difftime", orig.RawGetString("difftime"))
+	osT.RawSetString("time", L.NewFunction(func(L *lua.LState) int {
+		if _, ok := L.Get(1).(*lua.LTable); ok {
+			// os.time{year=...}: the stock conversion of a date table
+			L.Push(origTime)
+			L.Push(L.Get(1))
+			L.Call(1, 1)
+			return 1
+		}
+		L.Push(lua.LNumber(e.clock.Now().Unix()))
+		return 1
+	}))
+	osT.RawSetString("clock", L.NewFunction(func(L *lua.LState) int {
+		L.Push(lua.LNumber(e.clock.Now().Sub(e.start).Seconds()))
+		return 1
+	}))
+	osT.RawSetString("date", L.NewFunction(func(L *lua.LState) int {
+		format := L.OptString(1, "%c")
+		t := float64(L.OptNumber(2, lua.LNumber(e.clock.Now().Unix())))
+		L.Push(origDate)
+		L.Push(lua.LString(format))
+		L.Push(lua.LNumber(t))
+		L.Call(2, 1)
+		return 1
+	}))
+	L.SetGlobal("os", osT)
+}
+
+// installAPI defines the script globals (see API.md):
 //
-//	state{...}              temporary table (lives until the scripts reload)
-//	store("name")           named table; in-memory in the prototype
 //	createTrigger(p, fn)    p is a %N pattern or /regexp/; fn(v) with v[1].. and v:getParameter(n)
-//	send(cmd)               send a command to the MUD
-//	echo(text)              print a local line (ANSI allowed)
-//	watch(select, fn)       fn(new, old) after a handler when select() changed
-//	panel(name, render)     render() returns blocks: grid{}, flex{}, lines{}
-//	text/bar/badge/button/stat   panel cells; bar(value, max, level?, label?)
-func (e *Engine) installAPI() {
-	L := e.L
+//	createAlias(name, fn)   fn(args) when the player types "name args..."
+//	send(cmd) echo(text) print(...) gag()
+//	after(sec, fn [, id]) cancel(id) now()
+//	getVar(name) setVar(name, value)
+//	state{...} store("name") watch(select, fn) panel(name, render)
+//	text/bar/badge/button/stat cells, grid/flex/lines blocks
+func installAPI(e *Engine, sc *script, L *lua.LState) {
 	paramMeta := L.NewTable()
 	paramIdx := L.NewTable()
 	paramIdx.RawSetString("getParameter", L.NewFunction(func(L *lua.LState) int {
@@ -24,7 +98,7 @@ func (e *Engine) installAPI() {
 		return 1
 	}))
 	paramMeta.RawSetString("__index", paramIdx)
-	e.L.SetGlobal("__paramMeta", paramMeta)
+	sc.paramMeta = paramMeta
 
 	set := func(name string, fn lua.LGFunction) { L.SetGlobal(name, L.NewFunction(fn)) }
 
@@ -38,10 +112,10 @@ func (e *Engine) installAPI() {
 	})
 	set("store", func(L *lua.LState) int {
 		name := L.CheckString(1)
-		t, ok := e.stores[name]
+		t, ok := sc.stores[name]
 		if !ok {
 			t = L.NewTable()
-			e.stores[name] = t
+			sc.stores[name] = t
 		}
 		L.Push(t)
 		return 1
@@ -53,23 +127,172 @@ func (e *Engine) installAPI() {
 		if err != nil {
 			L.RaiseError("createTrigger %q: %v", pattern, err)
 		}
-		e.triggers = append(e.triggers, trigger{script: e.current, re: re, fn: fn})
+		sc.triggers = append(sc.triggers, trigger{re: re, fn: fn})
+		return 0
+	})
+	set("createAlias", func(L *lua.LState) int {
+		name := L.CheckString(1)
+		fn := L.CheckFunction(2)
+		if name == "" || strings.HasPrefix(name, "#") || strings.IndexFunc(name, unicode.IsSpace) >= 0 || strings.ContainsAny(name, ";{}") {
+			L.RaiseError("createAlias %q: the name must be one word, not starting with #", name)
+		}
+		for i, a := range sc.aliases {
+			if a.name == name {
+				sc.aliases[i].fn = fn
+				return 0
+			}
+		}
+		sc.aliases = append(sc.aliases, alias{name: name, fn: fn})
 		return 0
 	})
 	set("send", func(L *lua.LState) int {
-		e.out.Commands = append(e.out.Commands, L.CheckString(1))
+		text := L.CheckString(1)
+		for _, cmd := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+			if !sc.cmds.take(e.clock.Now()) {
+				e.errorf(sc, "rate limit: send(%q) dropped (at most %g commands/s, burst %d)", cmd, e.opts.CommandRate, e.opts.CommandBurst)
+				continue
+			}
+			if sc.src.Mode == ModeDry {
+				sc.stats.DryCommands++
+				e.add(sc, KindDryCommand, cmd, false)
+			} else {
+				sc.stats.Commands++
+				e.add(sc, KindCommand, cmd, false)
+			}
+		}
 		return 0
 	})
+	echo := func(text string) {
+		if !sc.echoes.take(e.clock.Now()) {
+			sc.stats.Errors++
+			e.add(sc, KindError, "rate limit: echo dropped", true)
+			return
+		}
+		sc.stats.Echoes++
+		e.add(sc, KindEcho, text, false)
+	}
 	set("echo", func(L *lua.LState) int {
-		e.out.Echoes = append(e.out.Echoes, L.CheckString(1))
+		echo(lua.LVAsString(L.CheckAny(1)))
+		return 0
+	})
+	set("print", func(L *lua.LState) int {
+		parts := make([]string, L.GetTop())
+		for i := range parts {
+			parts[i] = L.ToStringMeta(L.Get(i + 1)).String()
+		}
+		echo(strings.Join(parts, "\t"))
+		return 0
+	})
+	set("gag", func(L *lua.LState) int {
+		if !e.inLine {
+			L.RaiseError("gag() works only in a trigger handler (or a watch it caused)")
+		}
+		sc.stats.Gags++
+		if sc.src.Mode == ModeDry {
+			e.add(sc, KindGag, "dry: the line is not hidden", false)
+			return 0
+		}
+		if !e.out.Gag {
+			e.out.Gag = true
+			e.add(sc, KindGag, "line hidden", false)
+		}
+		return 0
+	})
+	set("now", func(L *lua.LState) int {
+		L.Push(lua.LNumber(float64(e.clock.Now().UnixNano()) / 1e9))
+		return 1
+	})
+	set("after", func(L *lua.LState) int {
+		sec := float64(L.CheckNumber(1))
+		fn := L.CheckFunction(2)
+		if math.IsNaN(sec) || math.IsInf(sec, 0) || sec < 0 || sec > 7*24*3600 {
+			L.RaiseError("after(%v): seconds must be between 0 and one week", sec)
+		}
+		var id string
+		ret := L.Get(3)
+		switch v := ret.(type) {
+		case lua.LString:
+			id = "s:" + string(v)
+		case lua.LNumber:
+			id = "n:" + strconv.FormatFloat(float64(v), 'g', -1, 64)
+		case *lua.LNilType:
+			for {
+				sc.autoID++
+				id = "n:" + strconv.Itoa(sc.autoID)
+				if _, used := sc.timers[id]; !used {
+					break
+				}
+			}
+			ret = lua.LNumber(sc.autoID)
+		default:
+			L.RaiseError("after: the id must be a string or a number")
+		}
+		if _, replacing := sc.timers[id]; !replacing && len(sc.timers) >= e.opts.MaxTimers {
+			L.RaiseError("after: too many pending timers (%d)", e.opts.MaxTimers)
+		}
+		e.timerSeq++
+		sc.timers[id] = &luaTimer{id: id, ret: ret, due: e.clock.Now().Add(time.Duration(sec * float64(time.Second))), seq: e.timerSeq, fn: fn}
+		L.Push(ret)
+		return 1
+	})
+	set("cancel", func(L *lua.LState) int {
+		var id string
+		switch v := L.Get(1).(type) {
+		case lua.LString:
+			id = "s:" + string(v)
+		case lua.LNumber:
+			id = "n:" + strconv.FormatFloat(float64(v), 'g', -1, 64)
+		}
+		_, ok := sc.timers[id]
+		delete(sc.timers, id)
+		L.Push(lua.LBool(ok))
+		return 1
+	})
+	set("getVar", func(L *lua.LState) int {
+		name := L.CheckString(1)
+		if v, ok := e.pendingVars[name]; ok {
+			L.Push(lua.LString(v))
+			return 1
+		}
+		if e.opts.GetVar != nil {
+			if v, ok := e.opts.GetVar(name); ok {
+				L.Push(lua.LString(v))
+				return 1
+			}
+		}
+		L.Push(lua.LNil)
+		return 1
+	})
+	set("setVar", func(L *lua.LState) int {
+		name := L.CheckString(1)
+		val := L.CheckAny(2)
+		if name == "" || strings.ContainsAny(name, " \t{}$;") {
+			L.RaiseError("setVar %q: invalid variable name", name)
+		}
+		if val == lua.LNil {
+			L.RaiseError("setVar %q: the value must not be nil", name)
+		}
+		value := lua.LVAsString(val)
+		if e.pendingVars == nil {
+			e.pendingVars = map[string]string{}
+		}
+		e.pendingVars[name] = value
+		if sc.src.Mode == ModeDry {
+			sc.stats.DryCommands++
+			e.add(sc, KindDryCommand, fmt.Sprintf("setVar(%s, %s)", name, value), false)
+			return 0
+		}
+		e.out.Vars = append(e.out.Vars, VarSet{Script: sc.src.Name, Name: name, Value: value})
+		e.add(sc, KindVar, name+" = "+value, false)
 		return 0
 	})
 	set("watch", func(L *lua.LState) int {
-		e.watchers = append(e.watchers, &watcher{sel: L.CheckFunction(1), fn: L.CheckFunction(2)})
+		sc.watchers = append(sc.watchers, &watcher{sel: L.CheckFunction(1), fn: L.CheckFunction(2)})
 		return 0
 	})
 	set("panel", func(L *lua.LState) int {
-		e.panels = append(e.panels, panelDef{name: L.CheckString(1), render: L.CheckFunction(2)})
+		sc.panels = append(sc.panels, panelDef{name: L.CheckString(1), render: L.CheckFunction(2)})
+		sc.panelsDirty = true
 		return 0
 	})
 
