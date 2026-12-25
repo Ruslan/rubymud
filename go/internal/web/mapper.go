@@ -265,6 +265,51 @@ func (s *Server) importMapSet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
+// createEmptyMapSet handles POST /api/map-sets with body {name, session_id?}:
+// a new, EDITABLE map set with no rooms, for a mud nobody has a map archive
+// of. The player then anchors in it and records rooms as they walk. An optional
+// session_id makes it that session's active set, exactly as the import does
+// (the response then carries active_session_id or activation_error).
+func (s *Server) createEmptyMapSet(w http.ResponseWriter, r *http.Request) {
+	locale := s.mapperLanguage()
+	var body struct {
+		Name      string `json:"name"`
+		SessionID *int64 `json:"session_id"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		writeMapSetJSONError(w, http.StatusBadRequest, locale, appi18n.MapperInvalidBody, map[string]any{"detail": err.Error()})
+		return
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		writeMapSetJSONError(w, http.StatusBadRequest, locale, appi18n.MapperTrailingData, nil)
+		return
+	}
+	name, err := storage.NormalizeMapSetName(body.Name)
+	if err != nil {
+		writeMapSetJSONError(w, http.StatusBadRequest, locale, appi18n.MapperAdminInvalidMapSetName, nil)
+		return
+	}
+	id, err := s.store.CreateEmptyMapSet(name)
+	if err != nil {
+		log.Printf("map set create: %v", err)
+		writeMapSetJSONError(w, http.StatusInternalServerError, locale, appi18n.MapperAdminOperationFailed, map[string]any{"operation": "create"})
+		return
+	}
+	var activation map[string]any
+	if body.SessionID != nil {
+		activation = s.activateImportedMapSet(locale, strconv.FormatInt(*body.SessionID, 10), id)
+	}
+	s.manager.BroadcastMapSetsChanged()
+	resp := map[string]any{"id": id, "name": name, "editable": true}
+	for k, v := range activation {
+		resp[k] = v
+	}
+	writeJSON(w, resp)
+}
+
 // listMapSets handles GET /api/map-sets.
 func (s *Server) listMapSets(w http.ResponseWriter, r *http.Request) {
 	sets, err := s.store.ListMapSets()
@@ -1170,7 +1215,7 @@ func recordTouches(sess *session.Session, target mapper.Coord) []map[string]any 
 		if room == nil {
 			return
 		}
-		for _, dir := range []string{"N", "S", "E", "W", "U", "D"} {
+		for _, dir := range mapper.DirOrder() {
 			e := room.GridEdge(dir)
 			if e == nil || !e.Passable || e.To == nil {
 				continue
@@ -1994,6 +2039,11 @@ func pathResultJSONLocale(res mapper.PathResult, locale appi18n.Locale) map[stri
 			dirs = append(dirs, st.Phrase)
 			phrases++
 		case st.Seam:
+			dirs = append(dirs, st.Command)
+		case mapper.IsDiagonal(strings.ToUpper(st.Dir)):
+			// The session vocabulary's word (else the full English word), never
+			// the bare code: this string is pasted into the input line, whose
+			// speedwalk would split "ne" into "n" and "e".
 			dirs = append(dirs, st.Command)
 		default:
 			dirs = append(dirs, st.Dir)

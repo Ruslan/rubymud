@@ -273,6 +273,11 @@ export function importMapSet(file: File, sessionID: number | null = null): Promi
   if (sessionID != null) body.append('session_id', String(sessionID));
   return fetch('/api/map-sets/import', { method: 'POST', headers: apiHeaders(), body });
 }
+// A new EMPTY, editable map set; with a sessionID it also becomes that
+// session's active set (the response then carries active_session_id or
+// activation_error, as the import does).
+export const createEmptyMapSet = (name: string, sessionID: number | null = null) =>
+  postJSON('/api/map-sets', sessionID != null ? { name, session_id: sessionID } : { name });
 export const deleteMapSet = (mapSetID: number) => deleteNoBody(`/api/map-sets/${mapSetID}`);
 export const fetchActiveMapSet = (sessionID: number) =>
   getJSON<{ active_map_set_id: number | null }>(`/api/sessions/${sessionID}/active-map-set`);

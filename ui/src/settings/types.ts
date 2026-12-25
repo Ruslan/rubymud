@@ -194,12 +194,18 @@ export interface MapperSpecExits {
   guard: string;
   pattern: string;
   none_token: string;
+  /** Accept a matched line only when every token is a direction word or the none token. */
+  known_tokens?: boolean;
   alt?: MapperExitsRule[];
 }
 
 export interface MapperSpecBlock {
   stops: MapperBlockStop[];
   max_lines: number;
+  /** End the description at the first run of this many blank lines (contents follow). */
+  desc_blank_run?: number;
+  /** End the description at a body line opened by one of these SGR parameter lists. */
+  content_sgr?: string[];
 }
 
 export interface MapperSpecStrip {
@@ -213,13 +219,19 @@ export interface MapperSpecHeader {
   rule: MapperHeaderRule;
   column_run?: number;
   ansi_start?: string;
+  /** ansi_delimited only: the line must START with the SGR; the name may run to end of line. */
+  ansi_line_start?: boolean;
 }
 
-export type MapperScanDirection = 'N' | 'E' | 'S' | 'W' | 'U' | 'D';
+export type MapperScanDirection = 'N' | 'E' | 'S' | 'W' | 'U' | 'D' | 'NE' | 'NW' | 'SE' | 'SW';
 
 export interface MapperSpecScan {
   command: string;
   directions: Array<{ dir: MapperScanDirection; prefix: string }>;
+  /** Regex with one capture group, the distance; only distance 1 gives a hint. */
+  distance_pattern?: string;
+  /** A second reply form: no distance, every line about the neighbouring room. */
+  near_directions?: Array<{ dir: MapperScanDirection; prefix: string }>;
 }
 
 export interface MapperSpec {
@@ -239,7 +251,7 @@ export interface MapperSpec {
    * is what a route sends. Absent means the default vocabulary (Russian and
    * English words); present, all six directions must be listed.
    */
-  move_commands?: Partial<Record<'N' | 'S' | 'E' | 'W' | 'U' | 'D', string[]>>;
+  move_commands?: Partial<Record<'N' | 'S' | 'E' | 'W' | 'U' | 'D' | 'NE' | 'NW' | 'SE' | 'SW', string[]>>;
   // The command a computed ROUTE sends to open a door it has no per-edge command
   // for, "{dir}" / "{dir_en}" standing for the hop's direction. Like the scan
   // probe above, it is here because the format

@@ -150,6 +150,10 @@ export const OPPOSITE: Record<string, string> = {
   W: "E",
   U: "D",
   D: "U",
+  NE: "SW",
+  SW: "NE",
+  NW: "SE",
+  SE: "NW",
 };
 
 // --- the attribute layer ----------------------------------------------------
@@ -264,9 +268,10 @@ export function renderDefaultOpen(template: string, dir: string): string {
   // looks load-bearing — the branch that MATTERS is the one in attrsSummary, which
   // has to say so in words instead of quoting an empty command.
   const word =
-    { N: "север", S: "юг", E: "восток", W: "запад", U: "вверх", D: "вниз" }[
-      dir
-    ] ?? dir;
+    ({
+      N: "север", S: "юг", E: "восток", W: "запад", U: "вверх", D: "вниз",
+      NE: "северо-восток", NW: "северо-запад", SE: "юго-восток", SW: "юго-запад",
+    } as Record<string, string>)[dir] ?? dir;
   // replaceAll, not replace: Go's renderDoorTemplate uses strings.ReplaceAll, and
   // these two are declared mirrors. With `replace` a template naming a placeholder
   // twice rendered differently on the two sides — the pane would promise one command
@@ -364,9 +369,10 @@ export function buildEdgeModel(
 // dirName renders a canonical letter as the English direction word used by the pane.
 export function dirName(dir: string, i18n: MapperI18n = mapperI18n): string {
   return (
-    { N: i18n.t('dirN'), S: i18n.t('dirS'), E: i18n.t('dirE'), W: i18n.t('dirW'), U: i18n.t('dirU'), D: i18n.t('dirD') }[
-      dir
-    ] ?? dir
+    ({
+      N: i18n.t('dirN'), S: i18n.t('dirS'), E: i18n.t('dirE'), W: i18n.t('dirW'), U: i18n.t('dirU'), D: i18n.t('dirD'),
+      NE: i18n.t('dirNE'), NW: i18n.t('dirNW'), SE: i18n.t('dirSE'), SW: i18n.t('dirSW'),
+    } as Record<string, string>)[dir] ?? dir
   );
 }
 

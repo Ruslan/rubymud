@@ -217,7 +217,13 @@ func (a *Accumulator) reconstruct(inner string) (RoomEvent, bool) {
 		return RoomEvent{Hint: hint, Exits: inner, Brief: true, NoColumn: noColumn}, true
 	}
 	var descParts []string
+	limitDesc := a.profile.descBlankRun > 0 || a.profile.contentSGR != nil
+	blankRun := 0
 	for _, l := range block[bodyStart:] {
+		if limitDesc && a.profile.endsDescription(l, &blankRun) {
+			// The rest of the block is the room's contents (BlockSpec.DescBlankRun).
+			break
+		}
 		prose := a.profile.StripColumn(l.stripped)
 		if prose != "" {
 			descParts = append(descParts, prose)

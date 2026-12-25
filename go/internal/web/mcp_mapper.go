@@ -807,6 +807,36 @@ func (s *Server) mcpSetActiveMapSet(sid, mapSet int64) (string, bool) {
 	return fmt.Sprintf("Active map set for session %d set to id=%d (%s). Tracker index rebuilt.", sid, mapSet, set.Name), false
 }
 
+// mcpCreateEmptyMapSet implements mud_map_set_create: the MCP twin of
+// POST /api/map-sets. The set is created before the session is resolved, so a
+// bad session only costs the activation, as on the REST path.
+func (s *Server) mcpCreateEmptyMapSet(sessionID int64, name string, activate bool) (string, bool) {
+	name, err := storage.NormalizeMapSetName(name)
+	if err != nil {
+		return "name: a map set name is required: up to 256 characters, no control characters.", true
+	}
+	var sid int64
+	if activate {
+		if sid, err = s.mcpResolveSessionID(sessionID); err != nil {
+			return err.Error(), true
+		}
+	}
+	id, err := s.store.CreateEmptyMapSet(name)
+	if err != nil {
+		return "failed to create map set: " + err.Error(), true
+	}
+	if !activate {
+		s.manager.BroadcastMapSetsChanged()
+		return fmt.Sprintf("Created empty editable map set id=%d (%s). Activate it with mud_set_active_map_set.", id, name), false
+	}
+	if err := s.activateMapSet(sid, id, true); err != nil {
+		s.manager.BroadcastMapSetsChanged()
+		return fmt.Sprintf("Created empty editable map set id=%d (%s), but activating it for session %d failed: %v", id, name, sid, err), true
+	}
+	s.manager.BroadcastMapSetsChanged()
+	return fmt.Sprintf("Created empty editable map set id=%d (%s) and made it the active map set of session %d. Anchor on the first cell with mud_anchor_here, look, then record rooms as you walk.", id, name, sid), false
+}
+
 // mcpMapUndo implements mud_map_undo: pop the last topology write on the session's
 // active set and RESTORE the recorded before-state through the SAME unified
 // write-path (broadcast + position-preserving refresh). The journal is per-map-set
@@ -1300,14 +1330,12 @@ func (s *Server) mcpRoomDelete(sid int64, c mcpCoordArg) (string, bool) {
 	return sb.String(), false
 }
 
-// isCanonicalDir reports whether dir is one of the six canonical direction
-// letters (already upper-cased/trimmed by the caller).
+// isCanonicalDir reports whether dir is one of the canonical direction codes —
+// the six letters or a diagonal NE/NW/SE/SW (already upper-cased/trimmed by the
+// caller).
 func isCanonicalDir(dir string) bool {
-	switch dir {
-	case "N", "S", "E", "W", "U", "D":
-		return true
-	}
-	return false
+	_, ok := mapper.DirDelta(dir)
+	return ok
 }
 
 // --- small helpers ---------------------------------------------------------

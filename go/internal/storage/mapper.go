@@ -174,6 +174,46 @@ func (s *Store) CreateMapSet(in MapSetInput) (int64, error) {
 	return id, err
 }
 
+// ErrInvalidMapSetName is returned when a map set name is empty, too long or
+// contains a control character.
+var ErrInvalidMapSetName = errors.New("invalid map set name")
+
+// maxMapSetNameRunes bounds a hand-typed map set name.
+const maxMapSetNameRunes = 256
+
+// NormalizeMapSetName trims and NFC-normalizes a map set name and validates it.
+func NormalizeMapSetName(name string) (string, error) {
+	name = norm.NFC.String(strings.TrimSpace(name))
+	if name == "" {
+		return "", fmt.Errorf("%w: name is required", ErrInvalidMapSetName)
+	}
+	if len([]rune(name)) > maxMapSetNameRunes {
+		return "", fmt.Errorf("%w: name exceeds %d characters", ErrInvalidMapSetName, maxMapSetNameRunes)
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return "", fmt.Errorf("%w: name contains a control character", ErrInvalidMapSetName)
+		}
+	}
+	return name, nil
+}
+
+// CreateEmptyMapSet inserts a map set with no rooms and no edges. Unlike an
+// import it is EDITABLE from the start: there is no user source to keep frozen,
+// so the first recorded room lands in it directly instead of in a copy-on-write
+// fork. SourceArchive stays empty (the settings list shows it as hand-made).
+func (s *Store) CreateEmptyMapSet(name string) (int64, error) {
+	name, err := NormalizeMapSetName(name)
+	if err != nil {
+		return 0, err
+	}
+	set := MapSet{Name: name, ImportedAt: nowSQLiteTimePtr(), Editable: true}
+	if err := s.db.Create(&set).Error; err != nil {
+		return 0, err
+	}
+	return set.ID, nil
+}
+
 // ForkMapSet forks a source map set copy-on-write into a fresh EDITABLE copy
 // (writable vs imported). It creates a new map_sets row
 // (editable=1, forked_from_id=srcID, name "<orig> (editable)", copied counts) and
@@ -1114,7 +1154,21 @@ func (s *Store) ListRooms(mapSetID int64) ([]Room, error) {
 // chBitOrder maps a canonical direction letter to its Ch bitmask bit
 // (ChN..ChD => 0..5), mirroring mapper.chBitOrder / mapimport.chBit. Duplicated
 // here (tiny, stable) so the storage layer need not import mapper.
-var chBitOrder = map[string]int{"N": 0, "S": 1, "E": 2, "W": 3, "U": 4, "D": 5}
+var chBitOrder = map[string]int{"N": 0, "S": 1, "E": 2, "W": 3, "U": 4, "D": 5, "NE": 6, "NW": 7, "SE": 8, "SW": 9}
+
+// canonicalDirOrder mirrors mapper.dirOrder: the six original directions in
+// their historical order, then the diagonals (which no imported map carries,
+// so every six-direction value — edirs order, ch, display exits — is unchanged).
+var canonicalDirOrder = []string{"N", "S", "E", "W", "U", "D", "NE", "NW", "SE", "SW"}
+
+// isDiagonalDir reports NE/NW/SE/SW.
+func isDiagonalDir(dir string) bool {
+	switch dir {
+	case "NE", "NW", "SE", "SW":
+		return true
+	}
+	return false
+}
 
 // PatchRoomExits updates ONE room of a map set in place: it adds addExits and
 // removes removeExits from the room's exit directions (edirs), the ch
@@ -2496,7 +2550,7 @@ func buildExitFields(dirs []string, doorSet map[string]bool) exitFields {
 			present[d] = true
 		}
 	}
-	order := []string{"N", "S", "E", "W", "U", "D"}
+	order := canonicalDirOrder
 	edirs := make([]string, 0, len(present))
 	mask := 0
 	displayParts := make([]string, 0, len(present))
@@ -2533,7 +2587,7 @@ func normalizeDirLetters(dirs []string) []string {
 // direction letters whose bit is set (ordered N,S,E,W,U,D). Lets a lone `ch`
 // upsert field derive edirs so it actually takes effect.
 func dirsFromChMask(mask int) []string {
-	order := []string{"N", "S", "E", "W", "U", "D"}
+	order := canonicalDirOrder
 	out := make([]string, 0, len(order))
 	for _, d := range order {
 		if mask&(1<<chBitOrder[d]) != 0 {
@@ -2554,7 +2608,7 @@ func doorsArray(dirs []string, doorSet map[string]bool) string {
 			present[d] = true
 		}
 	}
-	order := []string{"N", "S", "E", "W", "U", "D"}
+	order := canonicalDirOrder
 	doors := make([]string, 0, len(present))
 	for _, d := range order {
 		if present[d] && doorSet[d] {
@@ -2573,16 +2627,21 @@ func doorsArray(dirs []string, doorSet map[string]bool) string {
 type gridDelta struct{ dx, dy, dl int }
 
 var dirDelta = map[string]gridDelta{
-	"N": {-1, 0, 0},
-	"S": {1, 0, 0},
-	"W": {0, -1, 0},
-	"E": {0, 1, 0},
-	"U": {0, 0, 1},
-	"D": {0, 0, -1},
+	"N":  {-1, 0, 0},
+	"S":  {1, 0, 0},
+	"W":  {0, -1, 0},
+	"E":  {0, 1, 0},
+	"U":  {0, 0, 1},
+	"D":  {0, 0, -1},
+	"NE": {-1, 1, 0},
+	"NW": {-1, -1, 0},
+	"SE": {1, 1, 0},
+	"SW": {1, -1, 0},
 }
 
 var oppositeDir = map[string]string{
 	"N": "S", "S": "N", "E": "W", "W": "E", "U": "D", "D": "U",
+	"NE": "SW", "SW": "NE", "NW": "SE", "SE": "NW",
 }
 
 // joinFields joins exit tokens with a single space (matches the .mm2 Exits form).

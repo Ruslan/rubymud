@@ -158,8 +158,8 @@ func (s *Session) prepareMapScanLocked() (mapScanJob, bool) {
 		return mapScanJob{}, false
 	}
 	configured := make(map[string]bool, len(config.Directions))
-	for _, rule := range config.Directions {
-		configured[rule.Dir] = true
+	for _, dir := range config.Dirs() {
+		configured[dir] = true
 	}
 	unknown := make(map[string]bool, len(room.EDirs))
 	liveDirs := room.EDirs
@@ -202,7 +202,7 @@ func applyExitDiff(base, added, removed []string) []string {
 		set[dir] = true
 	}
 	out := make([]string, 0, len(set))
-	for _, dir := range []string{"N", "S", "E", "W", "U", "D"} {
+	for _, dir := range mapper.DirOrder() {
 		if set[dir] {
 			out = append(out, dir)
 		}
@@ -240,10 +240,10 @@ func (s *Session) writeManualMapScan(command string) (bool, error) {
 		return false, nil
 	}
 	unknown := make(map[string]bool, len(config.Directions))
-	for _, rule := range config.Directions {
-		edge := room.GridEdge(rule.Dir)
+	for _, dir := range config.Dirs() {
+		edge := room.GridEdge(dir)
 		if edge == nil || (edge.Passable && edge.To == nil) {
-			unknown[rule.Dir] = true
+			unknown[dir] = true
 		}
 	}
 	if len(unknown) == 0 {
@@ -331,7 +331,7 @@ func (s *Session) writeMapScan(job mapScanJob) {
 
 // consumeMapScanLineLocked decides, while a scan reply is expected, which lines
 // belong to it. With no pending capture it is one nil check and no allocation;
-// with one, at most six prefix comparisons and the format's exits guard.
+// with one, at most ten prefix comparisons and the format's exits guard.
 //
 // THE CONTRACT. The reply window opens when the scan is written and closes at
 // its boundary (blank line, prompt, max-lines) or timeout. Inside it:
@@ -374,8 +374,15 @@ func (s *Session) consumeMapScanLineLocked(line mapper.Line) (msg *ServerMsg, co
 		return nil, false, release
 	}
 	capture.lines++
-	dir, hint, scanLine := capture.config.Match(line.Stripped)
-	if scanLine && !capture.canceled && capture.unknown[dir] {
+	dir, hint, scanLine, neighbour := capture.config.MatchNeighbour(line.Stripped)
+	if scanLine && neighbour && !capture.canceled && capture.unknown[dir] {
+		// A server may print one line per thing it sees in a direction; every
+		// one is kept, in order, within the bound.
+		if prior, seen := capture.hints[dir]; seen && prior != "" && hint != "" {
+			hint = prior + "; " + hint
+		} else if seen && hint == "" {
+			hint = prior
+		}
 		capture.hints[dir] = boundedMapText(hint, 256)
 	}
 	trimmed := strings.TrimSpace(line.Stripped)
@@ -403,9 +410,9 @@ func (s *Session) finishMapScanLocked(token uint64) *ServerMsg {
 		return nil
 	}
 	hints := make([]RoomScanHint, 0, len(capture.hints))
-	for _, rule := range capture.config.Directions {
-		if hint, ok := capture.hints[rule.Dir]; ok {
-			hints = append(hints, RoomScanHint{Dir: rule.Dir, Hint: hint})
+	for _, dir := range capture.config.Dirs() {
+		if hint, ok := capture.hints[dir]; ok {
+			hints = append(hints, RoomScanHint{Dir: dir, Hint: hint})
 		}
 	}
 	msg := &ServerMsg{Type: "room_scan", MapSetID: capture.key.setID, Zone: capture.key.coord.Zone, RoomX: capture.key.coord.X, RoomY: capture.key.coord.Y, RoomL: capture.key.coord.L, RoomScan: hints, RoomScanRecordingRevision: s.mapRecordingRevision}

@@ -45,11 +45,18 @@
   const scanPrefixFields = [
     ['N', 'scan_prefix_n'], ['E', 'scan_prefix_e'], ['S', 'scan_prefix_s'],
     ['W', 'scan_prefix_w'], ['U', 'scan_prefix_u'], ['D', 'scan_prefix_d'],
+    ['NE', 'scan_prefix_ne'], ['NW', 'scan_prefix_nw'], ['SE', 'scan_prefix_se'], ['SW', 'scan_prefix_sw'],
+  ] as const;
+  const scanNearFields = [
+    ['N', 'scan_near_n'], ['E', 'scan_near_e'], ['S', 'scan_near_s'],
+    ['W', 'scan_near_w'], ['U', 'scan_near_u'], ['D', 'scan_near_d'],
+    ['NE', 'scan_near_ne'], ['NW', 'scan_near_nw'], ['SE', 'scan_near_se'], ['SW', 'scan_near_sw'],
   ] as const;
 
   const moveFields = [
     ['N', 'move_n'], ['E', 'move_e'], ['S', 'move_s'],
     ['W', 'move_w'], ['U', 'move_u'], ['D', 'move_d'],
+    ['NE', 'move_ne'], ['NW', 'move_nw'], ['SE', 'move_se'], ['SW', 'move_sw'],
   ] as const;
 
   function setMoveWords(field: typeof moveFields[number][1], value: string) {
@@ -57,7 +64,7 @@
     mapperForm = mapperForm;
   }
 
-  function setScanPrefix(field: typeof scanPrefixFields[number][1], value: string) {
+  function setScanPrefix(field: typeof scanPrefixFields[number][1] | typeof scanNearFields[number][1], value: string) {
     mapperForm[field] = value;
     mapperForm = mapperForm;
   }
@@ -149,6 +156,10 @@
             placeholder="none"
             aria-label={i18n.t('exitsNoneAria')}
           />
+        </label>
+        <label class="checkbox-label">
+          <input type="checkbox" bind:checked={mapperForm.known_tokens} on:change={validateMapperProfileDraft} />
+          {i18n.t('exitsKnownTokens')}
         </label>
       </div>
       <div class="form-row">
@@ -278,6 +289,23 @@
             />
           </label>
         {/each}
+        <label class="field wide">
+          {i18n.t('scanDistanceLabel')}
+          <input type="text" bind:value={mapperForm.scan_distance_pattern} on:blur={validateMapperProfileDraft} placeholder={i18n.t('scanDistancePlaceholder')} aria-label={i18n.t('scanDistanceAria')} />
+        </label>
+        <p class="section-note wide">{i18n.t('scanNearHelp')}</p>
+        {#each scanNearFields as [dir, field]}
+          <label class="field">
+            {i18n.t('scanNearLabel', { dir })}
+            <input
+              type="text"
+              value={mapperForm[field]}
+              on:input={(event) => setScanPrefix(field, (event.currentTarget as HTMLInputElement).value)}
+              on:blur={validateMapperProfileDraft}
+              aria-label={i18n.t('scanNearAria', { dir })}
+            />
+          </label>
+        {/each}
       </div>
 
       <h4 class="group-title">{i18n.t('obscuredHeading')}</h4>
@@ -321,7 +349,7 @@
               value={mapperForm[field]}
               on:input={(event) => setMoveWords(field, (event.currentTarget as HTMLInputElement).value)}
               on:blur={validateMapperProfileDraft}
-              placeholder={i18n.t('movesPlaceholder')}
+              placeholder={dir.length === 2 ? i18n.t('movesDiagonalPlaceholder') : i18n.t('movesPlaceholder')}
               aria-label={i18n.t('movesAria', { dir })}
             />
           </label>
@@ -346,6 +374,31 @@
             ></textarea>
           </label>
         {/if}
+      </div>
+
+      <p class="section-note">{i18n.t('descEndHelp')}</p>
+      <div class="form-row">
+        <label class="field narrow">
+          {i18n.t('descBlankRunLabel')}
+          <input
+            type="number"
+            min="0"
+            max="8"
+            bind:value={mapperForm.desc_blank_run}
+            on:blur={validateMapperProfileDraft}
+            aria-label={i18n.t('descBlankRunAria')}
+          />
+        </label>
+        <label class="field wide">
+          {i18n.t('contentSGRLabel')}
+          <input
+            type="text"
+            bind:value={mapperForm.content_sgr}
+            on:blur={validateMapperProfileDraft}
+            placeholder={i18n.t('contentSGRPlaceholder')}
+            aria-label={i18n.t('contentSGRAria')}
+          />
+        </label>
       </div>
 
       <h4 class="group-title">{i18n.t('strip')}</h4>
@@ -426,6 +479,10 @@
               placeholder="1;36"
               aria-label={i18n.t('headerSGRAria')}
             />
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" bind:checked={mapperForm.ansi_line_start} on:change={validateMapperProfileDraft} />
+            {i18n.t('ansiLineStart')}
           </label>
         {/if}
       </div>

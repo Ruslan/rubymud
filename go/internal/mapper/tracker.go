@@ -467,7 +467,7 @@ type trackerSnap struct {
 	// newLive: ExitsNewLive as a direction bitmask (no allocation). A shown new
 	// exit appearing or being withdrawn is a change the pane must hear about
 	// even when the coord and confidence stand.
-	newLive uint8
+	newLive uint16
 }
 
 func (t *Tracker) snapshot() trackerSnap {
@@ -1151,8 +1151,8 @@ func hasDir(list []string, dir string) bool {
 }
 
 // dirMask folds a direction list into a bitmask in CH bit order.
-func dirMask(dirs []string) uint8 {
-	var m uint8
+func dirMask(dirs []string) uint16 {
+	var m uint16
 	for _, d := range dirs {
 		if bit, ok := chBitOrder[d]; ok {
 			m |= 1 << bit
@@ -1543,7 +1543,7 @@ func SeamDir(cmd string) string { return seamDir(cmd) }
 // every matching candidate and returns the match ONLY when it is unique: if more
 // than one neighbor/seam equally matches, it returns nil+ambiguous=true so the
 // caller stays 🟡 rather than green-anchoring to an arbitrary cell. Iteration is
-// over a fixed direction order (N,S,E,W,U,D) so results are deterministic, not
+// over a fixed direction order (N,S,E,W,U,D, then the diagonals) so results are deterministic, not
 // dependent on Go map order.
 //
 // WHICH NEIGHBOURS COUNT is decided by the MATERIALIZED edges when graphOnly is
@@ -1591,6 +1591,11 @@ func (t *Tracker) neighborMatch(c Coord, fingerprint string, graphOnly bool, exc
 	for _, dir := range dirOrder {
 		d := dirDelta[dir]
 		nc := Coord{Zone: c.Zone, X: c.X + d.DX, Y: c.Y + d.DY, L: c.L + d.DL}
+		if IsDiagonal(dir) && (room == nil || room.GridEdge(dir) == nil) {
+			// A diagonal is a neighbour only through its own edge: bare diagonal
+			// adjacency is no evidence (a six-direction map never offered it).
+			continue
+		}
 		if room != nil {
 			e := room.GridEdge(dir)
 			switch {

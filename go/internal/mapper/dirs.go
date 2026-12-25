@@ -2,6 +2,7 @@ package mapper
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -10,11 +11,41 @@ import (
 //   X axis = North/South: N = x-1, S = x+1
 //   Y axis = West/East:   W = y-1, E = y+1
 //   L (level):            U = l+1, D = l-1
+//   Diagonals:            NE = (x-1, y+1), NW = (x-1, y-1),
+//                         SE = (x+1, y+1), SW = (x+1, y-1)
+//
+// A DIAGONAL IS ITS OWN EDGE. NE is never derived from N then E (on a real mud
+// they often lead to different rooms); its grid delta is only where a newly
+// recorded room is placed, exactly as for a cardinal step, and a diagonal that
+// lands on a cell another room holds is the same layout collision a cardinal
+// step meets. Diagonals are opt-in: a room has one only when its own exits say
+// so (no permissive fallback, see storage.RoomExitsInDir), and a movement
+// vocabulary steps diagonally only when it lists diagonal words.
 
 // dirOrder is the canonical iteration order over direction letters, used
 // wherever deterministic behavior matters (neighbor search, BFS) instead of Go
-// map iteration order.
-var dirOrder = []string{"N", "S", "E", "W", "U", "D"}
+// map iteration order. The diagonals come LAST so the order of the six
+// original directions — and every tie-break a six-direction map ever had —
+// is unchanged. A direction's position here is also its ch bit (chBitOrder).
+var dirOrder = []string{"N", "S", "E", "W", "U", "D", "NE", "NW", "SE", "SW"}
+
+// IsDiagonal reports whether a canonical direction is one of NE/NW/SE/SW.
+func IsDiagonal(dir string) bool {
+	switch dir {
+	case "NE", "NW", "SE", "SW":
+		return true
+	}
+	return false
+}
+
+// DirOrder returns the canonical direction codes in canonical order.
+func DirOrder() []string { return append([]string(nil), dirOrder...) }
+
+// diagonalWords is what a route sends for a diagonal the session's vocabulary
+// does not name: the full English word, never the two-letter code — the
+// client's speedwalk expands an input made only of direction letters, so "ne"
+// would leave as "n" and "e".
+var diagonalWords = map[string]string{"NE": "northeast", "NW": "northwest", "SE": "southeast", "SW": "southwest"}
 
 // Delta is the (dx,dy,dl) grid step for a canonical direction letter.
 type Delta struct{ DX, DY, DL int }
@@ -27,6 +58,11 @@ var dirDelta = map[string]Delta{
 	"E": {0, 1, 0},
 	"U": {0, 0, 1},
 	"D": {0, 0, -1},
+	// Layout hints only; see the coordinate contract above.
+	"NE": {-1, 1, 0},
+	"NW": {-1, -1, 0},
+	"SE": {1, 1, 0},
+	"SW": {1, -1, 0},
 }
 
 // DirDelta returns the grid step for a canonical direction letter and whether it
@@ -41,6 +77,7 @@ func DirDelta(dir string) (Delta, bool) {
 // opposite(d)).
 var oppositeDir = map[string]string{
 	"N": "S", "S": "N", "E": "W", "W": "E", "U": "D", "D": "U",
+	"NE": "SW", "SW": "NE", "NW": "SE", "SE": "NW",
 }
 
 // OppositeDir returns the reverse of a canonical direction letter.
@@ -101,20 +138,24 @@ type MoveTable struct {
 	step  map[string]string // canonical letter -> the word a route sends
 }
 
-// compileMoveCommands validates a vocabulary: exactly the six canonical
-// directions, each with at least one word; a word is one token (a step is a
-// bare direction, see MoveDir), compared lowercased and trimmed, and names one
-// direction only.
+// compileMoveCommands validates a vocabulary: the six canonical directions,
+// each with at least one word, and optionally the diagonals NE/NW/SE/SW (a
+// mud that has them lists them; an absent or empty diagonal means "this mud has
+// no such step"); a word is one token (a step is a bare direction, see
+// MoveDir), compared lowercased and trimmed, and names one direction only.
 func compileMoveCommands(spec map[string][]string) (*MoveTable, error) {
 	t := &MoveTable{dirOf: map[string]string{}, step: map[string]string{}}
 	for dir := range spec {
 		if _, ok := dirDelta[dir]; !ok {
-			return nil, fmt.Errorf("movement commands: %q is not one of N/S/E/W/U/D", dir)
+			return nil, fmt.Errorf("movement commands: %q is not one of N/S/E/W/U/D/NE/NW/SE/SW", dir)
 		}
 	}
 	for _, dir := range dirOrder {
 		words := spec[dir]
 		if len(words) == 0 {
+			if IsDiagonal(dir) {
+				continue
+			}
 			return nil, fmt.Errorf("movement commands: %s has no command; every direction needs at least one (the first is what a route sends)", dir)
 		}
 		if len(words) > maxMoveWordsPerDir {
@@ -203,10 +244,42 @@ func (t *MoveTable) MoveDir(cmd string) (string, bool) {
 
 // StepCommand is the command a route sends for a canonical direction letter
 // (the first word the vocabulary lists for it), or "" for an unknown letter.
-// A nil table is the default vocabulary.
+// A diagonal the vocabulary does not name falls back to its full English word
+// (see diagonalWords). A nil table is the default vocabulary.
 func (t *MoveTable) StepCommand(dir string) string {
 	if t == nil {
 		t = defaultMoves
 	}
-	return t.step[strings.ToUpper(dir)]
+	dir = strings.ToUpper(dir)
+	if word, ok := t.step[dir]; ok {
+		return word
+	}
+	return diagonalWords[dir]
+}
+
+// Words is every movement word of this vocabulary, lowercased and sorted. A
+// nil table is the default vocabulary.
+func (t *MoveTable) Words() []string {
+	if t == nil {
+		t = defaultMoves
+	}
+	out := make([]string, 0, len(t.dirOf))
+	for word := range t.dirOf {
+		out = append(out, word)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// HasDiagonals reports whether this vocabulary names any diagonal step.
+func (t *MoveTable) HasDiagonals() bool {
+	if t == nil {
+		return false
+	}
+	for _, dir := range dirOrder[6:] {
+		if _, ok := t.step[dir]; ok {
+			return true
+		}
+	}
+	return false
 }

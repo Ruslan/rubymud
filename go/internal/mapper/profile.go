@@ -3,9 +3,12 @@ package mapper
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"rubymud/go/internal/mapimport"
 )
 
 // ---------------------------------------------------------------------------
@@ -142,6 +145,13 @@ type ExitsSpec struct {
 	// NoneToken is the canonical dead-end token, returned verbatim both when the
 	// capture is empty and when it case-insensitively equals this token.
 	NoneToken string `json:"none_token"`
+	// KnownTokens, when true, accepts a matched line only if every captured
+	// token is a direction word ("east", "ne", "northeast", a door's "(west)")
+	// or the none token. Alter Aeon's in-game help prints
+	// "[Exits: <directions> ]", which must not become a room. Absent (every
+	// format stored before the field existed, RMUD) keeps the capture as is.
+	// Checked only after the pattern matched, never on the per-line guard.
+	KnownTokens bool `json:"known_tokens,omitempty"`
 }
 
 // StripSpec describes the per-line left-column removal.
@@ -169,6 +179,31 @@ type BlockSpec struct {
 	// MaxLines bounds the accumulator's ring and therefore every block. It is
 	// ALWAYS applied — see StopMaxLines.
 	MaxLines int `json:"max_lines"`
+	// DescBlankRun, when > 0, ends the room DESCRIPTION at the first run of at
+	// least this many consecutive blank lines after the room name: what follows
+	// (objects, creatures, players — the room's contents) is part of the block
+	// but not of the description, so it never reaches the fingerprint. It exists
+	// for servers that print the exits line AFTER the contents (Alter Aeon:
+	// description, two blank lines, contents, exits), where no backward stop can
+	// separate the two. A shorter run (a single blank line inside a long
+	// description) is skipped, as blank lines always are. Zero (absent, as in
+	// every format stored before the field existed) keeps the whole body as the
+	// description. It needs a block that can hold blank lines, i.e. no StopBlank.
+	DescBlankRun int `json:"desc_blank_run,omitempty"`
+	// ContentSGR, when set, ends the description at the first body line DRAWN
+	// in one of these colours — the colour a server gives what is not the
+	// room's description: objects, creatures, a time-of-day line. Colours are
+	// compared as normalised states (see sgrState): attributes are a set
+	// ("33;1" is "1;33"), resets and off codes cancel what came before
+	// ("\x1b[0m\x1b[35m" is "35", "\x1b[1m\x1b[22m\x1b[33m" is "33"), the 0 of
+	// an extended colour is a colour, and a leading non-SGR CSI ("\x1b[K") is
+	// skipped. A line counts when both the colour it opens with and the colour
+	// of its last visible character are entries: a wrapped description line
+	// that merely starts with a highlighted word ends in the description's
+	// colour and stays description. Compared against the raw line only. This
+	// is the robust rule where the blank lines around the contents vary
+	// (Alter Aeon).
+	ContentSGR []string `json:"content_sgr,omitempty"`
 }
 
 // HeaderSpec describes how the room name is located inside a block.
@@ -180,11 +215,25 @@ type HeaderSpec struct {
 	// ANSIStart is the SGR parameter list without CSI and the final m, for
 	// example "1;36" or "38;5;45". Used only by HeaderANSIDelimited.
 	ANSIStart string `json:"ansi_start,omitempty"`
+	// ANSILineStart narrows HeaderANSIDelimited to a line that OPENS with the
+	// start colour, and lets the name run to the end of the line when no
+	// escape follows it (Alter Aeon prints "\x1b[1mRoom name" and resets on the
+	// next line). The opening colour is read as the same normalised state
+	// ContentSGR uses, so "\x1b[37m\x1b[0m\x1b[1m" opens with "1" and a bold
+	// yellow "\x1b[1m\x1b[33m" line does not. The
+	// same colour inside a line — a bold word in an object line — is never a
+	// room name. False (absent) keeps the original rule: anywhere in the line,
+	// closed by the next escape.
+	ANSILineStart bool `json:"ansi_line_start,omitempty"`
 }
 
 // ScanDirectionSpec identifies one server-authored line in the response to a
-// mapper probe. Dir is a canonical mapper direction; Prefix is compared after
-// trimming the incoming line's surrounding whitespace.
+// mapper probe. Dir is a canonical mapper direction (the six letters or a
+// diagonal); Prefix is compared after trimming the incoming line's surrounding
+// whitespace. A prefix that ends in a letter or digit must end a WORD in the
+// line ("North" matches "North 1 - ..." but not "Northeast 1 - ..."), so
+// prefixes like "North" and "Northeast" can be configured side by side; the
+// longest matching prefix wins.
 type ScanDirectionSpec struct {
 	Dir    string `json:"dir"`
 	Prefix string `json:"prefix"`
@@ -193,9 +242,26 @@ type ScanDirectionSpec struct {
 // ScanSpec is optional. When present, map recording may send Command once for a
 // confirmed frontier room and collect only the bounded direction lines below.
 // The captured text is ephemeral UI context, never room identity or map data.
+// Every line of a direction is collected (a server that prints one line per
+// thing it sees repeats the direction).
 type ScanSpec struct {
 	Command    string              `json:"command"`
 	Directions []ScanDirectionSpec `json:"directions"`
+	// DistancePattern, when set, is a regex with exactly one capture group
+	// matched against the text after the direction prefix: the capture is how
+	// far away the thing is ("Northeast 1 - an old man" with `^(\d+)\s*-\s*`).
+	// Only distance 1 is the neighbouring room the hint is about; a farther line
+	// (or one the pattern does not match) is still part of the reply but gives
+	// no hint. The hint text is what follows the pattern's match. Absent (every
+	// format stored before the field existed): the whole remainder is the hint.
+	DistancePattern string `json:"distance_pattern,omitempty"`
+	// NearDirections are the prefixes of a second reply form whose lines always
+	// describe the neighbouring room — Alter Aeon's short-range
+	// "(east) The cave mouth opens up onto a grotto." next to its outdoor
+	// "Northeast 1 - a tall fir tree". DistancePattern is never applied to them
+	// and the whole remainder is the hint. A direction may appear both here and
+	// in Directions; prefixes are unique across both lists.
+	NearDirections []ScanDirectionSpec `json:"near_directions,omitempty"`
 }
 
 // ProfileSpec is the pure-data description of one server's room format. It is
@@ -368,9 +434,15 @@ func (s ProfileSpec) clone() ProfileSpec {
 	if s.Block.Stops != nil {
 		out.Block.Stops = append([]BlockStop(nil), s.Block.Stops...)
 	}
+	if s.Block.ContentSGR != nil {
+		out.Block.ContentSGR = append([]string(nil), s.Block.ContentSGR...)
+	}
 	if s.Scan != nil {
 		scan := *s.Scan
 		scan.Directions = append([]ScanDirectionSpec(nil), s.Scan.Directions...)
+		if s.Scan.NearDirections != nil {
+			scan.NearDirections = append([]ScanDirectionSpec(nil), s.Scan.NearDirections...)
+		}
 		out.Scan = &scan
 	}
 	out.ObscuredLines = append([]string(nil), s.ObscuredLines...)
@@ -407,14 +479,20 @@ type Profile struct {
 	exitsRules       []compiledExitsRule
 	promptRE         *regexp.Regexp // compiled whenever spec.Prompt is set, used only when stopPrompt
 	ansiHeaderPrefix string
+	// ansiHeaderState is ANSIStart as a leading colour state (ANSILineStart).
+	ansiHeaderState string
 
 	glyphASCII [128]bool
 	glyphWide  []rune // non-ASCII glyphs, expected empty in practice
 
 	stopBlank  bool
 	stopPrompt bool
-	scan       *ScanConfig
-	obscured   []string
+	// descBlankRun / contentSGR end the description inside the block (see
+	// BlockSpec); both zero for every format that does not ask for it.
+	descBlankRun int
+	contentSGR   map[string]bool
+	scan         *ScanConfig
+	obscured     []string
 	// looks holds LookCommands lowercased; nil when the format names none.
 	looks map[string]bool
 	// moves is the compiled MoveCommands, defaultMoves when the spec has none.
@@ -436,24 +514,93 @@ type Profile struct {
 type ScanConfig struct {
 	Command    string
 	Directions []ScanDirectionSpec
+	// Near are ScanSpec.NearDirections (no distance, always the neighbour).
+	Near []ScanDirectionSpec
+	// dirs is every configured direction once: Directions' order, then Near's.
+	dirs []string
+	// byLength is Directions and Near ordered longest prefix first (Match's order).
+	byLength []scanRule
+	// distanceRE is the compiled ScanSpec.DistancePattern, nil when unset.
+	distanceRE *regexp.Regexp
 	MaxLines   int
 	StopBlank  bool
 	promptRE   *regexp.Regexp
 	// exitsRules are the profile's own compiled exits rules (shared, immutable).
 	exitsRules []compiledExitsRule
+	// knownTokens and noneToken mirror ExitsSpec.KnownTokens for RoomLine.
+	knownTokens bool
+	noneToken   string
+}
+
+// scanRule is one compiled scan prefix; near marks a NearDirections prefix.
+type scanRule struct {
+	ScanDirectionSpec
+	near bool
+}
+
+// Dirs is every direction the scan reports, once each, in configured order.
+func (s ScanConfig) Dirs() []string {
+	if s.dirs == nil {
+		out := make([]string, 0, len(s.Directions))
+		for _, rule := range s.Directions {
+			out = append(out, rule.Dir)
+		}
+		return out
+	}
+	return append([]string(nil), s.dirs...)
 }
 
 // Match recognizes one configured scan line. It never treats unprefixed MUD
-// output as scan data, so interleaved NPC chatter is harmless.
+// output as scan data, so interleaved NPC chatter is harmless. A line about
+// something farther than the neighbouring room (ScanSpec.DistancePattern) is a
+// scan line too, with an empty hint; MatchNeighbour tells the two apart.
 func (s ScanConfig) Match(line string) (dir, hint string, ok bool) {
+	dir, hint, ok, _ = s.MatchNeighbour(line)
+	return dir, hint, ok
+}
+
+// MatchNeighbour is Match plus whether the line is about the neighbouring room
+// (always true without a distance pattern).
+func (s ScanConfig) MatchNeighbour(line string) (dir, hint string, ok, neighbour bool) {
 	line = strings.TrimSpace(line)
-	for _, rule := range s.Directions {
-		if strings.HasPrefix(line, rule.Prefix) {
-			return rule.Dir, strings.TrimSpace(strings.TrimPrefix(line, rule.Prefix)), true
+	rules := s.byLength
+	if rules == nil {
+		for _, rule := range s.Directions {
+			rules = append(rules, scanRule{ScanDirectionSpec: rule})
 		}
 	}
-	return "", "", false
+	for _, rule := range rules {
+		if !scanPrefixMatches(line, rule.Prefix) {
+			continue
+		}
+		rest := strings.TrimSpace(line[len(rule.Prefix):])
+		if s.distanceRE != nil && !rule.near {
+			m := s.distanceRE.FindStringSubmatchIndex(rest)
+			if m == nil || m[2] < 0 || strings.TrimLeft(rest[m[2]:m[3]], "0") != "1" {
+				return rule.Dir, "", true, false
+			}
+			rest = strings.TrimSpace(rest[m[1]:])
+		}
+		return rule.Dir, rest, true, true
+	}
+	return "", "", false, false
 }
+
+// scanPrefixMatches is HasPrefix plus a word boundary after a prefix that ends
+// in a letter or digit (see ScanDirectionSpec).
+func scanPrefixMatches(line, prefix string) bool {
+	if !strings.HasPrefix(line, prefix) {
+		return false
+	}
+	last, _ := utf8.DecodeLastRuneInString(prefix)
+	if !isWordRune(last) || len(line) == len(prefix) {
+		return true
+	}
+	next, _ := utf8.DecodeRuneInString(line[len(prefix):])
+	return !isWordRune(next)
+}
+
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // RoomLine reports whether line is this format's room exits line — the line
 // that completes a room block for the room detector. A scan reply never prints
@@ -467,8 +614,20 @@ func (s ScanConfig) Match(line string) (dir, hint string, ok bool) {
 func (s ScanConfig) RoomLine(line string) bool {
 	trimmed := strings.TrimSpace(line)
 	for _, rule := range s.exitsRules {
-		if strings.HasPrefix(trimmed, rule.guard) && rule.re.MatchString(trimmed) {
-			return true
+		if !strings.HasPrefix(trimmed, rule.guard) {
+			continue
+		}
+		if !s.knownTokens {
+			if rule.re.MatchString(trimmed) {
+				return true
+			}
+			continue
+		}
+		if m := rule.re.FindStringSubmatch(trimmed); m != nil {
+			inner := strings.TrimSpace(m[1])
+			if inner == "" || strings.EqualFold(inner, s.noneToken) || mapimport.AllDirectionWords(inner) {
+				return true
+			}
 		}
 	}
 	return false
@@ -525,6 +684,11 @@ func (p Profile) Scan() (ScanConfig, bool) {
 	}
 	out := *p.scan
 	out.Directions = append([]ScanDirectionSpec(nil), p.scan.Directions...)
+	if p.scan.Near != nil {
+		out.Near = append([]ScanDirectionSpec(nil), p.scan.Near...)
+	}
+	out.dirs = append([]string(nil), p.scan.dirs...)
+	out.byLength = append([]scanRule(nil), p.scan.byLength...)
 	return out, true
 }
 
@@ -617,6 +781,38 @@ func Compile(spec ProfileSpec) (Profile, error) {
 	}
 	if spec.Block.MaxLines <= 0 {
 		return fail("block max_lines must be > 0, got %d", spec.Block.MaxLines)
+	}
+	if n := spec.Block.DescBlankRun; n != 0 {
+		if n < 1 || n > maxDescBlankRun {
+			return fail("block desc_blank_run must be between 1 and %d, got %d", maxDescBlankRun, n)
+		}
+		if p.stopBlank {
+			// The blank stop ends the backward scan at the first blank line, so a
+			// run of blank lines can never be inside the block: the rule would be
+			// silently dead.
+			return fail("block desc_blank_run needs a block that can contain blank lines; remove the %q stop", StopBlank)
+		}
+		p.descBlankRun = n
+	}
+	if len(spec.Block.ContentSGR) > maxContentSGR {
+		return fail("at most %d content SGR sequences are allowed", maxContentSGR)
+	}
+	for _, sgr := range spec.Block.ContentSGR {
+		if !validSGRParams(sgr) {
+			return fail("content SGR %q must contain only SGR parameters such as %q", sgr, "35")
+		}
+		// Stored normalised, as a line's state is read: "33;1" is "1;33".
+		key := normalizeSGR(sgr)
+		if key == "" {
+			return fail("content SGR %q must name a colour, such as %q", sgr, "1;33")
+		}
+		if p.contentSGR[key] {
+			return fail("duplicate content SGR %q", sgr)
+		}
+		if p.contentSGR == nil {
+			p.contentSGR = make(map[string]bool, len(spec.Block.ContentSGR))
+		}
+		p.contentSGR[key] = true
 	}
 
 	// Exact phrases only. This is intentionally not regex-driven: an obscured
@@ -711,42 +907,90 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		if _, movement := p.moves.MoveDir(command); movement {
 			return fail("scan command %q is a movement command", command)
 		}
-		if len(spec.Scan.Directions) == 0 || len(spec.Scan.Directions) > 6 {
-			return fail("scan needs between 1 and 6 direction prefixes")
+		if len(spec.Scan.Directions)+len(spec.Scan.NearDirections) == 0 ||
+			len(spec.Scan.Directions) > len(dirOrder) || len(spec.Scan.NearDirections) > len(dirOrder) {
+			return fail("scan needs between 1 and %d direction prefixes per form", len(dirOrder))
 		}
-		seenDir := make(map[string]bool, len(spec.Scan.Directions))
-		seenPrefix := make(map[string]bool, len(spec.Scan.Directions))
-		rules := make([]ScanDirectionSpec, 0, len(spec.Scan.Directions))
-		for _, rule := range spec.Scan.Directions {
-			dir := strings.ToUpper(strings.TrimSpace(rule.Dir))
-			prefix := strings.TrimSpace(rule.Prefix)
-			switch dir {
-			case "N", "E", "S", "W", "U", "D":
-			default:
-				return fail("scan direction %q is not one of N/E/S/W/U/D", rule.Dir)
-			}
-			if seenDir[dir] {
-				return fail("duplicate scan direction %q", dir)
-			}
-			if prefix == "" {
-				return fail("scan prefix for %s must not be empty", dir)
-			}
-			if seenPrefix[prefix] {
-				return fail("duplicate scan prefix %q", prefix)
-			}
-			for other := range seenPrefix {
-				if strings.HasPrefix(prefix, other) || strings.HasPrefix(other, prefix) {
-					return fail("scan prefixes %q and %q overlap", other, prefix)
+		seenPrefix := make(map[string]bool, len(spec.Scan.Directions)+len(spec.Scan.NearDirections))
+		var dirs []string
+		seenAny := make(map[string]bool, len(dirOrder))
+		scanErr := func(format string, args ...any) error {
+			_, err := fail(format, args...)
+			return err
+		}
+		compileRules := func(list []ScanDirectionSpec, near bool) ([]ScanDirectionSpec, error) {
+			seenDir := make(map[string]bool, len(list))
+			rules := make([]ScanDirectionSpec, 0, len(list))
+			for _, rule := range list {
+				dir := strings.ToUpper(strings.TrimSpace(rule.Dir))
+				prefix := strings.TrimSpace(rule.Prefix)
+				if _, ok := dirDelta[dir]; !ok {
+					return nil, scanErr("scan direction %q is not one of N/E/S/W/U/D/NE/NW/SE/SW", rule.Dir)
 				}
+				if seenDir[dir] {
+					if near {
+						return nil, scanErr("duplicate near scan direction %q", dir)
+					}
+					return nil, scanErr("duplicate scan direction %q", dir)
+				}
+				if prefix == "" {
+					return nil, scanErr("scan prefix for %s must not be empty", dir)
+				}
+				if seenPrefix[prefix] {
+					return nil, scanErr("duplicate scan prefix %q", prefix)
+				}
+				for other := range seenPrefix {
+					if scanPrefixesOverlap(other, prefix) {
+						return nil, scanErr("scan prefixes %q and %q overlap", other, prefix)
+					}
+				}
+				seenDir[dir], seenPrefix[prefix] = true, true
+				if !seenAny[dir] {
+					seenAny[dir] = true
+					dirs = append(dirs, dir)
+				}
+				rules = append(rules, ScanDirectionSpec{Dir: dir, Prefix: prefix})
 			}
-			seenDir[dir], seenPrefix[prefix] = true, true
-			rules = append(rules, ScanDirectionSpec{Dir: dir, Prefix: prefix})
+			return rules, nil
 		}
+		rules, err := compileRules(spec.Scan.Directions, false)
+		if err != nil {
+			return Profile{}, err
+		}
+		nearRules, err := compileRules(spec.Scan.NearDirections, true)
+		if err != nil {
+			return Profile{}, err
+		}
+		if len(nearRules) == 0 {
+			nearRules = nil
+		}
+		var distanceRE *regexp.Regexp
+		if pattern := spec.Scan.DistancePattern; pattern != "" {
+			if strings.ContainsAny(pattern, "\r\n\x00") || utf8.RuneCountInString(pattern) > 256 {
+				return fail("scan distance pattern must be one line of at most 256 characters")
+			}
+			re, err := regexp.Compile(pattern)
+			if err != nil {
+				return fail("scan distance pattern: %w", err)
+			}
+			if re.NumSubexp() != 1 {
+				return fail("scan distance pattern must have exactly 1 capture group (the distance), has %d", re.NumSubexp())
+			}
+			distanceRE = re
+		}
+		byLength := make([]scanRule, 0, len(rules)+len(nearRules))
+		for _, rule := range rules {
+			byLength = append(byLength, scanRule{ScanDirectionSpec: rule})
+		}
+		for _, rule := range nearRules {
+			byLength = append(byLength, scanRule{ScanDirectionSpec: rule, near: true})
+		}
+		sort.SliceStable(byLength, func(i, j int) bool { return len(byLength[i].Prefix) > len(byLength[j].Prefix) })
 		var scanPromptRE *regexp.Regexp
 		if p.stopPrompt {
 			scanPromptRE = p.promptRE
 		}
-		p.scan = &ScanConfig{Command: command, Directions: rules, MaxLines: spec.Block.MaxLines, StopBlank: p.stopBlank, promptRE: scanPromptRE, exitsRules: p.exitsRules}
+		p.scan = &ScanConfig{Command: command, Directions: rules, Near: nearRules, dirs: dirs, byLength: byLength, distanceRE: distanceRE, MaxLines: spec.Block.MaxLines, StopBlank: p.stopBlank, promptRE: scanPromptRE, exitsRules: p.exitsRules, knownTokens: spec.Exits.KnownTokens, noneToken: spec.Exits.NoneToken}
 	}
 
 	// --- strip ---
@@ -807,8 +1051,40 @@ func Compile(spec ProfileSpec) (Profile, error) {
 	default:
 		return fail("unknown header rule %q", spec.Header.Rule)
 	}
+	if spec.Header.ANSILineStart && spec.Header.Rule != HeaderANSIDelimited {
+		return fail("header ansi_line_start needs the %q rule", HeaderANSIDelimited)
+	}
+	if spec.Header.ANSILineStart {
+		state := normalizeSGR(spec.Header.ANSIStart)
+		if state == "" {
+			return fail("header ansi_line_start needs ansi_start to name a colour, such as %q", "1")
+		}
+		p.ansiHeaderState = state
+	}
 
 	return p, nil
+}
+
+// Bounds of the description-end rules (BlockSpec.DescBlankRun, ContentSGR).
+const (
+	maxDescBlankRun = 8
+	maxContentSGR   = 8
+)
+
+// scanPrefixesOverlap reports two prefixes one line could match both of. One
+// being a prefix of the other is fine only when the word boundary tells them
+// apart: the shorter ends in a letter or digit and the longer continues with
+// one ("North" / "Northeast"), so Match's boundary check keeps them apart.
+func scanPrefixesOverlap(a, b string) bool {
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	if !strings.HasPrefix(b, a) {
+		return false
+	}
+	last, _ := utf8.DecodeLastRuneInString(a)
+	next, _ := utf8.DecodeRuneInString(b[len(a):])
+	return !(isWordRune(last) && isWordRune(next))
 }
 
 // refusalNonMatchProbes are lines no refusal pattern may match. They are chosen
@@ -1088,6 +1364,9 @@ func (p *Profile) ParseExits(stripped string) (inner string, ok bool) {
 	if inner == "" || strings.EqualFold(inner, p.spec.Exits.NoneToken) {
 		return p.spec.Exits.NoneToken, true
 	}
+	if p.spec.Exits.KnownTokens && !mapimport.AllDirectionWords(inner) {
+		return "", false
+	}
 	return inner, true
 }
 
@@ -1243,6 +1522,24 @@ func (p *Profile) selectHeader(block []bufferedLine) (name string, bodyStart int
 		}
 		return "", 0, false, false
 	case HeaderANSIDelimited:
+		if p.spec.Header.ANSILineStart {
+			for i, l := range block {
+				// The line's opening colour STATE, read as content_sgr reads it:
+				// "\x1b[37m\x1b[0m\x1b[1mName" opens with "1", while a bold
+				// yellow narration line before the name opens with "1;33".
+				state, remaining, ok := leadingSGR(strings.TrimLeft(l.raw, " \r"))
+				if !ok || state != p.ansiHeaderState {
+					continue
+				}
+				if end := strings.IndexByte(remaining, '\x1b'); end >= 0 {
+					remaining = remaining[:end]
+				}
+				if name := strings.TrimSpace(remaining); name != "" {
+					return name, i + 1, true, false
+				}
+			}
+			return "", 0, false, false
+		}
 		for i, l := range block {
 			start := strings.Index(l.raw, p.ansiHeaderPrefix)
 			if start < 0 {
@@ -1373,6 +1670,54 @@ func endsLikeChatter(line string) bool {
 		return true
 	}
 	return false
+}
+
+// endsDescription reports whether this format closes the description before
+// this body line: a blank line that completes a run of DescBlankRun, or a line
+// opened by one of the content colours. blankRun is the count of blank lines
+// seen just before (updated here). Runs once per body line of a completed block,
+// never per incoming line.
+func (p *Profile) endsDescription(l bufferedLine, blankRun *int) bool {
+	if strings.TrimSpace(l.stripped) == "" {
+		*blankRun++
+		return p.descBlankRun > 0 && *blankRun >= p.descBlankRun
+	}
+	*blankRun = 0
+	return p.contentSGR != nil && p.leadingSGRIsContent(l.raw)
+}
+
+// leadingSGRIsContent reports whether a raw line is drawn in a configured
+// non-description colour: the colour it OPENS with (its leading SGR state) is
+// one, and so is the colour its last visible character is drawn in. A wrapped
+// description line that merely starts with a highlighted word
+// ("\x1b[1m\x1b[33mcarved marker\x1b[37m\x1b[0m stands by the door.") ends in
+// the description's colour and stays description; an ambient line stays bold
+// yellow to its end; an object line with an inline-coloured word returns to
+// its own colour.
+func (p *Profile) leadingSGRIsContent(raw string) bool {
+	state, rest, opened := readLeadingSGR(raw)
+	if !opened || !p.contentSGR[state.key()] {
+		return false
+	}
+	return p.contentSGR[visibleEndState(state, rest)]
+}
+
+// leadingSGRState is the normalised colour state that opens a raw line (see
+// sgrState). ok=false when the line opens with no SGR at all or the state is
+// the default colour (a bare reset).
+func leadingSGRState(raw string) (string, bool) {
+	state, _, ok := leadingSGR(raw)
+	return state, ok
+}
+
+// leadingSGR is leadingSGRState plus the text after the leading sequences.
+func leadingSGR(raw string) (state, rest string, ok bool) {
+	st, rest, opened := readLeadingSGR(raw)
+	key := st.key()
+	if !opened || key == "" {
+		return "", rest, false
+	}
+	return key, rest, true
 }
 
 // readsWithoutColumn reports a block that the last_before_stripped rule had to

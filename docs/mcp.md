@@ -240,6 +240,7 @@ The following block is intentionally machine-checked against `tools/list`.
 - `mud_room_annotate`
 - `mud_room_annotations`
 - `mud_set_active_map_set`
+- `mud_map_set_create`
 - `mud_map_undo`
 - `mud_room_upsert`
 - `mud_room_link`
@@ -604,6 +605,16 @@ Arguments: required positive `map_set`; optional `session_id`. Selects an
 existing set and rebuilds the live tracker's index. Returns the selected id and
 name; an unknown/nonpositive id is a soft error.
 
+### `mud_map_set_create`
+
+Arguments: required `name` (1-256 characters, no control characters); optional
+`activate` (default false) and `session_id`. Creates a new EMPTY map set that is
+editable from the start (no copy-on-write fork on the first write), for a mud
+with no map archive to import. With `activate=true` it also becomes the
+session's active set. To start mapping, anchor on a first cell of any zone name
+with `mud_anchor_here`, look, and record rooms. A bad name is a soft error and
+creates nothing; a failed activation keeps the created set and says so.
+
 ### `mud_map_undo`
 
 Arguments: optional `session_id`. Reverses the most recent topology write on
@@ -633,6 +644,13 @@ neighbor exists, the reverse exit is changed too; otherwise the operation is
 one-sided. These change the room exit layer and can later be overwritten by a
 room re-record/upsert. Both return a confirmation or a soft error for bad
 direction, missing room, or no active set.
+
+Directions in every mapper tool (`dir` arguments, `edirs`, listings) are the
+canonical codes `N S E W U D` and, for a mud with diagonal steps, `NE NW SE SW`.
+A diagonal is its own edge, never north-then-east; its grid neighbor is one
+diagonal cell away. Listings that print a compact direction set (`NSE`) switch
+to commas (`N,NE,SW`) once a diagonal is in it. `mud_path` prints a diagonal hop
+as the room format's word for it, else the full English word (`northeast`).
 
 **A mapped passage that does not exist.** When the MUD refuses a step the map
 offers, there are two fixes, and the player chooses; the agent describes both

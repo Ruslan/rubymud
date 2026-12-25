@@ -150,6 +150,7 @@ const (
 	MapperReconciliationConflictToken  Key = "mapper.reconciliation.conflict_token_required"
 	MapperReconciliationFailed         Key = "mapper.reconciliation.failed"
 	MapperAdminInvalidMapSetID         Key = "mapper.admin.invalid_map_set_id"
+	MapperAdminInvalidMapSetName       Key = "mapper.admin.invalid_map_set_name"
 	MapperAdminMapSetNotFound          Key = "mapper.admin.map_set_not_found"
 	MapperAdminMapSetIDNotFound        Key = "mapper.admin.map_set_id_not_found"
 	MapperAdminSessionNotFound         Key = "mapper.admin.session_not_found"
@@ -174,6 +175,10 @@ const (
 	MapperDTGuardWhereW                Key = "mapper.dt_guard.where.w"
 	MapperDTGuardWhereU                Key = "mapper.dt_guard.where.u"
 	MapperDTGuardWhereD                Key = "mapper.dt_guard.where.d"
+	MapperDTGuardWhereNE               Key = "mapper.dt_guard.where.ne"
+	MapperDTGuardWhereNW               Key = "mapper.dt_guard.where.nw"
+	MapperDTGuardWhereSE               Key = "mapper.dt_guard.where.se"
+	MapperDTGuardWhereSW               Key = "mapper.dt_guard.where.sw"
 	MapperDTAllowArmed                 Key = "mapper.dt_allow.armed"
 	MapperDTAllowDisarmed              Key = "mapper.dt_allow.disarmed"
 	MapperDTAllowAgentRefused          Key = "mapper.dt_allow.agent_refused"
@@ -352,6 +357,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperReconciliationConflictToken:  "conflict_id and token are required",
 		MapperReconciliationFailed:         "{detail}",
 		MapperAdminInvalidMapSetID:         "invalid map set id",
+		MapperAdminInvalidMapSetName:       "a map set name is required: up to 256 characters, no control characters",
 		MapperAdminMapSetNotFound:          "map set not found",
 		MapperAdminMapSetIDNotFound:        "map set {id} not found",
 		MapperAdminSessionNotFound:         "session {id} not found",
@@ -376,6 +382,10 @@ var catalogs = map[Locale]map[Key]string{
 		MapperDTGuardWhereW:                "to the west",
 		MapperDTGuardWhereU:                "above",
 		MapperDTGuardWhereD:                "below",
+		MapperDTGuardWhereNE:               "to the northeast",
+		MapperDTGuardWhereNW:               "to the northwest",
+		MapperDTGuardWhereSE:               "to the southeast",
+		MapperDTGuardWhereSW:               "to the southwest",
 		MapperDTAllowArmed:                 "Step into a death trap allowed for one minute: the next movement command is sent even into a trap.",
 		MapperDTAllowDisarmed:              "Permission to step into a death trap withdrawn.",
 		MapperDTAllowAgentRefused:          "#dtallow is refused here: a step into a death trap can be allowed only from the input line, a hotkey or the map pane button — not from a trigger, a timer, #delay or an agent (MCP).",
@@ -550,6 +560,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperReconciliationConflictToken:  "нужны conflict_id и token",
 		MapperReconciliationFailed:         "не удалось выполнить сверку карты: {detail}",
 		MapperAdminInvalidMapSetID:         "неверный идентификатор набора карт",
+		MapperAdminInvalidMapSetName:       "нужно имя набора карт: до 256 символов, без управляющих символов",
 		MapperAdminMapSetNotFound:          "набор карт не найден",
 		MapperAdminMapSetIDNotFound:        "набор карт {id} не найден",
 		MapperAdminSessionNotFound:         "сессия {id} не найдена",
@@ -574,6 +585,10 @@ var catalogs = map[Locale]map[Key]string{
 		MapperDTGuardWhereW:                "На западе",
 		MapperDTGuardWhereU:                "Наверху",
 		MapperDTGuardWhereD:                "Внизу",
+		MapperDTGuardWhereNE:               "На северо-востоке",
+		MapperDTGuardWhereNW:               "На северо-западе",
+		MapperDTGuardWhereSE:               "На юго-востоке",
+		MapperDTGuardWhereSW:               "На юго-западе",
 		MapperDTAllowArmed:                 "Шаг в смертельную ловушку разрешён на минуту: следующая команда движения уйдёт даже в ловушку.",
 		MapperDTAllowDisarmed:              "Разрешение на шаг в смертельную ловушку снято.",
 		MapperDTAllowAgentRefused:          "#dtallow здесь не принимается: разрешить шаг в смертельную ловушку можно только из строки ввода, хоткеем или кнопкой на панели карты — не из триггера, таймера, #delay или от агента (MCP).",

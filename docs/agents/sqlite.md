@@ -297,7 +297,13 @@ The following row counts were observed in the current `data/mudhost.db` at inspe
 - `profiles`: named configuration profiles; linked to sessions through `session_profiles(order_index)`.
 - `mapper_profiles`: room-text-format descriptions for the mapper (`name`, `spec` = `mapper.ProfileSpec` JSON, `version` = spec shape version). **Not** related to `profiles` above despite the word — these describe how to parse a room block (exits regex, block boundaries, left-column strip, header rule). Every write is compile-checked through `mapper.Compile`, so a row here always loads; a session whose profile fails to load falls back to the builtin and says so.
 - `map_inhabitants`: normalized NPC/monster/other knowledge scoped to a map set (`name`, `kind`, `look_target`, `look_text`, `note`, `strategy`).
-- `rooms.mutable_exits`: JSON array of canonical directions (`N/S/E/W/U/D`) that
+- Canonical directions are `N S E W U D` plus the optional diagonals `NE NW SE
+  SW` (in that order everywhere: `edirs`, display `exits`, iteration). The `ch`
+  bitmask is `N=1 S=2 E=4 W=8 U=16 D=32`, then `NE=64 NW=128 SE=256 SW=512`; no
+  imported `.mm2` sets a diagonal bit, so six-direction values are unchanged.
+  `map_edges.dir` holds the same codes. A diagonal is derived only from a
+  room's own data (no permissive grid fallback) and is never N-then-E.
+- `rooms.mutable_exits`: JSON array of canonical directions (`N/S/E/W/U/D`, diagonals allowed) that
   may appear or disappear without changing this exact room's identity. Empty is
   the safe default; this is room+direction metadata, not an edge and not a global
   permission to ignore exits in fingerprints.

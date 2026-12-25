@@ -22,6 +22,14 @@ const MAX_SELECTION = 8000;
 
 type PipeAxis = "h" | "v" | null;
 
+// adjacentScreenLimit is how far apart (in screen pixels) the two rooms of a
+// grid step may be drawn and still count as neighbours: one cell for a
+// cardinal step, the cell diagonal (√2 cells) for NE/NW/SE/SW. Beyond it the
+// pair was moved apart by relayout and is joined by one long connector.
+function adjacentScreenLimit(delta: { dx: number; dy: number }, scale: number): number {
+  return CELL * scale * 1.01 * Math.max(1, Math.hypot(delta.dx, delta.dy));
+}
+
 const CH_DIR_BIT: Readonly<Record<string, number>> = {
   N: 1 << 0,
   S: 1 << 1,
@@ -29,6 +37,10 @@ const CH_DIR_BIT: Readonly<Record<string, number>> = {
   W: 1 << 3,
   U: 1 << 4,
   D: 1 << 5,
+  NE: 1 << 6,
+  NW: 1 << 7,
+  SE: 1 << 8,
+  SW: 1 << 9,
 };
 
 function pipeCarriesDirection(ch: number, dir: string): boolean {
@@ -721,7 +733,7 @@ export class MapRenderer {
         if (!v) continue;
         const delta = stepDelta(d);
         const target = delta ? byLogical.get(`${r.z}\0${r.x + delta.dx}\0${r.y + delta.dy}\0${r.l + delta.dl}`) : undefined;
-        if (target && Math.hypot(this.sx(target) - cx, this.sy(target) - cy) > CELL * S * 1.01) continue;
+        if (target && delta && Math.hypot(this.sx(target) - cx, this.sy(target) - cy) > adjacentScreenLimit(delta, S)) continue;
         ctx.beginPath();
         ctx.moveTo(cx, cy);
         ctx.lineTo(cx + v[0] * CELL * S * 0.5, cy + v[1] * CELL * S * 0.5);
@@ -768,7 +780,7 @@ export class MapRenderer {
         const pair = sourceKey < targetKey ? `${sourceKey}|${targetKey}` : `${targetKey}|${sourceKey}`;
         if (paintedGrid.has(pair)) continue;
         const ax=this.sx(from),ay=this.sy(from),bx=this.sx(to),by=this.sy(to),dx=bx-ax,dy=by-ay,distance=Math.hypot(dx,dy);
-        if (distance <= CELL * S * 1.01) continue;
+        if (distance <= adjacentScreenLimit(delta, S)) continue;
         paintedGrid.add(pair);
         const clip=half/distance;ctx.beginPath();ctx.moveTo(ax+dx*clip,ay+dy*clip);ctx.lineTo(bx-dx*clip,by-dy*clip);ctx.stroke();
       }

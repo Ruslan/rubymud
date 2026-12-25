@@ -129,8 +129,9 @@ func (v *VM) evalStatement(stmt string, depth int, captures []string) []Result {
 		luaPrefix = res
 	}
 
-	// 4. Speedwalk expansion
-	if expanded, ok := expandSpeedwalk(stmt); ok {
+	// 4. Speedwalk expansion, except for a movement word of the session's
+	// room format that the split would break ("ne" on a mud with diagonals).
+	if expanded, ok := expandSpeedwalk(stmt); ok && !v.isLiteralCommand(stmt) {
 		return append(luaPrefix, commandResults(expanded, depth)...)
 	}
 

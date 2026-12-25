@@ -709,19 +709,10 @@ func predictedMapMoveLanding(tr *mapper.Tracker, move PendingMapMove) mapper.Coo
 		}
 	}
 	out := move.From
-	switch move.Direction {
-	case "N":
-		out.X--
-	case "S":
-		out.X++
-	case "E":
-		out.Y++
-	case "W":
-		out.Y--
-	case "U":
-		out.L++
-	case "D":
-		out.L--
+	if d, ok := mapper.DirDelta(move.Direction); ok {
+		out.X += d.DX
+		out.Y += d.DY
+		out.L += d.DL
 	}
 	return out
 }

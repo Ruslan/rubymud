@@ -191,3 +191,14 @@ describe('parseZoneList', () => {
     expect(parseZoneList('nope')).toEqual([]);
   });
 });
+
+describe("diagonal step deltas", () => {
+  it("are layout hints one diagonal cell away", async () => {
+    const { stepDelta } = await import("./geometry");
+    expect(stepDelta("NE")).toEqual({ dx: -1, dy: 1, dl: 0 });
+    expect(stepDelta("NW")).toEqual({ dx: -1, dy: -1, dl: 0 });
+    expect(stepDelta("SE")).toEqual({ dx: 1, dy: 1, dl: 0 });
+    expect(stepDelta("SW")).toEqual({ dx: 1, dy: -1, dl: 0 });
+    expect(stepDelta("NNE")).toBeNull();
+  });
+});

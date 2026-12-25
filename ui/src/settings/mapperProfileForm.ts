@@ -37,6 +37,7 @@ export interface MapperProfileForm {
   guard: string;
   pattern: string;
   none_token: string;
+  known_tokens: boolean;
   exits_alt: MapperExitsRule[];
   // block
   stop_blank: boolean;
@@ -44,6 +45,9 @@ export interface MapperProfileForm {
   stop_max_lines: boolean;
   max_lines: number;
   prompt: string;
+  // description end inside the block: 0 = off; SGR lists separated by spaces
+  desc_blank_run: number;
+  content_sgr: string;
   // left-column strip
   strip_mode: MapperStripMode;
   glyphs: string;
@@ -53,6 +57,7 @@ export interface MapperProfileForm {
   header_rule: MapperHeaderRule;
   column_run: number;
   ansi_start: string;
+  ansi_line_start: boolean;
   // how a route opens a door on this mud
   door_open: string;
   scan_command: string;
@@ -62,6 +67,22 @@ export interface MapperProfileForm {
   scan_prefix_w: string;
   scan_prefix_u: string;
   scan_prefix_d: string;
+  scan_prefix_ne: string;
+  scan_prefix_nw: string;
+  scan_prefix_se: string;
+  scan_prefix_sw: string;
+  scan_near_n: string;
+  scan_near_e: string;
+  scan_near_s: string;
+  scan_near_w: string;
+  scan_near_u: string;
+  scan_near_d: string;
+  scan_near_ne: string;
+  scan_near_nw: string;
+  scan_near_se: string;
+  scan_near_sw: string;
+  // Optional regex with one group (the distance); only distance 1 is a hint.
+  scan_distance_pattern: string;
   // Exact visibility-loss markers, one server line per textarea line.
   obscured_lines: string;
   // Look commands, one whole command per textarea line.
@@ -74,6 +95,11 @@ export interface MapperProfileForm {
   move_w: string;
   move_u: string;
   move_d: string;
+  // Optional diagonal steps; an empty one is omitted (this mud has no such step).
+  move_ne: string;
+  move_nw: string;
+  move_se: string;
+  move_sw: string;
   // Movement-refusal regexes, one per textarea line.
   refusals: string;
   // True while the profile still has NO refusals field (stored before it
@@ -113,12 +139,15 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     guard: '',
     pattern: '',
     none_token: 'none',
+    known_tokens: false,
     exits_alt: [],
     stop_blank: true,
     stop_prompt: false,
     stop_max_lines: true,
     max_lines: DEFAULT_MAX_LINES,
     prompt: '',
+    desc_blank_run: 0,
+    content_sgr: '',
     strip_mode: 'greedy',
     glyphs: DEFAULT_GLYPHS,
     min_run: DEFAULT_MIN_RUN,
@@ -126,6 +155,7 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     header_rule: 'last_before_stripped',
     column_run: DEFAULT_COLUMN_RUN,
     ansi_start: '',
+    ansi_line_start: false,
     // Empty by default, on purpose: a new format describes no door verb until its
     // author says otherwise, and that is the answer that is never wrong.
     door_open: '',
@@ -136,6 +166,21 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     scan_prefix_w: '',
     scan_prefix_u: '',
     scan_prefix_d: '',
+    scan_prefix_ne: '',
+    scan_prefix_nw: '',
+    scan_prefix_se: '',
+    scan_prefix_sw: '',
+    scan_near_n: '',
+    scan_near_e: '',
+    scan_near_s: '',
+    scan_near_w: '',
+    scan_near_u: '',
+    scan_near_d: '',
+    scan_near_ne: '',
+    scan_near_nw: '',
+    scan_near_se: '',
+    scan_near_sw: '',
+    scan_distance_pattern: '',
     obscured_lines: '',
     look_commands: '',
     move_n: '',
@@ -144,6 +189,10 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     move_w: '',
     move_u: '',
     move_d: '',
+    move_ne: '',
+    move_nw: '',
+    move_se: '',
+    move_sw: '',
     // A new format states its own list; empty means it recognizes no refusals.
     refusals: '',
     refusals_legacy: false,
@@ -160,17 +209,21 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
   if (!spec) return { ...form, name };
   const stops = spec.block?.stops || [];
   const scanPrefixes = new Map((spec.scan?.directions ?? []).map((rule) => [rule.dir, rule.prefix]));
+  const scanNear = new Map((spec.scan?.near_directions ?? []).map((rule) => [rule.dir, rule.prefix]));
   return {
     name: name || spec.name || '',
     guard: spec.exits?.guard ?? '',
     pattern: spec.exits?.pattern ?? '',
     none_token: spec.exits?.none_token ?? 'none',
+    known_tokens: spec.exits?.known_tokens === true,
     exits_alt: (spec.exits?.alt ?? []).map((rule) => ({ ...rule })),
     stop_blank: stops.includes('blank'),
     stop_prompt: stops.includes('prompt'),
     stop_max_lines: stops.includes('max_lines'),
     max_lines: num(spec.block?.max_lines, DEFAULT_MAX_LINES),
     prompt: spec.prompt ?? '',
+    desc_blank_run: Number(spec.block?.desc_blank_run) || 0,
+    content_sgr: (spec.block?.content_sgr ?? []).join(' '),
     strip_mode: spec.strip?.mode ?? 'greedy',
     glyphs: spec.strip?.glyphs ?? DEFAULT_GLYPHS,
     min_run: num(spec.strip?.min_run, DEFAULT_MIN_RUN),
@@ -178,6 +231,7 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     header_rule: spec.header?.rule ?? 'last_before_stripped',
     column_run: num(spec.header?.column_run, DEFAULT_COLUMN_RUN),
     ansi_start: spec.header?.ansi_start ?? '',
+    ansi_line_start: spec.header?.ansi_line_start === true,
     door_open: spec.door_open ?? '',
     scan_command: spec.scan?.command ?? '',
     scan_prefix_n: scanPrefixes.get('N') ?? '',
@@ -186,6 +240,21 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     scan_prefix_w: scanPrefixes.get('W') ?? '',
     scan_prefix_u: scanPrefixes.get('U') ?? '',
     scan_prefix_d: scanPrefixes.get('D') ?? '',
+    scan_prefix_ne: scanPrefixes.get('NE') ?? '',
+    scan_prefix_nw: scanPrefixes.get('NW') ?? '',
+    scan_prefix_se: scanPrefixes.get('SE') ?? '',
+    scan_prefix_sw: scanPrefixes.get('SW') ?? '',
+    scan_near_n: scanNear.get('N') ?? '',
+    scan_near_e: scanNear.get('E') ?? '',
+    scan_near_s: scanNear.get('S') ?? '',
+    scan_near_w: scanNear.get('W') ?? '',
+    scan_near_u: scanNear.get('U') ?? '',
+    scan_near_d: scanNear.get('D') ?? '',
+    scan_near_ne: scanNear.get('NE') ?? '',
+    scan_near_nw: scanNear.get('NW') ?? '',
+    scan_near_se: scanNear.get('SE') ?? '',
+    scan_near_sw: scanNear.get('SW') ?? '',
+    scan_distance_pattern: spec.scan?.distance_pattern ?? '',
     obscured_lines: (spec.obscured_lines ?? []).join('\n'),
     look_commands: (spec.look_commands ?? []).join('\n'),
     move_n: (spec.move_commands?.N ?? []).join(' '),
@@ -194,6 +263,10 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     move_w: (spec.move_commands?.W ?? []).join(' '),
     move_u: (spec.move_commands?.U ?? []).join(' '),
     move_d: (spec.move_commands?.D ?? []).join(' '),
+    move_ne: (spec.move_commands?.NE ?? []).join(' '),
+    move_nw: (spec.move_commands?.NW ?? []).join(' '),
+    move_se: (spec.move_commands?.SE ?? []).join(' '),
+    move_sw: (spec.move_commands?.SW ?? []).join(' '),
     refusals: (spec.refusals ?? []).join('\n'),
     // `null` is read as absent by the backend too.
     refusals_legacy: spec.refusals == null,
@@ -221,7 +294,9 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
   const header: MapperSpec['header'] = form.header_rule === 'first'
     ? { rule: 'first' }
     : form.header_rule === 'ansi_delimited'
-      ? { rule: 'ansi_delimited', ansi_start: form.ansi_start }
+      ? (form.ansi_line_start
+        ? { rule: 'ansi_delimited', ansi_start: form.ansi_start, ansi_line_start: true }
+        : { rule: 'ansi_delimited', ansi_start: form.ansi_start })
       : { rule: 'last_before_stripped', column_run: Number(form.column_run) };
 
   const spec: MapperSpec = {
@@ -230,11 +305,19 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
       guard: form.guard,
       pattern: form.pattern,
       none_token: form.none_token,
+      ...(form.known_tokens ? { known_tokens: true } : {}),
     },
     block: { stops, max_lines: Number(form.max_lines) },
     strip,
     header,
   };
+  // Description end: omitempty, like Go. A non-integer run is sent as typed so
+  // the backend names the problem instead of the form hiding it.
+  if (Number(form.desc_blank_run) !== 0 && String(form.desc_blank_run).trim() !== '') {
+    spec.block.desc_blank_run = Number(form.desc_blank_run);
+  }
+  const contentSGR = form.content_sgr.split(/[\s,]+/).filter((sgr) => sgr !== '');
+  if (contentSGR.length > 0) spec.block.content_sgr = contentSGR;
   if (form.exits_alt.length > 0) {
     spec.exits.alt = form.exits_alt.map((rule) => ({ ...rule }));
   }
@@ -248,14 +331,23 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
   const scanDirections = [
     ['N', form.scan_prefix_n], ['E', form.scan_prefix_e], ['S', form.scan_prefix_s],
     ['W', form.scan_prefix_w], ['U', form.scan_prefix_u], ['D', form.scan_prefix_d],
+    ['NE', form.scan_prefix_ne], ['NW', form.scan_prefix_nw], ['SE', form.scan_prefix_se], ['SW', form.scan_prefix_sw],
   ] as const;
-  if (form.scan_command || scanDirections.some(([, prefix]) => prefix)) {
+  const scanNear = [
+    ['N', form.scan_near_n], ['E', form.scan_near_e], ['S', form.scan_near_s],
+    ['W', form.scan_near_w], ['U', form.scan_near_u], ['D', form.scan_near_d],
+    ['NE', form.scan_near_ne], ['NW', form.scan_near_nw], ['SE', form.scan_near_se], ['SW', form.scan_near_sw],
+  ] as const;
+  if (form.scan_command || scanDirections.some(([, prefix]) => prefix) || scanNear.some(([, prefix]) => prefix) || form.scan_distance_pattern) {
     spec.scan = {
       command: form.scan_command,
       directions: scanDirections
         .filter(([, prefix]) => prefix !== '')
         .map(([dir, prefix]) => ({ dir, prefix })),
     };
+    if (form.scan_distance_pattern) spec.scan.distance_pattern = form.scan_distance_pattern;
+    const near = scanNear.filter(([, prefix]) => prefix !== '').map(([dir, prefix]) => ({ dir, prefix }));
+    if (near.length > 0) spec.scan.near_directions = near;
   }
   const obscuredLines = form.obscured_lines
     .split(/\r?\n/)
@@ -275,9 +367,14 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
     ['N', form.move_n], ['E', form.move_e], ['S', form.move_s],
     ['W', form.move_w], ['U', form.move_u], ['D', form.move_d],
   ] as const;
-  const moveWords = moveDirections.map(([dir, text]) => [dir, text.split(/[\s,]+/).filter((word) => word !== '')] as const);
-  if (moveWords.some(([, words]) => words.length > 0)) {
-    spec.move_commands = Object.fromEntries(moveWords);
+  const words = (text: string) => text.split(/[\s,]+/).filter((word) => word !== '');
+  const moveWords = moveDirections.map(([dir, text]) => [dir, words(text)] as const);
+  // Diagonals are optional on the backend: only a filled one is sent.
+  const diagonalWords = ([['NE', form.move_ne], ['NW', form.move_nw], ['SE', form.move_se], ['SW', form.move_sw]] as const)
+    .map(([dir, text]) => [dir, words(text)] as const)
+    .filter(([, list]) => list.length > 0);
+  if (moveWords.some(([, list]) => list.length > 0) || diagonalWords.length > 0) {
+    spec.move_commands = Object.fromEntries([...moveWords, ...diagonalWords]);
   }
   // NOT omitempty: an explicit [] means "no refusals", while an absent key means
   // "legacy rule" — so the key is emitted for every non-legacy form, even empty.

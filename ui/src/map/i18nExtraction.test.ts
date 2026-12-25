@@ -9,7 +9,7 @@ const parserAllowlist: Readonly<Record<string, readonly string[]>> = {
     '/[а-яёa-z0-9]+/g', 'в', 'вв', 'вн', 'вверх', 'вниз', 'восток',
     'з', 'запад', 'с', 'север', 'ю', 'юг',
   ],
-  'edgeEditor.ts': ['вверх', 'вниз', 'восток', 'запад', 'север', 'юг'],
+  'edgeEditor.ts': ['вверх', 'вниз', 'восток', 'запад', 'север', 'юг', 'северо-восток', 'северо-запад', 'юго-восток', 'юго-запад'],
 };
 // render.ts's terminal-shell controls now go through ui/src/uiI18n.ts, so no
 // file keeps an English literal at a UI sink.

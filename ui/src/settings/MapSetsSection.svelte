@@ -1,6 +1,7 @@
 <script lang="ts">
   import './settings-section.css';
   import {
+    createEmptyMapSet,
     deleteMapSet,
     fetchMapSets,
     importMapSet,
@@ -34,6 +35,11 @@
   // The session the last successful import was asked to activate for.
   let summarySession: { id: number; name: string } | null = null;
   const listRevision = new MapSetListRevision();
+  let emptyName = '';
+  let creating = false;
+  let createError = '';
+  let createNotice = '';
+  let createActivationError = '';
 
   async function load() {
     const request = listRevision.begin();
@@ -97,6 +103,40 @@
     }
   }
 
+  async function createEmpty() {
+    const name = emptyName.trim();
+    createError = '';
+    createNotice = '';
+    createActivationError = '';
+    if (!name) {
+      createError = i18n.t('emptyMapSetNameRequired');
+      return;
+    }
+    creating = true;
+    const target = activateForSession && session ? { id: session.id, name: session.name } : null;
+    try {
+      const response = await createEmptyMapSet(name, target?.id ?? null);
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        createError = importFailureMessage(payload, i18n.t('createFailed', { status: response.status }));
+        return;
+      }
+      createNotice = i18n.t('emptyMapSetCreated', { name: payload?.name ?? name });
+      if (target && payload?.active_session_id === target.id) {
+        createNotice += ' ' + i18n.t('activeForSession', { session: target.name });
+      } else if (target && typeof payload?.activation_error === 'string' && payload.activation_error) {
+        createActivationError = i18n.t('createdActivationFailed', { session: target.name, error: payload.activation_error });
+      }
+      emptyName = '';
+      await load();
+      window.dispatchEvent(new CustomEvent('map-sets-changed'));
+    } catch (err) {
+      createError = err instanceof Error ? err.message : String(err);
+    } finally {
+      creating = false;
+    }
+  }
+
   async function remove(set: MapSet) {
     if (!window.confirm(i18n.t('deleteMapSetConfirm', { name: set.name }))) return;
     deletingID = set.id;
@@ -127,6 +167,14 @@
     <p class="description">{i18n.t('mapSetsDescription')}</p>
   </header>
 
+  <!-- One choice for both ways of adding a set: import a ZIP or create an empty one. -->
+  {#if session}
+    <label class="map-set-activate map-set-activate-shared">
+      <input type="checkbox" bind:checked={activateForSession} disabled={uploading || creating || deletingID !== null} />
+      {i18n.t('activateForSession', { session: session.name })}
+    </label>
+  {/if}
+
   <div class="editor-box map-set-upload">
     <div class="form-row map-set-upload-row">
       <input bind:this={fileInput} type="file" accept=".zip,application/zip" aria-label={i18n.t('mapZipAria')} on:change={onFileChange} disabled={uploading || deletingID !== null} />
@@ -134,14 +182,22 @@
         {uploading ? i18n.t('importing') : i18n.t('importZip')}
       </button>
     </div>
-    {#if session}
-      <label class="map-set-activate">
-        <input type="checkbox" bind:checked={activateForSession} disabled={uploading || deletingID !== null} />
-        {i18n.t('activateForSession', { session: session.name })}
-      </label>
-    {/if}
     {#if error}<p class="form-error">{error}</p>{/if}
     {#if cleanupWarning}<p class="map-set-warning">{cleanupWarning}</p>{/if}
+  </div>
+
+  <div class="editor-box map-set-create">
+    <h3>{i18n.t('emptyMapSetHeading')}</h3>
+    <p class="description">{i18n.t('emptyMapSetHelp')}</p>
+    <form class="form-row map-set-upload-row" on:submit|preventDefault={createEmpty}>
+      <input type="text" maxlength="256" bind:value={emptyName} placeholder={i18n.t('emptyMapSetPlaceholder')} aria-label={i18n.t('emptyMapSetAria')} disabled={creating || uploading || deletingID !== null} />
+      <button type="submit" class="btn-primary" disabled={creating || uploading || deletingID !== null || !emptyName.trim()}>
+        {creating ? i18n.t('creatingMapSet') : i18n.t('createEmptyMapSet')}
+      </button>
+    </form>
+    {#if createError}<p class="form-error">{createError}</p>{/if}
+    {#if createNotice}<p class="map-import-active" aria-live="polite">{createNotice}</p>{/if}
+    {#if createActivationError}<p class="map-set-warning">{createActivationError}</p>{/if}
   </div>
 
   {#if summary}
@@ -225,6 +281,10 @@
   .map-import-result ul { flex-basis: 100%; margin: 0; padding-left: 20px; color: #ffb86c; }
   .map-import-failure { color: #ff7b72; }
   .map-set-warning { color: #ffb86c; margin: 12px 0 0; }
+  .map-set-create h3 { margin: 0 0 4px; font-size: 14px; color: #c9d1d9; }
+  .map-set-create .description { margin: 0 0 8px; }
+  .map-set-create p.map-import-active { margin: 8px 0 0; }
+  .map-set-activate-shared { margin: 0 0 12px; }
   .map-set-activate { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: #c9d1d9; }
   .map-import-active { color: #7ee787; }
   .map-import-result p.map-import-activation-error { color: #ffb86c; }

@@ -187,7 +187,7 @@ func (e *MapEdge) SetTo(c *EdgeCell) {
 
 // edgeDirOrder is the canonical iteration order over direction letters (mirrors
 // mapper.dirOrder) so derivation output is deterministic.
-var edgeDirOrder = []string{"N", "S", "E", "W", "U", "D"}
+var edgeDirOrder = canonicalDirOrder
 
 // RoomHasExplicitExits reports whether a room carries authoritative connectivity
 // data (ch bits or an edirs list). A room with neither is "permissive" — its exits
@@ -202,7 +202,9 @@ func RoomHasExplicitExits(ch int, edirs []string) bool { return ch != 0 || len(e
 //  1. if the room has any ch bits, ch is authoritative — exit iff that bit is set;
 //  2. else if the room lists edirs, exit iff dir ∈ edirs;
 //  3. else (no connectivity data at all) permissive — treat as an exit (blank
-//     cells stay reachable, matching the reference grid fallback).
+//     cells stay reachable, matching the reference grid fallback). Never for a
+//     DIAGONAL: diagonals are opt-in, a room has one only when its own data
+//     says so, so a six-direction map never grows diagonal edges.
 func RoomExitsInDir(ch int, edirs []string, dir string) bool {
 	if ch != 0 {
 		bit, ok := chBitOrder[dir]
@@ -219,7 +221,7 @@ func RoomExitsInDir(ch int, edirs []string, dir string) bool {
 		}
 		return false
 	}
-	return true
+	return !isDiagonalDir(dir)
 }
 
 // RoomsConnect reports whether there is a real edge from room a toward the
@@ -250,7 +252,9 @@ func RoomsConnect(aCh int, aEDirs []string, bCh int, bEDirs []string, dir string
 		return true
 	}
 	if !aExplicit && !bExplicit {
-		return true // both permissive: grid fallback
+		// Both permissive: grid fallback — never for a diagonal (opt-in, see
+		// RoomExitsInDir).
+		return !isDiagonalDir(dir)
 	}
 	return false
 }

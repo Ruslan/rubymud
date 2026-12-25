@@ -59,6 +59,18 @@ const roundTripCases: Array<{ name: string; spec: MapperSpec }> = [
     },
   },
   {
+    name: 'alter-aeon shape: description end inside a prompt-bounded block, line-start ANSI header',
+    spec: {
+      name: 'aa',
+      exits: { guard: '[Exits:', pattern: '^\\[Exits:\\s*(.*?)\\s*\\]$', none_token: 'none' },
+      block: { stops: ['prompt', 'max_lines'], max_lines: 64, desc_blank_run: 2, content_sgr: ['35', '36'] },
+      prompt: '^<-?[0-9]+hp -?[0-9]+m -?[0-9]+mv>',
+      strip: { mode: 'greedy', glyphs: ' ' },
+      header: { rule: 'ansi_delimited', ansi_start: '1', ansi_line_start: true },
+      refusals: [],
+    },
+  },
+  {
     name: 'fixed_width + header:first (glyphs still carried, never silently dropped)',
     spec: {
       name: 'fw-first',
@@ -219,6 +231,84 @@ describe('mapper profile form <-> spec', () => {
     expect(form.header_rule).toBe('ansi_delimited');
     expect(form.ansi_start).toBe('38;5;45');
     expect(formToSpec(form)).toEqual(spec);
+  });
+
+  it('round-trips a ten-direction scan with a distance pattern and omits the pattern when empty', () => {
+    const spec: MapperSpec = {
+      ...rmudSpec,
+      scan: {
+        command: 'scan',
+        directions: [
+          { dir: 'N', prefix: 'North' }, { dir: 'E', prefix: 'East' }, { dir: 'S', prefix: 'South' },
+          { dir: 'W', prefix: 'West' }, { dir: 'U', prefix: 'Up' }, { dir: 'D', prefix: 'Down' },
+          { dir: 'NE', prefix: 'Northeast' }, { dir: 'NW', prefix: 'Northwest' },
+          { dir: 'SE', prefix: 'Southeast' }, { dir: 'SW', prefix: 'Southwest' },
+        ],
+        distance_pattern: '^([0-9]+)\\s*-\\s*',
+      },
+    };
+    const form = specToForm(spec);
+    expect(form.scan_prefix_ne).toBe('Northeast');
+    expect(formToSpec(form)).toEqual(spec);
+    expect(formToSpec({ ...form, scan_distance_pattern: '' }).scan).not.toHaveProperty('distance_pattern');
+  });
+
+  it('round-trips the short-range scan form and omits it when empty', () => {
+    const spec: MapperSpec = {
+      ...rmudSpec,
+      scan: {
+        command: 'scan',
+        directions: [{ dir: 'NE', prefix: 'Northeast' }],
+        distance_pattern: '^([0-9]+)\\s*-\\s*',
+        near_directions: [{ dir: 'E', prefix: '(east)' }, { dir: 'SW', prefix: '(southwest)' }],
+      },
+    };
+    const form = specToForm(spec);
+    expect(form.scan_near_e).toBe('(east)');
+    expect(form.scan_near_sw).toBe('(southwest)');
+    expect(formToSpec(form)).toEqual(spec);
+    expect(formToSpec({ ...form, scan_near_e: '', scan_near_sw: '' }).scan).not.toHaveProperty('near_directions');
+  });
+
+  it('round-trips known_tokens and omits it when off', () => {
+    const spec: MapperSpec = { ...rmudSpec, exits: { ...rmudSpec.exits, known_tokens: true } };
+    const form = specToForm(spec);
+    expect(form.known_tokens).toBe(true);
+    expect(formToSpec(form)).toEqual(spec);
+    expect(formToSpec({ ...form, known_tokens: false }).exits).not.toHaveProperty('known_tokens');
+  });
+
+  it('keeps a compound non-description colour such as 1;33', () => {
+    const spec: MapperSpec = { ...rmudSpec, block: { ...rmudSpec.block, content_sgr: ['1;33', '35', '36'] } };
+    const form = specToForm(spec);
+    expect(form.content_sgr).toBe('1;33 35 36');
+    expect(formToSpec(form)).toEqual(spec);
+  });
+
+  it('round-trips optional diagonal movement commands and omits the empty ones', () => {
+    const spec: MapperSpec = {
+      ...rmudSpec,
+      move_commands: { N: ['n'], S: ['s'], E: ['e'], W: ['w'], U: ['u'], D: ['d'], NE: ['northeast', 'ne'], SW: ['southwest'] },
+    };
+    const form = specToForm(spec);
+    expect(form.move_ne).toBe('northeast ne');
+    expect(form.move_nw).toBe('');
+    expect(formToSpec(form)).toEqual(spec);
+    // A form without diagonals still sends only the six.
+    expect(Object.keys(formToSpec({ ...form, move_ne: '', move_sw: '' }).move_commands!)).toEqual(['N', 'E', 'S', 'W', 'U', 'D']);
+  });
+
+  it('omits the description-end fields and ansi_line_start when off', () => {
+    const form = specToForm(rmudSpec);
+    expect(form.desc_blank_run).toBe(0);
+    expect(form.content_sgr).toBe('');
+    const spec = formToSpec({ ...form, header_rule: 'ansi_delimited', ansi_start: '1', ansi_line_start: false });
+    expect(spec.block).toEqual({ stops: ['blank', 'max_lines'], max_lines: 32 });
+    expect(spec.header).toEqual({ rule: 'ansi_delimited', ansi_start: '1' });
+    // A line-start flag left over from an ANSI header is dropped with that rule.
+    expect(formToSpec({ ...form, ansi_line_start: true }).header).toEqual({ rule: 'last_before_stripped', column_run: 2 });
+    // Colours may be typed with commas.
+    expect(formToSpec({ ...form, content_sgr: '35, 1;36' }).block.content_sgr).toEqual(['35', '1;36']);
   });
 
   it('omits an empty prompt but keeps a set one', () => {

@@ -56,6 +56,13 @@ var dirMap = map[string]string{
 	"w": "W", "з": "W", "запад": "W", "west": "W",
 	"u": "U", "вв": "U", "вверх": "U", "up": "U",
 	"d": "D", "вн": "D", "вниз": "D", "down": "D",
+	// Diagonals (English Diku muds print them as words; the mapper stores the
+	// two-letter code and must read it back). No imported .mm2 and no RMUD exits
+	// line contains any of these tokens, so no existing fingerprint changes.
+	"ne": "NE", "northeast": "NE",
+	"nw": "NW", "northwest": "NW",
+	"se": "SE", "southeast": "SE",
+	"sw": "SW", "southwest": "SW",
 }
 
 // chOrder is the 6 connectivity flags in the order they map to bits ChN..ChD.
@@ -103,6 +110,29 @@ var sentenceSpaceReplacer = strings.NewReplacer(
 
 // normExits parses an exits string into (canonical dirs, door dirs).
 // Parenthesised groups are doors.
+// AllDirectionWords reports whether every space-separated token of an exits
+// capture names a direction (surrounding punctuation such as a door's
+// parentheses ignored), so in-game help that prints "[Exits: <directions> ]"
+// is not taken for a room's exits. An empty capture is not a direction list.
+func AllDirectionWords(tokens string) bool {
+	fields := strings.Fields(strings.ToLower(tokens))
+	if len(fields) == 0 {
+		return false
+	}
+	for _, field := range fields {
+		words := wordRE.FindAllString(field, -1)
+		if len(words) == 0 {
+			return false
+		}
+		for _, w := range words {
+			if _, ok := dirMap[w]; !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func normExits(exits string) (dirs []string, doors []string) {
 	if exits == "" {
 		return nil, nil
