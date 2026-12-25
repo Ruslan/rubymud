@@ -431,7 +431,7 @@ func parsePattern(sc *scanner, toplevel bool) *seqPattern {
 			case 'f': // rubymud: the Lua 5.1 frontier pattern
 				sc.Next()
 				if sc.Peek() != '[' {
-					panic(newError(sc.CurrentPos(), "missing '[' after '%f' in pattern"))
+					panic(newError(sc.CurrentPos(), "missing '[' after '%s' in pattern", "%f"))
 				}
 				pat.Patterns = append(pat.Patterns, &frontierPattern{parseClass(sc, true)})
 			default:

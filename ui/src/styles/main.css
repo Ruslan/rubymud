@@ -2691,6 +2691,10 @@ body {
 .script-badge[data-level="warn"] { background: #5e4b12; }
 .script-badge[data-level="bad"] { background: #6b231e; }
 .script-badge[data-level="info"] { background: #1f3f5e; }
+.script-text[data-level="good"] { color: #6fd17c; }
+.script-text[data-level="warn"] { color: #e2c14c; }
+.script-text[data-level="bad"] { color: #ff7b6e; }
+.script-text[data-level="info"] { color: #7fb8ea; }
 .script-button { font: inherit; font-size: 12px; padding: 1px 8px; border-radius: 4px; border: 1px solid #3a4650; background: #222a31; color: #e8edf2; cursor: pointer; }
 .script-button:hover { background: #2d3842; }
 .script-button[data-level="bad"] { border-color: #8a3a33; }

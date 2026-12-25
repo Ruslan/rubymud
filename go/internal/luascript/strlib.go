@@ -200,6 +200,8 @@ func formatSize(f string, arg func(i int) lua.LValue, nargs int) (int, error) {
 		digits := 0
 		for i < len(f) && strings.IndexByte("-+ #0123456789.[]*", f[i]) >= 0 {
 			switch c := f[i]; {
+			case c == '0' && digits == 0:
+				// the zero-padding flag, not a width digit
 			case c >= '0' && c <= '9':
 				digits++
 				if digits > 2 {

@@ -323,6 +323,12 @@ type script struct {
 	batchUsed time.Duration
 	batchHit  bool // had a time hit in this batch
 	walkFails int  // kept-memory walks in a row that ran out of time
+	// knownAliases: the alias names when the last call returned, so a
+	// stopped or hung script still answers its aliases
+	knownAliases []string
+	// a render pass or watcher run cut short for lack of time resumes here
+	renderFrom int
+	watchFrom  int
 
 	// Worker-owned: the engine's between calls, the worker's during one,
 	// never the engine's again once the script is abandoned.
@@ -346,6 +352,8 @@ type script struct {
 	// only for the batch dryBatch.
 	dryVars  map[string]string
 	dryBatch uint64
+	// aliasesChanged: createAlias added one since the engine last looked
+	aliasesChanged bool
 }
 
 // live reports whether the engine may touch sc's worker-owned fields and
@@ -374,8 +382,9 @@ type Engine struct {
 	timerSeq      atomic.Uint64 // also advanced by workers (after())
 	bat           batch         // the current batch's budget (budget.go)
 	batSeq        uint64
-	tickBackoff   bool // a tick ran out of time: the next one waits a little
-	skipped       bool // a call was skipped for lack of time since this was reset
+	tickNotBefore time.Time // a tick ran out of time: the next one not before this
+	inputSeq      uint64    // BeginInput
+	skipped       bool      // a call was skipped for lack of time since this was reset
 	closed        bool
 	dirty         bool // a script went away: its panels must leave the frame
 }
@@ -566,18 +575,35 @@ func (e *Engine) OnLine(plain string) Output {
 	return e.take()
 }
 
-// HasAlias reports whether a loaded live script defines the alias (a dry
-// script's alias never takes the typed statement).
+// HasAlias reports whether a live script answers the alias: a loaded one
+// defines it, or a stopped one did (it answers that it is stopped until the
+// next reload). A dry script's alias never takes the typed statement.
 func (e *Engine) HasAlias(name string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, sc := range e.scripts {
-		if sc.state == StateLoaded && sc.src.Mode == ModeLive {
+		if sc.src.Mode != ModeLive {
+			continue
+		}
+		if sc.state == StateLoaded {
 			for _, a := range sc.aliases {
 				if a.name == name {
 					return true
 				}
 			}
+		} else if sc.knownAlias(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// knownAlias reports whether sc defined the alias when its last call
+// returned (engine-owned: also readable for a stopped or hung script).
+func (sc *script) knownAlias(name string) bool {
+	for _, n := range sc.knownAliases {
+		if n == name {
+			return true
 		}
 	}
 	return false
@@ -599,9 +625,23 @@ func (e *Engine) AliasNames() []string {
 	return names
 }
 
+// maxInputSpan: an input batch older than this is not reused.
+const maxInputSpan = 2 * time.Second
+
+// BeginInput marks the start of one typed line: the script alias calls it
+// causes (an alias that sends another comes back through the VM) share one
+// batch budget, until the next BeginInput or another batch.
+func (e *Engine) BeginInput() {
+	e.mu.Lock()
+	e.inputSeq++
+	e.mu.Unlock()
+}
+
 // RunAlias runs the script aliases called name, scripts in load order: dry
 // scripts' aliases run (their sends are recorded) and the search goes on;
-// the first live script's alias runs and takes the statement (handled). With
+// the first live script's alias runs and takes the statement (handled). A
+// live script that is stopped takes it too and answers that it is stopped;
+// an alias that cannot run for lack of time takes it and says so. With
 // handled false the caller treats the statement as if no script alias
 // existed (out still holds what dry aliases did).
 func (e *Engine) RunAlias(name string, args []string, line string) (out Output, handled bool) {
@@ -611,8 +651,28 @@ func (e *Engine) RunAlias(name string, args []string, line string) (out Output, 
 		return Output{}, false
 	}
 	ran := false
+	start := func() {
+		if ran {
+			return
+		}
+		ran = true
+		e.beginBatch("alias " + name)
+		// the same typed line (BeginInput) shares the batch; a batch older
+		// than any one line can take is not reused, so a caller that never
+		// marks its input still gets a fresh budget now and then
+		if e.bat.kind != "input" || e.bat.input != e.inputSeq || time.Since(e.bat.start) > maxInputSpan {
+			e.beginBudget("input", e.opts.LineBudget, e.opts.BatchBudget)
+			e.bat.input = e.inputSeq
+		}
+	}
 	for _, sc := range e.scripts {
 		if sc.state != StateLoaded {
+			if sc.src.Mode == ModeLive && sc.state != StateOff && sc.knownAlias(name) {
+				start()
+				e.add(sc, KindError, fmt.Sprintf("is stopped: %s — #lua reload (the alias %s did not run)", TruncateText(sc.err, 300), name), false)
+				handled = true
+				break
+			}
 			continue
 		}
 		var fn *lua.LFunction
@@ -625,17 +685,9 @@ func (e *Engine) RunAlias(name string, args []string, line string) (out Output, 
 		if fn == nil {
 			continue
 		}
-		if !ran {
-			ran = true
-			e.beginBatch("alias " + name)
-			// the alias calls of one typed input (an alias that sends
-			// another alias comes back here) share one budget: calls less
-			// than a second apart count as one input
-			if e.bat.kind != "input" || time.Since(e.bat.start) > time.Second {
-				e.beginBudget("input", e.opts.LineBudget, e.opts.BatchBudget)
-			}
-		}
+		start()
 		meta := sc.paramMeta
+		e.skipped = false
 		e.call(sc, e.opts.CallBudget, fn, func(L *lua.LState) []lua.LValue {
 			t := L.NewTable()
 			for i, arg := range args {
@@ -647,6 +699,10 @@ func (e *Engine) RunAlias(name string, args []string, line string) (out Output, 
 			L.SetMetatable(t, meta)
 			return []lua.LValue{t}
 		}, nil)
+		if e.skipped {
+			// never silent: the player typed it
+			e.add(sc, KindError, fmt.Sprintf("busy: the alias %s did not run (out of time for this input)", name), false)
+		}
 		sc.touched()
 		if sc.src.Mode == ModeLive {
 			handled = true
@@ -699,29 +755,48 @@ const maxTimerFiresPerSecond = 1000
 const maxFiresPerAdvance = 10000
 
 // fireDueLocked fires due timers within a tick's budget. Live, one call is
-// one tick; with a ManualClock (mud_lua_test) every due instant is one. A
-// script out of time for this tick keeps its timers for the next tick; when
-// the tick is out of time, the rest wait for the next one (a little later).
+// one tick: a script out of time keeps its timers for the next tick, and
+// when the tick is out of time the rest wait for the next one, at least
+// tickBackoffDelay later (an absolute time, so a stream of lines cannot
+// keep pushing it back). With a ManualClock (mud_lua_test) every due
+// instant is a tick, and deferred timers fire tickBackoffDelay later in
+// recorded time, in order, as they would live.
 func (e *Engine) fireDueLocked(upTo time.Time) {
-	_, manual := e.clock.(*ManualClock)
-	e.tickBackoff = false
+	mc, manual := e.clock.(*ManualClock)
 	if !manual {
+		if e.clock.Now().Before(e.tickNotBefore) {
+			return
+		}
 		e.beginBudget("tick", e.opts.TickBudget, e.opts.BatchBudget)
 	}
 	skip := map[*script]bool{}
-	var lastDue time.Time
+	var tickAt time.Time // manual: the virtual time of the current tick
+	newTick := func(at time.Time) {
+		tickAt = at
+		mc.Set(at)
+		e.beginBudget("tick", e.opts.TickBudget, e.opts.BatchBudget)
+		clear(skip)
+	}
 	for n := 0; ; n++ {
 		sc, tm := e.earliestTimer(skip)
+		if manual && len(skip) > 0 {
+			// the skipped scripts' timers fire in the next tick, before
+			// anything due later than that
+			if next := tickAt.Add(tickBackoffDelay); (tm == nil || tm.due.After(next)) && !next.After(upTo) {
+				newTick(next)
+				continue
+			}
+		}
 		if tm == nil || tm.due.After(upTo) {
 			return
 		}
 		if e.opts.Interrupt != nil && n%64 == 0 && e.opts.Interrupt() {
 			return
 		}
-		if manual && (n == 0 || !tm.due.Equal(lastDue)) {
-			lastDue = tm.due
-			e.beginBudget("tick", e.opts.TickBudget, e.opts.BatchBudget)
-			clear(skip)
+		if manual {
+			if at := tm.due; at.After(tickAt) {
+				newTick(at)
+			}
 		}
 		if n >= maxFiresPerAdvance {
 			// The same instant keeps producing due timers: an after(0) that
@@ -734,16 +809,27 @@ func (e *Engine) fireDueLocked(upTo time.Time) {
 		e.beginBatch("timer " + lua.LVAsString(tm.ret))
 		if why := e.outOfTime(sc, e.opts.CallBudget); why != "" {
 			e.skipLocked(sc, why)
-			e.tickBackoff = true
-			if why == whyBatch {
+			switch {
+			case why == whyScript:
+				skip[sc] = true
+			case manual:
+				next := tickAt.Add(tickBackoffDelay)
+				if next.After(upTo) {
+					return // they fire at the next AdvanceTo
+				}
+				newTick(next)
+			default:
+				e.tickNotBefore = e.clock.Now().Add(tickBackoffDelay)
 				return
 			}
-			skip[sc] = true
+			if !manual {
+				e.tickNotBefore = e.clock.Now().Add(tickBackoffDelay)
+			}
 			continue
 		}
 		delete(sc.timers, tm.id)
-		if mc, ok := e.clock.(*ManualClock); ok {
-			mc.Set(tm.due)
+		if manual {
+			mc.Set(tm.due) // never backwards: a deferred timer fires at tickAt
 		}
 		if now := e.clock.Now(); now.Sub(sc.fireWindow) >= time.Second {
 			sc.fireWindow, sc.fireCount = now, 0
@@ -799,8 +885,8 @@ func (e *Engine) rescheduleLocked() {
 	if d < 0 {
 		d = 0
 	}
-	if e.tickBackoff && d < tickBackoffDelay {
-		d = tickBackoffDelay
+	if wait := e.tickNotBefore.Sub(e.clock.Now()); d < wait {
+		d = wait
 	}
 	e.tickTimer = time.AfterFunc(d, e.onTick)
 }
@@ -829,8 +915,7 @@ func (e *Engine) FlushRender() Output {
 		return Output{}
 	}
 	if e.renderPending || e.anyPanelsDirty() {
-		e.beginBudget("render", e.opts.LineBudget, e.opts.BatchBudget)
-		e.renderLocked()
+		e.redrawLocked()
 	}
 	return e.take()
 }
@@ -953,6 +1038,25 @@ func errText(err error) string {
 // afterBatch runs the watchers of the scripts that ran, then renders panels
 // now (force or the frame interval passed) or schedules one render.
 func (e *Engine) afterBatch(force bool) {
+	retry := e.runWatchersLocked()
+	e.inLine = false
+	if e.anyPanelsDirty() {
+		if since := e.clock.Now().Sub(e.lastRender); force || since >= e.opts.FrameInterval {
+			e.renderLocked() // in the batch that caused it
+		} else {
+			e.scheduleRender(e.opts.FrameInterval - since)
+		}
+	}
+	if retry {
+		e.scheduleRender(e.opts.FrameInterval) // the skipped watchers run again with it
+	}
+}
+
+// runWatchersLocked runs the watchers of the scripts that ran. A script
+// whose watchers were skipped for lack of time stays marked (retry), so they
+// run again with the next render and a change is not lost; a change whose
+// handler was skipped is reported again then.
+func (e *Engine) runWatchersLocked() (retry bool) {
 	for _, sc := range e.scripts {
 		if !sc.ran {
 			continue
@@ -962,13 +1066,22 @@ func (e *Engine) afterBatch(force bool) {
 			continue
 		}
 		cause := e.cause
-		for _, w := range append([]*watcher(nil), sc.watchers...) {
+		skipped := false
+		ws := append([]*watcher(nil), sc.watchers...)
+		from := sc.watchFrom
+		if from > len(ws) {
+			from = 0
+		}
+		sc.watchFrom = 0
+		for i := from; i < len(ws) && !skipped; i++ {
+			w := ws[i]
 			if !sc.live() {
 				break
 			}
 			e.cause = cause + " watch"
 			var v lua.LValue = lua.LNil
 			var key string
+			e.skipped = false
 			ok := e.call(sc, e.opts.CallBudget, w.sel, nil, func(L *lua.LState, res []lua.LValue) error {
 				if len(res) > 0 {
 					v = res[0]
@@ -980,6 +1093,10 @@ func (e *Engine) afterBatch(force bool) {
 				}
 				return nil
 			})
+			if e.skipped {
+				sc.watchFrom, skipped = i, true
+				break
+			}
 			if !ok {
 				continue
 			}
@@ -990,21 +1107,32 @@ func (e *Engine) afterBatch(force bool) {
 			if key != w.last {
 				old := w.last
 				w.last = key
+				e.skipped = false
 				e.call(sc, e.opts.CallBudget, w.fn, func(*lua.LState) []lua.LValue { return []lua.LValue{v, lua.LString(old)} }, nil)
+				if e.skipped {
+					w.last = old // not reported yet
+					sc.watchFrom, skipped = i, true
+				}
 			}
 		}
 		e.cause = cause
+		if skipped && sc.live() {
+			sc.ran = true
+			retry = true
+		}
 	}
-	e.inLine = false
-	if !e.anyPanelsDirty() {
-		return
+	return retry
+}
+
+// redrawLocked is a batch of its own: watchers still due, then the panels.
+func (e *Engine) redrawLocked() {
+	e.beginBatch("render")
+	e.beginBudget("render", e.opts.LineBudget, e.opts.BatchBudget)
+	retry := e.runWatchersLocked()
+	e.renderLocked()
+	if retry {
+		e.scheduleRender(e.opts.FrameInterval)
 	}
-	since := e.clock.Now().Sub(e.lastRender)
-	if force || since >= e.opts.FrameInterval {
-		e.renderLocked() // in the batch that caused it
-		return
-	}
-	e.scheduleRender(e.opts.FrameInterval - since)
 }
 
 // scheduleRender renders in its own batch after d (live) or at the next
@@ -1016,8 +1144,7 @@ func (e *Engine) scheduleRender(d time.Duration) {
 			e.mu.Lock()
 			e.renderTimer = nil
 			if !e.closed && e.renderPending {
-				e.beginBudget("render", e.opts.LineBudget, e.opts.BatchBudget)
-				e.renderLocked()
+				e.redrawLocked()
 			}
 			out := e.take()
 			e.mu.Unlock()
@@ -1030,8 +1157,7 @@ func (e *Engine) scheduleRender(d time.Duration) {
 
 func (e *Engine) flushPendingRenderIfDue() {
 	if e.renderPending && e.clock.Now().Sub(e.lastRender) >= e.opts.FrameInterval {
-		e.beginBudget("render", e.opts.LineBudget, e.opts.BatchBudget)
-		e.renderLocked()
+		e.redrawLocked()
 	}
 }
 
@@ -1071,10 +1197,20 @@ func (e *Engine) renderLocked() {
 			continue
 		}
 		if sc.panelsDirty {
-			e.skipped = false
-			cache := make([]json.RawMessage, 0, len(sc.panels))
+			n := len(sc.panels)
+			cache := make([]json.RawMessage, n)
+			copy(cache, sc.panelCache) // the last good frames; a failed render keeps its own
+			from := sc.renderFrom
+			if from > n {
+				from = 0
+			}
 			used := 0
-			for i, p := range sc.panels {
+			for _, raw := range cache[:from] {
+				used += len(raw)
+			}
+			e.skipped = false
+			for i := from; i < n; i++ {
+				p := sc.panels[i]
 				var raw json.RawMessage
 				ok := e.call(sc, e.opts.CallBudget, p.render, nil, func(L *lua.LState, res []lua.LValue) error {
 					var blocks any = []any{}
@@ -1089,10 +1225,12 @@ func (e *Engine) renderLocked() {
 					raw, err = json.Marshal(map[string]any{"name": p.name, "script": sc.src.Name, "blocks": blocks})
 					return err
 				})
+				if e.skipped {
+					sc.renderFrom = i // the rest render in the next pass
+					break
+				}
 				if !ok {
-					if i < len(sc.panelCache) {
-						cache = append(cache, sc.panelCache[i]) // keep the last good one
-					}
+					used += len(cache[i])
 					continue
 				}
 				if used+len(raw) > MaxScriptPanelBytes {
@@ -1100,12 +1238,15 @@ func (e *Engine) renderLocked() {
 					raw = placeholderPanel(sc, p.name, fmt.Sprintf("too large to show (the script's panels may have %d KB)", MaxScriptPanelBytes>>10))
 				}
 				used += len(raw)
-				cache = append(cache, raw)
+				cache[i] = raw
 			}
 			if sc.live() {
 				sc.panelCache = cache
+				if !e.skipped {
+					sc.renderFrom = 0
+				}
 				// a render that calls panel() does not re-render itself;
-				// one skipped for lack of time does, later
+				// a pass cut short for lack of time goes on later
 				sc.panelsDirty = e.skipped
 				retry = retry || e.skipped
 			}
@@ -1114,6 +1255,9 @@ func (e *Engine) renderLocked() {
 			continue
 		}
 		for _, raw := range sc.panelCache {
+			if raw == nil {
+				continue // not rendered yet
+			}
 			if total+len(raw) > MaxFrameBytes {
 				e.errorf(sc, "panels: the frame would be larger than %d KB; some panels are not shown", MaxFrameBytes>>10)
 				break

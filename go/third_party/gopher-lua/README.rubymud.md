@@ -1,9 +1,17 @@
 # gopher-lua v1.1.2, patched for rubymud
 
 This is github.com/yuin/gopher-lua v1.1.2 (MIT, see LICENSE), used through a
-`replace` in `go/go.mod` and `go/cmd/rubymud-desktop/go.mod`. Tests, examples,
-`cmd/` and `_tools/` were left out; nothing else was changed apart from the
-patch below. Every patched line carries a `rubymud: MaxStringLength` comment.
+`replace` in `go/go.mod` and `go/cmd/rubymud-desktop/go.mod`.
+
+Kept, unchanged unless listed under "The patch": every non-test `.go` file
+of the root package, the `_vm.go` and `_state.go` templates, `ast/`, `parse/`
+(with `parser.go.y` and its `Makefile`), `pm/`, `LICENSE`, `README.md`,
+`go.mod` and `go.sum`.
+
+Left out: every `*_test.go`, `cmd/` (the glua binary), `_tools/` (the
+template inliner), `_glua-tests/`, `_lua5.1-tests/`, `.github/`, the
+top-level `Makefile` and `.gitignore`. Every patched line carries a
+`rubymud: MaxStringLength` comment.
 
 ## The patch: a cap on `..`
 

@@ -36,6 +36,7 @@ type batch struct {
 	script  time.Duration // each script's budget
 	noted   bool          // the shared pool's exhaustion was reported
 	heavy   *script       // the script that used the most of this batch
+	input   uint64        // an input batch: the BeginInput it belongs to
 }
 
 const (
@@ -101,6 +102,12 @@ func (e *Engine) skipLocked(sc *script, why string) {
 		if culprit == nil || !culprit.live() {
 			// the time went to a script that is gone (stopped or hung):
 			// report it on the one that missed out, without a hit
+			e.errorf(sc, "busy: the scripts used the %v of this %s; the remaining handlers did not run", e.bat.total, e.bat.kind)
+			return
+		}
+		if culprit.batchUsed <= e.bat.script {
+			// everyone stayed within its share: the shared pool simply ran
+			// out, a notice and not a fault
 			e.errorf(sc, "busy: the scripts used the %v of this %s; the remaining handlers did not run", e.bat.total, e.bat.kind)
 			return
 		}

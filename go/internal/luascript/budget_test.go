@@ -2,9 +2,12 @@ package luascript
 
 import (
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	lua "github.com/yuin/gopher-lua"
 )
 
 // busy(ms) spins on the real clock (now() is the engine clock).
@@ -69,33 +72,234 @@ func TestScriptsTogetherAreBoundedPerLine(t *testing.T) {
 }
 
 // The alias calls of one typed input (an alias sending another comes back
-// through the VM) share one budget.
+// through the VM) share one budget; separate inputs each get their own. A
+// live alias that cannot run still takes the statement and says so.
 func TestAliasCallsShareTheInputBudget(t *testing.T) {
 	e := New(Options{})
 	defer e.Close()
-	mustLoad(t, e.Load([]Source{live("p", busyFn+`createAlias("slow", function() busy(40) end)`)}))
+	mustLoad(t, e.Load([]Source{live("p", busyFn+`createAlias("path", function() busy(30) send("go") end)`)}))
+	for i := 0; i < 12; i++ { // separate typed lines, 30 ms each: all run
+		e.BeginInput()
+		out, handled := e.RunAlias("path", nil, "path")
+		if !handled || len(out.Texts(KindCommand)) != 1 {
+			t.Fatalf("input %d: handled=%v %+v", i, handled, out.Actions)
+		}
+	}
+	if st := e.Status()[0]; st.State != StateLoaded {
+		t.Fatalf("separate inputs stopped the script: %+v", st)
+	}
+	e.BeginInput() // one typed line whose aliases call each other 10 times
+	sent, told := 0, 0
 	d := timed(func() {
 		for i := 0; i < 10; i++ {
-			e.RunAlias("slow", nil, "slow")
+			out, handled := e.RunAlias("path", nil, "path")
+			if !handled {
+				t.Fatalf("call %d not handled: the typed word would go to the MUD", i)
+			}
+			sent += len(out.Texts(KindCommand))
+			for _, a := range out.Actions {
+				if a.Kind == KindError && !a.Silent && strings.Contains(a.Text, "the alias path did not run") {
+					told++
+				}
+			}
 		}
 	})
-	if d > 300*time.Millisecond {
-		t.Fatalf("10 alias calls in one input took %v", d)
+	if d > 300*time.Millisecond || sent+told != 10 || told == 0 {
+		t.Fatalf("one input: %v, %d sent, %d skipped and told", d, sent, told)
 	}
 }
 
-// Panels: a render pass is bounded too; skipped panels keep their last frame
-// and render later.
-func TestRenderPassIsBounded(t *testing.T) {
-	e := New(Options{FrameInterval: time.Millisecond})
+// A stopped (or hung) live script keeps answering its aliases until the next
+// reload: the typed word is not sent to the MUD raw.
+func TestStoppedScriptStillAnswersItsAliases(t *testing.T) {
+	e := New(Options{})
+	defer e.Close()
+	mustLoad(t, e.Load([]Source{live("p", `
+createAlias("kick", function() send("kick mob") end)
+createTrigger("^spin$", function() while true do end end)`)}))
+	for i := 0; i < 3; i++ {
+		e.OnLine("spin")
+	}
+	if e.Status()[0].State != StateStopped || !e.HasAlias("kick") {
+		t.Fatalf("status %+v, HasAlias %v", e.Status()[0], e.HasAlias("kick"))
+	}
+	out, handled := e.RunAlias("kick", nil, "kick")
+	if !handled || len(out.Texts(KindCommand)) != 0 {
+		t.Fatalf("handled=%v %+v", handled, out.Actions)
+	}
+	wantError(t, out, "is stopped: stopped after 3 limit hits")
+	wantError(t, out, "#lua reload")
+	// a dry script's alias still falls through
+	e2 := New(Options{})
+	defer e2.Close()
+	mustLoad(t, e2.Load([]Source{{Name: "d", Mode: ModeDry, Code: `createAlias("kick", function() send("x") end) createTrigger("^spin$", function() while true do end end)`}}))
+	for i := 0; i < 3; i++ {
+		e2.OnLine("spin")
+	}
+	if _, handled := e2.RunAlias("kick", nil, "kick"); handled || e2.HasAlias("kick") {
+		t.Fatal("a stopped dry script took the alias")
+	}
+}
+
+func TestHungScriptStillAnswersItsAliases(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	e := New(Options{CallBudget: 20 * time.Millisecond, HardGrace: 100 * time.Millisecond,
+		testGlobals: map[string]lua.LGFunction{"stall": func(L *lua.LState) int { <-release; return 0 }}})
+	defer e.Close()
+	mustLoad(t, e.Load([]Source{live("p", `createAlias("kick", function() send("kick mob") end) createTrigger("go", function() stall() end)`)}))
+	e.OnLine("go")
+	out, handled := e.RunAlias("kick", nil, "kick")
+	if !handled || len(out.Texts(KindCommand)) != 0 {
+		t.Fatalf("handled=%v %+v", handled, out.Actions)
+	}
+	wantError(t, out, "is stopped: hung")
+}
+
+// Panels: a render pass is bounded; the panels it skipped render in the next
+// pass, from where it stopped.
+func TestRenderPassIsBoundedAndResumes(t *testing.T) {
+	e := New(Options{RealTimers: true, FrameInterval: 10 * time.Millisecond})
 	defer e.Close()
 	e.Load([]Source{live("p", busyFn+`
 n = 0
-for i = 1, 40 do panel("p" .. i, function() busy(40) return text(n) end) end
+for i = 1, 3 do panel("p" .. i, function() busy(40) return text("n" .. n) end) end
 createTrigger("go", function() n = n + 1 end)`)})
-	time.Sleep(5 * time.Millisecond)
+	time.Sleep(300 * time.Millisecond)
 	if d := timed(func() { e.OnLine("go") }); d > 300*time.Millisecond {
 		t.Fatalf("line + render took %v", d)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for strings.Count(string(e.Frame()), `"n1"`) < 3 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if c := strings.Count(string(e.Frame()), `"n1"`); c != 3 {
+		t.Fatalf("%d of 3 panels show the new value: %s", c, e.Frame())
+	}
+	if st := e.Status()[0]; st.State != StateLoaded {
+		t.Fatalf("stopped: %+v", st)
+	}
+}
+
+// A watcher skipped for lack of time runs again later: the change is
+// reported, not lost.
+func TestSkippedWatcherRunsLater(t *testing.T) {
+	var mu sync.Mutex
+	var got []string
+	e := New(Options{RealTimers: true, FrameInterval: 10 * time.Millisecond, OnAsync: func(o Output) {
+		mu.Lock()
+		got = append(got, o.Texts(KindEcho)...)
+		mu.Unlock()
+	}})
+	defer e.Close()
+	mustLoad(t, e.Load([]Source{live("p", busyFn+`
+x = 0
+createTrigger("^go$", function() x = x + 1 end)
+createTrigger("^go$", function() busy(30) end)
+createTrigger("^go$", function() busy(30) end)
+createTrigger("^cheap$", function() end)
+watch(function() return x end, function(n) echo("x changed to " .. tostring(n)) end)`)}))
+	e.OnLine("cheap")
+	out := e.OnLine("go")
+	if len(out.Texts(KindEcho)) != 0 {
+		t.Skip("the watcher had time after all on this machine")
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(got)
+		mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || got[0] != "x changed to 1" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// Deferred timers are not pushed back by a stream of lines.
+func TestDeferredTimersFireDuringALineStream(t *testing.T) {
+	var fired atomic.Int64
+	e := New(Options{RealTimers: true, OnAsync: func(o Output) { fired.Add(int64(len(o.Texts(KindEcho)))) }})
+	defer e.Close()
+	mustLoad(t, e.Load([]Source{live("p", busyFn+`
+for i = 1, 6 do after(0.05, function() busy(40) echo("t") end) end
+createTrigger("spam", function() end)`)}))
+	start := time.Now()
+	for time.Since(start) < 1500*time.Millisecond && fired.Load() < 6 {
+		e.OnLine("spam")
+		time.Sleep(3 * time.Millisecond)
+	}
+	if fired.Load() != 6 {
+		t.Fatalf("%d of 6 timers fired during the stream", fired.Load())
+	}
+}
+
+// Scripts that each stay within their share are not blamed when the shared
+// pool runs out.
+func TestSharedPoolExhaustionIsNotAFault(t *testing.T) {
+	var srcs []Source
+	for i := 0; i < 5; i++ {
+		srcs = append(srcs, live("s"+itoa(i), busyFn+`createTrigger("go", function() busy(25) end) createTrigger("go", function() busy(25) end)`))
+	}
+	e := New(Options{})
+	defer e.Close()
+	mustLoad(t, e.Load(srcs))
+	for i := 0; i < 6; i++ {
+		e.OnLine("go")
+	}
+	for _, st := range e.Status() {
+		if st.State != StateLoaded {
+			t.Fatalf("%s stopped: %q", st.Name, st.Error)
+		}
+	}
+}
+
+// mud_lua_test: timers deferred by a tick fire a moment later in recorded
+// time, in order, before anything due after that.
+func TestSimulatedDeferredTimersKeepTheirOrder(t *testing.T) {
+	clock := NewManualClock(t0)
+	o := Options{Clock: clock}
+	o.SetTestGlobals(map[string]lua.LGFunction{"spin": func(L *lua.LState) int {
+		end := time.Now().Add(time.Duration(L.CheckNumber(1)) * time.Millisecond)
+		for time.Now().Before(end) {
+		}
+		return 0
+	}})
+	e := New(o)
+	defer e.Close()
+	mustLoad(t, e.Load([]Source{live("p", `
+START = now()
+for i = 1, 3 do after(1, function() spin(40) echo(string.format("heavy%d %.2f", i, now() - START)) end) end
+after(1.5, function() echo(string.format("light %.2f", now() - START)) end)`)}))
+	got := strings.Join(e.AdvanceTo(t0.Add(2*time.Second)).Texts(KindEcho), " | ")
+	if got != "heavy1 1.00 | heavy2 1.00 | heavy3 1.02 | light 1.50" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// A kept-memory walk cut short is not a pass: it is retried with more time,
+// and repeated cuts stop the script.
+func TestCutWalkIsRetriedThenStops(t *testing.T) {
+	oldEvery, oldBudget := retainCheckEvery, retainWalkBudget
+	retainCheckEvery, retainWalkBudget = time.Hour, time.Millisecond
+	defer func() { retainCheckEvery, retainWalkBudget = oldEvery, oldBudget }()
+	e := New(Options{CallBudget: time.Millisecond, LoadBudget: 10 * time.Second})
+	defer e.Close()
+	mustLoad(t, e.Load([]Source{live("p", `
+big = {}
+for i = 1, 300000 do big[i] = {} end
+createTrigger("go", function() end)`)}))
+	retainCheckEvery = 0
+	for i := 0; i < 6 && e.Status()[0].State == StateLoaded; i++ {
+		e.OnLine("go")
+	}
+	if st := e.Status()[0]; st.State != StateStopped || !strings.Contains(st.Error, "more values than can be counted") {
+		t.Fatalf("%+v", st)
 	}
 }
 
@@ -221,6 +425,10 @@ func TestFormatSizeIsCheckedFirst(t *testing.T) {
 		t.Fatalf("got %q %q", e, out.Texts(KindError))
 	}
 	wantError(t, oneLine(t, Options{}, `createTrigger("go", function() os.date(string.rep("%c", 1000)) end)`), "os.date")
+	out = oneLine(t, Options{}, `createTrigger("go", function() echo(string.format("%010d|%-10d|%012.2f|%08.3f|%+010d|%05d|%.05f", 42, 42, 3.14159, 2.5, 7, 3, 1.5)) end)`)
+	if e := out.Texts(KindEcho); len(e) != 1 || e[0] != "0000000042|42        |000000003.14|0002.500|+000000007|00003|1.50000" {
+		t.Fatalf("zero flags: %q %q", e, out.Texts(KindError))
+	}
 }
 
 func TestSortChecksTheTimeLimit(t *testing.T) {

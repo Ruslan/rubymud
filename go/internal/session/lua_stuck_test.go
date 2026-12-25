@@ -145,3 +145,33 @@ func TestCloseBetweenCheckAndSwap(t *testing.T) {
 		t.Fatalf("an engine is installed after close (status %+v)", e.Status())
 	}
 }
+
+// Each typed line gets its own alias budget (BeginInput); a stopped
+// script's alias answers locally and nothing goes to the MUD.
+func TestTypedAliasesAndStoppedScriptAliases(t *testing.T) {
+	sess, pid, sink := newLuaTestSession(t)
+	putLua(t, sess, pid, "walker", "live", `
+local function busy(ms) local t0 = now() while now() - t0 < ms / 1000 do end end
+createAlias("path", function() busy(30) send("go") end)
+createAlias("kick", function() send("kick mob") end)
+createTrigger("^spin$", function() while true do end end)`)
+	conn := sess.conn.(*recordingConn)
+	conn.buf.Reset()
+	for i := 0; i < 8; i++ {
+		sess.SendCommand("path", "input")
+	}
+	if got := conn.String(); got != strings.Repeat("go\n", 8) {
+		t.Fatalf("typed aliases sent %q", got)
+	}
+	for i := 0; i < 3; i++ {
+		sess.processLine("spin")
+	}
+	conn.buf.Reset()
+	sess.SendCommand("kick", "input")
+	if got := conn.String(); got != "" {
+		t.Fatalf("a stopped script's alias reached the MUD: %q", got)
+	}
+	if !strings.Contains(sink.texts(), "is stopped:") || !strings.Contains(sink.texts(), "#lua reload") {
+		t.Fatalf("no local answer: %q", sink.texts())
+	}
+}

@@ -220,6 +220,10 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 		}
 	}
 
+	if e := s.luaEngine(); e != nil {
+		// one typed line: the script alias calls it causes share a budget
+		e.BeginInput()
+	}
 	var results []vm.Result
 	if source == "mcp" || source == "lua" {
 		// An agent may not change the variable of a death trap's safety

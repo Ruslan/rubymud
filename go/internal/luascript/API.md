@@ -211,22 +211,30 @@ Levels: `good`, `warn`, `bad`, `info` (the theme picks the colours).
   (`pattern/input too complex`; `"^(.*)$"` still works on 200 000
   characters).
 - **Time per batch**: a batch is one MUD line (its triggers, the watchers
-  they wake, the panels they redraw), one typed input (all the script alias
-  calls it causes), one timer tick, or one panel redraw. In a batch each
-  script may spend 100 ms, and all scripts together 200 ms (a timer tick:
-  100 ms). A call starts only if its whole limit still fits; otherwise it is
-  skipped and reported as `busy`: a line's remaining handlers do not run, a
-  tick's remaining timers fire in the next tick (a little later), a redraw
-  keeps the panel's last frame and draws it again soon.
-- **Stops**: running over a limit is a time hit (at most one per batch: a
-  timeout, the script's 100 ms used up, or the most expensive script when
-  all scripts' time ran out). 3 batches in a row with a time hit, or 3
+  they wake, the panels they redraw), one typed line (all the script alias
+  calls it causes, an alias that sends another included), one timer tick,
+  or one panel redraw. In a batch each script may spend 100 ms, and all
+  scripts together 200 ms (a timer tick: 100 ms). A call starts only if its
+  whole 50 ms limit still fits, so a script can count on 50 to 100 ms per
+  batch, depending on how its time splits between calls. A call that does
+  not fit is skipped and reported as `busy`: a line's remaining handlers do
+  not run; a typed alias that cannot run still takes the line (nothing is
+  sent) and says so; a tick's remaining timers fire in the next tick, 20 ms
+  later (in `mud_lua_test`: 20 ms later in recorded time, in order); a
+  redraw keeps the last frame of the panels it did not reach and goes on
+  from there soon; watchers it did not reach run with that redraw, so a
+  change is reported late but not lost.
+- **Stops**: running over a limit is a time hit, at most one per batch: a
+  timeout, or the script's own 100 ms used up. When all scripts' time runs
+  out while each stayed within its own share, that is only a notice. 3 batches in a row with a time hit, or 3
   memory-limit hits in a row, stop the script (`stopped` in the status, its
   handlers, timers and panels removed) until the next reload; a batch
   without one clears the count, so an occasional slow line is fine. A call
   that still has not returned 750 ms after its limit (stuck in a library
   call) is abandoned: the script is stopped as `hung` and the session goes
-  on without waiting for it. A script whose timers fire more than 1000
+  on without waiting for it. A stopped or hung live script still answers its
+  aliases until the next reload (`is stopped: … — #lua reload`), so the
+  typed word is not sent to the MUD by accident. A script whose timers fire more than 1000
   times in one second (on the script clock: real time live, the recorded
   time in `mud_lua_test`) is stopped (`timer storm`).
 - **Sizes**: no string can be longer than 16 MB (`..` refuses longer:
@@ -245,8 +253,10 @@ Levels: `good`, `warn`, `bad`, `info` (the theme picks the colours).
   allocated (`memory limit exceeded`; the watchdog sees the whole server, so
   a single hit may be someone else's and only repeats stop the script).
   What a script keeps between calls (globals, `state{}`/`store()` tables,
-  handlers) is counted every few seconds; over 1 000 000 values or 64 MB the
-  script is stopped.
+  handlers) is counted every few seconds, from the script's time; over
+  1 000 000 values or 64 MB the script is stopped. A count that runs out of
+  time is retried with more time; three in a row that cannot finish stop it
+  too.
 - **Commands**: at most 10 `send()` per second per script, bursts up to 20;
   the excess is dropped and reported as an error. `echo()`: 20 per second,
   bursts up to 50. A command or a `setVar` value may be at most 4096 bytes; an

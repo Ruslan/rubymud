@@ -224,6 +224,13 @@ func (e *Engine) call(sc *script, budget time.Duration, fn *lua.LFunction, build
 		return post(L, res)
 	})
 	e.charge(sc, time.Since(start))
+	if oc != outAbandoned && sc.aliasesChanged { // the call returned: its fields are the engine's
+		sc.aliasesChanged = false
+		sc.knownAliases = sc.knownAliases[:0]
+		for _, a := range sc.aliases {
+			sc.knownAliases = append(sc.knownAliases, a.name)
+		}
+	}
 	switch oc {
 	case outOK:
 		sc.memHits = 0
@@ -273,8 +280,8 @@ func (e *Engine) abandonLocked(sc *script, waited time.Duration) {
 const retainMaxNodes = 1_000_000
 
 // retainWalkBudget is the kept-memory walk's time (at least twice the call
-// limit).
-const retainWalkBudget = 100 * time.Millisecond
+// limit; a variable for tests).
+var retainWalkBudget = 100 * time.Millisecond
 
 // retainCheckEvery is how often a script's kept memory is estimated (a
 // variable for tests).
@@ -283,58 +290,67 @@ var retainCheckEvery = 5 * time.Second
 // maybeCheckRetainedLocked estimates, every few seconds and on the worker,
 // how much the script keeps (its globals, state and store tables, handlers
 // and timers) and stops it when that grows past Options.RetainLimit or
-// retainMaxNodes values. A walk that does not finish in time is skipped.
+// retainMaxNodes values. The walk's time comes from the batch and is charged
+// to the script. A walk cut short below the cap is retried at the script's
+// next call with more time; only MaxTimeouts cut walks in a row stop it.
 func (e *Engine) maybeCheckRetainedLocked(sc *script) {
 	if time.Since(sc.lastRetainCheck) < retainCheckEvery {
 		return
 	}
-	// the walk takes its time from the batch's shared pool (later, when
-	// the pool is nearly empty)
-	full := max(retainWalkBudget, 2*e.opts.CallBudget)
-	b := full
-	if e.bat.limited && e.bat.left < b {
-		if e.bat.left < retainWalkBudget/4 {
-			return
-		}
-		b = e.bat.left
+	base := max(retainWalkBudget, 2*e.opts.CallBudget)
+	want := base << min(sc.walkFails, 2)
+	if e.bat.limited && e.bat.left < want {
+		want = e.bat.left
 	}
-	sc.lastRetainCheck = time.Now()
+	if want < base/2 {
+		return // the batch is nearly out of time: at the next call
+	}
 	var bytes uint64
 	var nodes int
 	start := time.Now()
-	oc, _ := e.run(sc, b, func(L *lua.LState) error {
-		bytes, nodes = retainedSize(L, sc)
+	oc, _ := e.run(sc, want, func(L *lua.LState) error {
+		var cut bool
+		bytes, nodes, cut = retainedSize(L, sc)
+		if cut {
+			return L.Context().Err()
+		}
 		return nil
 	})
-	if e.bat.limited {
-		e.bat.left -= time.Since(start)
-	}
-	if oc == outTime && b == full {
-		// a walk that cannot finish in its full time: the script keeps
-		// more than can be counted (about retainMaxNodes)
-		if sc.walkFails++; sc.walkFails >= e.opts.MaxTimeouts {
-			e.stopLocked(sc, fmt.Sprintf("memory: the script keeps more values than can be counted in %v (about %d or more)", full, retainMaxNodes))
-		}
-		return
-	}
-	if oc != outOK {
-		return
-	}
-	sc.walkFails = 0
+	e.charge(sc, time.Since(start))
 	if nodes > retainMaxNodes || bytes > e.opts.RetainLimit {
-		e.stopLocked(sc, fmt.Sprintf("memory: the script keeps more than %d values or %d MB (about %d values, %d MB)",
+		// over the cap, even if the walk was cut short
+		e.stopLocked(sc, fmt.Sprintf("memory: the script keeps more than %d values or %d MB (at least %d values, %d MB)",
 			retainMaxNodes, e.opts.RetainLimit>>20, nodes, bytes>>20))
+		return
+	}
+	switch oc {
+	case outOK:
+		sc.walkFails = 0
+		sc.lastRetainCheck = time.Now()
+	case outTime:
+		if want >= base {
+			sc.walkFails++
+		}
+		if sc.walkFails >= e.opts.MaxTimeouts {
+			e.stopLocked(sc, fmt.Sprintf("memory: the script keeps more values than can be counted in %v (%d counted, the limit is %d)", want, nodes, retainMaxNodes))
+		}
 	}
 }
 
 // retainedSize walks the values reachable from the script and estimates
 // their size, stopping past retainMaxNodes. Runs on the worker.
-func retainedSize(L *lua.LState, sc *script) (bytes uint64, nodes int) {
+func retainedSize(L *lua.LState, sc *script) (bytes uint64, nodes int, cut bool) {
 	seen := map[any]struct{}{}
 	seenStr := map[*byte]struct{}{}
 	ctx := L.Context()
 	over := func() bool {
-		return nodes > retainMaxNodes || (nodes&4095 == 0 && ctx != nil && ctx.Err() != nil)
+		if nodes > retainMaxNodes || cut {
+			return true
+		}
+		if nodes&4095 == 0 && ctx != nil && ctx.Err() != nil {
+			cut = true
+		}
+		return cut
 	}
 	str := func(s lua.LString) {
 		if len(s) >= 64 {
@@ -412,5 +428,5 @@ func retainedSize(L *lua.LState, sc *script) (bytes uint64, nodes int) {
 	for _, t := range sc.timers {
 		visit(t.fn)
 	}
-	return bytes, nodes
+	return bytes, nodes, cut
 }

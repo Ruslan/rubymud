@@ -190,6 +190,7 @@ func installAPI(e *Engine, sc *script, L *lua.LState) {
 			L.RaiseError("createAlias: a script may have at most %d aliases", MaxHandlers)
 		}
 		sc.aliases = append(sc.aliases, alias{name: name, fn: fn})
+		sc.aliasesChanged = true
 		return 0
 	})
 	set("send", func(L *lua.LState) int {
