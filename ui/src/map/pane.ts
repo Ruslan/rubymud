@@ -2335,7 +2335,11 @@ export class MapPaneController {
     const inputs: HTMLInputElement[] = [];
     const choices = document.createElement("div");
     choices.className = "map-cell-menu__mutable-choices";
-    for (const dir of ["N", "S", "E", "W", "U", "D"]) {
+    // Diagonals are offered only on a room that has one (a mud with diagonal
+    // steps): a six-direction map keeps its six choices.
+    const diagonals = ["NE", "NW", "SE", "SW"];
+    const hasDiagonal = diagonals.some((d) => room.e.includes(d) || selected.has(d) || room.g.includes(d) || (room.co ?? []).some((c) => c.dir === d));
+    for (const dir of hasDiagonal ? ["N", "S", "E", "W", "U", "D", ...diagonals] : ["N", "S", "E", "W", "U", "D"]) {
       const label = document.createElement("label");
       const input = document.createElement("input");
       input.type = "checkbox";

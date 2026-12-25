@@ -245,7 +245,7 @@ export interface MapperSpec {
    * is what a route sends. Absent means the default vocabulary (Russian and
    * English words); present, all six directions must be listed.
    */
-  move_commands?: Partial<Record<'N' | 'S' | 'E' | 'W' | 'U' | 'D', string[]>>;
+  move_commands?: Partial<Record<'N' | 'S' | 'E' | 'W' | 'U' | 'D' | 'NE' | 'NW' | 'SE' | 'SW', string[]>>;
   // The command a computed ROUTE sends to open a door it has no per-edge command
   // for, "{dir}" / "{dir_en}" standing for the hop's direction. Like the scan
   // probe above, it is here because the format

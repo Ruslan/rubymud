@@ -125,3 +125,12 @@ describe("cellPatchPayload", () => {
     expect(cellPatchPayload(null)).toEqual({ add_exits: [], remove_exits: [] });
   });
 });
+
+describe("diagonal exits in the live exits parser", () => {
+  it("reads full-word and two-letter diagonals", async () => {
+    const { parseLiveExits } = await import("./cellMenu");
+    expect(parseLiveExits("east west northeast")).toEqual(["E", "W", "NE"]);
+    expect(parseLiveExits("N (NE) SW")).toEqual(["N", "NE", "SW"]);
+    expect(parseLiveExits("(N) E S W")).toEqual(["N", "E", "S", "W"]);
+  });
+});

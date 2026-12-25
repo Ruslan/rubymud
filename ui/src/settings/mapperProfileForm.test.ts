@@ -233,6 +233,19 @@ describe('mapper profile form <-> spec', () => {
     expect(formToSpec(form)).toEqual(spec);
   });
 
+  it('round-trips optional diagonal movement commands and omits the empty ones', () => {
+    const spec: MapperSpec = {
+      ...rmudSpec,
+      move_commands: { N: ['n'], S: ['s'], E: ['e'], W: ['w'], U: ['u'], D: ['d'], NE: ['northeast', 'ne'], SW: ['southwest'] },
+    };
+    const form = specToForm(spec);
+    expect(form.move_ne).toBe('northeast ne');
+    expect(form.move_nw).toBe('');
+    expect(formToSpec(form)).toEqual(spec);
+    // A form without diagonals still sends only the six.
+    expect(Object.keys(formToSpec({ ...form, move_ne: '', move_sw: '' }).move_commands!)).toEqual(['N', 'E', 'S', 'W', 'U', 'D']);
+  });
+
   it('omits the description-end fields and ansi_line_start when off', () => {
     const form = specToForm(rmudSpec);
     expect(form.desc_blank_run).toBe(0);

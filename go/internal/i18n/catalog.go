@@ -175,6 +175,10 @@ const (
 	MapperDTGuardWhereW                Key = "mapper.dt_guard.where.w"
 	MapperDTGuardWhereU                Key = "mapper.dt_guard.where.u"
 	MapperDTGuardWhereD                Key = "mapper.dt_guard.where.d"
+	MapperDTGuardWhereNE               Key = "mapper.dt_guard.where.ne"
+	MapperDTGuardWhereNW               Key = "mapper.dt_guard.where.nw"
+	MapperDTGuardWhereSE               Key = "mapper.dt_guard.where.se"
+	MapperDTGuardWhereSW               Key = "mapper.dt_guard.where.sw"
 	MapperDTAllowArmed                 Key = "mapper.dt_allow.armed"
 	MapperDTAllowDisarmed              Key = "mapper.dt_allow.disarmed"
 	MapperDTAllowAgentRefused          Key = "mapper.dt_allow.agent_refused"
@@ -378,6 +382,10 @@ var catalogs = map[Locale]map[Key]string{
 		MapperDTGuardWhereW:                "to the west",
 		MapperDTGuardWhereU:                "above",
 		MapperDTGuardWhereD:                "below",
+		MapperDTGuardWhereNE:               "to the northeast",
+		MapperDTGuardWhereNW:               "to the northwest",
+		MapperDTGuardWhereSE:               "to the southeast",
+		MapperDTGuardWhereSW:               "to the southwest",
 		MapperDTAllowArmed:                 "Step into a death trap allowed for one minute: the next movement command is sent even into a trap.",
 		MapperDTAllowDisarmed:              "Permission to step into a death trap withdrawn.",
 		MapperDTAllowAgentRefused:          "#dtallow is refused here: a step into a death trap can be allowed only from the input line, a hotkey or the map pane button — not from a trigger, a timer, #delay or an agent (MCP).",
@@ -577,6 +585,10 @@ var catalogs = map[Locale]map[Key]string{
 		MapperDTGuardWhereW:                "На западе",
 		MapperDTGuardWhereU:                "Наверху",
 		MapperDTGuardWhereD:                "Внизу",
+		MapperDTGuardWhereNE:               "На северо-востоке",
+		MapperDTGuardWhereNW:               "На северо-западе",
+		MapperDTGuardWhereSE:               "На юго-востоке",
+		MapperDTGuardWhereSW:               "На юго-западе",
 		MapperDTAllowArmed:                 "Шаг в смертельную ловушку разрешён на минуту: следующая команда движения уйдёт даже в ловушку.",
 		MapperDTAllowDisarmed:              "Разрешение на шаг в смертельную ловушку снято.",
 		MapperDTAllowAgentRefused:          "#dtallow здесь не принимается: разрешить шаг в смертельную ловушку можно только из строки ввода, хоткеем или кнопкой на панели карты — не из триггера, таймера, #delay или от агента (MCP).",

@@ -88,8 +88,11 @@ export function cellPatchPayload(pos: PlayerPosition | null): {
 // --- newly opened exit (display-only) ----------------------------------------
 
 // CH bit per direction (ChN..ChD), mirroring the Go index.
-const CH_BIT: Record<string, number> = { N: 1, S: 2, E: 4, W: 8, U: 16, D: 32 };
-const DIR_KEY = { N: 'dirN', S: 'dirS', E: 'dirE', W: 'dirW', U: 'dirU', D: 'dirD' } as const;
+const CH_BIT: Record<string, number> = { N: 1, S: 2, E: 4, W: 8, U: 16, D: 32, NE: 64, NW: 128, SE: 256, SW: 512 };
+const DIR_KEY = {
+  N: 'dirN', S: 'dirS', E: 'dirE', W: 'dirW', U: 'dirU', D: 'dirD',
+  NE: 'dirNE', NW: 'dirNW', SE: 'dirSE', SW: 'dirSW',
+} as const;
 
 // The player's cell and the exits its live room block prints that the mapped
 // cell does not store: "a new exit opened here". Null unless the position is
@@ -329,6 +332,14 @@ const DIR_WORDS: Record<string, string> = {
   вн: "D",
   вниз: "D",
   down: "D",
+  ne: "NE",
+  northeast: "NE",
+  nw: "NW",
+  northwest: "NW",
+  se: "SE",
+  southeast: "SE",
+  sw: "SW",
+  southwest: "SW",
 };
 
 // Parse a live exits DISPLAY string ("(N) E S W", "none", "с ю вверх") into

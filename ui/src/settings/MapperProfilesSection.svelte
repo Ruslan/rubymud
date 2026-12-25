@@ -50,6 +50,7 @@
   const moveFields = [
     ['N', 'move_n'], ['E', 'move_e'], ['S', 'move_s'],
     ['W', 'move_w'], ['U', 'move_u'], ['D', 'move_d'],
+    ['NE', 'move_ne'], ['NW', 'move_nw'], ['SE', 'move_se'], ['SW', 'move_sw'],
   ] as const;
 
   function setMoveWords(field: typeof moveFields[number][1], value: string) {
@@ -321,7 +322,7 @@
               value={mapperForm[field]}
               on:input={(event) => setMoveWords(field, (event.currentTarget as HTMLInputElement).value)}
               on:blur={validateMapperProfileDraft}
-              placeholder={i18n.t('movesPlaceholder')}
+              placeholder={dir.length === 2 ? i18n.t('movesDiagonalPlaceholder') : i18n.t('movesPlaceholder')}
               aria-label={i18n.t('movesAria', { dir })}
             />
           </label>

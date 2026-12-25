@@ -78,6 +78,11 @@ export interface MapperProfileForm {
   move_w: string;
   move_u: string;
   move_d: string;
+  // Optional diagonal steps; an empty one is omitted (this mud has no such step).
+  move_ne: string;
+  move_nw: string;
+  move_se: string;
+  move_sw: string;
   // Movement-refusal regexes, one per textarea line.
   refusals: string;
   // True while the profile still has NO refusals field (stored before it
@@ -151,6 +156,10 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     move_w: '',
     move_u: '',
     move_d: '',
+    move_ne: '',
+    move_nw: '',
+    move_se: '',
+    move_sw: '',
     // A new format states its own list; empty means it recognizes no refusals.
     refusals: '',
     refusals_legacy: false,
@@ -204,6 +213,10 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     move_w: (spec.move_commands?.W ?? []).join(' '),
     move_u: (spec.move_commands?.U ?? []).join(' '),
     move_d: (spec.move_commands?.D ?? []).join(' '),
+    move_ne: (spec.move_commands?.NE ?? []).join(' '),
+    move_nw: (spec.move_commands?.NW ?? []).join(' '),
+    move_se: (spec.move_commands?.SE ?? []).join(' '),
+    move_sw: (spec.move_commands?.SW ?? []).join(' '),
     refusals: (spec.refusals ?? []).join('\n'),
     // `null` is read as absent by the backend too.
     refusals_legacy: spec.refusals == null,
@@ -294,9 +307,14 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
     ['N', form.move_n], ['E', form.move_e], ['S', form.move_s],
     ['W', form.move_w], ['U', form.move_u], ['D', form.move_d],
   ] as const;
-  const moveWords = moveDirections.map(([dir, text]) => [dir, text.split(/[\s,]+/).filter((word) => word !== '')] as const);
-  if (moveWords.some(([, words]) => words.length > 0)) {
-    spec.move_commands = Object.fromEntries(moveWords);
+  const words = (text: string) => text.split(/[\s,]+/).filter((word) => word !== '');
+  const moveWords = moveDirections.map(([dir, text]) => [dir, words(text)] as const);
+  // Diagonals are optional on the backend: only a filled one is sent.
+  const diagonalWords = ([['NE', form.move_ne], ['NW', form.move_nw], ['SE', form.move_se], ['SW', form.move_sw]] as const)
+    .map(([dir, text]) => [dir, words(text)] as const)
+    .filter(([, list]) => list.length > 0);
+  if (moveWords.some(([, list]) => list.length > 0) || diagonalWords.length > 0) {
+    spec.move_commands = Object.fromEntries([...moveWords, ...diagonalWords]);
   }
   // NOT omitempty: an explicit [] means "no refusals", while an absent key means
   // "legacy rule" — so the key is emitted for every non-legacy form, even empty.

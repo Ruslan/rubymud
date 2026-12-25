@@ -892,3 +892,43 @@ describe("MapRenderer selection mode", () => {
     expect(captured.size).toBe(0);
   });
 });
+
+// The synthetic marsh: from Reed Bank north-then-east is Heron Rock, but
+// northeast is Willow Hollow, a different room laid out elsewhere (the NE grid
+// cell is Heron Rock's). The map must draw the diagonal exit, the N/E path and
+// the NE corridor to Willow Hollow as separate things.
+describe("diagonal exits", () => {
+  function segments(cv: HTMLCanvasElement): Array<{ ax: number; ay: number; bx: number; by: number }> {
+    const ctx = cv.getContext("2d")!;
+    const out: Array<{ ax: number; ay: number; bx: number; by: number }> = [];
+    let last: [number, number] = [0, 0];
+    vi.spyOn(ctx, "moveTo").mockImplementation((x: number, y: number) => { last = [x, y]; });
+    vi.spyOn(ctx, "lineTo").mockImplementation((x: number, y: number) => { out.push({ ax: last[0], ay: last[1], bx: x, by: y }); });
+    return out;
+  }
+
+  it("paints a diagonal stub to the corner and a NE corridor apart from the N+E path", () => {
+    const cv = makeCanvas();
+    const segs = segments(cv);
+    const reed = slim({ h: "Reed Bank", x: 0, y: 0, e: ["N", "NE"], co: [{ dir: "NE", r: "reconciled", p: true, z: "Z", x: -3, y: 2, l: 0, c: "northeast" }] });
+    const mud = slim({ h: "Mud Flat", x: -1, y: 0, e: ["S", "E"] });
+    const heron = slim({ h: "Heron Rock", x: -1, y: 1, e: ["W"] });
+    const willow = slim({ h: "Willow Hollow", x: -3, y: 2, e: ["SW"], co: [{ dir: "SW", r: "reconciled", p: true, z: "Z", x: 0, y: 0, l: 0, c: "southwest" }] });
+    const r = new MapRenderer(cv);
+    r.setZone("Z", [reed, mud, heron, willow]);
+    r.centerOn(0, 0, 0);
+    (r as unknown as { paint(): void }).paint();
+
+    // A 45° stub up and right (screen x follows coord y, screen y follows coord x).
+    const diagonal = segs.filter((s) => s.bx - s.ax > 0 && s.by - s.ay < 0 && Math.abs((s.bx - s.ax) + (s.by - s.ay)) < 1e-6);
+    expect(diagonal.length).toBeGreaterThanOrEqual(1);
+    // The corridor runs toward Willow Hollow (2 cells right, 3 up), not along the diagonal.
+    const corridor = segs.filter((s) => {
+      const dx = s.bx - s.ax, dy = s.by - s.ay;
+      return Math.hypot(dx, dy) > 20 && Math.abs(dy / dx - -1.5) < 1e-6;
+    });
+    expect(corridor.length).toBeGreaterThanOrEqual(1); // one per directed corridor row, as for cardinals
+    // Willow Hollow's SW stub points down and left.
+    expect(segs.some((s) => s.bx - s.ax < 0 && s.by - s.ay > 0 && Math.abs((s.bx - s.ax) + (s.by - s.ay)) < 1e-6)).toBe(true);
+  });
+});

@@ -1215,7 +1215,7 @@ func recordTouches(sess *session.Session, target mapper.Coord) []map[string]any 
 		if room == nil {
 			return
 		}
-		for _, dir := range []string{"N", "S", "E", "W", "U", "D"} {
+		for _, dir := range mapper.DirOrder() {
 			e := room.GridEdge(dir)
 			if e == nil || !e.Passable || e.To == nil {
 				continue
@@ -2039,6 +2039,11 @@ func pathResultJSONLocale(res mapper.PathResult, locale appi18n.Locale) map[stri
 			dirs = append(dirs, st.Phrase)
 			phrases++
 		case st.Seam:
+			dirs = append(dirs, st.Command)
+		case mapper.IsDiagonal(strings.ToUpper(st.Dir)):
+			// The session vocabulary's word (else the full English word), never
+			// the bare code: this string is pasted into the input line, whose
+			// speedwalk would split "ne" into "n" and "e".
 			dirs = append(dirs, st.Command)
 		default:
 			dirs = append(dirs, st.Dir)

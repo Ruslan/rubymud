@@ -145,6 +145,7 @@ func (q *pathQueue) Pop() any {
 // Russian reaches a mud that did not request it.
 var dirWordRU = map[string]string{
 	"N": "север", "S": "юг", "E": "восток", "W": "запад", "U": "вверх", "D": "вниз",
+	"NE": "северо-восток", "NW": "северо-запад", "SE": "юго-восток", "SW": "юго-запад",
 }
 
 // The placeholders a profile's door-open template may use for the hop's direction.

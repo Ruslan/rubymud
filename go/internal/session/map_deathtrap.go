@@ -57,12 +57,16 @@ import (
 const DeathTrapStepAllowTimeout = 60 * time.Second
 
 var dtGuardWhere = map[string]appi18n.Key{
-	"N": appi18n.MapperDTGuardWhereN,
-	"S": appi18n.MapperDTGuardWhereS,
-	"E": appi18n.MapperDTGuardWhereE,
-	"W": appi18n.MapperDTGuardWhereW,
-	"U": appi18n.MapperDTGuardWhereU,
-	"D": appi18n.MapperDTGuardWhereD,
+	"N":  appi18n.MapperDTGuardWhereN,
+	"S":  appi18n.MapperDTGuardWhereS,
+	"E":  appi18n.MapperDTGuardWhereE,
+	"W":  appi18n.MapperDTGuardWhereW,
+	"U":  appi18n.MapperDTGuardWhereU,
+	"D":  appi18n.MapperDTGuardWhereD,
+	"NE": appi18n.MapperDTGuardWhereNE,
+	"NW": appi18n.MapperDTGuardWhereNW,
+	"SE": appi18n.MapperDTGuardWhereSE,
+	"SW": appi18n.MapperDTGuardWhereSW,
 }
 
 // dtAllowSources are the interactive sources that may arm the permission.

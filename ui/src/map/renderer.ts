@@ -29,6 +29,10 @@ const CH_DIR_BIT: Readonly<Record<string, number>> = {
   W: 1 << 3,
   U: 1 << 4,
   D: 1 << 5,
+  NE: 1 << 6,
+  NW: 1 << 7,
+  SE: 1 << 8,
+  SW: 1 << 9,
 };
 
 function pipeCarriesDirection(ch: number, dir: string): boolean {

@@ -636,6 +636,13 @@ one-sided. These change the room exit layer and can later be overwritten by a
 room re-record/upsert. Both return a confirmation or a soft error for bad
 direction, missing room, or no active set.
 
+Directions in every mapper tool (`dir` arguments, `edirs`, listings) are the
+canonical codes `N S E W U D` and, for a mud with diagonal steps, `NE NW SE SW`.
+A diagonal is its own edge, never north-then-east; its grid neighbor is one
+diagonal cell away. Listings that print a compact direction set (`NSE`) switch
+to commas (`N,NE,SW`) once a diagonal is in it. `mud_path` prints a diagonal hop
+as the room format's word for it, else the full English word (`northeast`).
+
 **A mapped passage that does not exist.** When the MUD refuses a step the map
 offers, there are two fixes, and the player chooses; the agent describes both
 and asks instead of picking one:

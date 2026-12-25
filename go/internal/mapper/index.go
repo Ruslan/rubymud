@@ -43,7 +43,7 @@ type IndexRoom struct {
 	// grid holds this room's MATERIALIZED outgoing grid edges, indexed by dirOrder
 	// position (== chBitOrder bit), nil where there is no edge. One entry = one
 	// stored directed row; the way back is the neighbour's own row.
-	grid [6]*Edge
+	grid [10]*Edge
 	// seams holds this room's materialized seam edges in imported occurrence order (the
 	// walk's neighbour order, and therefore BFS tie-breaking, must not change).
 	seams []*Edge
@@ -213,8 +213,10 @@ func (idx *Index) DoorOpenTemplate() string {
 	return idx.doorOpen
 }
 
-// chBitOrder maps a direction letter to its Ch bitmask bit (ChN..ChD => 0..5).
-var chBitOrder = map[string]int{"N": 0, "S": 1, "E": 2, "W": 3, "U": 4, "D": 5}
+// chBitOrder maps a direction letter to its Ch bitmask bit (ChN..ChD => 0..5,
+// then the diagonals NE NW SE SW => 6..9, which no imported map sets). It is
+// the dirOrder position, and grid is indexed by it.
+var chBitOrder = map[string]int{"N": 0, "S": 1, "E": 2, "W": 3, "U": 4, "D": 5, "NE": 6, "NW": 7, "SE": 8, "SW": 9}
 
 // HasCh reports whether the connectivity bitmask has a mapped edge in dir.
 func (r *IndexRoom) HasCh(dir string) bool {

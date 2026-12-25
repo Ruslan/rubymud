@@ -137,11 +137,13 @@ func TestMoveCommandsExplicitInJSONAreUsedAsIs(t *testing.T) {
 func TestMoveCommandsAreValidated(t *testing.T) {
 	full := func() map[string][]string { return customMovesSpec(t).MoveCommands }
 	cases := map[string]func(m map[string][]string){
-		"unknown direction": func(m map[string][]string) { m["NE"] = []string{"св"} },
-		"missing direction": func(m map[string][]string) { delete(m, "D") },
-		"empty direction":   func(m map[string][]string) { m["U"] = nil },
-		"empty word":        func(m map[string][]string) { m["U"] = []string{"вве", " "} },
-		"multi-word":        func(m map[string][]string) { m["E"] = []string{"на восток"} },
+		"unknown direction":    func(m map[string][]string) { m["NNE"] = []string{"ссв"} },
+		"lowercase diagonal":   func(m map[string][]string) { m["ne"] = []string{"св"} },
+		"diagonal word reused": func(m map[string][]string) { m["NE"] = []string{"сев"} },
+		"missing direction":    func(m map[string][]string) { delete(m, "D") },
+		"empty direction":      func(m map[string][]string) { m["U"] = nil },
+		"empty word":           func(m map[string][]string) { m["U"] = []string{"вве", " "} },
+		"multi-word":           func(m map[string][]string) { m["E"] = []string{"на восток"} },
 		"one word, two directions": func(m map[string][]string) {
 			m["E"] = []string{"вос", "зап"}
 		},
@@ -251,4 +253,42 @@ func moveWordSet(m map[string][]string) map[string]bool {
 		}
 	}
 	return out
+}
+
+// Diagonals are optional: a vocabulary may name some, all or none of them, and
+// a route sends the first word of each. A diagonal it does not name falls back
+// to the full English word, never the two-letter code (the client's speedwalk
+// would split "ne" into "n" and "e").
+func TestMoveCommandsDiagonalsAreOptional(t *testing.T) {
+	spec := customMovesSpec(t)
+	spec.MoveCommands["NE"] = []string{"northeast", "ne"}
+	spec.MoveCommands["SW"] = []string{"southwest", "sw"}
+	p, err := Compile(spec)
+	if err != nil {
+		t.Fatalf("compile with diagonals: %v", err)
+	}
+	moves := p.Moves()
+	for word, want := range map[string]string{"ne": "NE", "NorthEast": "NE", "sw": "SW"} {
+		if got, ok := moves.MoveDir(word); !ok || got != want {
+			t.Errorf("MoveDir(%q) = %q,%v want %q", word, got, ok, want)
+		}
+	}
+	if _, ok := moves.MoveDir("nw"); ok {
+		t.Error("an unnamed diagonal must not be a step")
+	}
+	if got := moves.StepCommand("NE"); got != "northeast" {
+		t.Errorf("StepCommand(NE) = %q", got)
+	}
+	if got := moves.StepCommand("NW"); got != "northwest" {
+		t.Errorf("StepCommand(NW) fallback = %q, want the full word", got)
+	}
+	if !moves.HasDiagonals() || DefaultMoves().HasDiagonals() {
+		t.Error("HasDiagonals: custom true, default false")
+	}
+	// The default vocabulary (RMUD) gains no diagonal step.
+	for _, word := range []string{"ne", "northeast", "св"} {
+		if _, ok := DefaultMoves().MoveDir(word); ok {
+			t.Errorf("default vocabulary treats %q as a step", word)
+		}
+	}
 }

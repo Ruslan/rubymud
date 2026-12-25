@@ -488,6 +488,12 @@ func AlterAeonSpec() ProfileSpec {
 			"W": {"w", "west"},
 			"U": {"u", "up"},
 			"D": {"d", "down"},
+			// Diagonals, the FULL word first: that is what a route sends, and
+			// the client's speedwalk would split a bare "ne" into "n" and "e".
+			"NE": {"northeast", "ne"},
+			"NW": {"northwest", "nw"},
+			"SE": {"southeast", "se"},
+			"SW": {"southwest", "sw"},
 		},
 		// The Diku-family stock replies (see DikuENSpec) plus the plainer "You
 		// can't go that way" wording; unverified against the live server.

@@ -1330,14 +1330,12 @@ func (s *Server) mcpRoomDelete(sid int64, c mcpCoordArg) (string, bool) {
 	return sb.String(), false
 }
 
-// isCanonicalDir reports whether dir is one of the six canonical direction
-// letters (already upper-cased/trimmed by the caller).
+// isCanonicalDir reports whether dir is one of the canonical direction codes —
+// the six letters or a diagonal NE/NW/SE/SW (already upper-cased/trimmed by the
+// caller).
 func isCanonicalDir(dir string) bool {
-	switch dir {
-	case "N", "S", "E", "W", "U", "D":
-		return true
-	}
-	return false
+	_, ok := mapper.DirDelta(dir)
+	return ok
 }
 
 // --- small helpers ---------------------------------------------------------

@@ -202,7 +202,7 @@ func applyExitDiff(base, added, removed []string) []string {
 		set[dir] = true
 	}
 	out := make([]string, 0, len(set))
-	for _, dir := range []string{"N", "S", "E", "W", "U", "D"} {
+	for _, dir := range mapper.DirOrder() {
 		if set[dir] {
 			out = append(out, dir)
 		}

@@ -29,9 +29,18 @@ export const DIR_SCREEN_VEC: Record<string, [number, number]> = {
 };
 
 // Coordinate delta of a single step in game (x,y,l) space, per the step-delta
-// table above. Returns null for non-cardinal/non-vertical tokens.
+// table above, diagonals included (a layout hint only: a diagonal is its own
+// edge, never N then E). Returns null for any other token.
 export function stepDelta(dir: string): { dx: number; dy: number; dl: number } | null {
   switch (dir) {
+    case 'NE':
+      return { dx: -1, dy: 1, dl: 0 };
+    case 'NW':
+      return { dx: -1, dy: -1, dl: 0 };
+    case 'SE':
+      return { dx: 1, dy: 1, dl: 0 };
+    case 'SW':
+      return { dx: 1, dy: -1, dl: 0 };
     case 'N':
       return { dx: -1, dy: 0, dl: 0 };
     case 'S':

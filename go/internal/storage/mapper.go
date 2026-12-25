@@ -1154,7 +1154,21 @@ func (s *Store) ListRooms(mapSetID int64) ([]Room, error) {
 // chBitOrder maps a canonical direction letter to its Ch bitmask bit
 // (ChN..ChD => 0..5), mirroring mapper.chBitOrder / mapimport.chBit. Duplicated
 // here (tiny, stable) so the storage layer need not import mapper.
-var chBitOrder = map[string]int{"N": 0, "S": 1, "E": 2, "W": 3, "U": 4, "D": 5}
+var chBitOrder = map[string]int{"N": 0, "S": 1, "E": 2, "W": 3, "U": 4, "D": 5, "NE": 6, "NW": 7, "SE": 8, "SW": 9}
+
+// canonicalDirOrder mirrors mapper.dirOrder: the six original directions in
+// their historical order, then the diagonals (which no imported map carries,
+// so every six-direction value — edirs order, ch, display exits — is unchanged).
+var canonicalDirOrder = []string{"N", "S", "E", "W", "U", "D", "NE", "NW", "SE", "SW"}
+
+// isDiagonalDir reports NE/NW/SE/SW.
+func isDiagonalDir(dir string) bool {
+	switch dir {
+	case "NE", "NW", "SE", "SW":
+		return true
+	}
+	return false
+}
 
 // PatchRoomExits updates ONE room of a map set in place: it adds addExits and
 // removes removeExits from the room's exit directions (edirs), the ch
@@ -2536,7 +2550,7 @@ func buildExitFields(dirs []string, doorSet map[string]bool) exitFields {
 			present[d] = true
 		}
 	}
-	order := []string{"N", "S", "E", "W", "U", "D"}
+	order := canonicalDirOrder
 	edirs := make([]string, 0, len(present))
 	mask := 0
 	displayParts := make([]string, 0, len(present))
@@ -2573,7 +2587,7 @@ func normalizeDirLetters(dirs []string) []string {
 // direction letters whose bit is set (ordered N,S,E,W,U,D). Lets a lone `ch`
 // upsert field derive edirs so it actually takes effect.
 func dirsFromChMask(mask int) []string {
-	order := []string{"N", "S", "E", "W", "U", "D"}
+	order := canonicalDirOrder
 	out := make([]string, 0, len(order))
 	for _, d := range order {
 		if mask&(1<<chBitOrder[d]) != 0 {
@@ -2594,7 +2608,7 @@ func doorsArray(dirs []string, doorSet map[string]bool) string {
 			present[d] = true
 		}
 	}
-	order := []string{"N", "S", "E", "W", "U", "D"}
+	order := canonicalDirOrder
 	doors := make([]string, 0, len(present))
 	for _, d := range order {
 		if present[d] && doorSet[d] {
@@ -2613,16 +2627,21 @@ func doorsArray(dirs []string, doorSet map[string]bool) string {
 type gridDelta struct{ dx, dy, dl int }
 
 var dirDelta = map[string]gridDelta{
-	"N": {-1, 0, 0},
-	"S": {1, 0, 0},
-	"W": {0, -1, 0},
-	"E": {0, 1, 0},
-	"U": {0, 0, 1},
-	"D": {0, 0, -1},
+	"N":  {-1, 0, 0},
+	"S":  {1, 0, 0},
+	"W":  {0, -1, 0},
+	"E":  {0, 1, 0},
+	"U":  {0, 0, 1},
+	"D":  {0, 0, -1},
+	"NE": {-1, 1, 0},
+	"NW": {-1, -1, 0},
+	"SE": {1, 1, 0},
+	"SW": {1, -1, 0},
 }
 
 var oppositeDir = map[string]string{
 	"N": "S", "S": "N", "E": "W", "W": "E", "U": "D", "D": "U",
+	"NE": "SW", "SW": "NE", "NW": "SE", "SE": "NW",
 }
 
 // joinFields joins exit tokens with a single space (matches the .mm2 Exits form).

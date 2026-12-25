@@ -56,6 +56,13 @@ var dirMap = map[string]string{
 	"w": "W", "з": "W", "запад": "W", "west": "W",
 	"u": "U", "вв": "U", "вверх": "U", "up": "U",
 	"d": "D", "вн": "D", "вниз": "D", "down": "D",
+	// Diagonals (English Diku muds print them as words; the mapper stores the
+	// two-letter code and must read it back). No imported .mm2 and no RMUD exits
+	// line contains any of these tokens, so no existing fingerprint changes.
+	"ne": "NE", "northeast": "NE",
+	"nw": "NW", "northwest": "NW",
+	"se": "SE", "southeast": "SE",
+	"sw": "SW", "southwest": "SW",
 }
 
 // chOrder is the 6 connectivity flags in the order they map to bits ChN..ChD.

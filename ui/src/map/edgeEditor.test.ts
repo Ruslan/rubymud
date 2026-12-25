@@ -222,6 +222,13 @@ describe("edge model", () => {
   });
 
   it("returns null for a direction that is not a single grid step", () => {
-    expect(buildEdgeModel({ z: "Z", x: 0, y: 0, l: 0 }, "NE", null, null)).toBeNull();
+    expect(buildEdgeModel({ z: "Z", x: 0, y: 0, l: 0 }, "NNE", null, null)).toBeNull();
+    expect(buildEdgeModel({ z: "Z", x: 0, y: 0, l: 0 }, "seam", null, null)).toBeNull();
+  });
+
+  it("models a diagonal face with its own opposite (NE pairs with SW, one diagonal cell away)", () => {
+    const model = buildEdgeModel({ z: "Z", x: 0, y: 0, l: 0 }, "NE", null, null);
+    expect(model!.b).toEqual({ z: "Z", x: -1, y: 1, l: 0 });
+    expect(model!.sides[1].dir).toBe("SW");
   });
 });

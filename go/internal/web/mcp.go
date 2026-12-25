@@ -751,7 +751,7 @@ func (s *Server) mcpListTools() any {
 						"hint":       map[string]any{"type": "string", "description": "Room hint (short name). Recomputes fingerprint."},
 						"desc":       map[string]any{"type": "string", "description": "Room description. Recomputes fingerprint."},
 						"exits":      map[string]any{"type": "string", "description": "Display exits string with optional door markers, e.g. \"N (S) U\". Rewrites edirs/ch/exits."},
-						"edirs":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Canonical exit dir letters, e.g. [\"N\",\"S\",\"U\"]. Alternative to exits; pass [] to clear all exits."},
+						"edirs":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Canonical exit dir codes, e.g. [\"N\",\"S\",\"U\"] (diagonals NE,NW,SE,SW allowed). Alternative to exits; pass [] to clear all exits."},
 						"ch":         map[string]any{"type": "integer", "description": "Connectivity bitmask (accepted but derived from the resolved edirs — the mask never drifts from the exit set)."},
 						"is_dt":      map[string]any{"type": "boolean", "description": "true marks the cell a death trap. false on a death trap is refused: only the player removes one."},
 						"pipe":       map[string]any{"type": "boolean", "description": "Mark the cell a pipe corridor."},
@@ -766,7 +766,7 @@ func (s *Server) mcpListTools() any {
 			},
 			map[string]any{
 				"name":        "mud_room_link",
-				"description": "Add an exit-edge in direction dir from the cell {zone,x,y,l} of the session's ACTIVE map set. Bidirectional: if a room exists at the grid neighbor (+delta(dir)) the reverse exit is added there too; otherwise a one-sided exit is recorded (still valid). Topology write — forks a frozen set (forked_to reported). dir is a canonical letter N/S/E/W/U/D. Reversible with mud_map_undo (restores BOTH cells). Soft-fails (isError) with no active set, no room at the cell, or a bad direction. An omitted session_id defaults to the first session.",
+				"description": "Add an exit-edge in direction dir from the cell {zone,x,y,l} of the session's ACTIVE map set. Bidirectional: if a room exists at the grid neighbor (+delta(dir)) the reverse exit is added there too; otherwise a one-sided exit is recorded (still valid). Topology write — forks a frozen set (forked_to reported). dir is a canonical code N/S/E/W/U/D, or a diagonal NE/NW/SE/SW on a mud that has them. Reversible with mud_map_undo (restores BOTH cells). Soft-fails (isError) with no active set, no room at the cell, or a bad direction. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -775,14 +775,14 @@ func (s *Server) mcpListTools() any {
 						"x":          map[string]any{"type": "integer"},
 						"y":          map[string]any{"type": "integer"},
 						"l":          map[string]any{"type": "integer"},
-						"dir":        map[string]any{"type": "string", "description": "Exit direction: one of N,S,E,W,U,D (canonical letters)."},
+						"dir":        map[string]any{"type": "string", "description": "Exit direction: one of N,S,E,W,U,D or the diagonals NE,NW,SE,SW (canonical codes)."},
 					},
 					"required": []string{"zone", "x", "y", "l", "dir"},
 				},
 			},
 			map[string]any{
 				"name":        "mud_room_unlink",
-				"description": "Remove the exit-edge in direction dir from the cell {zone,x,y,l} of the session's ACTIVE map set, and the reverse on the grid neighbor if that neighbor room advertises it. When the MUD refused a mapped step, this is one of TWO fixes — the other is mud_room_mark_edge mark=\"blocked\" (a red wall); offer the player both and let them choose (see mud_room_mark_edge). Topology write — forks a frozen set (forked_to reported). dir is a canonical letter N/S/E/W/U/D. Reversible with mud_map_undo (restores BOTH cells). Soft-fails (isError) with no active set, no room at the cell, or a bad direction. An omitted session_id defaults to the first session.",
+				"description": "Remove the exit-edge in direction dir from the cell {zone,x,y,l} of the session's ACTIVE map set, and the reverse on the grid neighbor if that neighbor room advertises it. When the MUD refused a mapped step, this is one of TWO fixes — the other is mud_room_mark_edge mark=\"blocked\" (a red wall); offer the player both and let them choose (see mud_room_mark_edge). Topology write — forks a frozen set (forked_to reported). dir is a canonical code N/S/E/W/U/D, or a diagonal NE/NW/SE/SW on a mud that has them. Reversible with mud_map_undo (restores BOTH cells). Soft-fails (isError) with no active set, no room at the cell, or a bad direction. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -791,7 +791,7 @@ func (s *Server) mcpListTools() any {
 						"x":          map[string]any{"type": "integer"},
 						"y":          map[string]any{"type": "integer"},
 						"l":          map[string]any{"type": "integer"},
-						"dir":        map[string]any{"type": "string", "description": "Exit direction: one of N,S,E,W,U,D (canonical letters)."},
+						"dir":        map[string]any{"type": "string", "description": "Exit direction: one of N,S,E,W,U,D or the diagonals NE,NW,SE,SW (canonical codes)."},
 					},
 					"required": []string{"zone", "x", "y", "l", "dir"},
 				},
@@ -819,7 +819,7 @@ func (s *Server) mcpListTools() any {
 						"x":          map[string]any{"type": "integer"},
 						"y":          map[string]any{"type": "integer"},
 						"l":          map[string]any{"type": "integer"},
-						"dir":        map[string]any{"type": "string", "description": "Face to mark: one of N,S,E,W,U,D (canonical letters)."},
+						"dir":        map[string]any{"type": "string", "description": "Face to mark: one of N,S,E,W,U,D or the diagonals NE,NW,SE,SW (canonical codes)."},
 						"mark": map[string]any{"type": "string", "enum": []string{"open", "blocked", "auto"},
 							"description": "open = hidden exit (there is a way); blocked = negation (there is no way); auto = drop the hand-drawn mark and go back to what the room's exits say. Omit it to only set the attributes below."},
 						"one_way": map[string]any{"type": "boolean", "description": "Mark only the direction OUT of this cell. Default false: both directions of the face are marked. Applies to `mark` only — the attributes are always one face."},
@@ -1805,7 +1805,7 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 		}
 		dir := strings.ToUpper(strings.TrimSpace(args.Dir))
 		if !isCanonicalDir(dir) {
-			content = fmt.Sprintf("dir %q is not a canonical direction (want one of N,S,E,W,U,D).", args.Dir)
+			content = fmt.Sprintf("dir %q is not a canonical direction (want one of N,S,E,W,U,D,NE,NW,SE,SW).", args.Dir)
 			isError = true
 			break
 		}
@@ -1842,7 +1842,7 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 		}
 		dir := strings.ToUpper(strings.TrimSpace(args.Dir))
 		if !isCanonicalDir(dir) {
-			content = fmt.Sprintf("dir %q is not a canonical direction (want one of N,S,E,W,U,D).", args.Dir)
+			content = fmt.Sprintf("dir %q is not a canonical direction (want one of N,S,E,W,U,D,NE,NW,SE,SW).", args.Dir)
 			isError = true
 			break
 		}
@@ -2238,11 +2238,21 @@ func formatDirectionSet(dirs []string) (string, int) {
 		omitted = len(out) - mcpTopologyListLimit
 		out = out[:mcpTopologyListLimit]
 	}
-	return strings.Join(out, ""), omitted
+	// Six one-letter codes read as one word ("NSE"), as they always did; once a
+	// two-letter diagonal is in the set that would be ambiguous, so the codes are
+	// comma-separated instead.
+	sep := ""
+	for _, d := range out {
+		if len(d) > 1 {
+			sep = ","
+			break
+		}
+	}
+	return strings.Join(out, sep), omitted
 }
 
 func mcpDirectionRank(dir string) int {
-	for i, d := range []string{"N", "S", "E", "W", "U", "D"} {
+	for i, d := range mcpDirOrder {
 		if dir == d {
 			return i
 		}
@@ -2433,3 +2443,7 @@ func mcpSendVerbOfCommands(report session.MCPSendReport) string {
 	}
 	return "partly sent: " + strings.Join(why, "; ")
 }
+
+// mcpDirOrder ranks directions in MCP listings: the canonical order (the six
+// letters, then the diagonals).
+var mcpDirOrder = []string{"N", "S", "E", "W", "U", "D", "NE", "NW", "SE", "SW"}
