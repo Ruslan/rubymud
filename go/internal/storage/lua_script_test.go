@@ -141,3 +141,21 @@ func TestStreamMudLinesFeedsOnlyServerOutputALuaScriptSaw(t *testing.T) {
 		t.Fatalf("limit: %q %v", got, truncated)
 	}
 }
+
+// While reused log ids exist (an archive rotation not healed yet) an id range
+// could return an archived line and a newer main-database line with the same
+// id: id-range replay is refused then, date ranges still work.
+func TestStreamMudLinesRefusesIDRangeWhileIDsAreReused(t *testing.T) {
+	s := newProfileTestStore(t)
+	sess, _ := s.CreateSession("test", "localhost", 4000)
+	id, _ := s.AppendLogEntryWithOverlays(sess.ID, "main", "A test line.", "A test line.", nil)
+	s.logIDsReused.Store(true)
+	defer s.logIDsReused.Store(false)
+	if _, _, err := s.StreamMudLines(sess.ID, SQLiteTime{}, SQLiteTime{}, id, id, 0, func(MudLine) error { return nil }); !errors.Is(err, ErrLogIDsReused) {
+		t.Fatalf("err = %v", err)
+	}
+	n := 0
+	if _, _, err := s.StreamMudLines(sess.ID, SQLiteTime{}, SQLiteTime{}, 0, 0, 0, func(MudLine) error { n++; return nil }); err != nil || n != 1 {
+		t.Fatalf("date range: %v %d", err, n)
+	}
+}

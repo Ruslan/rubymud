@@ -797,7 +797,11 @@ Arguments: optional `session_id`, `since`. Returns the per-script state and
 counters, the activity entries after the `since` cursor (command,
 `dry_command`, echo, gag, var, error, load, stopped; each with time, script,
 cause and the MUD line that caused it; the last 300 are kept), the current
-panels frame as JSON and the cursor to pass next time.
+panels frame as JSON and the cursor to pass next time. Entry texts are cut to
+2 KB and the result to about 200 KB: when the entries do not fit, the cursor
+returned is the last entry shown, so the next call continues there. A frame
+over 64 KB is cut. Scripts of the same name in two profiles are shown as
+`name@profile`.
 
 ### `mud_lua_test`
 
@@ -816,13 +820,19 @@ from the optional `vars` object. Exactly one input:
 Recorded input contains only genuine server output in its own buffer: local
 echoes, copies in other buffers and lines hidden by a `#gag` rule (which a live
 script never sees) are left out; a line a script hid with `gag()` is kept. At
-most 20,000 lines are read (a note says when the range was cut).
+most 20,000 lines are read (a note says when the range was cut). While log ids
+are being renumbered after an archive rotation (some ids are briefly shared by
+an archived line and a newer one), `output` id ranges are refused; `log` date
+ranges still work.
 
 Time is virtual: `os.time`, `os.clock`, `os.date`, `now()`, the frame throttle,
 the rate limits and `after()` timers follow the input timestamps, and due timers
 fire between lines in time order (after the last line up to `run_until`, an
 ISO time or seconds after the first line). Optional `stop_after_errors` ends the
-run early; `max_trace` (default 300, max 2000) bounds the trace. The result lists
+run early; `max_trace` (default 300, max 2000) bounds the trace; `time_limit`
+(seconds, default 20, max 120) bounds the whole run's wall-clock time, and a
+cancelled request ends it too (the result then says how far it got). The result
+is cut to about 200 KB (final variables to 16 KB, the frame to 64 KB). The result lists
 lines processed, the trace of inputs and timers that did something (time,
 line, commands, echoes, gag, variable writes, errors), totals, the script state,
 final variables and the final panels frame.

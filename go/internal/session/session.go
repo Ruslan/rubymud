@@ -257,6 +257,9 @@ type Session struct {
 	luaReloadMu sync.Mutex
 	luaMu       sync.Mutex
 	luaActivity *luaActivityLog
+	luaClosed   bool
+	// luaTestOptions adjusts the engine options (tests only).
+	luaTestOptions func(*luascript.Options)
 }
 
 func New(sessionID int64, mudAddr string, store *storage.Store, v *vm.VM, initCmds string, mccpOn bool) (*Session, error) {

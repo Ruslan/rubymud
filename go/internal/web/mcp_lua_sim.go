@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,8 +15,13 @@ import (
 const (
 	mcpLuaTestMaxLines     = 20000
 	mcpLuaTestDefaultTrace = 300
-	mcpLuaTestMaxText      = 200 * 1024
+	mcpLuaTestDefaultTime  = 20 * time.Second
+	mcpLuaTestMaxTime      = 120 * time.Second
+	mcpLuaTestMaxVars      = 16 << 10
 )
+
+// errLuaTestInput: the recorded input cannot be read; the note says why.
+var errLuaTestInput = errors.New("lua test input")
 
 var mcpLuaTestBase = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
@@ -40,11 +46,12 @@ type mcpLuaTestArgs struct {
 	RunUntil        json.RawMessage   `json:"run_until"`
 	StopAfterErrors int               `json:"stop_after_errors"`
 	MaxTrace        int               `json:"max_trace"`
+	TimeLimit       float64           `json:"time_limit"`
 }
 
 // mcpLuaTest runs a script over invented or recorded lines in an isolated
 // engine (luascript.Simulate): nothing reaches a MUD or a session.
-func (s *Server) mcpLuaTest(raw json.RawMessage) (string, bool, error) {
+func (s *Server) mcpLuaTest(ctx context.Context, raw json.RawMessage) (string, bool, error) {
 	var args mcpLuaTestArgs
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &args); err != nil {
@@ -100,7 +107,9 @@ func (s *Server) mcpLuaTest(raw json.RawMessage) (string, bool, error) {
 			return "log.from and log.to must be ISO-8601 times (e.g. 2026-03-01T12:00:00Z).", true, nil
 		}
 		inputs, notes, err = s.mcpLuaTestRecorded(sid, storage.SQLiteTime{Time: from}, storage.SQLiteTime{Time: to}, 0, 0)
-		if err != nil {
+		if errors.Is(err, errLuaTestInput) {
+			return strings.Join(notes, "; "), true, nil
+		} else if err != nil {
 			return "", false, err
 		}
 	case args.Output != nil:
@@ -113,11 +122,21 @@ func (s *Server) mcpLuaTest(raw json.RawMessage) (string, bool, error) {
 		}
 		loc = s.resolveRequestLocation(sid, "")
 		inputs, notes, err = s.mcpLuaTestRecorded(sid, storage.SQLiteTime{}, storage.SQLiteTime{}, args.Output.FromID, args.Output.ToID)
-		if err != nil {
+		if errors.Is(err, errLuaTestInput) {
+			return strings.Join(notes, "; "), true, nil
+		} else if err != nil {
 			return "", false, err
 		}
 	}
-	opts := luascript.SimOptions{Vars: args.Vars, StopAfterErrors: args.StopAfterErrors, MaxTrace: args.MaxTrace}
+	limit := mcpLuaTestDefaultTime
+	if args.TimeLimit > 0 {
+		limit = time.Duration(args.TimeLimit * float64(time.Second))
+		if limit > mcpLuaTestMaxTime {
+			limit = mcpLuaTestMaxTime
+		}
+	}
+	opts := luascript.SimOptions{Vars: args.Vars, StopAfterErrors: args.StopAfterErrors, MaxTrace: args.MaxTrace,
+		Ctx: ctx, Deadline: time.Now().Add(limit)}
 	if opts.MaxTrace <= 0 {
 		opts.MaxTrace = mcpLuaTestDefaultTrace
 	}
@@ -179,6 +198,9 @@ func (s *Server) mcpLuaTestRecorded(sid int64, from, to storage.SQLiteTime, from
 		inputs = append(inputs, luascript.SimInput{Text: l.Text, At: l.At})
 		return nil
 	})
+	if errors.Is(err, storage.ErrLogIDsReused) {
+		return nil, []string{err.Error()}, errLuaTestInput
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -326,7 +348,7 @@ func formatLuaTest(name string, res luascript.SimResult, notes []string, loc *ti
 		for _, x := range e.Notes {
 			fmt.Fprintf(&b, "      %s\n", x)
 		}
-		if b.Len() > mcpLuaTestMaxText {
+		if b.Len() > mcpLuaMaxOutput-mcpLuaMaxFrame-mcpLuaTestMaxVars-1024 {
 			b.WriteString("  … trace cut: the result is too large; use max_trace or a smaller input\n")
 			break
 		}
@@ -336,10 +358,8 @@ func formatLuaTest(name string, res luascript.SimResult, notes []string, loc *ti
 	}
 	if len(res.Vars) > 0 {
 		vars, _ := json.Marshal(res.Vars)
-		b.WriteString("final vars: " + string(vars) + "\n")
+		b.WriteString("final vars: " + luascript.TruncateText(string(vars), mcpLuaTestMaxVars) + "\n")
 	}
-	if len(res.Frame) > 0 {
-		b.WriteString("final panels frame: " + string(res.Frame) + "\n")
-	}
-	return b.String()
+	b.WriteString(formatLuaFrame("final panels frame", res.Frame))
+	return mcpCapText(b.String(), mcpLuaMaxOutput)
 }

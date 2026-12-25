@@ -87,6 +87,7 @@ func mcpLuaToolSchemas(sessionIDProp map[string]any) []any {
 				"line_interval":     map[string]any{"type": "number", "minimum": 0, "description": "Seconds between lines without at (default 0.1)."},
 				"run_until":         map[string]any{"type": []string{"string", "number"}, "description": "Keep firing timers after the last line up to this time (ISO-8601 or seconds from the first line)."},
 				"stop_after_errors": map[string]any{"type": "integer", "minimum": 1, "description": "End the run after this many script errors."},
+				"time_limit":        map[string]any{"type": "number", "minimum": 1, "maximum": 120, "description": "Wall-clock seconds the whole run may take (default 20, max 120); the result says how far it got."},
 				"max_trace":         map[string]any{"type": "integer", "minimum": 1, "maximum": 2000, "description": "Trace entries to return (default 300)."},
 			}),
 		},
@@ -111,7 +112,7 @@ func (s *Server) mcpLuaCall(ctx context.Context, name string, raw json.RawMessag
 	case "mud_lua_help":
 		return luascript.APIReference, false, nil
 	case "mud_lua_test":
-		return s.mcpLuaTest(raw)
+		return s.mcpLuaTest(ctx, raw)
 	case "mud_lua_reload":
 		sid, err := s.mcpResolveSessionID(args.SessionID)
 		if err != nil {
@@ -122,7 +123,7 @@ func (s *Server) mcpLuaCall(ctx context.Context, name string, raw json.RawMessag
 			return fmt.Sprintf("Session %d is not connected: scripts run only in a connected session.", sid), true, nil
 		}
 		rep := sess.ReloadLua()
-		return formatLuaReport(rep, ""), rep.Error != "", nil
+		return formatLuaReport(rep, 0, ""), rep.Error != "", nil
 	case "mud_lua_status":
 		sid, err := s.mcpResolveSessionID(args.SessionID)
 		if err != nil {
@@ -244,7 +245,7 @@ func (s *Server) mcpLuaReloadProfile(pid int64, script string) (string, bool) {
 		}
 		reloaded++
 		rep := sess.ReloadLua()
-		b.WriteString(formatLuaReport(rep, script))
+		b.WriteString(formatLuaReport(rep, pid, script))
 		for _, st := range rep.Scripts {
 			if st.ProfileID == pid && (script == "" || st.Name == script) && (st.State == luascript.StateError || st.State == luascript.StateStopped) {
 				loadErr = true
@@ -259,7 +260,7 @@ func (s *Server) mcpLuaReloadProfile(pid int64, script string) (string, bool) {
 
 func formatScriptStatus(st luascript.ScriptStatus) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s [profile %d] mode=%s state=%s", st.Name, st.ProfileID, st.Mode, st.State)
+	fmt.Fprintf(&b, "%s [profile %d] mode=%s state=%s", st.Label, st.ProfileID, st.Mode, st.State)
 	if st.State != luascript.StateOff {
 		fmt.Fprintf(&b, " triggers=%d timers=%d commands=%d dry=%d echoes=%d gags=%d errors=%d timeouts=%d",
 			st.Triggers, st.Timers, st.Commands, st.DryCommands, st.Echoes, st.Gags, st.Errors, st.Timeouts)
@@ -280,9 +281,9 @@ func formatScriptStatus(st luascript.ScriptStatus) string {
 	return b.String()
 }
 
-// formatLuaReport describes a reload: the scripts (only script, when given)
-// and what their load reported.
-func formatLuaReport(rep session.LuaReport, script string) string {
+// formatLuaReport describes a reload: the scripts (only the script of
+// profile pid called script, when given) and what their load reported.
+func formatLuaReport(rep session.LuaReport, pid int64, script string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Session %d reloaded", rep.SessionID)
 	if rep.Error != "" {
@@ -293,52 +294,96 @@ func formatLuaReport(rep session.LuaReport, script string) string {
 	if len(rep.Scripts) == 0 {
 		b.WriteString("  (no scripts)\n")
 	}
+	mine := func(profileID int64, name string) bool {
+		return script == "" || (profileID == pid && name == script)
+	}
 	for _, st := range rep.Scripts {
-		if script != "" && st.Name != script {
-			continue
+		if mine(st.ProfileID, st.Name) {
+			b.WriteString("  " + formatScriptStatus(st) + "\n")
 		}
-		b.WriteString("  " + formatScriptStatus(st) + "\n")
 	}
 	for _, a := range rep.Load {
-		if script != "" && a.Script != script {
-			continue
-		}
-		if a.Kind == "load" {
+		if a.Kind == "load" || !mine(a.ProfileID, a.Name) {
 			continue
 		}
 		fmt.Fprintf(&b, "  load %s %s: %s\n", a.Script, a.Kind, a.Text)
 	}
-	return b.String()
+	return mcpCapText(b.String(), mcpLuaMaxOutput)
 }
 
+const (
+	// mcpLuaMaxOutput caps the text of one Lua tool result.
+	mcpLuaMaxOutput = 200 << 10
+	// mcpLuaMaxFrame caps a panels frame shown in a result.
+	mcpLuaMaxFrame = 64 << 10
+)
+
+// mcpCapText cuts a result to max bytes and says so.
+func mcpCapText(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return luascript.TruncateText(s, max) + "\n(output truncated)\n"
+}
+
+func formatLuaFrame(label string, frame []byte) string {
+	if len(frame) == 0 {
+		return ""
+	}
+	if len(frame) > mcpLuaMaxFrame {
+		return fmt.Sprintf("%s (%d bytes, first %d shown): %s\n", label, len(frame), mcpLuaMaxFrame, luascript.TruncateText(string(frame), mcpLuaMaxFrame))
+	}
+	return label + ": " + string(frame) + "\n"
+}
+
+// formatLuaStatus fits in mcpLuaMaxOutput: when the activity does not, the
+// entries shown stop early and the cursor returned is the last one shown, so
+// the next call continues from there.
 func formatLuaStatus(rep session.LuaReport, entries []session.LuaActivity, next, since int64, loc *time.Location) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Session %d Lua status. cursor=%d (pass since=%d next time)\n", rep.SessionID, next, next)
-	b.WriteString("scripts:\n")
+	var head strings.Builder
+	head.WriteString("scripts:\n")
 	if len(rep.Scripts) == 0 {
-		b.WriteString("  (no scripts running)\n")
+		head.WriteString("  (no scripts running)\n")
 	}
 	for _, st := range rep.Scripts {
-		b.WriteString("  " + formatScriptStatus(st) + "\n")
+		head.WriteString("  " + formatScriptStatus(st) + "\n")
 	}
+	frame := formatLuaFrame("panels frame", rep.Frame)
+	budget := mcpLuaMaxOutput - head.Len() - len(frame) - 512
+	var act strings.Builder
+	shown := 0
+	cursor := next
+	for i, e := range entries {
+		var line strings.Builder
+		fmt.Fprintf(&line, "  #%d %s %s %s %q", e.Seq, e.Time.In(loc).Format("15:04:05.000"), e.Script, e.Kind, e.Text)
+		if e.Cause != "" && e.Cause != "line" {
+			fmt.Fprintf(&line, " cause=%s", e.Cause)
+		}
+		if e.Line != "" {
+			fmt.Fprintf(&line, " <- line %q", e.Line)
+		}
+		line.WriteString("\n")
+		if act.Len()+line.Len() > budget {
+			cursor = entries[i-1].Seq
+			if i == 0 {
+				cursor = since
+			}
+			fmt.Fprintf(&act, "  … %d more entries not shown (output limit); call again with since=%d\n", len(entries)-i, cursor)
+			break
+		}
+		act.WriteString(line.String())
+		shown++
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Session %d Lua status. cursor=%d (pass since=%d next time)\n", rep.SessionID, cursor, cursor)
+	b.WriteString(head.String())
 	if since > 0 && len(entries) > 0 && entries[0].Seq > since+1 {
 		fmt.Fprintf(&b, "(%d older entries fell out of the 300-entry ring)\n", entries[0].Seq-since-1)
 	}
-	fmt.Fprintf(&b, "activity (%d since %d):\n", len(entries), since)
-	for _, e := range entries {
-		fmt.Fprintf(&b, "  #%d %s %s %s %q", e.Seq, e.Time.In(loc).Format("15:04:05.000"), e.Script, e.Kind, e.Text)
-		if e.Cause != "" && e.Cause != "line" {
-			fmt.Fprintf(&b, " cause=%s", e.Cause)
-		}
-		if e.Line != "" {
-			fmt.Fprintf(&b, " <- line %q", e.Line)
-		}
-		b.WriteString("\n")
-	}
-	if len(rep.Frame) > 0 {
-		b.WriteString("panels frame: " + string(rep.Frame) + "\n")
-	}
-	return b.String()
+	fmt.Fprintf(&b, "activity (%d of %d since %d shown):\n", shown, len(entries), since)
+	b.WriteString(act.String())
+	b.WriteString(frame)
+	return mcpCapText(b.String(), mcpLuaMaxOutput)
 }
 
 func (s *Server) mcpLuaList(sessionID, profileID int64) (string, bool, error) {

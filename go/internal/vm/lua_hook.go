@@ -11,14 +11,15 @@ import (
 // it never reaches the MUD.
 const ResultLua ResultKind = "lua"
 
-// LuaAliasResult is what a Lua alias asked for, for the VM to apply in place
-// of the typed statement.
+// LuaAliasResult is what script aliases asked for, for the VM to apply in
+// place of the typed statement.
 type LuaAliasResult struct {
 	// Commands are evaluated like typed input one level deeper (aliases,
 	// $vars, ; lists, # commands), so the expansion depth limit also bounds
 	// Lua alias -> send -> alias recursion.
 	Commands []string
-	// Echoes are local lines.
+	// Echoes are local lines (with handled false: what dry aliases would
+	// have done; the statement then goes on as if they did not exist).
 	Echoes []string
 	// Vars are #var writes; Protected limits them like an agent's line.
 	Vars      [][2]string
@@ -30,7 +31,9 @@ type LuaAliasResult struct {
 // through the preview function they are given.
 type LuaAliases interface {
 	HasLuaAlias(name string) bool
-	RunLuaAlias(name string, args []string, line string, preview func(string) []string) (LuaAliasResult, bool)
+	// RunLuaAlias runs the script aliases called name. handled: a live
+	// alias took the statement.
+	RunLuaAlias(name string, args []string, line string, preview func(string) []string) (res LuaAliasResult, handled bool)
 }
 
 // SetLuaAliases installs (or, with nil, removes) the Lua alias hook. A Lua
@@ -41,8 +44,9 @@ func (v *VM) SetLuaAliases(h LuaAliases) {
 	v.luaAliases = h
 }
 
-// runLuaAlias runs a Lua alias for a statement, if one is defined. Caller
-// holds mu.
+// runLuaAlias runs the script aliases for a statement. handled: a live alias
+// replaced it (results are its effects); otherwise results are only the
+// local lines of dry aliases. Caller holds mu.
 func (v *VM) runLuaAlias(cmd string, args []string, stmt string, depth int) ([]Result, bool) {
 	if v.luaAliases == nil {
 		return nil, false
@@ -53,11 +57,14 @@ func (v *VM) runLuaAlias(cmd string, args []string, stmt string, depth int) ([]R
 		}
 		return nil, false
 	}
-	res, ok := v.luaAliases.RunLuaAlias(cmd, args, stmt, v.previewLocked)
-	if !ok {
-		return nil, false
-	}
+	res, handled := v.luaAliases.RunLuaAlias(cmd, args, stmt, v.previewLocked)
 	var out []Result
+	for _, e := range res.Echoes {
+		out = append(out, Result{Text: e, Kind: ResultEcho, TargetBuffer: "main", Depth: depth})
+	}
+	if !handled {
+		return out, false
+	}
 	for _, kv := range res.Vars {
 		name := strings.TrimSpace(kv[0])
 		if err := storage.ValidateVariableName(name); err != nil {
@@ -74,9 +81,6 @@ func (v *VM) runLuaAlias(cmd string, args []string, stmt string, depth int) ([]R
 		}
 		// shown like a #var inside an alias: not on the input line
 		out = append(out, Result{Text: fmt.Sprintf("#variable {%s} = {%s}", name, kv[1]), Kind: ResultEcho, IsInternal: true, Depth: depth + 1, VariablesChanged: true})
-	}
-	for _, e := range res.Echoes {
-		out = append(out, Result{Text: e, Kind: ResultEcho, TargetBuffer: "main", Depth: depth})
 	}
 	if len(res.Commands) > 0 {
 		saved := v.protectedVar

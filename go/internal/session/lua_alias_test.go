@@ -154,8 +154,10 @@ createAlias("go", function(a) send("prep;north") end)`)
 	conn.buf.Reset()
 	sess.processLine("A shadow stirs")
 	sess.SendCommand("go", "input")
-	if got := conn.String(); got != "" {
-		t.Fatalf("dry reached the MUD: %q", got)
+	// the dry alias only reports: the typed "go" itself goes on to the MUD
+	// as if the alias did not exist; nothing the scripts would send does
+	if got := conn.String(); got != "go\n" {
+		t.Fatalf("MUD got %q, want only the typed go", got)
 	}
 	if _, ok := sess.vm.Variable("armed"); ok {
 		t.Fatal("the preview ran #var")

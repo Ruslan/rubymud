@@ -1,7 +1,9 @@
 package luascript
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -28,6 +30,10 @@ type SimOptions struct {
 	MaxTrace int
 	// CallBudget overrides the per-call time limit (tests).
 	CallBudget time.Duration
+	// Deadline (wall clock) and Ctx end the run early; the result says how
+	// far it got.
+	Deadline time.Time
+	Ctx      context.Context
 }
 
 // TraceEntry is one input (or timer, or the load) that produced something.
@@ -92,9 +98,19 @@ func Simulate(src Source, inputs []SimInput, opts SimOptions) SimResult {
 	}
 	clock := NewManualClock(start)
 	var frame []byte
+	interrupted := func() string {
+		if opts.Ctx != nil && opts.Ctx.Err() != nil {
+			return "the request was cancelled"
+		}
+		if !opts.Deadline.IsZero() && time.Now().After(opts.Deadline) {
+			return "the run's time limit was reached"
+		}
+		return ""
+	}
 	e := New(Options{
 		Clock:      clock,
 		CallBudget: opts.CallBudget,
+		Interrupt:  func() bool { return interrupted() != "" },
 		OnFrame:    func(f []byte) { frame = append(frame[:0], f...) },
 		GetVar:     func(name string) (string, bool) { v, ok := vars[name]; return v, ok },
 	})
@@ -164,6 +180,10 @@ func Simulate(src Source, inputs []SimInput, opts SimOptions) SimResult {
 
 	absorb(e.Load([]Source{src}), -1, "", start, "")
 	stop := func() bool {
+		if why := interrupted(); why != "" {
+			res.StoppedEarly = fmt.Sprintf("%s after %d of %d inputs (virtual time +%.3fs)", why, res.Processed, len(inputs), clock.Now().Sub(start).Seconds())
+			return true
+		}
 		if opts.StopAfterErrors > 0 && errorsSeen >= opts.StopAfterErrors {
 			res.StoppedEarly = "stop_after_errors reached"
 			return true
@@ -204,6 +224,7 @@ func Simulate(src Source, inputs []SimInput, opts SimOptions) SimResult {
 		if res.StoppedEarly == "" && opts.RunUntil.After(end) {
 			absorb(e.AdvanceTo(opts.RunUntil), -1, "", opts.RunUntil, "")
 			end = opts.RunUntil
+			stop()
 		}
 	}
 	absorb(e.FlushRender(), -1, "", end, "")

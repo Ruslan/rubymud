@@ -6,6 +6,7 @@ package storage
 // empty period.
 
 import (
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -281,6 +282,10 @@ func (s *Store) LogRangeBeforeAcrossArchives(sessionID int64, buffer string, bef
 	return out, set.report(), nil
 }
 
+// ErrLogIDsReused refuses an id-range read while some log ids are shared by
+// an archived line and a newer main-database line.
+var ErrLogIDsReused = errors.New("log ids are being renumbered after a log archive rotation; use a date range or try again later")
+
 // MudLine is one line of server output, for replaying a stretch of a session
 // through a script (mud_lua_test).
 type MudLine struct {
@@ -301,6 +306,12 @@ const mudReplaySQL = "source_type = 'mud' AND (source_id IS NULL OR source_id NO
 // in time order, archives included, at most limit lines (0: no limit).
 // truncated reports that the limit cut the range.
 func (s *Store) StreamMudLines(sessionID int64, from, to SQLiteTime, fromID, toID int64, limit int, fn func(MudLine) error) (report ArchiveReadReport, truncated bool, err error) {
+	if (fromID > 0 || toID > 0) && s.logIDsReused.Load() {
+		// Until healReusedLogIDs has renumbered them, some main-database
+		// lines share ids with archived ones: an id range could mix two
+		// different stretches of the log.
+		return report, false, ErrLogIDsReused
+	}
 	n := 0
 	report, err = s.forEachLogSourceInRange(from, to, func(src logSource) (bool, error) {
 		if limit > 0 && n >= limit {

@@ -16,7 +16,7 @@ pending timers.
 | mode | what happens |
 |---|---|
 | `off`  | not loaded |
-| `dry`  | runs on the live stream (triggers, aliases, timers), but `send()` and `setVar()` are only recorded as `dry_command` and printed as `[lua dry] <script> would send: cmd => expansion`. The expansion is what typed input would make of the command (aliases, `$variables`, `;` lists, speedwalk), computed without running anything: `#` client commands and script aliases in it are listed as "not run". `gag()` is recorded but the line stays visible. Panels and `echo()` work. |
+| `dry`  | runs on the live stream (triggers, aliases, timers), but `send()` and `setVar()` are only recorded as `dry_command` and printed as `[lua dry] <script> would send: cmd => expansion`. The expansion is what typed input would make of the command (aliases, `$variables`, `;` lists, speedwalk), computed without running anything: `#` client commands and script aliases in it are listed as "not run". `gag()` is recorded but the line stays visible. A dry `setVar` is seen only by the same script's `getVar` during the same handler run, never by other scripts or the VM. A dry alias never takes the typed statement: its would-be sends are recorded and the statement goes on to VM aliases and the MUD exactly as if the alias did not exist. Panels and `echo()` work. |
 | `live` | acts |
 
 A new script saved through MCP is `dry` unless a mode is given. Recommended
@@ -33,6 +33,16 @@ The handler runs for every MUD line the pattern matches (the plain text, ANSI
 colours stripped). Lines hidden by a `#gag` rule never reach Lua. Lua runs
 after the VM's triggers are matched and before the line is stored and shown,
 so the VM trigger actions of the same line run after the Lua handler.
+
+For example, with a VM trigger `#action {^HP %1} {#var hp %1}` and a script
+
+```lua
+createTrigger("^HP %1", function(v) echo("old " .. tostring(getVar("hp")) .. ", new " .. v[1]) end)
+```
+
+the line `HP 120` (after `HP 90`) prints `old 90, new 120`: the script sees the
+line before the VM trigger stored the new value. Use the capture (`v[1]`), or
+read `$hp` on a later line or in a timer.
 
 `v[1]`, `v[2]`, … are the captures, `v[0]` the whole match, `v.line` the whole
 line, and `v:getParameter(n)` is `v[n]`.
@@ -68,7 +78,9 @@ be one word, not starting with `#`.
 
 Order: an enabled VM alias (`#alias`, Settings) with the same name wins; the
 script alias runs only when no VM alias of that name exists (a warning is
-printed at load when a VM alias hides one). Among scripts the first loaded wins.
+printed at load when a VM alias hides one). Among scripts the first loaded
+live one wins; dry scripts' aliases of that name before it also run, but only
+record what they would send.
 The alias replaces the typed statement: what it `send()`s is expanded like typed
 input one level deeper, so `mk x;look` works, a script alias may call VM
 aliases and VM aliases may call it. The VM's expansion depth limit (10) also
@@ -96,7 +108,8 @@ and `send()`.
 
 Every command, echo, gag, variable write and error is recorded in the session's
 Lua activity log (`mud_lua_status`) with the script, the cause and the MUD line
-that caused it.
+that caused it. When two active profiles have a script of the same name, both
+are shown as `name@profile`.
 
 ## Variables
 
@@ -188,15 +201,29 @@ Levels: `good`, `warn`, `bad`, `info` (the theme picks the colours).
 
 ## Limits
 
-- **Time limit**: every call into Lua (a trigger handler, timer, watcher,
-  render) may run 50 ms, loading a script 500 ms. A script over the limit is
-  aborted with the error `time limit exceeded`; after 3 such hits in a row it
-  is stopped (`stopped` in the status, its handlers and panels removed) until
-  the next reload. Long Go-side calls (a huge `string.rep`) are not
-  interruptible: keep work small.
+- **Time limit**: every call into Lua (a trigger handler, alias, timer,
+  watcher, render) may run 50 ms, loading a script 500 ms. A script over the
+  limit is aborted with the error `time limit exceeded`. The pattern
+  functions (`string.find`, `match`, `gmatch`, `gsub`) obey the limit too and
+  also stop after 20 million matcher steps (`pattern/input too complex`).
+- **Memory**: one call may allocate at most 256 MB (a `s = s .. s` loop stops
+  with `memory limit exceeded`). `string.rep`, `string.gsub`, `string.format`
+  and `table.concat` refuse results over 1 MB, and `string.format` refuses
+  widths or precisions over 99. What a script keeps between calls (globals,
+  `state{}`/`store()` tables, handlers) is estimated every few seconds; over
+  200 000 values or 64 MB the script is stopped.
+- **Stops**: after 3 time or memory limit hits in a row the script is stopped
+  (`stopped` in the status, its handlers, timers and panels removed) until the
+  next reload. A call that still has not returned 750 ms after its limit
+  (stuck in a library call) is abandoned: the script is stopped as `hung` and
+  the session goes on without waiting for it. A timer that re-arms itself
+  with no delay more than 10 000 times at one instant stops its script
+  (`timer storm`).
 - **Commands**: at most 10 `send()` per second per script, bursts up to 20;
   the excess is dropped and reported as an error. `echo()`: 20 per second,
-  bursts up to 50.
+  bursts up to 50. A command or a `setVar` value may be at most 4096 bytes; an
+  echo or error text over 16 KB is cut. Activity log entries keep 2 KB of
+  text.
 - Recursion depth is limited (deep recursion is an error, not a crash).
 - Repeated identical errors are printed at most once every 2 seconds per
   script (all are still in the activity log).
@@ -223,7 +250,9 @@ entry ids; only server output, never your own commands or echoes). Lines with
 `input: true` are typed by the player and run script aliases (in a test there
 is no VM: an alias's `send()` is captured as written, not expanded). The result lists
 every line or timer that made the script do something, totals, errors, final
-variables and the final panels frame. `vars` seeds `getVar()`.
+variables and the final panels frame. `vars` seeds `getVar()`. The whole run
+may take `time_limit` seconds of wall-clock time (default 20, max 120); a run
+cut short says how far it got.
 
 ## Worked example
 

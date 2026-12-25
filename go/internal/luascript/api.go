@@ -11,6 +11,9 @@ import (
 	lua "github.com/yuin/gopher-lua"
 )
 
+// MaxCommandLength caps one send() command and one setVar() value.
+const MaxCommandLength = 4096
+
 // removedGlobals are the base-library functions a script must not have: file
 // and module loading, chunk loading from strings (bytecode included),
 // environment tricks, the collector and gopher-lua's debug printer.
@@ -43,7 +46,11 @@ func newSandbox(e *Engine, sc *script) *lua.LState {
 		L.SetGlobal(name, lua.LNil)
 	}
 	installClockOS(e, L)
+	installBoundedStringLib(L)
 	installAPI(e, sc, L)
+	for name, fn := range e.opts.testGlobals {
+		L.SetGlobal(name, L.NewFunction(fn))
+	}
 	return L
 }
 
@@ -100,7 +107,18 @@ func installAPI(e *Engine, sc *script, L *lua.LState) {
 	paramMeta.RawSetString("__index", paramIdx)
 	sc.paramMeta = paramMeta
 
-	set := func(name string, fn lua.LGFunction) { L.SetGlobal(name, L.NewFunction(fn)) }
+	// Every API function runs under the script's apiMu and refuses to run
+	// for an abandoned script (worker.go).
+	set := func(name string, fn lua.LGFunction) {
+		L.SetGlobal(name, L.NewFunction(func(L *lua.LState) int {
+			sc.apiMu.Lock()
+			defer sc.apiMu.Unlock()
+			if sc.abandoned {
+				L.RaiseError("%v", errAbandoned)
+			}
+			return fn(L)
+		}))
+	}
 
 	set("state", func(L *lua.LState) int {
 		if t, ok := L.Get(1).(*lua.LTable); ok {
@@ -148,6 +166,10 @@ func installAPI(e *Engine, sc *script, L *lua.LState) {
 	set("send", func(L *lua.LState) int {
 		text := L.CheckString(1)
 		for _, cmd := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+			if len(cmd) > MaxCommandLength {
+				e.errorf(sc, "send: a command longer than %d bytes was dropped", MaxCommandLength)
+				continue
+			}
 			if !sc.cmds.take(e.clock.Now()) {
 				e.errorf(sc, "rate limit: send(%q) dropped (at most %g commands/s, burst %d)", cmd, e.opts.CommandRate, e.opts.CommandBurst)
 				continue
@@ -250,6 +272,12 @@ func installAPI(e *Engine, sc *script, L *lua.LState) {
 	})
 	set("getVar", func(L *lua.LState) int {
 		name := L.CheckString(1)
+		if sc.dryBatch == e.batch {
+			if v, ok := sc.dryVars[name]; ok {
+				L.Push(lua.LString(v))
+				return 1
+			}
+		}
 		if v, ok := e.pendingVars[name]; ok {
 			L.Push(lua.LString(v))
 			return 1
@@ -273,16 +301,25 @@ func installAPI(e *Engine, sc *script, L *lua.LState) {
 			L.RaiseError("setVar %q: the value must not be nil", name)
 		}
 		value := lua.LVAsString(val)
-		if e.pendingVars == nil {
-			e.pendingVars = map[string]string{}
+		if len(value) > MaxCommandLength {
+			L.RaiseError("setVar %q: the value is longer than %d bytes", name, MaxCommandLength)
 		}
-		e.pendingVars[name] = value
 		if sc.src.Mode == ModeDry {
+			// Visible to this script only, for this handler run: a dry
+			// write must never reach live scripts or the VM.
+			if sc.dryBatch != e.batch {
+				sc.dryVars, sc.dryBatch = map[string]string{}, e.batch
+			}
+			sc.dryVars[name] = value
 			sc.stats.DryCommands++
 			e.add(sc, KindDryCommand, fmt.Sprintf("setVar(%s, %s)", name, value), false)
 			return 0
 		}
-		e.out.Vars = append(e.out.Vars, VarSet{Script: sc.src.Name, Name: name, Value: value})
+		if e.pendingVars == nil {
+			e.pendingVars = map[string]string{}
+		}
+		e.pendingVars[name] = value
+		e.out.Vars = append(e.out.Vars, VarSet{Script: sc.src.label(), Name: name, Value: value})
 		e.add(sc, KindVar, name+" = "+value, false)
 		return 0
 	})

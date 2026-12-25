@@ -1,6 +1,7 @@
 package luascript
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -90,5 +91,41 @@ func TestSimulateLoadError(t *testing.T) {
 	res := Simulate(Source{Name: "x", Code: "local a = nil; a.b = 1"}, []SimInput{{Text: "l", At: t0}}, SimOptions{})
 	if res.Processed != 0 || res.Status.State != StateError || len(res.Trace) != 1 || len(res.Trace[0].Errors) != 1 {
 		t.Fatalf("got %+v", res)
+	}
+}
+
+func TestSimulateDeadlineAndCancel(t *testing.T) {
+	src := Source{Name: "slow", Code: `createTrigger("x", function() local n = 0 for i = 1, 2000000 do n = n + i end end)`}
+	in := make([]SimInput, 200)
+	for i := range in {
+		in[i] = SimInput{Text: "x", At: t0.Add(time.Duration(i) * time.Second)}
+	}
+	started := time.Now()
+	res := Simulate(src, in, SimOptions{Deadline: time.Now().Add(150 * time.Millisecond), CallBudget: time.Second})
+	if time.Since(started) > 2*time.Second || res.Processed >= len(in) || !strings.Contains(res.StoppedEarly, "time limit was reached after") {
+		t.Fatalf("deadline: processed %d, %q, took %v", res.Processed, res.StoppedEarly, time.Since(started))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	res = Simulate(src, in, SimOptions{Ctx: ctx})
+	if res.Processed != 0 || !strings.Contains(res.StoppedEarly, "cancelled") {
+		t.Fatalf("cancel: %+v", res.StoppedEarly)
+	}
+}
+
+func TestSimulateReportsATimerStorm(t *testing.T) {
+	src := Source{Name: "storm", Code: `local function again() after(0, again) end
+createTrigger("go", function() after(0, again) end)`}
+	res := Simulate(src, []SimInput{{Text: "go", At: t0}, {Text: "later", At: t0.Add(time.Second)}}, SimOptions{})
+	found := false
+	for _, e := range res.Trace {
+		for _, n := range e.Notes {
+			if strings.Contains(n, "timer storm") {
+				found = true
+			}
+		}
+	}
+	if !found || res.Status.State != StateStopped {
+		t.Fatalf("storm not reported: %+v", res)
 	}
 }

@@ -19,16 +19,24 @@ import (
 // development override, every *.lua file of MUDHOST_LUA_DIR (mode live).
 // ReloadLua rebuilds the engine without restarting the session.
 
-const luaActivityCap = 300
+const (
+	luaActivityCap = 300
+	// luaActivityTextMax caps an entry's text and line.
+	luaActivityTextMax = 2048
+)
 
 // LuaActivity is one entry of the session's Lua activity log.
 type LuaActivity struct {
-	Seq    int64     `json:"seq"`
-	Time   time.Time `json:"time"`
-	Script string    `json:"script"`
-	Kind   string    `json:"kind"`
-	Text   string    `json:"text"`
-	Cause  string    `json:"cause,omitempty"`
+	Seq  int64     `json:"seq"`
+	Time time.Time `json:"time"`
+	// Script is the display label (name, or name@profile when ambiguous);
+	// Name and ProfileID identify the script.
+	Script    string `json:"script"`
+	Name      string `json:"name,omitempty"`
+	ProfileID int64  `json:"profile_id,omitempty"`
+	Kind      string `json:"kind"`
+	Text      string `json:"text"`
+	Cause     string `json:"cause,omitempty"`
 	// Line is the MUD line (or typed line) that caused it.
 	Line string `json:"line,omitempty"`
 }
@@ -110,6 +118,24 @@ func (s *Session) luaSources() ([]luascript.Source, error) {
 		}
 		out = append(out, files...)
 	}
+	// The same name in two profiles: label both name@profile.
+	count := map[string]int{}
+	for _, src := range out {
+		count[src.Name]++
+	}
+	for i, src := range out {
+		if count[src.Name] < 2 {
+			continue
+		}
+		owner := "dev"
+		if src.ProfileID != 0 {
+			owner = fmt.Sprintf("profile%d", src.ProfileID)
+			if p, err := s.store.GetProfile(src.ProfileID); err == nil && p.Name != "" {
+				owner = p.Name
+			}
+		}
+		out[i].Label = src.Name + "@" + owner
+	}
 	return out, nil
 }
 
@@ -131,41 +157,57 @@ func (s *Session) ReloadLua() LuaReport {
 		log.Printf("lua: list scripts: %v", err)
 		return report
 	}
-	old := s.lua.Load()
 	if len(srcs) == 0 {
-		s.lua.Store(nil)
-		if old != nil {
+		if old := s.swapLua(nil); old != nil {
 			old.Close()
 			s.broadcastMsg(ServerMsg{Type: "script_panels", Panels: json.RawMessage(`{"panels":[]}`)})
 		}
 		return report
 	}
+	// The new engine loads completely while the old one keeps serving the
+	// line path and typed input; only then are they swapped.
+	published := make(chan struct{})
 	var engine *luascript.Engine
-	engine = luascript.New(luascript.Options{
+	opts := luascript.Options{
 		RealTimers: true,
 		OnFrame: func(frame []byte) {
-			// Only the current engine draws: a frame rendered while the
-			// engine is replaced must not overwrite the new one.
-			if cur := s.lua.Load(); cur == nil || cur == engine {
+			// Only the current engine draws (its first frame is sent
+			// after the swap).
+			if s.lua.Load() == engine {
 				s.broadcastMsg(ServerMsg{Type: "script_panels", Panels: json.RawMessage(append([]byte(nil), frame...))})
 			}
 		},
 		OnAsync: func(out luascript.Output) {
+			<-published // a timer may fire before the swap; no lock is held here
 			if s.lua.Load() == engine {
 				s.applyLuaAsync(out)
 			}
 		},
 		GetVar: s.luaGetVar,
-	})
-	// Publish first so the first frame (rendered by Load) is broadcast.
-	s.lua.Store(engine)
-	if old != nil {
-		old.Close()
 	}
+	if s.luaTestOptions != nil {
+		s.luaTestOptions(&opts)
+	}
+	engine = luascript.New(opts)
+	out := engine.Load(srcs)
 	if s.vm != nil {
 		s.vm.SetLuaAliases(s)
 	}
-	out := engine.Load(srcs)
+	s.luaMu.Lock()
+	closed := s.luaClosed
+	s.luaMu.Unlock()
+	if closed {
+		close(published)
+		engine.Close()
+		report.Error = "session closed"
+		return report
+	}
+	old := s.swapLua(engine)
+	close(published)
+	if old != nil {
+		old.Close()
+	}
+	s.broadcastMsg(ServerMsg{Type: "script_panels", Panels: json.RawMessage(engine.Frame())})
 	before := s.luaLog().nextSeqSnapshot()
 	s.applyLuaAsync(out)
 	s.warnShadowedAliases(engine)
@@ -173,6 +215,10 @@ func (s *Session) ReloadLua() LuaReport {
 	report.Scripts = engine.Status()
 	report.Frame = json.RawMessage(engine.Frame())
 	return report
+}
+
+func (s *Session) swapLua(e *luascript.Engine) *luascript.Engine {
+	return s.lua.Swap(e)
 }
 
 func (l *luaActivityLog) nextSeqSnapshot() int64 {
@@ -206,8 +252,10 @@ func (s *Session) recordLua(out luascript.Output, line string) {
 		return
 	}
 	lg := s.luaLog()
+	line = luascript.TruncateText(line, luaActivityTextMax)
 	for _, a := range out.Actions {
-		lg.add(LuaActivity{Time: a.At, Script: a.Script, Kind: string(a.Kind), Text: a.Text, Cause: a.Cause, Line: line})
+		lg.add(LuaActivity{Time: a.At, Script: a.Script, Name: a.Name, ProfileID: a.ProfileID, Kind: string(a.Kind),
+			Text: luascript.TruncateText(a.Text, luaActivityTextMax), Cause: a.Cause, Line: line})
 	}
 }
 
@@ -260,7 +308,7 @@ func (s *Session) applyLuaVars(out luascript.Output, line string) bool {
 
 // luaRefuse reports a host-side refusal of a script's request.
 func (s *Session) luaRefuse(script, line, text string) {
-	s.luaLog().add(LuaActivity{Time: time.Now(), Script: script, Kind: string(luascript.KindError), Text: text, Line: line})
+	s.luaLog().add(LuaActivity{Time: time.Now(), Script: script, Kind: string(luascript.KindError), Text: text, Line: luascript.TruncateText(line, luaActivityTextMax)})
 	s.BroadcastResult(vm.Result{Text: fmt.Sprintf("\x1b[31m[lua] %s: %s\x1b[0m", script, text), Kind: vm.ResultEcho})
 }
 
@@ -378,8 +426,8 @@ func (s *Session) RunLuaAlias(name string, args []string, line string, preview f
 	if e == nil {
 		return vm.LuaAliasResult{}, false
 	}
-	out, ok := e.RunAlias(name, args, line)
-	if !ok {
+	out, handled := e.RunAlias(name, args, line)
+	if len(out.Actions) == 0 && !handled {
 		return vm.LuaAliasResult{}, false
 	}
 	expandLuaDry(&out, preview)
@@ -392,6 +440,10 @@ func (s *Session) RunLuaAlias(name string, args []string, line string, preview f
 		if a.Kind == luascript.KindCommand {
 			res.Commands = append(res.Commands, a.Text)
 		}
+	}
+	if !handled {
+		// only dry aliases ran: the statement goes on to the VM and the MUD
+		return vm.LuaAliasResult{Echoes: res.Echoes}, false
 	}
 	for _, v := range out.Vars {
 		res.Vars = append(res.Vars, [2]string{v.Name, v.Value})
@@ -494,15 +546,16 @@ func (s *Session) warnShadowedAliases(engine *luascript.Engine) {
 // luaGagOverlay hides a line a script gagged, the way a #gag rule's overlay
 // does (stored, never shown).
 func luaGagOverlay(out luascript.Output) storage.LogOverlay {
-	script := ""
+	var gagger luascript.Action
 	for _, a := range out.Actions {
 		if a.Kind == luascript.KindGag {
-			script = a.Script
+			gagger = a
 			break
 		}
 	}
-	payload, _ := json.Marshal(map[string]string{"script": script})
-	return storage.LogOverlay{OverlayType: "gag", Layer: 0, PayloadJSON: string(payload), SourceType: "lua_script", SourceID: script}
+	payload, _ := json.Marshal(map[string]any{"script": gagger.Name, "profile_id": gagger.ProfileID})
+	return storage.LogOverlay{OverlayType: "gag", Layer: 0, PayloadJSON: string(payload), SourceType: "lua_script",
+		SourceID: fmt.Sprintf("%d:%s", gagger.ProfileID, gagger.Name)}
 }
 
 // ScriptPanelsFrame is the last Lua panel frame, replayed to a browser that
@@ -519,9 +572,12 @@ func (s *Session) ScriptPanelsFrame() (ServerMsg, bool) {
 	return ServerMsg{Type: "script_panels", Panels: json.RawMessage(frame)}, true
 }
 
+// closeLua stops the scripts without waiting for a reload in progress (that
+// reload sees luaClosed and discards its engine).
 func (s *Session) closeLua() {
-	s.luaReloadMu.Lock()
-	defer s.luaReloadMu.Unlock()
+	s.luaMu.Lock()
+	s.luaClosed = true
+	s.luaMu.Unlock()
 	if e := s.lua.Swap(nil); e != nil {
 		e.Close()
 	}

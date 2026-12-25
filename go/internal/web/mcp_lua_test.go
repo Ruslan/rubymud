@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func luaArgs(t *testing.T, v map[string]any) string {
@@ -94,7 +95,7 @@ func TestMCPLuaStatusCursor(t *testing.T) {
 	var cursor int64
 	fmt.Sscanf(first[strings.Index(first, "cursor=")+len("cursor="):], "%d", &cursor)
 	again := toolText(t, callTool(t, s, "mud_lua_status", fmt.Sprintf(`{"session_id":%d,"since":%d}`, sid, cursor)))
-	if strings.Contains(again, `"hello"`) || !strings.Contains(again, "activity (0 since") {
+	if strings.Contains(again, `"hello"`) || !strings.Contains(again, "activity (0 of 0 since") {
 		t.Fatalf("since cursor: %s", again)
 	}
 }
@@ -167,5 +168,75 @@ func TestMCPLuaTestSavedScriptAndErrors(t *testing.T) {
 		"lines": []string{"x", "x", "x"}, "stop_after_errors": 1}))
 	if text := toolText(t, res); !strings.Contains(text, "ERROR: ") || !strings.Contains(text, "bad thing") || !strings.Contains(text, "stopped early") || !strings.Contains(text, "1 input line(s)") {
 		t.Fatalf("errors: %s", text)
+	}
+}
+
+func TestMCPLuaStatusIsCappedAndContinues(t *testing.T) {
+	s, sess := setupMcpTestServer(t)
+	sid := sess.SessionID()
+	// 300 rate-limit errors with long texts, at load
+	src := `for i = 1, 320 do send(string.rep("x", 3000)) end`
+	callTool(t, s, "mud_lua_put", luaArgs(t, map[string]any{"session_id": sid, "name": "loud", "source": src, "mode": "live"}))
+	first := toolText(t, callTool(t, s, "mud_lua_status", fmt.Sprintf(`{"session_id":%d}`, sid)))
+	if len(first) > mcpLuaMaxOutput+64 || !strings.Contains(first, "more entries not shown") || !strings.Contains(first, "bytes truncated") {
+		t.Fatalf("status not capped (%d bytes): %.300s", len(first), first)
+	}
+	var cursor int64
+	fmt.Sscanf(first[strings.Index(first, "cursor=")+len("cursor="):], "%d", &cursor)
+	second := toolText(t, callTool(t, s, "mud_lua_status", fmt.Sprintf(`{"session_id":%d,"since":%d}`, sid, cursor)))
+	if !strings.Contains(second, fmt.Sprintf("#%d ", cursor+1)) {
+		t.Fatalf("the next call does not continue at %d: %.300s", cursor+1, second)
+	}
+}
+
+func TestMCPLuaTestCapsAndTimeLimit(t *testing.T) {
+	s, _ := setupMcpTestServer(t)
+	res := callTool(t, s, "mud_lua_test", luaArgs(t, map[string]any{
+		"source": `panel("Big", function() return lines{ string.rep("x", 200000) } end)
+createTrigger("x", function() setVar("big", string.rep("y", 4000)) end)`,
+		"lines": []string{"x"}}))
+	text := toolText(t, res)
+	if len(text) > mcpLuaMaxOutput+64 || !strings.Contains(text, "final panels frame (") || !strings.Contains(text, "first 65536 shown") {
+		t.Fatalf("frame not capped (%d bytes): %.400s", len(text), text)
+	}
+	lines := make([]string, 4000)
+	for i := range lines {
+		lines[i] = "x"
+	}
+	started := time.Now()
+	res = callTool(t, s, "mud_lua_test", luaArgs(t, map[string]any{
+		"source": `createTrigger("x", function() local n = 0 for i = 1, 20000 do n = n + i end end)`,
+		"lines":  lines, "time_limit": 1}))
+	text = toolText(t, res)
+	if time.Since(started) > 5*time.Second || !strings.Contains(text, "stopped early: the run's time limit was reached after") {
+		t.Fatalf("time limit (took %v): %.400s", time.Since(started), text)
+	}
+}
+
+// The same script name in two active profiles: reports and the activity log
+// tell them apart.
+func TestMCPLuaSameNameInTwoProfiles(t *testing.T) {
+	s, sess := setupMcpTestServer(t)
+	sid := sess.SessionID()
+	primary, err := s.store.GetPrimaryProfileID(sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := s.store.CreateProfile("Shared", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.AddProfileToSession(sid, base.ID, -1); err != nil {
+		t.Fatal(err)
+	}
+	callTool(t, s, "mud_lua_put", luaArgs(t, map[string]any{"session_id": sid, "profile_id": base.ID, "name": "dup", "source": `echo("from shared")`, "mode": "live"}))
+	res := callTool(t, s, "mud_lua_put", luaArgs(t, map[string]any{"session_id": sid, "profile_id": primary, "name": "dup", "source": `local x = nil; x.y = 1`, "mode": "live"}))
+	text := toolText(t, res)
+	if res["isError"] != true || strings.Count(text, "[profile") != 1 || !strings.Contains(text, fmt.Sprintf("@")) {
+		t.Fatalf("put report should show only the primary's dup: %s", text)
+	}
+	status := toolText(t, callTool(t, s, "mud_lua_status", fmt.Sprintf(`{"session_id":%d}`, sid)))
+	if !strings.Contains(status, "dup@Shared") || !strings.Contains(status, `dup@Shared echo "from shared"`) {
+		t.Fatalf("labels: %s", status)
 	}
 }
