@@ -200,6 +200,10 @@ export interface MapperSpecExits {
 export interface MapperSpecBlock {
   stops: MapperBlockStop[];
   max_lines: number;
+  /** End the description at the first run of this many blank lines (contents follow). */
+  desc_blank_run?: number;
+  /** End the description at a body line opened by one of these SGR parameter lists. */
+  content_sgr?: string[];
 }
 
 export interface MapperSpecStrip {
@@ -213,6 +217,8 @@ export interface MapperSpecHeader {
   rule: MapperHeaderRule;
   column_run?: number;
   ansi_start?: string;
+  /** ansi_delimited only: the line must START with the SGR; the name may run to end of line. */
+  ansi_line_start?: boolean;
 }
 
 export type MapperScanDirection = 'N' | 'E' | 'S' | 'W' | 'U' | 'D';

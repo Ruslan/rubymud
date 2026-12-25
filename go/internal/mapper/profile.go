@@ -169,6 +169,23 @@ type BlockSpec struct {
 	// MaxLines bounds the accumulator's ring and therefore every block. It is
 	// ALWAYS applied — see StopMaxLines.
 	MaxLines int `json:"max_lines"`
+	// DescBlankRun, when > 0, ends the room DESCRIPTION at the first run of at
+	// least this many consecutive blank lines after the room name: what follows
+	// (objects, creatures, players — the room's contents) is part of the block
+	// but not of the description, so it never reaches the fingerprint. It exists
+	// for servers that print the exits line AFTER the contents (Alter Aeon:
+	// description, two blank lines, contents, exits), where no backward stop can
+	// separate the two. A shorter run (a single blank line inside a long
+	// description) is skipped, as blank lines always are. Zero (absent, as in
+	// every format stored before the field existed) keeps the whole body as the
+	// description. It needs a block that can hold blank lines, i.e. no StopBlank.
+	DescBlankRun int `json:"desc_blank_run,omitempty"`
+	// ContentSGR, when set, also ends the description at the first body line
+	// whose LEADING ANSI SGR sequences include one of these parameter lists
+	// ("35", "1;36"): the colour a server gives its object and creature lines.
+	// It covers a room whose contents follow the description without the blank
+	// lines DescBlankRun waits for. Compared exactly, against the raw line only.
+	ContentSGR []string `json:"content_sgr,omitempty"`
 }
 
 // HeaderSpec describes how the room name is located inside a block.
@@ -180,6 +197,13 @@ type HeaderSpec struct {
 	// ANSIStart is the SGR parameter list without CSI and the final m, for
 	// example "1;36" or "38;5;45". Used only by HeaderANSIDelimited.
 	ANSIStart string `json:"ansi_start,omitempty"`
+	// ANSILineStart narrows HeaderANSIDelimited to a line that BEGINS with the
+	// start sequence, and lets the name run to the end of the line when no
+	// escape follows it (Alter Aeon prints "\x1b[1mRoom name" and resets on the
+	// next line). The same colour inside a line — a bold word in an object
+	// line — is then never a room name. False (absent) keeps the original rule:
+	// anywhere in the line, closed by the next escape.
+	ANSILineStart bool `json:"ansi_line_start,omitempty"`
 }
 
 // ScanDirectionSpec identifies one server-authored line in the response to a
@@ -368,6 +392,9 @@ func (s ProfileSpec) clone() ProfileSpec {
 	if s.Block.Stops != nil {
 		out.Block.Stops = append([]BlockStop(nil), s.Block.Stops...)
 	}
+	if s.Block.ContentSGR != nil {
+		out.Block.ContentSGR = append([]string(nil), s.Block.ContentSGR...)
+	}
 	if s.Scan != nil {
 		scan := *s.Scan
 		scan.Directions = append([]ScanDirectionSpec(nil), s.Scan.Directions...)
@@ -413,8 +440,12 @@ type Profile struct {
 
 	stopBlank  bool
 	stopPrompt bool
-	scan       *ScanConfig
-	obscured   []string
+	// descBlankRun / contentSGR end the description inside the block (see
+	// BlockSpec); both zero for every format that does not ask for it.
+	descBlankRun int
+	contentSGR   map[string]bool
+	scan         *ScanConfig
+	obscured     []string
 	// looks holds LookCommands lowercased; nil when the format names none.
 	looks map[string]bool
 	// moves is the compiled MoveCommands, defaultMoves when the spec has none.
@@ -618,6 +649,33 @@ func Compile(spec ProfileSpec) (Profile, error) {
 	if spec.Block.MaxLines <= 0 {
 		return fail("block max_lines must be > 0, got %d", spec.Block.MaxLines)
 	}
+	if n := spec.Block.DescBlankRun; n != 0 {
+		if n < 1 || n > maxDescBlankRun {
+			return fail("block desc_blank_run must be between 1 and %d, got %d", maxDescBlankRun, n)
+		}
+		if p.stopBlank {
+			// The blank stop ends the backward scan at the first blank line, so a
+			// run of blank lines can never be inside the block: the rule would be
+			// silently dead.
+			return fail("block desc_blank_run needs a block that can contain blank lines; remove the %q stop", StopBlank)
+		}
+		p.descBlankRun = n
+	}
+	if len(spec.Block.ContentSGR) > maxContentSGR {
+		return fail("at most %d content SGR sequences are allowed", maxContentSGR)
+	}
+	for _, sgr := range spec.Block.ContentSGR {
+		if !validSGRParams(sgr) {
+			return fail("content SGR %q must contain only SGR parameters such as %q", sgr, "35")
+		}
+		if p.contentSGR[sgr] {
+			return fail("duplicate content SGR %q", sgr)
+		}
+		if p.contentSGR == nil {
+			p.contentSGR = make(map[string]bool, len(spec.Block.ContentSGR))
+		}
+		p.contentSGR[sgr] = true
+	}
 
 	// Exact phrases only. This is intentionally not regex-driven: an obscured
 	// room is a safety boundary, so a broad user expression must not suppress
@@ -807,9 +865,18 @@ func Compile(spec ProfileSpec) (Profile, error) {
 	default:
 		return fail("unknown header rule %q", spec.Header.Rule)
 	}
+	if spec.Header.ANSILineStart && spec.Header.Rule != HeaderANSIDelimited {
+		return fail("header ansi_line_start needs the %q rule", HeaderANSIDelimited)
+	}
 
 	return p, nil
 }
+
+// Bounds of the description-end rules (BlockSpec.DescBlankRun, ContentSGR).
+const (
+	maxDescBlankRun = 8
+	maxContentSGR   = 8
+)
 
 // refusalNonMatchProbes are lines no refusal pattern may match. They are chosen
 // to be impossible as real refusals on any mud: a lone letter, the same letter
@@ -1243,6 +1310,22 @@ func (p *Profile) selectHeader(block []bufferedLine) (name string, bodyStart int
 		}
 		return "", 0, false, false
 	case HeaderANSIDelimited:
+		if p.spec.Header.ANSILineStart {
+			for i, l := range block {
+				raw := strings.TrimLeft(l.raw, " \r")
+				if !strings.HasPrefix(raw, p.ansiHeaderPrefix) {
+					continue
+				}
+				remaining := raw[len(p.ansiHeaderPrefix):]
+				if end := strings.IndexByte(remaining, '\x1b'); end >= 0 {
+					remaining = remaining[:end]
+				}
+				if name := strings.TrimSpace(remaining); name != "" {
+					return name, i + 1, true, false
+				}
+			}
+			return "", 0, false, false
+		}
 		for i, l := range block {
 			start := strings.Index(l.raw, p.ansiHeaderPrefix)
 			if start < 0 {
@@ -1371,6 +1454,40 @@ func endsLikeChatter(line string) bool {
 	switch r {
 	case '>', ')', ']', '»':
 		return true
+	}
+	return false
+}
+
+// endsDescription reports whether this format closes the description before
+// this body line: a blank line that completes a run of DescBlankRun, or a line
+// opened by one of the content colours. blankRun is the count of blank lines
+// seen just before (updated here). Runs once per body line of a completed block,
+// never per incoming line.
+func (p *Profile) endsDescription(l bufferedLine, blankRun *int) bool {
+	if strings.TrimSpace(l.stripped) == "" {
+		*blankRun++
+		return p.descBlankRun > 0 && *blankRun >= p.descBlankRun
+	}
+	*blankRun = 0
+	return p.contentSGR != nil && p.leadingSGRIsContent(l.raw)
+}
+
+// leadingSGRIsContent reports whether one of the SGR sequences that open a raw
+// line is a configured content colour.
+func (p *Profile) leadingSGRIsContent(raw string) bool {
+	for strings.HasPrefix(raw, "\x1b[") {
+		end := strings.IndexByte(raw, 'm')
+		if end < 0 {
+			return false
+		}
+		params := raw[2:end]
+		if strings.ContainsAny(params, "\x1b") || !validSGRParams(params) {
+			return false
+		}
+		if p.contentSGR[params] {
+			return true
+		}
+		raw = raw[end+1:]
 	}
 	return false
 }

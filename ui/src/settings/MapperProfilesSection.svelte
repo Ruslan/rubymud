@@ -348,6 +348,31 @@
         {/if}
       </div>
 
+      <p class="section-note">{i18n.t('descEndHelp')}</p>
+      <div class="form-row">
+        <label class="field narrow">
+          {i18n.t('descBlankRunLabel')}
+          <input
+            type="number"
+            min="0"
+            max="8"
+            bind:value={mapperForm.desc_blank_run}
+            on:blur={validateMapperProfileDraft}
+            aria-label={i18n.t('descBlankRunAria')}
+          />
+        </label>
+        <label class="field wide">
+          {i18n.t('contentSGRLabel')}
+          <input
+            type="text"
+            bind:value={mapperForm.content_sgr}
+            on:blur={validateMapperProfileDraft}
+            placeholder={i18n.t('contentSGRPlaceholder')}
+            aria-label={i18n.t('contentSGRAria')}
+          />
+        </label>
+      </div>
+
       <h4 class="group-title">{i18n.t('strip')}</h4>
       <div class="form-row">
         <label class="field">
@@ -426,6 +451,10 @@
               placeholder="1;36"
               aria-label={i18n.t('headerSGRAria')}
             />
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" bind:checked={mapperForm.ansi_line_start} on:change={validateMapperProfileDraft} />
+            {i18n.t('ansiLineStart')}
           </label>
         {/if}
       </div>

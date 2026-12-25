@@ -1,5 +1,7 @@
 package mapper
 
+import "regexp"
+
 // ---------------------------------------------------------------------------
 // The builtin detector library.
 //
@@ -20,6 +22,7 @@ package mapper
 func init() {
 	RegisterDetector(newRMUDDetector)
 	RegisterDetector(newDikuENDetector)
+	RegisterDetector(newAlterAeonDetector)
 }
 
 // --- rmud ------------------------------------------------------------------
@@ -409,6 +412,240 @@ func newDikuENDetector() RoomDetector {
 				),
 			},
 		)
+}
+
+// --- alter-aeon -------------------------------------------------------------
+
+// AlterAeonDetectorInfo describes the Alter Aeon format. It is built from the
+// SHAPE of a real session log (which lines carry which colour, where the blank
+// lines fall); its fixtures are synthetic, and no one has mapped a live server
+// with it yet — hence Starter.
+func AlterAeonDetectorInfo() DetectorInfo {
+	return DetectorInfo{
+		Key:        "alter-aeon",
+		Title:      "Alter Aeon — starter",
+		MUD:        "Alter Aeon (English, Diku-derived)",
+		Provenance: ProvenanceStarter,
+		Description: "STARTER — derived from the layout of a real session log; the " +
+			"fixtures are synthetic and nobody has mapped a live server with it yet. " +
+			"The room name is the line that starts bold (SGR 1); the description runs " +
+			"until two blank lines in a row (a single blank line inside it is kept) " +
+			"or until an object (magenta) or creature (cyan) line; those contents are " +
+			"never part of the room's identity. The `[Exits: east west northeast ]` " +
+			"line comes after the contents, and the `<62hp 66m 161mv>` prompt bounds " +
+			"the block, so a customised prompt needs the prompt pattern adjusted.",
+	}
+}
+
+// AlterAeonSpec is the Alter Aeon room format.
+//
+// A room as the server prints it (colours as SGR parameters):
+//
+//	<1>prompt<0>          bold prompt, blank lines around it
+//	<1>Room name          bold, alone on its line, reset on the next line
+//	<0>description...     one or more lines; a single blank line may occur
+//	                      two blank lines end the description
+//	<35>an object         objects, one per line (inline colours possible)
+//	<36>a creature        creatures and players
+//	<37><0>[Exits: east west ]
+//
+// The exits line comes AFTER the contents, so no backward stop can split the
+// description from them: the prompt bounds the block and DescBlankRun /
+// ContentSGR end the description inside it.
+func AlterAeonSpec() ProfileSpec {
+	return ProfileSpec{
+		Name: "alter-aeon",
+		Exits: ExitsSpec{
+			Guard:     "[Exits:",
+			Pattern:   `^\[Exits:\s*(.*?)\s*\]$`,
+			NoneToken: "none",
+		},
+		Block: BlockSpec{
+			// Blank lines are inside the block (around the name, inside and after
+			// the description), so the prompt is the boundary. Contents can be long
+			// in a busy room; 64 keeps the ring bounded.
+			Stops:        []BlockStop{StopPrompt, StopMaxLines},
+			MaxLines:     64,
+			DescBlankRun: 2,
+			ContentSGR:   []string{"35", "36"},
+		},
+		Prompt: `^<-?[0-9]+hp -?[0-9]+m -?[0-9]+mv>`,
+		Strip: StripSpec{
+			// No left column: trim only (see DikuENSpec).
+			Mode:   StripGreedy,
+			Glyphs: " ",
+		},
+		Header: HeaderSpec{
+			Rule:          HeaderANSIDelimited,
+			ANSIStart:     "1",
+			ANSILineStart: true,
+		},
+		LookCommands: []string{"look", "l"},
+		MoveCommands: map[string][]string{
+			"N": {"n", "north"},
+			"S": {"s", "south"},
+			"E": {"e", "east"},
+			"W": {"w", "west"},
+			"U": {"u", "up"},
+			"D": {"d", "down"},
+		},
+		// The Diku-family stock replies (see DikuENSpec) plus the plainer "You
+		// can't go that way" wording; unverified against the live server.
+		Refusals: refusalList(
+			`^Alas, you cannot go that way`,
+			`^You (?:can't|cannot) go that way`,
+			`^The \S+ (?:seems to be|is) closed\.$`,
+			`^It seems to be closed\.$`,
+			`^You are too exhausted\.$`,
+			`^You need a boat to go there\.$`,
+		),
+	}
+}
+
+var builtinAlterAeon = MustCompile(AlterAeonSpec())
+
+// BuiltinAlterAeon returns the compiled Alter Aeon profile.
+func BuiltinAlterAeon() Profile { return builtinAlterAeon }
+
+// Synthetic Alter Aeon-shaped fixture text. Invented names and prose.
+const (
+	aaPrompt = "\x1b[1m<120hp 80m 150mv>\x1b[0m"
+	aaExits  = "\x1b[37m\x1b[0m[Exits: east west northeast ]"
+)
+
+func newAlterAeonDetector() RoomDetector {
+	return NewSpecDetector(BuiltinAlterAeon(), AlterAeonDetectorInfo()).
+		WithConformance(
+			ansiLine("\x1b[36mA lanky tinker hums a tune.\x1b[0m"),
+			ConformanceCase{
+				Name: "room_with_contents_after_two_blank_lines",
+				Feed: ansiLines(
+					aaPrompt,
+					"",
+					"\x1b[1mBy the Copper Pump",
+					"\x1b[0mThe cobbles here are slick around a squat copper pump.",
+					"A gutter runs off toward the lane.",
+					"",
+					"",
+					"\x1b[35mA dented pail lies on its side.",
+					"\x1b[35mA small \x1b[1m\x1b[33mbrass key\x1b[0m\x1b[35m glints in a crack.",
+					"\x1b[36mA lanky tinker hums a tune.",
+					aaExits,
+				),
+				Want: []RoomEvent{{
+					Hint:  "By the Copper Pump",
+					Desc:  "The cobbles here are slick around a squat copper pump. A gutter runs off toward the lane.",
+					Exits: "east west northeast",
+				}},
+			},
+			ConformanceCase{
+				Name: "single_blank_line_inside_the_description_is_kept",
+				Feed: ansiLines(
+					aaPrompt,
+					"",
+					"\x1b[1mThe Lantern Hall",
+					"\x1b[0mRows of unlit lanterns hang from the beams.",
+					"",
+					"A faint smell of oil lingers.",
+					"",
+					"",
+					"\x1b[36mA sleepy lamplighter dozes here.",
+					aaExits,
+				),
+				Want: []RoomEvent{{
+					Hint:  "The Lantern Hall",
+					Desc:  "Rows of unlit lanterns hang from the beams. A faint smell of oil lingers.",
+					Exits: "east west northeast",
+				}},
+			},
+			ConformanceCase{
+				Name: "room_without_contents_with_and_without_the_double_blank",
+				Feed: ansiLines(
+					aaPrompt,
+					"",
+					"\x1b[1mA Quiet Bend",
+					"\x1b[0mThe path curls around a mossy stone.",
+					"",
+					"",
+					"\x1b[37m\x1b[0m[Exits: south up ]",
+					"",
+					aaPrompt,
+					"",
+					"\x1b[1mA Quiet Bend",
+					"\x1b[0mThe path curls around a mossy stone.",
+					"\x1b[37m\x1b[0m[Exits: south up ]",
+				),
+				Want: []RoomEvent{
+					{Hint: "A Quiet Bend", Desc: "The path curls around a mossy stone.", Exits: "south up"},
+					{Hint: "A Quiet Bend", Desc: "The path curls around a mossy stone.", Exits: "south up"},
+				},
+			},
+			ConformanceCase{
+				// A command that re-shows the room wraps it in yellow dashed lines;
+				// the dashes are not the name and the trailing one is not a room.
+				Name: "dashed_redisplay",
+				Feed: ansiLines(
+					aaPrompt,
+					"",
+					"\x1b[1m\x1b[33m----------------------------------------\x1b[0m",
+					"\x1b[1mBy the Copper Pump",
+					"\x1b[0mThe cobbles here are slick around a squat copper pump.",
+					"",
+					"",
+					"\x1b[35mA dented pail lies on its side.",
+					aaExits,
+					"\x1b[1m\x1b[33m----------------------------------------\x1b[0m",
+					"",
+					aaPrompt,
+				),
+				Want: []RoomEvent{{
+					Hint:  "By the Copper Pump",
+					Desc:  "The cobbles here are slick around a squat copper pump.",
+					Exits: "east west northeast",
+				}},
+			},
+			ConformanceCase{
+				// Contents straight after the description, no blank lines: the
+				// content colour still ends the description.
+				Name: "contents_without_blank_lines_end_the_description_by_colour",
+				Feed: ansiLines(
+					aaPrompt,
+					"\x1b[1mThe Lantern Hall",
+					"\x1b[0mRows of unlit lanterns hang from the beams.",
+					"\x1b[36mA sleepy lamplighter dozes here.",
+					aaExits,
+				),
+				Want: []RoomEvent{{
+					Hint:  "The Lantern Hall",
+					Desc:  "Rows of unlit lanterns hang from the beams.",
+					Exits: "east west northeast",
+				}},
+			},
+			ConformanceCase{
+				Name: "ordinary_output_emits_nothing",
+				Feed: ansiLines(
+					aaPrompt,
+					"\x1b[36mA lanky tinker hums a tune.\x1b[0m",
+					"You say 'hello'",
+					"[Exits are what you make of them]",
+				),
+			},
+		)
+}
+
+// ansiSGRRE strips SGR sequences from fixture text. Fixtures only.
+var ansiSGRRE = regexp.MustCompile("\x1b\\[[0-9;]*m")
+
+// ansiLine builds a Line from raw fixture text the way the session does: Raw
+// keeps the escapes, Stripped drops them.
+func ansiLine(raw string) Line { return Line{Stripped: ansiSGRRE.ReplaceAllString(raw, ""), Raw: raw} }
+
+func ansiLines(lines ...string) []Line {
+	out := make([]Line, 0, len(lines))
+	for _, l := range lines {
+		out = append(out, ansiLine(l))
+	}
+	return out
 }
 
 // strippedLines is fixture sugar: fixtures are written as plain text, and a

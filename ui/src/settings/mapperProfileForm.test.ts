@@ -59,6 +59,18 @@ const roundTripCases: Array<{ name: string; spec: MapperSpec }> = [
     },
   },
   {
+    name: 'alter-aeon shape: description end inside a prompt-bounded block, line-start ANSI header',
+    spec: {
+      name: 'aa',
+      exits: { guard: '[Exits:', pattern: '^\\[Exits:\\s*(.*?)\\s*\\]$', none_token: 'none' },
+      block: { stops: ['prompt', 'max_lines'], max_lines: 64, desc_blank_run: 2, content_sgr: ['35', '36'] },
+      prompt: '^<-?[0-9]+hp -?[0-9]+m -?[0-9]+mv>',
+      strip: { mode: 'greedy', glyphs: ' ' },
+      header: { rule: 'ansi_delimited', ansi_start: '1', ansi_line_start: true },
+      refusals: [],
+    },
+  },
+  {
     name: 'fixed_width + header:first (glyphs still carried, never silently dropped)',
     spec: {
       name: 'fw-first',
@@ -219,6 +231,19 @@ describe('mapper profile form <-> spec', () => {
     expect(form.header_rule).toBe('ansi_delimited');
     expect(form.ansi_start).toBe('38;5;45');
     expect(formToSpec(form)).toEqual(spec);
+  });
+
+  it('omits the description-end fields and ansi_line_start when off', () => {
+    const form = specToForm(rmudSpec);
+    expect(form.desc_blank_run).toBe(0);
+    expect(form.content_sgr).toBe('');
+    const spec = formToSpec({ ...form, header_rule: 'ansi_delimited', ansi_start: '1', ansi_line_start: false });
+    expect(spec.block).toEqual({ stops: ['blank', 'max_lines'], max_lines: 32 });
+    expect(spec.header).toEqual({ rule: 'ansi_delimited', ansi_start: '1' });
+    // A line-start flag left over from an ANSI header is dropped with that rule.
+    expect(formToSpec({ ...form, ansi_line_start: true }).header).toEqual({ rule: 'last_before_stripped', column_run: 2 });
+    // Colours may be typed with commas.
+    expect(formToSpec({ ...form, content_sgr: '35, 1;36' }).block.content_sgr).toEqual(['35', '1;36']);
   });
 
   it('omits an empty prompt but keeps a set one', () => {

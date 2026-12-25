@@ -44,6 +44,9 @@ export interface MapperProfileForm {
   stop_max_lines: boolean;
   max_lines: number;
   prompt: string;
+  // description end inside the block: 0 = off; SGR lists separated by spaces
+  desc_blank_run: number;
+  content_sgr: string;
   // left-column strip
   strip_mode: MapperStripMode;
   glyphs: string;
@@ -53,6 +56,7 @@ export interface MapperProfileForm {
   header_rule: MapperHeaderRule;
   column_run: number;
   ansi_start: string;
+  ansi_line_start: boolean;
   // how a route opens a door on this mud
   door_open: string;
   scan_command: string;
@@ -119,6 +123,8 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     stop_max_lines: true,
     max_lines: DEFAULT_MAX_LINES,
     prompt: '',
+    desc_blank_run: 0,
+    content_sgr: '',
     strip_mode: 'greedy',
     glyphs: DEFAULT_GLYPHS,
     min_run: DEFAULT_MIN_RUN,
@@ -126,6 +132,7 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     header_rule: 'last_before_stripped',
     column_run: DEFAULT_COLUMN_RUN,
     ansi_start: '',
+    ansi_line_start: false,
     // Empty by default, on purpose: a new format describes no door verb until its
     // author says otherwise, and that is the answer that is never wrong.
     door_open: '',
@@ -171,6 +178,8 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     stop_max_lines: stops.includes('max_lines'),
     max_lines: num(spec.block?.max_lines, DEFAULT_MAX_LINES),
     prompt: spec.prompt ?? '',
+    desc_blank_run: Number(spec.block?.desc_blank_run) || 0,
+    content_sgr: (spec.block?.content_sgr ?? []).join(' '),
     strip_mode: spec.strip?.mode ?? 'greedy',
     glyphs: spec.strip?.glyphs ?? DEFAULT_GLYPHS,
     min_run: num(spec.strip?.min_run, DEFAULT_MIN_RUN),
@@ -178,6 +187,7 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     header_rule: spec.header?.rule ?? 'last_before_stripped',
     column_run: num(spec.header?.column_run, DEFAULT_COLUMN_RUN),
     ansi_start: spec.header?.ansi_start ?? '',
+    ansi_line_start: spec.header?.ansi_line_start === true,
     door_open: spec.door_open ?? '',
     scan_command: spec.scan?.command ?? '',
     scan_prefix_n: scanPrefixes.get('N') ?? '',
@@ -221,7 +231,9 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
   const header: MapperSpec['header'] = form.header_rule === 'first'
     ? { rule: 'first' }
     : form.header_rule === 'ansi_delimited'
-      ? { rule: 'ansi_delimited', ansi_start: form.ansi_start }
+      ? (form.ansi_line_start
+        ? { rule: 'ansi_delimited', ansi_start: form.ansi_start, ansi_line_start: true }
+        : { rule: 'ansi_delimited', ansi_start: form.ansi_start })
       : { rule: 'last_before_stripped', column_run: Number(form.column_run) };
 
   const spec: MapperSpec = {
@@ -235,6 +247,13 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
     strip,
     header,
   };
+  // Description end: omitempty, like Go. A non-integer run is sent as typed so
+  // the backend names the problem instead of the form hiding it.
+  if (Number(form.desc_blank_run) !== 0 && String(form.desc_blank_run).trim() !== '') {
+    spec.block.desc_blank_run = Number(form.desc_blank_run);
+  }
+  const contentSGR = form.content_sgr.split(/[\s,]+/).filter((sgr) => sgr !== '');
+  if (contentSGR.length > 0) spec.block.content_sgr = contentSGR;
   if (form.exits_alt.length > 0) {
     spec.exits.alt = form.exits_alt.map((rule) => ({ ...rule }));
   }
