@@ -190,16 +190,19 @@ type BlockSpec struct {
 	// every format stored before the field existed) keeps the whole body as the
 	// description. It needs a block that can hold blank lines, i.e. no StopBlank.
 	DescBlankRun int `json:"desc_blank_run,omitempty"`
-	// ContentSGR, when set, ends the description at the first body line that
-	// OPENS with one of these colours — the colour a server gives what is not
-	// the room's description: objects, creatures, a time-of-day line. The
-	// line's leading SGR sequences are read as a colour state: everything up to
-	// the last reset (0 or an empty sequence) is dropped and the remaining
-	// parameters are joined with ';', so "\x1b[0m\x1b[35m" reads "35" and
-	// "\x1b[1m\x1b[33m" reads "1;33"; that must equal an entry exactly. Colour
-	// changes inside a line (a highlighted word) do not count. Compared against
-	// the raw line only. This is the robust rule where the blank lines around
-	// the contents vary (Alter Aeon).
+	// ContentSGR, when set, ends the description at the first body line DRAWN
+	// in one of these colours — the colour a server gives what is not the
+	// room's description: objects, creatures, a time-of-day line. Colours are
+	// compared as normalised states (see sgrState): attributes are a set
+	// ("33;1" is "1;33"), resets and off codes cancel what came before
+	// ("\x1b[0m\x1b[35m" is "35", "\x1b[1m\x1b[22m\x1b[33m" is "33"), the 0 of
+	// an extended colour is a colour, and a leading non-SGR CSI ("\x1b[K") is
+	// skipped. A line counts when both the colour it opens with and the colour
+	// of its last visible character are entries: a wrapped description line
+	// that merely starts with a highlighted word ends in the description's
+	// colour and stays description. Compared against the raw line only. This
+	// is the robust rule where the blank lines around the contents vary
+	// (Alter Aeon).
 	ContentSGR []string `json:"content_sgr,omitempty"`
 }
 
@@ -215,9 +218,9 @@ type HeaderSpec struct {
 	// ANSILineStart narrows HeaderANSIDelimited to a line that OPENS with the
 	// start colour, and lets the name run to the end of the line when no
 	// escape follows it (Alter Aeon prints "\x1b[1mRoom name" and resets on the
-	// next line). The opening colour is read as a state, as ContentSGR reads
-	// it: resets dropped, the rest joined with ';', so "\x1b[37m\x1b[0m\x1b[1m"
-	// opens with "1" and a bold yellow "\x1b[1m\x1b[33m" line does not. The
+	// next line). The opening colour is read as the same normalised state
+	// ContentSGR uses, so "\x1b[37m\x1b[0m\x1b[1m" opens with "1" and a bold
+	// yellow "\x1b[1m\x1b[33m" line does not. The
 	// same colour inside a line — a bold word in an object line — is never a
 	// room name. False (absent) keeps the original rule: anywhere in the line,
 	// closed by the next escape.
@@ -798,17 +801,18 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		if !validSGRParams(sgr) {
 			return fail("content SGR %q must contain only SGR parameters such as %q", sgr, "35")
 		}
-		if state, ok := leadingSGRState("\x1b[" + sgr + "m"); !ok || state != sgr {
-			// A reset inside an entry ("0;35") could never equal a line's state.
-			return fail("content SGR %q must be a colour state without resets, such as %q", sgr, "1;33")
+		// Stored normalised, as a line's state is read: "33;1" is "1;33".
+		key := normalizeSGR(sgr)
+		if key == "" {
+			return fail("content SGR %q must name a colour, such as %q", sgr, "1;33")
 		}
-		if p.contentSGR[sgr] {
+		if p.contentSGR[key] {
 			return fail("duplicate content SGR %q", sgr)
 		}
 		if p.contentSGR == nil {
 			p.contentSGR = make(map[string]bool, len(spec.Block.ContentSGR))
 		}
-		p.contentSGR[sgr] = true
+		p.contentSGR[key] = true
 	}
 
 	// Exact phrases only. This is intentionally not regex-driven: an obscured
@@ -1051,9 +1055,9 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		return fail("header ansi_line_start needs the %q rule", HeaderANSIDelimited)
 	}
 	if spec.Header.ANSILineStart {
-		state, ok := leadingSGRState(p.ansiHeaderPrefix)
-		if !ok || state != spec.Header.ANSIStart {
-			return fail("header ansi_line_start needs ansi_start to be a colour state without resets, such as %q", "1")
+		state := normalizeSGR(spec.Header.ANSIStart)
+		if state == "" {
+			return fail("header ansi_line_start needs ansi_start to name a colour, such as %q", "1")
 		}
 		p.ansiHeaderState = state
 	}
@@ -1682,17 +1686,25 @@ func (p *Profile) endsDescription(l bufferedLine, blankRun *int) bool {
 	return p.contentSGR != nil && p.leadingSGRIsContent(l.raw)
 }
 
-// leadingSGRIsContent reports whether one of the SGR sequences that open a raw
-// line is a configured content colour.
+// leadingSGRIsContent reports whether a raw line is drawn in a configured
+// non-description colour: the colour it OPENS with (its leading SGR state) is
+// one, and so is the colour its last visible character is drawn in. A wrapped
+// description line that merely starts with a highlighted word
+// ("\x1b[1m\x1b[33mcarved marker\x1b[37m\x1b[0m stands by the door.") ends in
+// the description's colour and stays description; an ambient line stays bold
+// yellow to its end; an object line with an inline-coloured word returns to
+// its own colour.
 func (p *Profile) leadingSGRIsContent(raw string) bool {
-	state, ok := leadingSGRState(raw)
-	return ok && p.contentSGR[state]
+	state, rest, opened := readLeadingSGR(raw)
+	if !opened || !p.contentSGR[state.key()] {
+		return false
+	}
+	return p.contentSGR[visibleEndState(state, rest)]
 }
 
-// leadingSGRState reads the SGR sequences that open a raw line as one colour
-// state (see BlockSpec.ContentSGR): parameters after the last reset, joined
-// with ';'. ok=false when the line opens with no SGR at all or the state is
-// empty (a bare reset).
+// leadingSGRState is the normalised colour state that opens a raw line (see
+// sgrState). ok=false when the line opens with no SGR at all or the state is
+// the default colour (a bare reset).
 func leadingSGRState(raw string) (string, bool) {
 	state, _, ok := leadingSGR(raw)
 	return state, ok
@@ -1700,31 +1712,12 @@ func leadingSGRState(raw string) (string, bool) {
 
 // leadingSGR is leadingSGRState plus the text after the leading sequences.
 func leadingSGR(raw string) (state, rest string, ok bool) {
-	var params []string
-	opened := false
-	for strings.HasPrefix(raw, "\x1b[") {
-		end := strings.IndexByte(raw, 'm')
-		if end < 0 {
-			break
-		}
-		seq := raw[2:end]
-		if seq != "" && !validSGRParams(seq) {
-			break
-		}
-		opened = true
-		for _, param := range strings.Split(seq, ";") {
-			if param == "" || strings.TrimLeft(param, "0") == "" {
-				params = params[:0]
-				continue
-			}
-			params = append(params, param)
-		}
-		raw = raw[end+1:]
+	st, rest, opened := readLeadingSGR(raw)
+	key := st.key()
+	if !opened || key == "" {
+		return "", rest, false
 	}
-	if !opened || len(params) == 0 {
-		return "", raw, false
-	}
-	return strings.Join(params, ";"), raw, true
+	return key, rest, true
 }
 
 // readsWithoutColumn reports a block that the last_before_stripped rule had to

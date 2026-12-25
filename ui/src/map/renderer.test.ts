@@ -931,4 +931,43 @@ describe("diagonal exits", () => {
     // Willow Hollow's SW stub points down and left.
     expect(segs.some((s) => s.bx - s.ax < 0 && s.by - s.ay > 0 && Math.abs((s.bx - s.ax) + (s.by - s.ay)) < 1e-6)).toBe(true);
   });
+
+  // Diagonal segments with the dash in effect when each was drawn.
+  function diagonalStrokes(rooms: SlimRoom[]): Array<{ len: number; dashed: boolean }> {
+    const cv = makeCanvas();
+    const ctx = cv.getContext("2d")!;
+    const out: Array<{ len: number; dashed: boolean }> = [];
+    let last: [number, number] = [0, 0];
+    let dash: number[] = [];
+    vi.spyOn(ctx, "setLineDash").mockImplementation((d: number[]) => { dash = d; });
+    vi.spyOn(ctx, "moveTo").mockImplementation((x: number, y: number) => { last = [x, y]; });
+    vi.spyOn(ctx, "lineTo").mockImplementation((x: number, y: number) => {
+      const dx = x - last[0], dy = y - last[1];
+      if (dx !== 0 && Math.abs(Math.abs(dx) - Math.abs(dy)) < 1e-6) out.push({ len: Math.hypot(dx, dy), dashed: dash.length > 0 });
+    });
+    const r = new MapRenderer(cv);
+    r.setZone("Z", rooms);
+    r.centerOn(0, 0, 0);
+    (r as unknown as { paint(): void }).paint();
+    return out;
+  }
+
+  it("draws an ordinary adjacent diagonal as two stubs, with no long-edge connector", () => {
+    const strokes = diagonalStrokes([
+      slim({ x: 0, y: 0, e: ["NE"], g: ["NE"] }),
+      slim({ x: -1, y: 1, e: ["SW"], g: ["SW"] }),
+    ]);
+    expect(strokes).toHaveLength(2);
+    expect(strokes.every((s) => !s.dashed)).toBe(true);
+    expect(Math.abs(strokes[0].len - strokes[1].len)).toBeLessThan(1e-6);
+  });
+
+  it("keeps the dashed stubs of a graph-only diagonal the rooms do not print", () => {
+    const strokes = diagonalStrokes([
+      slim({ x: 0, y: 0, e: [], g: ["NE"] }),
+      slim({ x: -1, y: 1, e: [], g: ["SW"] }),
+    ]);
+    expect(strokes).toHaveLength(2);
+    expect(strokes.every((s) => s.dashed)).toBe(true);
+  });
 });

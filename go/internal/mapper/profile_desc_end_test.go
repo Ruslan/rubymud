@@ -92,7 +92,8 @@ func TestDescriptionEndCompileRules(t *testing.T) {
 			s.Block.Stops = []BlockStop{StopBlank, StopPrompt}
 			s.Block.DescBlankRun = 2
 		}, "desc_blank_run needs"},
-		{"reset inside a content colour", func(s *ProfileSpec) { s.Block.ContentSGR = []string{"0;35"} }, "without resets"},
+		{"a content colour that is only a reset", func(s *ProfileSpec) { s.Block.ContentSGR = []string{"0"} }, "must name a colour"},
+		{"the same colour written twice", func(s *ProfileSpec) { s.Block.ContentSGR = []string{"1;33", "33;1"} }, "duplicate content SGR"},
 		{"run too long", func(s *ProfileSpec) { s.Block.DescBlankRun = 9 }, "between 1 and 8"},
 		{"negative run", func(s *ProfileSpec) { s.Block.DescBlankRun = -1 }, "between 1 and 8"},
 		{"bad sgr", func(s *ProfileSpec) { s.Block.ContentSGR = []string{"3x"} }, "content SGR"},
@@ -194,6 +195,17 @@ func TestLeadingSGRState(t *testing.T) {
 		"\x1b[mPlain":                  "",
 		"No colour at all":             "",
 		"\x1b[2JClear screen":          "",
+		// Normalised: attributes are a set, off codes cancel, and the 0 of an
+		// extended colour is a colour; a leading non-SGR CSI is skipped.
+		"\x1b[33;1mx":                "1;33",
+		"\x1b[1m\x1b[22m\x1b[33mx":   "33",
+		"\x1b[0;35mx":                "35",
+		"\x1b[38;5;0mx":              "38;5;0",
+		"\x1b[48;5;0m\x1b[1mx":       "1;48;5;0",
+		"\x1b[38;2;0;0;0mx":          "38;2;0;0;0",
+		"\x1b[K\x1b[35mx":            "35",
+		"\x1b[37m\x1b[0m\x1b[1mName": "1",
+		"\x1b[033mx":                 "33",
 	} {
 		got, ok := leadingSGRState(raw)
 		if got != want || ok != (want != "") {
@@ -210,5 +222,39 @@ func TestDescBlankRunStillWorksAsAnOption(t *testing.T) {
 	got := feedAll(t, MustCompile(spec), aaRoomLines())
 	if len(got) != 1 || strings.Contains(got[0].Desc, "tinker") || !strings.Contains(got[0].Desc, "gutter") {
 		t.Fatalf("desc_blank_run = %+v", got)
+	}
+}
+
+// Only a line DRAWN in a non-description colour is content: a wrapped
+// description line that starts with a highlighted word is not (synthetic).
+func TestContentColourMustHoldToTheEndOfTheLine(t *testing.T) {
+	p := BuiltinAlterAeon()
+	for raw, want := range map[string]bool{
+		"\x1b[1m\x1b[33mcarved marker\x1b[37m\x1b[0m stands by the door.": false,
+		"\x1b[1m\x1b[33mPale light seeps in from outside.":                true,
+		"\x1b[1m\x1b[33mPale light seeps in.\x1b[37m\x1b[0m":              true,
+		"\x1b[0m\x1b[35mA pail with \x1b[1mbright\x1b[0m\x1b[35m trim.":   true,
+		"\x1b[36mA heron\x1b[0m":                                          true,
+		"\x1b[0mPlain description.":                                       false,
+	} {
+		if got := p.leadingSGRIsContent(raw); got != want {
+			t.Errorf("%q content=%v, want %v", raw, got, want)
+		}
+	}
+	got := feedAll(t, p, ansiLines(
+		"\x1b[1m<120hp 80m 150mv>\x1b[0m",
+		"",
+		"\x1b[1mThe Lantern Loft",
+		"\x1b[0mRows of unlit lanterns hang from the beams, and an old",
+		"\x1b[1m\x1b[33mcarved marker\x1b[37m\x1b[0m stands by the door.",
+		"",
+		"\x1b[1m\x1b[33mPale light seeps in from outside.",
+		"",
+		"\x1b[36mA sleepy lamplighter dozes here.",
+		"[Exits: east ]",
+	))
+	want := "Rows of unlit lanterns hang from the beams, and an old carved marker stands by the door."
+	if len(got) != 1 || got[0].Desc != want || got[0].Hint != "The Lantern Loft" {
+		t.Fatalf("events = %+v, want desc %q", got, want)
 	}
 }
