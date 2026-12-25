@@ -5,13 +5,42 @@ import (
 	"testing"
 )
 
-// Alter Aeon-shaped scan output (synthetic text): the direction is repeated per
-// line, with a distance; North must not swallow Northeast.
-func TestAlterAeonScanMatch(t *testing.T) {
-	p := BuiltinAlterAeon()
+// scanFormsSpec is a format whose scan reply has both forms the scan section
+// can describe (synthetic, Alter Aeon's own `scan` shape): one line per thing
+// seen with a distance ("Northeast 1 - an elm"), and a short-range form whose
+// lines are always the neighbour ("(east) a grotto"). The builtin alter-aeon
+// probes with `exits` instead; this keeps distance_pattern and near_directions
+// covered.
+func scanFormsSpec() ProfileSpec {
+	spec := AlterAeonSpec()
+	spec.Scan = &ScanSpec{
+		Command: "scan",
+		Directions: []ScanDirectionSpec{
+			{Dir: "N", Prefix: "North"}, {Dir: "E", Prefix: "East"},
+			{Dir: "S", Prefix: "South"}, {Dir: "W", Prefix: "West"},
+			{Dir: "U", Prefix: "Up"}, {Dir: "D", Prefix: "Down"},
+			{Dir: "NE", Prefix: "Northeast"}, {Dir: "NW", Prefix: "Northwest"},
+			{Dir: "SE", Prefix: "Southeast"}, {Dir: "SW", Prefix: "Southwest"},
+		},
+		DistancePattern: `^([0-9]+)\s*-\s*`,
+		NearDirections: []ScanDirectionSpec{
+			{Dir: "N", Prefix: "(north)"}, {Dir: "E", Prefix: "(east)"},
+			{Dir: "S", Prefix: "(south)"}, {Dir: "W", Prefix: "(west)"},
+			{Dir: "U", Prefix: "(up)"}, {Dir: "D", Prefix: "(down)"},
+			{Dir: "NE", Prefix: "(northeast)"}, {Dir: "NW", Prefix: "(northwest)"},
+			{Dir: "SE", Prefix: "(southeast)"}, {Dir: "SW", Prefix: "(southwest)"},
+		},
+	}
+	return spec
+}
+
+// A distance scan reply (synthetic text): the direction is repeated per line,
+// with a distance; North must not swallow Northeast.
+func TestScanDistanceAndNearForms(t *testing.T) {
+	p := MustCompile(scanFormsSpec())
 	scan, ok := p.Scan()
 	if !ok {
-		t.Fatal("alter-aeon has no scan")
+		t.Fatal("no scan")
 	}
 	cases := []struct {
 		line          string
@@ -70,7 +99,7 @@ func TestRMUDScanMatchUnchanged(t *testing.T) {
 }
 
 func TestScanPrefixOverlapAndDistanceValidation(t *testing.T) {
-	ok := AlterAeonSpec()
+	ok := scanFormsSpec()
 	if _, err := Compile(ok); err != nil {
 		t.Fatalf("whole-word overlapping prefixes must compile: %v", err)
 	}
@@ -90,13 +119,13 @@ func TestScanPrefixOverlapAndDistanceValidation(t *testing.T) {
 		},
 		"unknown direction": func(s *ProfileSpec) { s.Scan.Directions[0].Dir = "NNE" },
 	} {
-		s := AlterAeonSpec()
+		s := scanFormsSpec()
 		mutate(&s)
 		if _, err := Compile(s); err == nil {
 			t.Errorf("%s: compiled", name)
 		}
 	}
-	b, _ := MarshalSpec(AlterAeonSpec())
+	b, _ := MarshalSpec(scanFormsSpec())
 	if !strings.Contains(string(b), `"distance_pattern"`) {
 		t.Fatalf("distance pattern not serialized: %s", b)
 	}
@@ -117,7 +146,7 @@ func TestNearScanDirectionsValidation(t *testing.T) {
 		}, "overlap"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			spec := AlterAeonSpec()
+			spec := scanFormsSpec()
 			spec.Scan.NearDirections = nil
 			tc.mut(spec.Scan)
 			if _, err := Compile(spec); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -126,7 +155,7 @@ func TestNearScanDirectionsValidation(t *testing.T) {
 		})
 	}
 	// Only the near form is enough on its own.
-	spec := AlterAeonSpec()
+	spec := scanFormsSpec()
 	spec.Scan.Directions = nil
 	p, err := Compile(spec)
 	if err != nil {
@@ -135,6 +164,87 @@ func TestNearScanDirectionsValidation(t *testing.T) {
 	scan, _ := p.Scan()
 	if got := strings.Join(scan.Dirs(), ","); got != "N,E,S,W,U,D,NE,NW,SE,SW" {
 		t.Fatalf("Dirs = %s", got)
+	}
+}
+
+// Alter Aeon's probe is `exits` (synthetic text, the real reply's shape): a
+// header, one line per exit with the lower-case direction word padded to a
+// column and the destination room after " - ", blank lines, the prompt. The
+// hint is the clean room name; the header is no scan line; "north" never
+// takes "northeast"; up/down and diagonals are whole words; a note printed
+// instead of a name (a dark room) is still the hint.
+func TestAlterAeonExitsProbe(t *testing.T) {
+	scan, ok := BuiltinAlterAeon().Scan()
+	if !ok || scan.Command != "exits" {
+		t.Fatalf("alter-aeon probe = %+v, ok=%v; want the exits command", scan.Command, ok)
+	}
+	cases := []struct {
+		line      string
+		dir, hint string
+		ok        bool
+	}{
+		{"You can go the following directions:", "", "", false},
+		{"north        - A Small Lean-to", "N", "A Small Lean-to", true},
+		{"east         - Atop a Mossy Footbridge", "E", "Atop a Mossy Footbridge", true},
+		{"south        - Before a Painted Cart", "S", "Before a Painted Cart", true},
+		{"west         - A Quiet Clearing", "W", "A Quiet Clearing", true},
+		{"northeast    - Under a Leaning Oak", "NE", "Under a Leaning Oak", true},
+		{"southwest    - Along a Dry Ditch", "SW", "Along a Dry Ditch", true},
+		{"up           - A Dusty Loft", "U", "A Dusty Loft", true},
+		{"down         - Too dark to tell", "D", "Too dark to tell", true},
+		{"  west         -   A Quiet Clearing   ", "W", "A Quiet Clearing", true},
+		{"north        (somewhere misty)", "N", "(somewhere misty)", true},
+		{"northern lights flicker", "", "", false},
+		{"upstairs someone laughs", "", "", false},
+		{"<120hp 80m 150mv>", "", "", false},
+		{"", "", "", false},
+	}
+	for _, tc := range cases {
+		dir, hint, ok, neighbour := scan.MatchNeighbour(tc.line)
+		if dir != tc.dir || hint != tc.hint || ok != tc.ok || neighbour != tc.ok {
+			t.Errorf("%q = (%q,%q,%v,%v), want (%q,%q,%v)", tc.line, dir, hint, ok, neighbour, tc.dir, tc.hint, tc.ok)
+		}
+	}
+	if !scan.Boundary("<120hp 80m 150mv>") || scan.StopBlank {
+		t.Fatal("the reply must end at the prompt, not at its blank lines")
+	}
+	if scan.RoomLine("You can go the following directions:") || scan.RoomLine("north        - A Small Lean-to") {
+		t.Fatal("an exits reply line read as a room's exits line")
+	}
+}
+
+func TestScanHintPatternValidationAndJSON(t *testing.T) {
+	for name, pattern := range map[string]string{
+		"no group":   `^- `,
+		"two groups": `^(-)\s*(.*)$`,
+		"bad regex":  `^-(.*`,
+		"multi-line": "^-(.*)\n",
+	} {
+		s := AlterAeonSpec()
+		s.Scan.HintPattern = pattern
+		if _, err := Compile(s); err == nil || !strings.Contains(err.Error(), "hint pattern") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	b, err := MarshalSpec(AlterAeonSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"command":"exits"`) || !strings.Contains(string(b), `"hint_pattern":"^-\\s*(.*)$"`) {
+		t.Fatalf("alter-aeon scan JSON: %s", b)
+	}
+	p, err := CompileJSON(string(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan, _ := p.Scan()
+	if _, hint, _ := scan.Match("east  - A Quiet Clearing"); hint != "A Quiet Clearing" {
+		t.Fatalf("round-tripped hint = %q", hint)
+	}
+	// A format without the field keeps the whole remainder (the RMUD rule).
+	b, _ = MarshalSpec(RMUDSpec())
+	if strings.Contains(string(b), "hint_pattern") {
+		t.Fatalf("rmud spec gained hint_pattern: %s", b)
 	}
 }
 

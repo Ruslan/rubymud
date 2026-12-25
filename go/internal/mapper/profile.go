@@ -262,6 +262,14 @@ type ScanSpec struct {
 	// and the whole remainder is the hint. A direction may appear both here and
 	// in Directions; prefixes are unique across both lists.
 	NearDirections []ScanDirectionSpec `json:"near_directions,omitempty"`
+	// HintPattern, when set, is a regex with exactly one capture group matched
+	// against a line's hint text (what follows the direction prefix and any
+	// distance): the capture is the hint. Alter Aeon's `exits` prints
+	// "north        - A small lean-to", and `^-\s*(.*)$` keeps only the room
+	// name. A line the pattern does not match keeps its whole text as the hint
+	// (it is only UI context, such as a "too dark" note). Absent: the whole
+	// text is the hint, as before.
+	HintPattern string `json:"hint_pattern,omitempty"`
 }
 
 // ProfileSpec is the pure-data description of one server's room format. It is
@@ -522,9 +530,11 @@ type ScanConfig struct {
 	byLength []scanRule
 	// distanceRE is the compiled ScanSpec.DistancePattern, nil when unset.
 	distanceRE *regexp.Regexp
-	MaxLines   int
-	StopBlank  bool
-	promptRE   *regexp.Regexp
+	// hintRE is the compiled ScanSpec.HintPattern, nil when unset.
+	hintRE    *regexp.Regexp
+	MaxLines  int
+	StopBlank bool
+	promptRE  *regexp.Regexp
 	// exitsRules are the profile's own compiled exits rules (shared, immutable).
 	exitsRules []compiledExitsRule
 	// knownTokens and noneToken mirror ExitsSpec.KnownTokens for RoomLine.
@@ -580,6 +590,11 @@ func (s ScanConfig) MatchNeighbour(line string) (dir, hint string, ok, neighbour
 				return rule.Dir, "", true, false
 			}
 			rest = strings.TrimSpace(rest[m[1]:])
+		}
+		if s.hintRE != nil {
+			if m := s.hintRE.FindStringSubmatchIndex(rest); m != nil && m[2] >= 0 {
+				rest = strings.TrimSpace(rest[m[2]:m[3]])
+			}
 		}
 		return rule.Dir, rest, true, true
 	}
@@ -978,6 +993,20 @@ func Compile(spec ProfileSpec) (Profile, error) {
 			}
 			distanceRE = re
 		}
+		var hintRE *regexp.Regexp
+		if pattern := spec.Scan.HintPattern; pattern != "" {
+			if strings.ContainsAny(pattern, "\r\n\x00") || utf8.RuneCountInString(pattern) > 256 {
+				return fail("scan hint pattern must be one line of at most 256 characters")
+			}
+			re, err := regexp.Compile(pattern)
+			if err != nil {
+				return fail("scan hint pattern: %w", err)
+			}
+			if re.NumSubexp() != 1 {
+				return fail("scan hint pattern must have exactly 1 capture group (the hint), has %d", re.NumSubexp())
+			}
+			hintRE = re
+		}
 		byLength := make([]scanRule, 0, len(rules)+len(nearRules))
 		for _, rule := range rules {
 			byLength = append(byLength, scanRule{ScanDirectionSpec: rule})
@@ -990,7 +1019,7 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		if p.stopPrompt {
 			scanPromptRE = p.promptRE
 		}
-		p.scan = &ScanConfig{Command: command, Directions: rules, Near: nearRules, dirs: dirs, byLength: byLength, distanceRE: distanceRE, MaxLines: spec.Block.MaxLines, StopBlank: p.stopBlank, promptRE: scanPromptRE, exitsRules: p.exitsRules, knownTokens: spec.Exits.KnownTokens, noneToken: spec.Exits.NoneToken}
+		p.scan = &ScanConfig{Command: command, Directions: rules, Near: nearRules, dirs: dirs, byLength: byLength, distanceRE: distanceRE, hintRE: hintRE, MaxLines: spec.Block.MaxLines, StopBlank: p.stopBlank, promptRE: scanPromptRE, exitsRules: p.exitsRules, knownTokens: spec.Exits.KnownTokens, noneToken: spec.Exits.NoneToken}
 	}
 
 	// --- strip ---

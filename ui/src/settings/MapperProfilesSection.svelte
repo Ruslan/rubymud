@@ -293,6 +293,10 @@
           {i18n.t('scanDistanceLabel')}
           <input type="text" bind:value={mapperForm.scan_distance_pattern} on:blur={validateMapperProfileDraft} placeholder={i18n.t('scanDistancePlaceholder')} aria-label={i18n.t('scanDistanceAria')} />
         </label>
+        <label class="field wide">
+          {i18n.t('scanHintLabel')}
+          <input type="text" bind:value={mapperForm.scan_hint_pattern} on:blur={validateMapperProfileDraft} placeholder={i18n.t('scanHintPlaceholder')} aria-label={i18n.t('scanHintAria')} />
+        </label>
         <p class="section-note wide">{i18n.t('scanNearHelp')}</p>
         {#each scanNearFields as [dir, field]}
           <label class="field">

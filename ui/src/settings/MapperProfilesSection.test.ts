@@ -81,6 +81,7 @@ describe('MapperProfilesSection', () => {
     form.door_open = 'open door {dir_en}';
     form.scan_command = 'scan';
     form.scan_prefix_u = 'Наверху:';
+    form.scan_hint_pattern = '^-\\s*(.*)$';
     form.obscured_lines = 'Здесь кромешная тьма.';
     target = document.createElement('div');
     document.body.append(target);
@@ -103,6 +104,7 @@ describe('MapperProfilesSection', () => {
     expect(target.querySelector<HTMLInputElement>('[aria-label="Команда открытия двери"]')?.value).toBe('open door {dir_en}');
     expect(target.querySelector<HTMLInputElement>('[aria-label="Команда обзора окрестностей"]')?.value).toBe('scan');
     expect(target.querySelector<HTMLInputElement>('[aria-label="Префикс обзора U"]')?.value).toBe('Наверху:');
+    expect(target.querySelector<HTMLInputElement>('[aria-label="Шаблон подсказки обзора"]')?.value).toBe('^-\\s*(.*)$');
     expect(target.querySelector<HTMLTextAreaElement>('[aria-label="Строки невидимой комнаты"]')?.value).toBe('Здесь кромешная тьма.');
   });
 

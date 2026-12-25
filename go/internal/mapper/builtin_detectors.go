@@ -486,29 +486,23 @@ func AlterAeonSpec() ProfileSpec {
 			ANSIStart:     "1",
 			ANSILineStart: true,
 		},
-		// Outdoors, "Northeast 1 - an old man": one line per thing seen, the
-		// direction repeated, the distance after it; only distance 1 is about
-		// the neighbouring room, and whole-word prefixes keep North off
-		// Northeast. Indoors / at short range, "(east) A cave mouth opens.":
-		// the direction lowercase in parentheses, no distance, always the
-		// neighbour (NearDirections).
+		// The probe is `exits`, Alter Aeon's counterpart of RMUD's scan: it names
+		// the room each exit leads to ("north        - A small lean-to"), where
+		// its own `scan` lists only creatures and leaves an empty neighbour
+		// without a hint. The direction is the whole lower-case word padded to a
+		// column; the hint is the room name after " - " (a dark room may print a
+		// note instead; any text is kept). The "You can go the following
+		// directions:" header matches no prefix, and the prompt ends the reply.
 		Scan: &ScanSpec{
-			Command: "scan",
+			Command: "exits",
 			Directions: []ScanDirectionSpec{
-				{Dir: "N", Prefix: "North"}, {Dir: "E", Prefix: "East"},
-				{Dir: "S", Prefix: "South"}, {Dir: "W", Prefix: "West"},
-				{Dir: "U", Prefix: "Up"}, {Dir: "D", Prefix: "Down"},
-				{Dir: "NE", Prefix: "Northeast"}, {Dir: "NW", Prefix: "Northwest"},
-				{Dir: "SE", Prefix: "Southeast"}, {Dir: "SW", Prefix: "Southwest"},
+				{Dir: "N", Prefix: "north"}, {Dir: "E", Prefix: "east"},
+				{Dir: "S", Prefix: "south"}, {Dir: "W", Prefix: "west"},
+				{Dir: "U", Prefix: "up"}, {Dir: "D", Prefix: "down"},
+				{Dir: "NE", Prefix: "northeast"}, {Dir: "NW", Prefix: "northwest"},
+				{Dir: "SE", Prefix: "southeast"}, {Dir: "SW", Prefix: "southwest"},
 			},
-			DistancePattern: `^([0-9]+)\s*-\s*`,
-			NearDirections: []ScanDirectionSpec{
-				{Dir: "N", Prefix: "(north)"}, {Dir: "E", Prefix: "(east)"},
-				{Dir: "S", Prefix: "(south)"}, {Dir: "W", Prefix: "(west)"},
-				{Dir: "U", Prefix: "(up)"}, {Dir: "D", Prefix: "(down)"},
-				{Dir: "NE", Prefix: "(northeast)"}, {Dir: "NW", Prefix: "(northwest)"},
-				{Dir: "SE", Prefix: "(southeast)"}, {Dir: "SW", Prefix: "(southwest)"},
-			},
+			HintPattern: `^-\s*(.*)$`,
 		},
 		LookCommands: []string{"look", "l"},
 		MoveCommands: map[string][]string{

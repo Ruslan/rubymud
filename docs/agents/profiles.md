@@ -8,7 +8,10 @@ Use this when you need to understand how configuration rules (aliases, triggers,
 
 The optional mapper `scan` contract is intentionally narrow. During active
 single-step recording, a confirmed frontier room may send the configured command
-once per visit and capture only the configured `N/E/S/W/U/D` line prefixes,
+once per visit and capture only the configured direction line prefixes (the
+six letters and the diagonals; Alter Aeon's probe is `exits`, whose lines name
+the room behind each exit; an optional `hint_pattern` keeps one capture group
+of a line as its hint),
 bounded by the format's existing block limit/boundaries and a short timeout.
 Results are ephemeral UI hints: they are never persisted and never participate
 in room fingerprints or reconciliation. The bounded response is isolated from

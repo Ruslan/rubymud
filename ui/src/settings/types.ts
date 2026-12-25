@@ -232,6 +232,8 @@ export interface MapperSpecScan {
   distance_pattern?: string;
   /** A second reply form: no distance, every line about the neighbouring room. */
   near_directions?: Array<{ dir: MapperScanDirection; prefix: string }>;
+  /** Regex with one capture group, the hint text (e.g. the room name after " - "). */
+  hint_pattern?: string;
 }
 
 export interface MapperSpec {

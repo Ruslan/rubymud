@@ -83,6 +83,8 @@ export interface MapperProfileForm {
   scan_near_sw: string;
   // Optional regex with one group (the distance); only distance 1 is a hint.
   scan_distance_pattern: string;
+  // Optional regex with one group: the hint text kept from a matched line.
+  scan_hint_pattern: string;
   // Exact visibility-loss markers, one server line per textarea line.
   obscured_lines: string;
   // Look commands, one whole command per textarea line.
@@ -181,6 +183,7 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     scan_near_se: '',
     scan_near_sw: '',
     scan_distance_pattern: '',
+    scan_hint_pattern: '',
     obscured_lines: '',
     look_commands: '',
     move_n: '',
@@ -255,6 +258,7 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     scan_near_se: scanNear.get('SE') ?? '',
     scan_near_sw: scanNear.get('SW') ?? '',
     scan_distance_pattern: spec.scan?.distance_pattern ?? '',
+    scan_hint_pattern: spec.scan?.hint_pattern ?? '',
     obscured_lines: (spec.obscured_lines ?? []).join('\n'),
     look_commands: (spec.look_commands ?? []).join('\n'),
     move_n: (spec.move_commands?.N ?? []).join(' '),
@@ -338,7 +342,7 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
     ['W', form.scan_near_w], ['U', form.scan_near_u], ['D', form.scan_near_d],
     ['NE', form.scan_near_ne], ['NW', form.scan_near_nw], ['SE', form.scan_near_se], ['SW', form.scan_near_sw],
   ] as const;
-  if (form.scan_command || scanDirections.some(([, prefix]) => prefix) || scanNear.some(([, prefix]) => prefix) || form.scan_distance_pattern) {
+  if (form.scan_command || scanDirections.some(([, prefix]) => prefix) || scanNear.some(([, prefix]) => prefix) || form.scan_distance_pattern || form.scan_hint_pattern) {
     spec.scan = {
       command: form.scan_command,
       directions: scanDirections
@@ -348,6 +352,7 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
     if (form.scan_distance_pattern) spec.scan.distance_pattern = form.scan_distance_pattern;
     const near = scanNear.filter(([, prefix]) => prefix !== '').map(([dir, prefix]) => ({ dir, prefix }));
     if (near.length > 0) spec.scan.near_directions = near;
+    if (form.scan_hint_pattern) spec.scan.hint_pattern = form.scan_hint_pattern;
   }
   const obscuredLines = form.obscured_lines
     .split(/\r?\n/)

@@ -253,6 +253,22 @@ describe('mapper profile form <-> spec', () => {
     expect(formToSpec({ ...form, scan_distance_pattern: '' }).scan).not.toHaveProperty('distance_pattern');
   });
 
+  it('round-trips a scan hint pattern (Alter Aeon exits) and omits it when empty', () => {
+    const spec: MapperSpec = {
+      ...rmudSpec,
+      scan: {
+        command: 'exits',
+        directions: [{ dir: 'N', prefix: 'north' }, { dir: 'U', prefix: 'up' }, { dir: 'NE', prefix: 'northeast' }],
+        hint_pattern: '^-\\s*(.*)$',
+      },
+    };
+    const form = specToForm(spec);
+    expect(form.scan_hint_pattern).toBe('^-\\s*(.*)$');
+    expect(formToSpec(form)).toEqual(spec);
+    expect(formToSpec({ ...form, scan_hint_pattern: '' }).scan).not.toHaveProperty('hint_pattern');
+    expect(formToSpec(specToForm(rmudSpec)).scan ?? {}).not.toHaveProperty('hint_pattern');
+  });
+
   it('round-trips the short-range scan form and omits it when empty', () => {
     const spec: MapperSpec = {
       ...rmudSpec,
