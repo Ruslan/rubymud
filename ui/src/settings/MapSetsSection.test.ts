@@ -368,7 +368,8 @@ describe('MapSetsSection', () => {
       api.createEmptyMapSet.mockReset();
       api.createEmptyMapSet.mockResolvedValue(created());
       await mountWith({ id: 3, name: 'Test Realm' });
-      const box = createBox().querySelector<HTMLInputElement>('input[type=checkbox]')!;
+      const box = target.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+      expect(target.querySelectorAll('input[type=checkbox]').length).toBe(1);
       box.click();
       await tick();
       await typeName('Shores');
@@ -381,7 +382,7 @@ describe('MapSetsSection', () => {
       api.createEmptyMapSet.mockReset();
       api.createEmptyMapSet.mockResolvedValue(created());
       await mountWith(null);
-      expect(createBox().querySelector('input[type=checkbox]')).toBeNull();
+      expect(target.querySelector('input[type=checkbox]')).toBeNull();
       await typeName('Shores');
       createButton().click();
       await settle();

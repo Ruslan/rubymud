@@ -36,7 +36,6 @@
   let summarySession: { id: number; name: string } | null = null;
   const listRevision = new MapSetListRevision();
   let emptyName = '';
-  let activateEmptyForSession = true;
   let creating = false;
   let createError = '';
   let createNotice = '';
@@ -114,7 +113,7 @@
       return;
     }
     creating = true;
-    const target = activateEmptyForSession && session ? { id: session.id, name: session.name } : null;
+    const target = activateForSession && session ? { id: session.id, name: session.name } : null;
     try {
       const response = await createEmptyMapSet(name, target?.id ?? null);
       const payload = await response.json().catch(() => ({}));
@@ -168,6 +167,14 @@
     <p class="description">{i18n.t('mapSetsDescription')}</p>
   </header>
 
+  <!-- One choice for both ways of adding a set: import a ZIP or create an empty one. -->
+  {#if session}
+    <label class="map-set-activate map-set-activate-shared">
+      <input type="checkbox" bind:checked={activateForSession} disabled={uploading || creating || deletingID !== null} />
+      {i18n.t('activateForSession', { session: session.name })}
+    </label>
+  {/if}
+
   <div class="editor-box map-set-upload">
     <div class="form-row map-set-upload-row">
       <input bind:this={fileInput} type="file" accept=".zip,application/zip" aria-label={i18n.t('mapZipAria')} on:change={onFileChange} disabled={uploading || deletingID !== null} />
@@ -175,12 +182,6 @@
         {uploading ? i18n.t('importing') : i18n.t('importZip')}
       </button>
     </div>
-    {#if session}
-      <label class="map-set-activate">
-        <input type="checkbox" bind:checked={activateForSession} disabled={uploading || deletingID !== null} />
-        {i18n.t('activateForSession', { session: session.name })}
-      </label>
-    {/if}
     {#if error}<p class="form-error">{error}</p>{/if}
     {#if cleanupWarning}<p class="map-set-warning">{cleanupWarning}</p>{/if}
   </div>
@@ -194,12 +195,6 @@
         {creating ? i18n.t('creatingMapSet') : i18n.t('createEmptyMapSet')}
       </button>
     </form>
-    {#if session}
-      <label class="map-set-activate">
-        <input type="checkbox" bind:checked={activateEmptyForSession} disabled={creating} />
-        {i18n.t('activateForSession', { session: session.name })}
-      </label>
-    {/if}
     {#if createError}<p class="form-error">{createError}</p>{/if}
     {#if createNotice}<p class="map-import-active" aria-live="polite">{createNotice}</p>{/if}
     {#if createActivationError}<p class="map-set-warning">{createActivationError}</p>{/if}
@@ -289,6 +284,7 @@
   .map-set-create h3 { margin: 0 0 4px; font-size: 14px; color: #c9d1d9; }
   .map-set-create .description { margin: 0 0 8px; }
   .map-set-create p.map-import-active { margin: 8px 0 0; }
+  .map-set-activate-shared { margin: 0 0 12px; }
   .map-set-activate { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: #c9d1d9; }
   .map-import-active { color: #7ee787; }
   .map-import-result p.map-import-activation-error { color: #ffb86c; }
