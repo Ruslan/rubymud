@@ -354,6 +354,13 @@ export class MapPaneController {
   private walkEpoch = 0;
   private disposed = false;
   private loadGeneration = 0;
+  // Only the latest loadMapSet may fill the zone list. Kept apart from
+  // loadGeneration, which every zone show (a followed position included) bumps:
+  // a position landing while the list is in flight must not throw the list away.
+  private mapSetLoadGeneration = 0;
+  // The map set whose zone list zoneNames holds; null while it is not loaded.
+  // An empty zoneNames means "an empty set" only when this matches mapSetID.
+  private zoneListSetID: number | null = null;
   private positionRequest: AbortController | null = null;
   private positionEpoch = 0;
   private attrWriteGeneration = new Map<string, number>();
@@ -928,7 +935,9 @@ export class MapPaneController {
     mapSetID?: number;
   } = {}, generation = this.nextLoadGeneration()): Promise<void> {
     const id = opts.mapSetID ?? this.config.getActiveMapSetID();
+    const setLoad = ++this.mapSetLoadGeneration;
     if (id !== this.mapSetID) {
+      this.zoneListSetID = null;
       this.closeZoneDialog();
       this.closeSearchPopover(false);
       this.closeManagerPopover(false);
@@ -954,8 +963,9 @@ export class MapPaneController {
       if (!res.ok) throw new Error(await res.text());
       // /api/map-sets/{id}/zones returns [{zone, room_count}], NOT string[].
       const infos = parseZoneList(await res.json());
-      if (!this.isCurrentLoad(generation, id)) return;
+      if (this.disposed || setLoad !== this.mapSetLoadGeneration || id !== this.mapSetID) return;
       this.zoneNames = infos.map((z) => z.zone);
+      this.zoneListSetID = id;
       this.zoneSelect.innerHTML = "";
       for (const info of infos) {
         const opt = document.createElement("option");
@@ -963,6 +973,14 @@ export class MapPaneController {
         opt.textContent =
           info.room_count > 0 ? `${info.zone} (${info.room_count})` : info.zone;
         this.zoneSelect.appendChild(opt);
+      }
+      if (!this.isCurrentLoad(generation, id)) {
+        // A newer zone show owns the view (and its own status); the list still
+        // belongs to this set, so it follows the shown zone, and the boot-time
+        // "no active map set" note no longer holds.
+        if (this.zoneNames.includes(this.currentZone)) this.zoneSelect.value = this.currentZone;
+        if (this.statusText.textContent === this.i18n.t('noActiveMapSet')) this.setStatus("");
+        return;
       }
       this.setStatus("");
       if (this.zoneNames.length === 0) {
@@ -2017,9 +2035,11 @@ export class MapPaneController {
     ) {
       if (this.zoneNames.includes(pos.zone)) {
         await this.showZone(pos.zone, { resetView: false }, this.nextLoadGeneration(), signal);
-      } else if (this.zoneNames.length === 0 && this.mapSetID != null) {
+      } else if (this.mapSetID != null && this.zoneListSetID === this.mapSetID && this.zoneNames.length === 0) {
         // An empty set: the anchored zone has no rooms yet, but the player's
         // cell must still be shown so Record room can be reached from it.
+        // While the set's zone list is still loading nothing is known yet;
+        // loadMapSet applies this position once the list lands.
         this.startState.hidden = true;
         await this.showZone(pos.zone, { resetView: true }, this.nextLoadGeneration(), signal);
       }
