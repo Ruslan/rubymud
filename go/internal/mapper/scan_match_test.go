@@ -34,6 +34,12 @@ func TestAlterAeonScanMatch(t *testing.T) {
 		{"(north) a reed bed", "N", "a reed bed", true, true},
 		{"(up)", "U", "", true, true},
 		{"(eastward) not a prefix", "", "", false, false},
+		// The most common shape: the word padded to a column, padding after
+		// the dash too.
+		{"North     1 -       a lantern post", "N", "a lantern post", true, true},
+		{"Southwest 1 -       a goat", "SW", "a goat", true, true},
+		{"East      3 -       a windmill", "E", "", true, false},
+		{"West      1   -   a mossy stone", "W", "a mossy stone", true, true},
 	}
 	for _, tc := range cases {
 		dir, hint, ok, neighbour := scan.MatchNeighbour(tc.line)
@@ -129,5 +135,39 @@ func TestNearScanDirectionsValidation(t *testing.T) {
 	scan, _ := p.Scan()
 	if got := strings.Join(scan.Dirs(), ","); got != "N,E,S,W,U,D,NE,NW,SE,SW" {
 		t.Fatalf("Dirs = %s", got)
+	}
+}
+
+// Alter Aeon's prompt also comes in a fight form, with more fields and the
+// target after it (synthetic text).
+func TestAlterAeonPromptAndRefusals(t *testing.T) {
+	p := BuiltinAlterAeon()
+	for _, line := range []string{
+		"<120hp 80m 150mv>",
+		"<71hp 67m 180mv 32ac> a wounded weasel <pretty hurt>",
+		"<-3hp 0m 12mv>",
+	} {
+		if !p.looksLikePrompt(line) || !p.isBlockStop(line) {
+			t.Errorf("prompt not recognised: %q", line)
+		}
+	}
+	for _, line := range []string{"<120hp 80m>", "120hp 80m 150mv>", "<12hp 3m 4mv <x>>"} {
+		if p.looksLikePrompt(line) {
+			t.Errorf("not a prompt but matched: %q", line)
+		}
+	}
+	for line, want := range map[string]bool{
+		"Alas, you cannot go that way.":                                    true,
+		"(use the 'exits' or 'look' commands to see which way you can go)": false,
+		"The rockfall blocks your way.":                                    true,
+		"Old Merrow blocks your path, preventing you from passing.":        true,
+		"A thick hedge is blocking your way, so you stop.":                 true,
+		"You can't just walk away from a fight!":                           true,
+		"Tobin says, 'the troll blocks your way, friend.'":                 false,
+		"You walk north.": false,
+	} {
+		if got := p.IsRefusal(line); got != want {
+			t.Errorf("IsRefusal(%q) = %v, want %v", line, got, want)
+		}
 	}
 }

@@ -733,6 +733,28 @@ func TestExitOnlyConflictOffersAndPersistsExplicitMutableDirection(t *testing.T)
 	}
 }
 
+// Alter Aeon hides a closed door's exit from "[Exits: ... ]" (unless the
+// player has autodoor on), so a known room can come back with a direction it
+// did not show before. That is the same room with an exit-only difference:
+// the player is asked to mark it mutable, never handed a new room.
+func TestWordExitsGainingADoorDirectionIsAnExitOnlyVariant(t *testing.T) {
+	s := recordingHarness()
+	if _, err := s.StartMapRecording(); err != nil {
+		t.Fatal(err)
+	}
+	s.observeOutgoingMove("s", "input")
+	s.mapMu.Lock()
+	conflicted := s.observeMapRecordingRoomLocked(mapper.RoomEvent{Hint: "Expected", Desc: "expected", Exits: "north east"})
+	var candidates []string
+	if s.mapRecordingConflict != nil {
+		candidates = s.mapRecordingConflict.MutableExitCandidates
+	}
+	s.mapMu.Unlock()
+	if !conflicted || len(candidates) != 1 || candidates[0] != "E" {
+		t.Fatalf("conflict=%v candidates=%v, want an exit-only variant offering E", conflicted, candidates)
+	}
+}
+
 func TestOccupiedConflictInvalidatesQueuedAutorecordReservations(t *testing.T) {
 	s := recordingHarness()
 	if _, err := s.StartMapRecording(); err != nil {

@@ -471,7 +471,9 @@ func AlterAeonSpec() ProfileSpec {
 			MaxLines:   64,
 			ContentSGR: []string{"1;33", "35", "36"},
 		},
-		Prompt: `^<-?[0-9]+hp -?[0-9]+m -?[0-9]+mv>`,
+		// "<120hp 80m 150mv>"; in a fight more fields and the target follow:
+		// "<71hp 67m 180mv 32ac> a wounded bandit <pretty hurt>".
+		Prompt: `^<-?[0-9]+hp -?[0-9]+m -?[0-9]+mv(?: [^<>]*)?>`,
 		Strip: StripSpec{
 			// No left column: trim only (see DikuENSpec).
 			Mode:   StripGreedy,
@@ -521,10 +523,18 @@ func AlterAeonSpec() ProfileSpec {
 			"SE": {"southeast", "se"},
 			"SW": {"southwest", "sw"},
 		},
-		// The Diku-family stock replies (see DikuENSpec) plus the plainer "You
-		// can't go that way" wording; unverified against the live server.
+		// The Diku-family stock replies (see DikuENSpec), the plainer "You can't
+		// go that way" wording, and what Alter Aeon prints for a blocked exit
+		// ("The outcropping blocks your way.", "A sentry blocks your path,
+		// preventing you from passing.", "... is blocking your way ...") and a
+		// fight. A line with a quote is speech, never a refusal. The hint line
+		// after "Alas, ..." ("(use the 'exits' or 'look' commands ...)") is not
+		// a second refusal.
 		Refusals: refusalList(
 			`^Alas, you cannot go that way`,
+			`^[^'"]*\bblocks your (?:way|path)\b`,
+			`^[^'"]*\bis blocking your way\b`,
+			`^You can't just walk away from a fight!`,
 			`^You (?:can't|cannot) go that way`,
 			`^The \S+ (?:seems to be|is) closed\.$`,
 			`^It seems to be closed\.$`,
