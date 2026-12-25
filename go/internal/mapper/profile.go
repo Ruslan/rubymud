@@ -3,6 +3,7 @@ package mapper
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -207,8 +208,12 @@ type HeaderSpec struct {
 }
 
 // ScanDirectionSpec identifies one server-authored line in the response to a
-// mapper probe. Dir is a canonical mapper direction; Prefix is compared after
-// trimming the incoming line's surrounding whitespace.
+// mapper probe. Dir is a canonical mapper direction (the six letters or a
+// diagonal); Prefix is compared after trimming the incoming line's surrounding
+// whitespace. A prefix that ends in a letter or digit must end a WORD in the
+// line ("North" matches "North 1 - ..." but not "Northeast 1 - ..."), so
+// prefixes like "North" and "Northeast" can be configured side by side; the
+// longest matching prefix wins.
 type ScanDirectionSpec struct {
 	Dir    string `json:"dir"`
 	Prefix string `json:"prefix"`
@@ -217,9 +222,19 @@ type ScanDirectionSpec struct {
 // ScanSpec is optional. When present, map recording may send Command once for a
 // confirmed frontier room and collect only the bounded direction lines below.
 // The captured text is ephemeral UI context, never room identity or map data.
+// Every line of a direction is collected (a server that prints one line per
+// thing it sees repeats the direction).
 type ScanSpec struct {
 	Command    string              `json:"command"`
 	Directions []ScanDirectionSpec `json:"directions"`
+	// DistancePattern, when set, is a regex with exactly one capture group
+	// matched against the text after the direction prefix: the capture is how
+	// far away the thing is ("Northeast 1 - an old man" with `^(\d+)\s*-\s*`).
+	// Only distance 1 is the neighbouring room the hint is about; a farther line
+	// (or one the pattern does not match) is still part of the reply but gives
+	// no hint. The hint text is what follows the pattern's match. Absent (every
+	// format stored before the field existed): the whole remainder is the hint.
+	DistancePattern string `json:"distance_pattern,omitempty"`
 }
 
 // ProfileSpec is the pure-data description of one server's room format. It is
@@ -467,6 +482,10 @@ type Profile struct {
 type ScanConfig struct {
 	Command    string
 	Directions []ScanDirectionSpec
+	// byLength is Directions ordered longest prefix first (Match's order).
+	byLength []ScanDirectionSpec
+	// distanceRE is the compiled ScanSpec.DistancePattern, nil when unset.
+	distanceRE *regexp.Regexp
 	MaxLines   int
 	StopBlank  bool
 	promptRE   *regexp.Regexp
@@ -475,16 +494,54 @@ type ScanConfig struct {
 }
 
 // Match recognizes one configured scan line. It never treats unprefixed MUD
-// output as scan data, so interleaved NPC chatter is harmless.
+// output as scan data, so interleaved NPC chatter is harmless. A line about
+// something farther than the neighbouring room (ScanSpec.DistancePattern) is a
+// scan line too, with an empty hint; MatchNeighbour tells the two apart.
 func (s ScanConfig) Match(line string) (dir, hint string, ok bool) {
-	line = strings.TrimSpace(line)
-	for _, rule := range s.Directions {
-		if strings.HasPrefix(line, rule.Prefix) {
-			return rule.Dir, strings.TrimSpace(strings.TrimPrefix(line, rule.Prefix)), true
-		}
-	}
-	return "", "", false
+	dir, hint, ok, _ = s.MatchNeighbour(line)
+	return dir, hint, ok
 }
+
+// MatchNeighbour is Match plus whether the line is about the neighbouring room
+// (always true without a distance pattern).
+func (s ScanConfig) MatchNeighbour(line string) (dir, hint string, ok, neighbour bool) {
+	line = strings.TrimSpace(line)
+	rules := s.byLength
+	if rules == nil {
+		rules = s.Directions
+	}
+	for _, rule := range rules {
+		if !scanPrefixMatches(line, rule.Prefix) {
+			continue
+		}
+		rest := strings.TrimSpace(line[len(rule.Prefix):])
+		if s.distanceRE != nil {
+			m := s.distanceRE.FindStringSubmatchIndex(rest)
+			if m == nil || m[2] < 0 || strings.TrimLeft(rest[m[2]:m[3]], "0") != "1" {
+				return rule.Dir, "", true, false
+			}
+			rest = strings.TrimSpace(rest[m[1]:])
+		}
+		return rule.Dir, rest, true, true
+	}
+	return "", "", false, false
+}
+
+// scanPrefixMatches is HasPrefix plus a word boundary after a prefix that ends
+// in a letter or digit (see ScanDirectionSpec).
+func scanPrefixMatches(line, prefix string) bool {
+	if !strings.HasPrefix(line, prefix) {
+		return false
+	}
+	last, _ := utf8.DecodeLastRuneInString(prefix)
+	if !isWordRune(last) || len(line) == len(prefix) {
+		return true
+	}
+	next, _ := utf8.DecodeRuneInString(line[len(prefix):])
+	return !isWordRune(next)
+}
+
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // RoomLine reports whether line is this format's room exits line — the line
 // that completes a room block for the room detector. A scan reply never prints
@@ -556,6 +613,7 @@ func (p Profile) Scan() (ScanConfig, bool) {
 	}
 	out := *p.scan
 	out.Directions = append([]ScanDirectionSpec(nil), p.scan.Directions...)
+	out.byLength = append([]ScanDirectionSpec(nil), p.scan.byLength...)
 	return out, true
 }
 
@@ -769,8 +827,8 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		if _, movement := p.moves.MoveDir(command); movement {
 			return fail("scan command %q is a movement command", command)
 		}
-		if len(spec.Scan.Directions) == 0 || len(spec.Scan.Directions) > 6 {
-			return fail("scan needs between 1 and 6 direction prefixes")
+		if len(spec.Scan.Directions) == 0 || len(spec.Scan.Directions) > len(dirOrder) {
+			return fail("scan needs between 1 and %d direction prefixes", len(dirOrder))
 		}
 		seenDir := make(map[string]bool, len(spec.Scan.Directions))
 		seenPrefix := make(map[string]bool, len(spec.Scan.Directions))
@@ -778,10 +836,8 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		for _, rule := range spec.Scan.Directions {
 			dir := strings.ToUpper(strings.TrimSpace(rule.Dir))
 			prefix := strings.TrimSpace(rule.Prefix)
-			switch dir {
-			case "N", "E", "S", "W", "U", "D":
-			default:
-				return fail("scan direction %q is not one of N/E/S/W/U/D", rule.Dir)
+			if _, ok := dirDelta[dir]; !ok {
+				return fail("scan direction %q is not one of N/E/S/W/U/D/NE/NW/SE/SW", rule.Dir)
 			}
 			if seenDir[dir] {
 				return fail("duplicate scan direction %q", dir)
@@ -793,18 +849,34 @@ func Compile(spec ProfileSpec) (Profile, error) {
 				return fail("duplicate scan prefix %q", prefix)
 			}
 			for other := range seenPrefix {
-				if strings.HasPrefix(prefix, other) || strings.HasPrefix(other, prefix) {
+				if scanPrefixesOverlap(other, prefix) {
 					return fail("scan prefixes %q and %q overlap", other, prefix)
 				}
 			}
 			seenDir[dir], seenPrefix[prefix] = true, true
 			rules = append(rules, ScanDirectionSpec{Dir: dir, Prefix: prefix})
 		}
+		var distanceRE *regexp.Regexp
+		if pattern := spec.Scan.DistancePattern; pattern != "" {
+			if strings.ContainsAny(pattern, "\r\n\x00") || utf8.RuneCountInString(pattern) > 256 {
+				return fail("scan distance pattern must be one line of at most 256 characters")
+			}
+			re, err := regexp.Compile(pattern)
+			if err != nil {
+				return fail("scan distance pattern: %w", err)
+			}
+			if re.NumSubexp() != 1 {
+				return fail("scan distance pattern must have exactly 1 capture group (the distance), has %d", re.NumSubexp())
+			}
+			distanceRE = re
+		}
+		byLength := append([]ScanDirectionSpec(nil), rules...)
+		sort.SliceStable(byLength, func(i, j int) bool { return len(byLength[i].Prefix) > len(byLength[j].Prefix) })
 		var scanPromptRE *regexp.Regexp
 		if p.stopPrompt {
 			scanPromptRE = p.promptRE
 		}
-		p.scan = &ScanConfig{Command: command, Directions: rules, MaxLines: spec.Block.MaxLines, StopBlank: p.stopBlank, promptRE: scanPromptRE, exitsRules: p.exitsRules}
+		p.scan = &ScanConfig{Command: command, Directions: rules, byLength: byLength, distanceRE: distanceRE, MaxLines: spec.Block.MaxLines, StopBlank: p.stopBlank, promptRE: scanPromptRE, exitsRules: p.exitsRules}
 	}
 
 	// --- strip ---
@@ -877,6 +949,22 @@ const (
 	maxDescBlankRun = 8
 	maxContentSGR   = 8
 )
+
+// scanPrefixesOverlap reports two prefixes one line could match both of. One
+// being a prefix of the other is fine only when the word boundary tells them
+// apart: the shorter ends in a letter or digit and the longer continues with
+// one ("North" / "Northeast"), so Match's boundary check keeps them apart.
+func scanPrefixesOverlap(a, b string) bool {
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	if !strings.HasPrefix(b, a) {
+		return false
+	}
+	last, _ := utf8.DecodeLastRuneInString(a)
+	next, _ := utf8.DecodeRuneInString(b[len(a):])
+	return !(isWordRune(last) && isWordRune(next))
+}
 
 // refusalNonMatchProbes are lines no refusal pattern may match. They are chosen
 // to be impossible as real refusals on any mud: a lone letter, the same letter

@@ -1082,7 +1082,7 @@ func TestScanSpecValidationAndLegacyAbsence(t *testing.T) {
 		"empty command":       func(s *ProfileSpec) { s.Scan.Command = " " },
 		"multiline command":   func(s *ProfileSpec) { s.Scan.Command = "scan\nnorth" },
 		"movement command":    func(s *ProfileSpec) { s.Scan.Command = "e" },
-		"bad direction":       func(s *ProfileSpec) { s.Scan.Directions[0].Dir = "NE" },
+		"bad direction":       func(s *ProfileSpec) { s.Scan.Directions[0].Dir = "NNE" },
 		"duplicate direction": func(s *ProfileSpec) { s.Scan.Directions[1].Dir = s.Scan.Directions[0].Dir },
 		"empty prefix":        func(s *ProfileSpec) { s.Scan.Directions[0].Prefix = " " },
 		"duplicate prefix":    func(s *ProfileSpec) { s.Scan.Directions[1].Prefix = s.Scan.Directions[0].Prefix },

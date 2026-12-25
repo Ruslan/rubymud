@@ -221,11 +221,13 @@ export interface MapperSpecHeader {
   ansi_line_start?: boolean;
 }
 
-export type MapperScanDirection = 'N' | 'E' | 'S' | 'W' | 'U' | 'D';
+export type MapperScanDirection = 'N' | 'E' | 'S' | 'W' | 'U' | 'D' | 'NE' | 'NW' | 'SE' | 'SW';
 
 export interface MapperSpecScan {
   command: string;
   directions: Array<{ dir: MapperScanDirection; prefix: string }>;
+  /** Regex with one capture group, the distance; only distance 1 gives a hint. */
+  distance_pattern?: string;
 }
 
 export interface MapperSpec {

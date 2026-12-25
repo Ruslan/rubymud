@@ -66,6 +66,12 @@ export interface MapperProfileForm {
   scan_prefix_w: string;
   scan_prefix_u: string;
   scan_prefix_d: string;
+  scan_prefix_ne: string;
+  scan_prefix_nw: string;
+  scan_prefix_se: string;
+  scan_prefix_sw: string;
+  // Optional regex with one group (the distance); only distance 1 is a hint.
+  scan_distance_pattern: string;
   // Exact visibility-loss markers, one server line per textarea line.
   obscured_lines: string;
   // Look commands, one whole command per textarea line.
@@ -148,6 +154,11 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     scan_prefix_w: '',
     scan_prefix_u: '',
     scan_prefix_d: '',
+    scan_prefix_ne: '',
+    scan_prefix_nw: '',
+    scan_prefix_se: '',
+    scan_prefix_sw: '',
+    scan_distance_pattern: '',
     obscured_lines: '',
     look_commands: '',
     move_n: '',
@@ -205,6 +216,11 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     scan_prefix_w: scanPrefixes.get('W') ?? '',
     scan_prefix_u: scanPrefixes.get('U') ?? '',
     scan_prefix_d: scanPrefixes.get('D') ?? '',
+    scan_prefix_ne: scanPrefixes.get('NE') ?? '',
+    scan_prefix_nw: scanPrefixes.get('NW') ?? '',
+    scan_prefix_se: scanPrefixes.get('SE') ?? '',
+    scan_prefix_sw: scanPrefixes.get('SW') ?? '',
+    scan_distance_pattern: spec.scan?.distance_pattern ?? '',
     obscured_lines: (spec.obscured_lines ?? []).join('\n'),
     look_commands: (spec.look_commands ?? []).join('\n'),
     move_n: (spec.move_commands?.N ?? []).join(' '),
@@ -280,14 +296,16 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
   const scanDirections = [
     ['N', form.scan_prefix_n], ['E', form.scan_prefix_e], ['S', form.scan_prefix_s],
     ['W', form.scan_prefix_w], ['U', form.scan_prefix_u], ['D', form.scan_prefix_d],
+    ['NE', form.scan_prefix_ne], ['NW', form.scan_prefix_nw], ['SE', form.scan_prefix_se], ['SW', form.scan_prefix_sw],
   ] as const;
-  if (form.scan_command || scanDirections.some(([, prefix]) => prefix)) {
+  if (form.scan_command || scanDirections.some(([, prefix]) => prefix) || form.scan_distance_pattern) {
     spec.scan = {
       command: form.scan_command,
       directions: scanDirections
         .filter(([, prefix]) => prefix !== '')
         .map(([dir, prefix]) => ({ dir, prefix })),
     };
+    if (form.scan_distance_pattern) spec.scan.distance_pattern = form.scan_distance_pattern;
   }
   const obscuredLines = form.obscured_lines
     .split(/\r?\n/)

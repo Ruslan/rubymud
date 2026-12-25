@@ -45,6 +45,7 @@
   const scanPrefixFields = [
     ['N', 'scan_prefix_n'], ['E', 'scan_prefix_e'], ['S', 'scan_prefix_s'],
     ['W', 'scan_prefix_w'], ['U', 'scan_prefix_u'], ['D', 'scan_prefix_d'],
+    ['NE', 'scan_prefix_ne'], ['NW', 'scan_prefix_nw'], ['SE', 'scan_prefix_se'], ['SW', 'scan_prefix_sw'],
   ] as const;
 
   const moveFields = [
@@ -279,6 +280,10 @@
             />
           </label>
         {/each}
+        <label class="field wide">
+          {i18n.t('scanDistanceLabel')}
+          <input type="text" bind:value={mapperForm.scan_distance_pattern} on:blur={validateMapperProfileDraft} placeholder={i18n.t('scanDistancePlaceholder')} aria-label={i18n.t('scanDistanceAria')} />
+        </label>
       </div>
 
       <h4 class="group-title">{i18n.t('obscuredHeading')}</h4>

@@ -480,6 +480,20 @@ func AlterAeonSpec() ProfileSpec {
 			ANSIStart:     "1",
 			ANSILineStart: true,
 		},
+		// "Northeast 1 - an old man": one line per thing seen, the direction
+		// repeated, the distance after it. Only distance 1 is about the
+		// neighbouring room. Whole-word prefixes keep North off Northeast.
+		Scan: &ScanSpec{
+			Command: "scan",
+			Directions: []ScanDirectionSpec{
+				{Dir: "N", Prefix: "North"}, {Dir: "E", Prefix: "East"},
+				{Dir: "S", Prefix: "South"}, {Dir: "W", Prefix: "West"},
+				{Dir: "U", Prefix: "Up"}, {Dir: "D", Prefix: "Down"},
+				{Dir: "NE", Prefix: "Northeast"}, {Dir: "NW", Prefix: "Northwest"},
+				{Dir: "SE", Prefix: "Southeast"}, {Dir: "SW", Prefix: "Southwest"},
+			},
+			DistancePattern: `^([0-9]+)\s*-\s*`,
+		},
 		LookCommands: []string{"look", "l"},
 		MoveCommands: map[string][]string{
 			"N": {"n", "north"},

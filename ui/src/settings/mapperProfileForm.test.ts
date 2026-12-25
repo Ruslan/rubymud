@@ -233,6 +233,26 @@ describe('mapper profile form <-> spec', () => {
     expect(formToSpec(form)).toEqual(spec);
   });
 
+  it('round-trips a ten-direction scan with a distance pattern and omits the pattern when empty', () => {
+    const spec: MapperSpec = {
+      ...rmudSpec,
+      scan: {
+        command: 'scan',
+        directions: [
+          { dir: 'N', prefix: 'North' }, { dir: 'E', prefix: 'East' }, { dir: 'S', prefix: 'South' },
+          { dir: 'W', prefix: 'West' }, { dir: 'U', prefix: 'Up' }, { dir: 'D', prefix: 'Down' },
+          { dir: 'NE', prefix: 'Northeast' }, { dir: 'NW', prefix: 'Northwest' },
+          { dir: 'SE', prefix: 'Southeast' }, { dir: 'SW', prefix: 'Southwest' },
+        ],
+        distance_pattern: '^([0-9]+)\\s*-\\s*',
+      },
+    };
+    const form = specToForm(spec);
+    expect(form.scan_prefix_ne).toBe('Northeast');
+    expect(formToSpec(form)).toEqual(spec);
+    expect(formToSpec({ ...form, scan_distance_pattern: '' }).scan).not.toHaveProperty('distance_pattern');
+  });
+
   it('round-trips optional diagonal movement commands and omits the empty ones', () => {
     const spec: MapperSpec = {
       ...rmudSpec,

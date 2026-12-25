@@ -331,7 +331,7 @@ func (s *Session) writeMapScan(job mapScanJob) {
 
 // consumeMapScanLineLocked decides, while a scan reply is expected, which lines
 // belong to it. With no pending capture it is one nil check and no allocation;
-// with one, at most six prefix comparisons and the format's exits guard.
+// with one, at most ten prefix comparisons and the format's exits guard.
 //
 // THE CONTRACT. The reply window opens when the scan is written and closes at
 // its boundary (blank line, prompt, max-lines) or timeout. Inside it:
@@ -374,8 +374,15 @@ func (s *Session) consumeMapScanLineLocked(line mapper.Line) (msg *ServerMsg, co
 		return nil, false, release
 	}
 	capture.lines++
-	dir, hint, scanLine := capture.config.Match(line.Stripped)
-	if scanLine && !capture.canceled && capture.unknown[dir] {
+	dir, hint, scanLine, neighbour := capture.config.MatchNeighbour(line.Stripped)
+	if scanLine && neighbour && !capture.canceled && capture.unknown[dir] {
+		// A server may print one line per thing it sees in a direction; every
+		// one is kept, in order, within the bound.
+		if prior, seen := capture.hints[dir]; seen && prior != "" && hint != "" {
+			hint = prior + "; " + hint
+		} else if seen && hint == "" {
+			hint = prior
+		}
 		capture.hints[dir] = boundedMapText(hint, 256)
 	}
 	trimmed := strings.TrimSpace(line.Stripped)
