@@ -50,14 +50,14 @@ describe("map pane without maps", () => {
     vi.restoreAllMocks();
   });
 
-  it("explains how to get maps and opens Settings on Map Sets", async () => {
+  it("explains how to get maps and opens Settings on Map Sets for its session", async () => {
     mount([], "en");
     await settle();
     const empty = pane.root.querySelector<HTMLElement>(".map-pane__empty");
     expect(empty?.hidden).toBe(false);
     expect(empty?.textContent).toContain("No maps yet — import a ZIP of .mm2 files in Settings → Map Sets");
     empty!.querySelector<HTMLButtonElement>("button")!.click();
-    expect(open).toHaveBeenCalledWith("/settings#map_sets", "settings");
+    expect(open).toHaveBeenCalledWith("/settings?session_id=7#map_sets", "settings");
   });
 
   it("is localized", async () => {

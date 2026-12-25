@@ -1,5 +1,6 @@
 import { fetchWithToken } from "../dom";
 import { openAppWindow } from "../desktopOpen";
+import { settingsURL } from "../settingsLink";
 import { supportedLocale } from '../i18n';
 import { createMapperI18n, type MapperI18n, type MapperMessageKey } from './i18n';
 import {
@@ -611,7 +612,7 @@ export class MapPaneController {
     this.emptyStateButton = document.createElement("button");
     this.emptyStateButton.type = "button";
     this.emptyStateButton.className = "map-pane__empty-open";
-    this.emptyStateButton.addEventListener("click", () => openAppWindow("/settings#map_sets", "settings"));
+    this.emptyStateButton.addEventListener("click", () => openAppWindow(settingsURL(this.config.sessionID, "map_sets"), "settings"));
     this.emptyState.append(this.emptyStateText, this.emptyStateButton);
     this.startState = document.createElement("form");
     // Its own class, not map-pane__empty: that one is the "no maps at all"

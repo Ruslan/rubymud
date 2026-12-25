@@ -124,6 +124,7 @@ describe('MapSetsSection', () => {
   }
   const importButton = () => Array.from(target.querySelectorAll('button')).find((button) => button.textContent?.includes('Import ZIP'))!;
   const activateBox = () => target.querySelector<HTMLInputElement>('input[type=checkbox]');
+  const sessionSelect = () => target.querySelector<HTMLSelectElement>('.map-set-activate select');
   const imported = (extra: Record<string, unknown> = {}) => new Response(JSON.stringify({
     id: 8, name: 'glade', zone_count: 1, room_count: 2, seam_count: 0, unresolved: [], conflicts: [], ...extra,
   }), { status: 200 });
@@ -133,12 +134,13 @@ describe('MapSetsSection', () => {
     api.importMapSet.mockResolvedValue(imported({ active_session_id: 3 }));
     target = document.createElement('div');
     document.body.append(target);
-    component = mount(MapSetsSection, { target, props: { session: { id: 3, name: 'Test Realm' } } });
+    component = mount(MapSetsSection, { target, props: { sessions: [{ id: 3, name: 'Test Realm' }], sessionID: 3 } });
     await settle();
 
     const box = activateBox()!;
     expect(box.checked).toBe(true);
-    expect(box.closest('label')?.textContent?.trim()).toBe('Make it active for session Test Realm');
+    expect(box.closest('label')?.textContent?.trim()).toBe('Make it active for session');
+    expect(sessionSelect()!.selectedOptions[0]?.textContent).toBe('Test Realm');
 
     chooseArchive();
     await tick();
@@ -148,12 +150,49 @@ describe('MapSetsSection', () => {
     expect(target.querySelector('.map-import-result')?.textContent).toContain('Active for session Test Realm');
   });
 
+  it('starts on the configured session among several and imports for the one chosen', async () => {
+    api.fetchMapSets.mockResolvedValue([]);
+    api.importMapSet.mockResolvedValue(imported({ active_session_id: 1 }));
+    target = document.createElement('div');
+    document.body.append(target);
+    component = mount(MapSetsSection, {
+      target,
+      props: { sessions: [{ id: 1, name: 'default' }, { id: 3, name: 'Test Realm' }], sessionID: 3 },
+    });
+    await settle();
+
+    const select = sessionSelect()!;
+    expect(select.value).toBe('3');
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(['default', 'Test Realm']);
+    select.value = '1';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await tick();
+    chooseArchive();
+    await tick();
+    importButton().click();
+    await settle();
+    expect(api.importMapSet).toHaveBeenCalledWith(expect.any(File), 1);
+    expect(target.querySelector('.map-import-result')?.textContent).toContain('Active for session default');
+  });
+
+  it('disables the session choice while the box is unchecked', async () => {
+    api.fetchMapSets.mockResolvedValue([]);
+    target = document.createElement('div');
+    document.body.append(target);
+    component = mount(MapSetsSection, { target, props: { sessions: [{ id: 3, name: 'Test Realm' }], sessionID: 3 } });
+    await settle();
+    expect(sessionSelect()!.disabled).toBe(false);
+    activateBox()!.click();
+    await tick();
+    expect(sessionSelect()!.disabled).toBe(true);
+  });
+
   it('sends no session when the box is unchecked', async () => {
     api.fetchMapSets.mockResolvedValue([]);
     api.importMapSet.mockResolvedValue(imported());
     target = document.createElement('div');
     document.body.append(target);
-    component = mount(MapSetsSection, { target, props: { session: { id: 3, name: 'Test Realm' } } });
+    component = mount(MapSetsSection, { target, props: { sessions: [{ id: 3, name: 'Test Realm' }], sessionID: 3 } });
     await settle();
 
     activateBox()!.click();
@@ -171,7 +210,7 @@ describe('MapSetsSection', () => {
     api.importMapSet.mockResolvedValue(imported());
     target = document.createElement('div');
     document.body.append(target);
-    component = mount(MapSetsSection, { target, props: { session: null } });
+    component = mount(MapSetsSection, { target, props: { sessions: [] } });
     await settle();
 
     expect(activateBox()).toBeNull();
@@ -189,7 +228,7 @@ describe('MapSetsSection', () => {
     }));
     target = document.createElement('div');
     document.body.append(target);
-    component = mount(MapSetsSection, { target, props: { session: { id: 3, name: 'Test Realm' } } });
+    component = mount(MapSetsSection, { target, props: { sessions: [{ id: 3, name: 'Test Realm' }], sessionID: 3 } });
     await settle();
 
     chooseArchive();
@@ -304,9 +343,11 @@ describe('MapSetsSection', () => {
     api.fetchMapSets.mockResolvedValue([]);
     target = document.createElement('div');
     document.body.append(target);
-    component = mount(MapSetsSection, { target, props: { locale: 'ru', session: { id: 3, name: 'RMUD' } } });
+    component = mount(MapSetsSection, { target, props: { locale: 'ru', sessions: [{ id: 3, name: 'RMUD' }], sessionID: 3 } });
     await settle();
-    expect(activateBox()!.closest('label')?.textContent?.trim()).toBe('Сделать активным для сессии RMUD');
+    expect(activateBox()!.closest('label')?.textContent?.trim()).toBe('Сделать активным для сессии');
+    expect(sessionSelect()!.getAttribute('aria-label')).toBe('Сессия, для которой сделать набор активным');
+    expect(sessionSelect()!.selectedOptions[0]?.textContent).toBe('RMUD');
   });
 
   it('renders Russian mapper administration copy without translating map or archive names', async () => {
@@ -333,7 +374,7 @@ describe('MapSetsSection', () => {
       api.fetchMapSets.mockResolvedValue([]);
       target = document.createElement('div');
       document.body.append(target);
-      component = mount(MapSetsSection, { target, props: { session } });
+      component = mount(MapSetsSection, { target, props: { sessions: session ? [session] : [], sessionID: session?.id ?? null } });
       await settle();
     }
 

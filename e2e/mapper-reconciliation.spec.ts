@@ -1255,8 +1255,11 @@ for (const connected of [false, true]) {
     ]);
     logPage(settings, "settings");
     await settings.waitForLoadState();
-    const activate = settings.getByRole("checkbox", { name: "Make it active for session default" });
+    // Settings opens on this window's session, and names it next to the box.
+    expect(new URL(settings.url()).searchParams.get("session_id")).toBe(String(session));
+    const activate = settings.getByRole("checkbox", { name: "Make it active for session" });
     await expect(activate).toBeChecked();
+    await expect(settings.getByRole("combobox", { name: "Session to make it active for" })).toHaveValue(String(session));
 
     const importArchive = async () => {
       const [chooser] = await Promise.all([

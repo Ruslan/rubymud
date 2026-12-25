@@ -23,6 +23,7 @@ import { parseMapWalk } from "./map/wsWalk";
 import { ActiveMapSetRefresh, cowNotificationMapSetID } from "./map/activeMapSetRefresh";
 import { applyAppLanguageMessage } from './liveLocale';
 import { installDesktopLinkRouting, openAppWindow } from './desktopOpen';
+import { settingsURL } from './settingsLink';
 import { mountFirstRunHint } from './firstRunHint';
 import { markWebKitEngine } from './engine';
 import { readBootLocale, supportedLocale } from './i18n';
@@ -1058,7 +1059,7 @@ elements.groupsToggle.addEventListener("click", () =>
   renderer.setActivePanel("groups"),
 );
 elements.settingsToggle.addEventListener("click", () =>
-  openAppWindow("/settings", "settings"),
+  openAppWindow(settingsURL(sessionID), "settings"),
 );
 markWebKitEngine(document.documentElement, navigator.userAgent);
 
@@ -1077,7 +1078,7 @@ installDesktopLinkRouting(document);
       text: boot.APP_FIRST_RUN_HINT,
       keyMapURL: boot.APP_FIRST_RUN_KEY_MAP,
       locale: uiI18n().locale,
-      openHotkeySettings: () => openAppWindow("/settings#hotkeys", "settings"),
+      openHotkeySettings: () => openAppWindow(settingsURL(sessionID, "hotkeys"), "settings"),
     });
   }
 }

@@ -16,9 +16,12 @@
   import { createSettingsMapperI18n } from './mapperI18n';
 
   export let locale: Locale = readBootLocale();
-  // The session Settings is configuring; the import can make the new set its
-  // active one. Null when there is no session: the option is hidden.
-  export let session: { id: number; name: string } | null = null;
+  // Sessions a new set (imported or empty) can be made active for, and the one
+  // Settings is configuring (the game window it was opened from): the target
+  // starts there and is chosen explicitly next to the box. No sessions: the
+  // option is hidden.
+  export let sessions: { id: number; name: string }[] = [];
+  export let sessionID: number | null = null;
   $: i18n = createSettingsMapperI18n(locale);
 
   let mapSets: MapSet[] = [];
@@ -32,6 +35,10 @@
   let summary: MapImportSummary | null = null;
   let importFailure: MapImportFailure | null = null;
   let activateForSession = true;
+  let targetSessionID: number | null = null;
+  $: if (!sessions.some((s) => s.id === targetSessionID))
+    targetSessionID = sessions.find((s) => s.id === sessionID)?.id ?? sessions[0]?.id ?? null;
+  $: session = sessions.find((s) => s.id === targetSessionID) ?? null;
   // The session the last successful import was asked to activate for.
   let summarySession: { id: number; name: string } | null = null;
   const listRevision = new MapSetListRevision();
@@ -168,11 +175,18 @@
   </header>
 
   <!-- One choice for both ways of adding a set: import a ZIP or create an empty one. -->
-  {#if session}
-    <label class="map-set-activate map-set-activate-shared">
-      <input type="checkbox" bind:checked={activateForSession} disabled={uploading || creating || deletingID !== null} />
-      {i18n.t('activateForSession', { session: session.name })}
-    </label>
+  {#if sessions.length > 0}
+    <div class="map-set-activate map-set-activate-shared">
+      <label>
+        <input type="checkbox" bind:checked={activateForSession} disabled={uploading || creating || deletingID !== null} />
+        {i18n.t('activateForSession')}
+      </label>
+      <select bind:value={targetSessionID} aria-label={i18n.t('activateSessionAria')} disabled={!activateForSession || uploading || creating || deletingID !== null}>
+        {#each sessions as s (s.id)}
+          <option value={s.id}>{s.name}</option>
+        {/each}
+      </select>
+    </div>
   {/if}
 
   <div class="editor-box map-set-upload">
@@ -286,6 +300,7 @@
   .map-set-create p.map-import-active { margin: 8px 0 0; }
   .map-set-activate-shared { margin: 0 0 12px; }
   .map-set-activate { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: #c9d1d9; }
+  .map-set-activate label { display: flex; align-items: center; gap: 8px; }
   .map-import-active { color: #7ee787; }
   .map-import-result p.map-import-activation-error { color: #ffb86c; }
   /* Skipped files: identical copies and empty files are notes; a differing

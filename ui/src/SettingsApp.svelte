@@ -13,6 +13,7 @@
   import SessionsSection from './settings/SessionsSection.svelte';
   import MapperProfilesSection from './settings/MapperProfilesSection.svelte';
   import MapSetsSection from './settings/MapSetsSection.svelte';
+  import { initialSettingsSessionID } from './settingsLink';
   import * as api from './settings/api';
   import type { AppSettings, MCPSettings, MCPSettingsWriteResponse, UpdateStatus, WebAuthSettings } from './settings/api';
   import { displayVersion } from './updateNotice';
@@ -401,8 +402,9 @@
       profiles = profData || [];
       namedColorList = colorsData || [];
 
-      if (selectedSessionID === null && sessions.length > 0) selectedSessionID = sessions[0]!.id;
-      if (mapperReplaySessionID === null && sessions.length > 0) mapperReplaySessionID = sessions[0]!.id;
+      // Opened from a game window, Settings starts on that window's session.
+      if (selectedSessionID === null) selectedSessionID = initialSettingsSessionID(sessions, window.location.search);
+      if (mapperReplaySessionID === null) mapperReplaySessionID = initialSettingsSessionID(sessions, window.location.search);
       if (selectedProfileID === null && profiles.length > 0) selectedProfileID = profiles[0]!.id;
 
       if (currentTab === 'app') {
@@ -1896,7 +1898,7 @@
       />
 
     {:else if currentTab === 'map_sets'}
-      <MapSetsSection locale={settingsLocale} session={currentSession ? { id: currentSession.id, name: currentSession.name } : null} />
+      <MapSetsSection locale={settingsLocale} sessions={sessions.map((s) => ({ id: s.id, name: s.name }))} sessionID={selectedSessionID} />
 
     {:else if currentTab === 'profiles'}
       <ProfilesSection
