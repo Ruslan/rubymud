@@ -150,6 +150,7 @@ const (
 	MapperReconciliationConflictToken  Key = "mapper.reconciliation.conflict_token_required"
 	MapperReconciliationFailed         Key = "mapper.reconciliation.failed"
 	MapperAdminInvalidMapSetID         Key = "mapper.admin.invalid_map_set_id"
+	MapperAdminInvalidMapSetName       Key = "mapper.admin.invalid_map_set_name"
 	MapperAdminMapSetNotFound          Key = "mapper.admin.map_set_not_found"
 	MapperAdminMapSetIDNotFound        Key = "mapper.admin.map_set_id_not_found"
 	MapperAdminSessionNotFound         Key = "mapper.admin.session_not_found"
@@ -352,6 +353,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperReconciliationConflictToken:  "conflict_id and token are required",
 		MapperReconciliationFailed:         "{detail}",
 		MapperAdminInvalidMapSetID:         "invalid map set id",
+		MapperAdminInvalidMapSetName:       "a map set name is required: up to 256 characters, no control characters",
 		MapperAdminMapSetNotFound:          "map set not found",
 		MapperAdminMapSetIDNotFound:        "map set {id} not found",
 		MapperAdminSessionNotFound:         "session {id} not found",
@@ -550,6 +552,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperReconciliationConflictToken:  "нужны conflict_id и token",
 		MapperReconciliationFailed:         "не удалось выполнить сверку карты: {detail}",
 		MapperAdminInvalidMapSetID:         "неверный идентификатор набора карт",
+		MapperAdminInvalidMapSetName:       "нужно имя набора карт: до 256 символов, без управляющих символов",
 		MapperAdminMapSetNotFound:          "набор карт не найден",
 		MapperAdminMapSetIDNotFound:        "набор карт {id} не найден",
 		MapperAdminSessionNotFound:         "сессия {id} не найдена",

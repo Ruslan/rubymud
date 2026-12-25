@@ -309,6 +309,12 @@ export class MapPaneController {
   private emptyState: HTMLElement;
   private emptyStateText: HTMLElement;
   private emptyStateButton: HTMLButtonElement;
+  // The active map set has no rooms yet (a new empty set): anchor the player
+  // on the first cell of a named zone so Record room can write it.
+  private startState: HTMLElement;
+  private startStateText: HTMLElement;
+  private startZoneInput: HTMLInputElement;
+  private startButton: HTMLButtonElement;
   private newExitText: HTMLElement;
   private newExitIcon: HTMLElement;
   private statusText: HTMLElement;
@@ -600,8 +606,25 @@ export class MapPaneController {
     this.emptyStateButton.className = "map-pane__empty-open";
     this.emptyStateButton.addEventListener("click", () => openAppWindow("/settings#map_sets", "settings"));
     this.emptyState.append(this.emptyStateText, this.emptyStateButton);
+    this.startState = document.createElement("form");
+    this.startState.className = "map-pane__empty map-pane__start";
+    this.startState.hidden = true;
+    this.startStateText = document.createElement("p");
+    this.startZoneInput = document.createElement("input");
+    this.startZoneInput.type = "text";
+    this.startZoneInput.maxLength = 256;
+    this.startZoneInput.className = "map-pane__start-zone";
+    this.startButton = document.createElement("button");
+    this.startButton.type = "submit";
+    this.startButton.className = "map-pane__start-button";
+    this.startState.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.startMappingHere();
+    });
+    this.startState.append(this.startStateText, this.startZoneInput, this.startButton);
     this.localizeEmptyState();
     stage.appendChild(this.emptyState);
+    stage.appendChild(this.startState);
 
     this.root.appendChild(stage);
 
@@ -821,6 +844,10 @@ export class MapPaneController {
   private localizeEmptyState(): void {
     this.emptyStateText.textContent = this.i18n.t('noMapsYet');
     this.emptyStateButton.textContent = this.i18n.t('openMapSets');
+    this.startStateText.textContent = this.i18n.t('emptySetStart');
+    this.startZoneInput.setAttribute("aria-label", this.i18n.t('startZoneAria'));
+    if (!this.startZoneInput.value) this.startZoneInput.value = this.i18n.t('startZoneDefault');
+    this.startButton.textContent = this.i18n.t('startMapping');
   }
 
   // With no active map set, tell a player who has no maps at all how to get
@@ -912,6 +939,7 @@ export class MapPaneController {
     if (!preserveSelection) this.clearZoneSelection();
     void this.fetchLiveRoom(generation, id);
     this.emptyState.hidden = true;
+    this.startState.hidden = true;
     if (id == null) {
       if (!this.isCurrentLoad(generation, id)) return;
       this.clearMapView();
@@ -937,6 +965,14 @@ export class MapPaneController {
       this.setStatus("");
       if (this.zoneNames.length === 0) {
         this.clearMapView();
+        // An empty set (no rooms yet). A player already anchored in it sees
+        // their cell; otherwise offer to start mapping where they stand.
+        if (this.lastPosition?.valid && this.lastPosition.zone) {
+          await this.showZone(this.lastPosition.zone, { resetView: true }, generation);
+          if (this.isCurrentLoad(generation, id)) await this.applyPosition(this.lastPosition, true);
+        } else if (this.config.sessionID != null) {
+          this.startState.hidden = false;
+        }
         return;
       }
       const preferred = opts.preferredZone;
@@ -1979,6 +2015,11 @@ export class MapPaneController {
     ) {
       if (this.zoneNames.includes(pos.zone)) {
         await this.showZone(pos.zone, { resetView: false }, this.nextLoadGeneration(), signal);
+      } else if (this.zoneNames.length === 0 && this.mapSetID != null) {
+        // An empty set: the anchored zone has no rooms yet, but the player's
+        // cell must still be shown so Record room can be reached from it.
+        this.startState.hidden = true;
+        await this.showZone(pos.zone, { resetView: true }, this.nextLoadGeneration(), signal);
       }
     }
     if (pos.zone === this.currentZone) {
@@ -4180,6 +4221,41 @@ export class MapPaneController {
     this.buildFloorStack();
     this.renderer.centerOn(candidate.x, candidate.y, candidate.l);
     this.setStatus(this.i18n.t('foundRoom', { room: candidate.h, zone: candidate.z }));
+  }
+
+  // --- first anchor in an empty map set ---------------------------------
+
+  private async startMappingHere(): Promise<void> {
+    if (this.config.sessionID == null) return;
+    const { value: zone, error } = canonicalZoneName(this.startZoneInput.value, this.i18n);
+    if (error) {
+      this.setStatus(this.i18n.t('startMappingFailed', { error }));
+      return;
+    }
+    this.startButton.disabled = true;
+    try {
+      const res = await fetchWithToken(
+        `/api/sessions/${this.config.sessionID}/map-anchor`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ zone, x: 0, y: 0, l: 0 }),
+        },
+      );
+      if (!res.ok) throw new Error(await res.text());
+      const data: { ok?: boolean; reason?: string } = await res.json();
+      if (!data.ok) throw new Error(data.reason ?? "?");
+      // The room_position broadcast shows the zone (applyPosition); say what
+      // to do next until it does.
+      this.startState.hidden = true;
+      this.setStatus(this.i18n.t('startMappingDone', { zone }));
+    } catch (err) {
+      this.setStatus(
+        this.i18n.t('startMappingFailed', { error: err instanceof Error ? err.message : String(err) }),
+      );
+    } finally {
+      this.startButton.disabled = false;
+    }
   }
 
   // --- "Я здесь" re-anchor (invoked from the cell menu) ------------------

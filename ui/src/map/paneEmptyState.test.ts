@@ -146,3 +146,63 @@ describe("map pane after a map set import (map_sets_changed)", () => {
     expect(pane.root.querySelector(".map-pane__status-text")?.textContent).toContain("No active map set");
   });
 });
+
+// A new EMPTY map set (Settings → Map Sets → Create empty map set): no zones
+// yet, so nothing to click. The pane offers to anchor the player on the first
+// cell of a named zone, then shows that (still empty) zone with the marker.
+describe("map pane on an empty active map set", () => {
+  let pane: MapPaneController;
+  let anchorBodies: unknown[];
+
+  beforeEach(() => {
+    stubCanvas();
+    fetchMock.mockReset();
+    anchorBodies = [];
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/map-sets/9/zones") return jsonRes([]);
+      if (url.startsWith("/api/rooms")) return jsonRes([]);
+      if (url === "/api/sessions/7/map-anchor") {
+        anchorBodies.push(JSON.parse(String(init?.body)));
+        return jsonRes({ ok: true, exact: false });
+      }
+      return jsonRes({ seen: false });
+    });
+    pane = new MapPaneController({ sessionID: 7, getActiveMapSetID: () => 9, locale: "en" });
+    document.body.appendChild(pane.root);
+  });
+
+  afterEach(() => {
+    pane.dispose();
+    pane.root.remove();
+    vi.restoreAllMocks();
+  });
+
+  it("anchors on the first cell of the named zone and then shows that zone", async () => {
+    await settle();
+    const start = pane.root.querySelector<HTMLFormElement>(".map-pane__start")!;
+    expect(start.hidden).toBe(false);
+    expect(start.textContent).toContain("This map set is empty");
+    const zone = start.querySelector<HTMLInputElement>(".map-pane__start-zone")!;
+    expect(zone.value).toBe("Start");
+    zone.value = "  Shore ";
+    start.querySelector<HTMLButtonElement>("button")!.click();
+    await settle();
+    expect(anchorBodies).toEqual([{ zone: "Shore", x: 0, y: 0, l: 0 }]);
+    expect(start.hidden).toBe(true);
+    expect(pane.root.querySelector(".map-pane__status-text")?.textContent).toContain('Mapping started in zone "Shore"');
+
+    await pane.onRoomPosition({ valid: true, zone: "Shore", x: 0, y: 0, l: 0, confidence: "yellow" } as never);
+    await settle();
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/rooms?map_set=9&zone=Shore")).toBe(true);
+  });
+
+  it("refuses a blank zone name without anchoring", async () => {
+    await settle();
+    const start = pane.root.querySelector<HTMLFormElement>(".map-pane__start")!;
+    start.querySelector<HTMLInputElement>(".map-pane__start-zone")!.value = "   ";
+    start.querySelector<HTMLButtonElement>("button")!.click();
+    await settle();
+    expect(anchorBodies).toEqual([]);
+    expect(pane.root.querySelector(".map-pane__status-text")?.textContent).toContain("Could not start mapping");
+  });
+});

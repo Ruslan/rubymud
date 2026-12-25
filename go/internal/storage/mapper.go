@@ -174,6 +174,46 @@ func (s *Store) CreateMapSet(in MapSetInput) (int64, error) {
 	return id, err
 }
 
+// ErrInvalidMapSetName is returned when a map set name is empty, too long or
+// contains a control character.
+var ErrInvalidMapSetName = errors.New("invalid map set name")
+
+// maxMapSetNameRunes bounds a hand-typed map set name.
+const maxMapSetNameRunes = 256
+
+// NormalizeMapSetName trims and NFC-normalizes a map set name and validates it.
+func NormalizeMapSetName(name string) (string, error) {
+	name = norm.NFC.String(strings.TrimSpace(name))
+	if name == "" {
+		return "", fmt.Errorf("%w: name is required", ErrInvalidMapSetName)
+	}
+	if len([]rune(name)) > maxMapSetNameRunes {
+		return "", fmt.Errorf("%w: name exceeds %d characters", ErrInvalidMapSetName, maxMapSetNameRunes)
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return "", fmt.Errorf("%w: name contains a control character", ErrInvalidMapSetName)
+		}
+	}
+	return name, nil
+}
+
+// CreateEmptyMapSet inserts a map set with no rooms and no edges. Unlike an
+// import it is EDITABLE from the start: there is no user source to keep frozen,
+// so the first recorded room lands in it directly instead of in a copy-on-write
+// fork. SourceArchive stays empty (the settings list shows it as hand-made).
+func (s *Store) CreateEmptyMapSet(name string) (int64, error) {
+	name, err := NormalizeMapSetName(name)
+	if err != nil {
+		return 0, err
+	}
+	set := MapSet{Name: name, ImportedAt: nowSQLiteTimePtr(), Editable: true}
+	if err := s.db.Create(&set).Error; err != nil {
+		return 0, err
+	}
+	return set.ID, nil
+}
+
 // ForkMapSet forks a source map set copy-on-write into a fresh EDITABLE copy
 // (writable vs imported). It creates a new map_sets row
 // (editable=1, forked_from_id=srcID, name "<orig> (editable)", copied counts) and

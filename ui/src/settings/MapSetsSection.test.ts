@@ -6,6 +6,7 @@ const api = vi.hoisted(() => ({
   fetchMapSets: vi.fn(),
   importMapSet: vi.fn(),
   deleteMapSet: vi.fn(),
+  createEmptyMapSet: vi.fn(),
 }));
 
 vi.mock('./api', () => api);
@@ -320,5 +321,87 @@ describe('MapSetsSection', () => {
     expect(target.textContent).toContain('World');
     expect(target.textContent).toContain('world.zip');
     expect(target.querySelector('input[type=file]')?.getAttribute('aria-label')).toBe('ZIP-архив карты');
+  });
+
+  describe('new empty map set', () => {
+    const createBox = () => target.querySelector<HTMLElement>('.map-set-create')!;
+    const nameInput = () => createBox().querySelector<HTMLInputElement>('input[type=text]')!;
+    const createButton = () => createBox().querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const created = (extra: Record<string, unknown> = {}) => new Response(JSON.stringify({ id: 9, name: 'Shores', editable: true, ...extra }), { status: 200 });
+
+    async function mountWith(session: { id: number; name: string } | null) {
+      api.fetchMapSets.mockResolvedValue([]);
+      target = document.createElement('div');
+      document.body.append(target);
+      component = mount(MapSetsSection, { target, props: { session } });
+      await settle();
+    }
+
+    async function typeName(value: string) {
+      nameInput().value = value;
+      nameInput().dispatchEvent(new Event('input', { bubbles: true }));
+      await tick();
+    }
+
+    it('creates an empty set, activates it for the session and refreshes the list', async () => {
+      api.createEmptyMapSet.mockReset();
+      api.createEmptyMapSet.mockResolvedValue(created({ active_session_id: 3 }));
+      const changed = vi.fn();
+      window.addEventListener('map-sets-changed', changed);
+      await mountWith({ id: 3, name: 'Test Realm' });
+      expect(createButton().disabled).toBe(true);
+      await typeName('  Shores ');
+      expect(createButton().disabled).toBe(false);
+      api.fetchMapSets.mockResolvedValue([{ ...mapSet, id: 9, name: 'Shores', source_archive: '', editable: true, zone_count: 0, room_count: 0, seam_count: 0 }]);
+      createButton().click();
+      await settle();
+      window.removeEventListener('map-sets-changed', changed);
+      expect(api.createEmptyMapSet).toHaveBeenCalledWith('Shores', 3);
+      expect(createBox().textContent).toContain('Created empty map set "Shores". Active for session Test Realm');
+      expect(nameInput().value).toBe('');
+      expect(changed).toHaveBeenCalled();
+      expect(target.querySelector('.map-sets-table')?.textContent).toContain('Shores');
+      expect(target.querySelector('.map-sets-table')?.textContent).toContain('manual');
+    });
+
+    it('does not activate when unticked or without a session', async () => {
+      api.createEmptyMapSet.mockReset();
+      api.createEmptyMapSet.mockResolvedValue(created());
+      await mountWith({ id: 3, name: 'Test Realm' });
+      const box = createBox().querySelector<HTMLInputElement>('input[type=checkbox]')!;
+      box.click();
+      await tick();
+      await typeName('Shores');
+      createButton().click();
+      await settle();
+      expect(api.createEmptyMapSet).toHaveBeenCalledWith('Shores', null);
+      unmount(component);
+      target.remove();
+
+      api.createEmptyMapSet.mockReset();
+      api.createEmptyMapSet.mockResolvedValue(created());
+      await mountWith(null);
+      expect(createBox().querySelector('input[type=checkbox]')).toBeNull();
+      await typeName('Shores');
+      createButton().click();
+      await settle();
+      expect(api.createEmptyMapSet).toHaveBeenCalledWith('Shores', null);
+    });
+
+    it('shows a refused name and a failed activation', async () => {
+      api.createEmptyMapSet.mockReset();
+      api.createEmptyMapSet.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'a map set name is required', error_code: 'mapper.admin.invalid_map_set_name' }), { status: 400 }));
+      await mountWith({ id: 3, name: 'Test Realm' });
+      await typeName('x');
+      createButton().click();
+      await settle();
+      expect(createBox().querySelector('.form-error')?.textContent).toContain('a map set name is required');
+
+      api.createEmptyMapSet.mockResolvedValueOnce(created({ activation_error: 'session 3 not found', activation_error_code: 'mapper.admin.session_not_found' }));
+      await typeName('Shores');
+      createButton().click();
+      await settle();
+      expect(createBox().textContent).toContain('Created, but not made active for session Test Realm: session 3 not found');
+    });
   });
 });

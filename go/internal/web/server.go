@@ -576,6 +576,7 @@ func newServer(listener WebListenerConfig, manager *session.Manager, store *stor
 
 		r.Route("/map-sets", func(r chi.Router) {
 			r.Get("/", s.listMapSets)
+			r.Post("/", s.createEmptyMapSet)
 			r.Post("/import", s.importMapSet)
 			r.Get("/{id}/zones", s.listMapSetZones)
 			r.Get("/{id}/rooms/search", s.searchMapRooms)

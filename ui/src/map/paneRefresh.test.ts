@@ -612,15 +612,37 @@ describe("map pane corpus refresh", () => {
   });
 
   it.each([
-    ["null", false], ["null", true], ["empty", false], ["empty", true],
-  ])("clears old rooms when the next corpus is %s (preserve=%s)", async (kind, preserve) => {
+    [false], [true],
+  ])("clears old rooms when the next corpus is null (preserve=%s)", async (preserve) => {
     await viewB();
     const controller = pane as unknown as { config: { getActiveMapSetID: () => number | null } };
-    controller.config.getActiveMapSetID = () => kind === "null" ? null : 1;
-    zones = kind === "empty" ? [] : zones;
+    controller.config.getActiveMapSetID = () => null;
     await pane.reload(preserve ? { preserveView: true } : undefined);
 
     expect((pane as unknown as PaneInternals).renderer.zoneName).toBe("");
     expect((pane as unknown as PaneInternals).renderer.findRoom(4, 2, 0)).toBeUndefined();
+  });
+
+  // An empty set (every room gone, or a new empty set the player anchored in):
+  // the player's own zone stays on screen, re-read from the server (so empty),
+  // with nothing left over from the cache.
+  it.each([
+    [false], [true],
+  ])("keeps only the player's zone, re-read, when the next corpus is empty (preserve=%s)", async (preserve) => {
+    await viewB();
+    zones = [];
+    fetchMock.mockImplementation((url: string) => {
+      if (url.includes("map-live-room")) return Promise.resolve(jsonRes({ seen: false }));
+      if (url.includes("/zones")) return Promise.resolve(jsonRes(zones));
+      if (url.includes("/api/rooms")) return Promise.resolve(jsonRes([]));
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    await pane.reload(preserve ? { preserveView: true } : undefined);
+
+    const internal = pane as unknown as PaneInternals;
+    expect(internal.renderer.zoneName).toBe("A");
+    expect(internal.renderer.findRoom(4, 2, 0)).toBeUndefined();
+    expect(internal.renderer.findRoom(0, 0, 0)).toBeUndefined();
+    expect(pane.root.querySelector<HTMLElement>(".map-pane__start")?.hidden).toBe(true);
   });
 });

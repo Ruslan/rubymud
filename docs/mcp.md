@@ -240,6 +240,7 @@ The following block is intentionally machine-checked against `tools/list`.
 - `mud_room_annotate`
 - `mud_room_annotations`
 - `mud_set_active_map_set`
+- `mud_map_set_create`
 - `mud_map_undo`
 - `mud_room_upsert`
 - `mud_room_link`
@@ -594,6 +595,16 @@ and UTC update time.
 Arguments: required positive `map_set`; optional `session_id`. Selects an
 existing set and rebuilds the live tracker's index. Returns the selected id and
 name; an unknown/nonpositive id is a soft error.
+
+### `mud_map_set_create`
+
+Arguments: required `name` (1-256 characters, no control characters); optional
+`activate` (default false) and `session_id`. Creates a new EMPTY map set that is
+editable from the start (no copy-on-write fork on the first write), for a mud
+with no map archive to import. With `activate=true` it also becomes the
+session's active set. To start mapping, anchor on a first cell of any zone name
+with `mud_anchor_here`, look, and record rooms. A bad name is a soft error and
+creates nothing; a failed activation keeps the created set and says so.
 
 ### `mud_map_undo`
 

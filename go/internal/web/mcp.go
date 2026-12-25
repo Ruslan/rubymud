@@ -715,6 +715,19 @@ func (s *Server) mcpListTools() any {
 				},
 			},
 			map[string]any{
+				"name":        "mud_map_set_create",
+				"description": "Create a new EMPTY, editable map set — for a mud with no map archive to import. Input {session_id?, name, activate?}. With activate=true it also becomes the session's active map set (an omitted session_id defaults to the first session); then anchor on the first cell with mud_anchor_here (any zone name, e.g. x=0,y=0,l=0), look, and record rooms as you walk. Returns the new set id.",
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"session_id": sessionIDProp,
+						"name":       map[string]any{"type": "string", "description": "Map set name (1-256 characters, no control characters)."},
+						"activate":   map[string]any{"type": "boolean", "description": "Make the new set the session's active map set. Default false."},
+					},
+					"required": []string{"name"},
+				},
+			},
+			map[string]any{
 				"name":        "mud_map_undo",
 				"description": "Undo the last topology write (e.g. an exit add/remove) on the session's ACTIVE map set. The undo journal is per map set (a write on set A is not undoable while set B is active) and in-memory (lost on host restart). Input {session_id?}. Returns what was undone, or \"nothing to undo\" when the set's journal is empty. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
@@ -2066,6 +2079,17 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			break
 		}
 		content, isError = s.mcpRoomDelete(sid, coord)
+
+	case "mud_map_set_create":
+		var args struct {
+			SessionID int64  `json:"session_id"`
+			Name      string `json:"name"`
+			Activate  bool   `json:"activate"`
+		}
+		if err := json.Unmarshal(call.Arguments, &args); err != nil {
+			return nil, err
+		}
+		content, isError = s.mcpCreateEmptyMapSet(args.SessionID, args.Name, args.Activate)
 
 	case "mud_set_active_map_set":
 		var args struct {
