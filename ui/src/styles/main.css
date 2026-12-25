@@ -2654,6 +2654,30 @@ body {
   cursor: pointer;
 }
 
+.map-pane__start {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  color: #a9b1d6;
+  font-size: 14px;
+  pointer-events: none;
+}
+
+.map-pane__start[hidden] {
+  display: none;
+}
+
+.map-pane__start p {
+  margin: 0;
+  max-width: 28em;
+}
+
 .map-pane__start-zone {
   pointer-events: auto;
   width: min(18em, 80%);

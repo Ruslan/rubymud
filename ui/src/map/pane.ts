@@ -607,7 +607,9 @@ export class MapPaneController {
     this.emptyStateButton.addEventListener("click", () => openAppWindow("/settings#map_sets", "settings"));
     this.emptyState.append(this.emptyStateText, this.emptyStateButton);
     this.startState = document.createElement("form");
-    this.startState.className = "map-pane__empty map-pane__start";
+    // Its own class, not map-pane__empty: that one is the "no maps at all"
+    // notice, and tests (and users' styles) address it alone.
+    this.startState.className = "map-pane__start";
     this.startState.hidden = true;
     this.startStateText = document.createElement("p");
     this.startZoneInput = document.createElement("input");
