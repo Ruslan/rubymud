@@ -67,6 +67,18 @@ func (a *Accumulator) AtBlockBoundary() bool {
 	return a.profile.isBlockStop(a.ring[len(a.ring)-1].stripped)
 }
 
+// LastBufferedLine and IsBlockBoundary implement BoundaryTail: the swap asks the
+// outgoing accumulator for its newest held line and the replacement whether
+// that line is a block stop by ITS profile's rules.
+func (a *Accumulator) LastBufferedLine() (string, bool) {
+	if len(a.ring) == 0 {
+		return "", false
+	}
+	return a.ring[len(a.ring)-1].stripped, true
+}
+
+func (a *Accumulator) IsBlockBoundary(stripped string) bool { return a.profile.isBlockStop(stripped) }
+
 // SuppressUntilBoundary makes this accumulator swallow the next block it would
 // emit, unless it sees a block boundary first (in which case nothing is
 // swallowed — the boundary proves the block it is now collecting is whole).

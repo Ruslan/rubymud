@@ -67,6 +67,10 @@ func (d *SpecDetector) Describe() DetectorInfo { return d.info }
 func (d *SpecDetector) AtBlockBoundary() bool  { return d.acc.AtBlockBoundary() }
 func (d *SpecDetector) SuppressUntilBoundary() { d.acc.SuppressUntilBoundary() }
 
+// LastBufferedLine / IsBlockBoundary implement BoundaryTail (see there).
+func (d *SpecDetector) LastBufferedLine() (string, bool)     { return d.acc.LastBufferedLine() }
+func (d *SpecDetector) IsBlockBoundary(stripped string) bool { return d.acc.IsBlockBoundary(stripped) }
+
 // Spec implements SpecProvider: the underlying ProfileSpec, so the settings UI
 // can copy a builtin into an editable user format.
 func (d *SpecDetector) Spec() ProfileSpec { return d.acc.Profile().Spec() }

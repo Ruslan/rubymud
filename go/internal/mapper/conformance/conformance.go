@@ -119,8 +119,11 @@ produces an empty format that silently parses nothing.`, info.Editable, hasSpec)
 		// BoundaryAware in particular is silently lost otherwise: without it a format
 		// swap mid-room emits a headerless block, which the tracker reads as a pipe
 		// corridor and which demotes a confirmed player to yellow.
+		// BoundaryTail refines it: without it a switch to this format right after
+		// one of its own boundaries still swallows the first whole room.
 		_, boundaryAware := det.(mapper.BoundaryAware)
-		t.Logf("optional interfaces for %q: SpecProvider=%v BoundaryAware=%v", key, hasSpec, boundaryAware)
+		_, boundaryTail := det.(mapper.BoundaryTail)
+		t.Logf("optional interfaces for %q: SpecProvider=%v BoundaryAware=%v BoundaryTail=%v", key, hasSpec, boundaryAware, boundaryTail)
 	})
 
 	// --- fixtures are mandatory --------------------------------------------

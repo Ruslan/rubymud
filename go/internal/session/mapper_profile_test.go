@@ -388,6 +388,112 @@ func TestSwapAtABlockBoundaryLosesNothing(t *testing.T) {
 	}
 }
 
+// feedANSI hands the session one incoming line as the read loop does: the raw
+// form with its SGR codes and the stripped form without them.
+func feedANSI(s *Session, raw string) {
+	stripped := raw
+	for {
+		i := strings.Index(stripped, "\x1b[")
+		if i < 0 {
+			break
+		}
+		j := strings.IndexByte(stripped[i:], 'm')
+		if j < 0 {
+			break
+		}
+		stripped = stripped[:i] + stripped[i+j+1:]
+	}
+	s.observeIncomingLine(stripped, raw)
+}
+
+// A session already connected to an Alter Aeon-shaped server switches its room
+// format from RMUD to alter-aeon live (Settings → Sessions, or pointing the
+// session at the host). The RMUD reader holds that output, which ends in an
+// Alter Aeon prompt — not a boundary by RMUD's rules — so the swap used to arm
+// the torn-block suppression, and alter-aeon, bounded by its prompt alone,
+// swallowed the whole first room after the switch: the look the empty map
+// set's hint asks for gave no live room, and «Record room» wanted a second
+// look. The last line before the switch is a boundary by the NEW format's
+// rules, so nothing can be torn and the first look counts. Synthetic text.
+func TestSwapToAlterAeonAfterItsPromptKeepsTheFirstLook(t *testing.T) {
+	s, store, sessID, _, _ := profileHarness(t)
+	s.LoadMapperProfile()
+
+	for _, l := range []string{
+		"\x1b[36mA gull cries somewhere overhead.",
+		"",
+		"\x1b[1m<75hp 67m 186mv>\x1b[0m",
+	} {
+		feedANSI(s, l)
+	}
+	if err := store.SetSessionMapperFormat(sessID, mapper.BuiltinRef("alter-aeon")); err != nil {
+		t.Fatalf("SetSessionMapperFormat: %v", err)
+	}
+	s.LoadMapperProfile()
+
+	for _, l := range []string{
+		"",
+		"\x1b[1mA Quiet Clearing",
+		"\x1b[0mTall grass sways around a ring of grey stones.",
+		"",
+		"\x1b[36mThe sky slowly grows lighter.",
+		"",
+		"\x1b[37m\x1b[0m[Exits: north east south west ]",
+		"",
+		"\x1b[1m<75hp 67m 186mv>\x1b[0m",
+	} {
+		feedANSI(s, l)
+	}
+	ev, ok := s.LastRoomEvent()
+	if !ok || ev.Hint != "A Quiet Clearing" || ev.Exits != "north east south west" {
+		t.Fatalf("the first room after switching to alter-aeon was swallowed: ok=%v ev=%+v", ok, ev)
+	}
+}
+
+// The other side of the same rule: a switch that lands in the middle of an
+// Alter Aeon room (the name is in, the exits are not) still swallows that torn
+// room, and the next whole one parses. Synthetic text.
+func TestSwapToAlterAeonMidRoomStillSwallowsTheTornRoom(t *testing.T) {
+	s, store, sessID, _, _ := profileHarness(t)
+	s.LoadMapperProfile()
+
+	for _, l := range []string{
+		"\x1b[1m<75hp 67m 186mv>\x1b[0m",
+		"",
+		"\x1b[1mA Leaning Shed",
+	} {
+		feedANSI(s, l)
+	}
+	if err := store.SetSessionMapperFormat(sessID, mapper.BuiltinRef("alter-aeon")); err != nil {
+		t.Fatalf("SetSessionMapperFormat: %v", err)
+	}
+	s.LoadMapperProfile()
+	for _, l := range []string{
+		"\x1b[0mBoards lean against a mossy wall.",
+		"\x1b[37m\x1b[0m[Exits: west ]",
+		"",
+		"\x1b[1m<75hp 67m 186mv>\x1b[0m",
+	} {
+		feedANSI(s, l)
+	}
+	if ev, ok := s.LastRoomEvent(); ok {
+		t.Fatalf("the torn room was emitted: %+v", ev)
+	}
+	for _, l := range []string{
+		"",
+		"\x1b[1mA Leaning Shed",
+		"\x1b[0mBoards lean against a mossy wall.",
+		"\x1b[37m\x1b[0m[Exits: west ]",
+		"",
+		"\x1b[1m<75hp 67m 186mv>\x1b[0m",
+	} {
+		feedANSI(s, l)
+	}
+	if ev, ok := s.LastRoomEvent(); !ok || ev.Hint != "A Leaning Shed" {
+		t.Fatalf("the next whole room must parse, got ok=%v ev=%+v", ok, ev)
+	}
+}
+
 // --- 4. a broken stored spec: fall back to the builtin, loudly --------------
 
 // TestBrokenStoredSpecFallsBackToBuiltinAndReports writes an uncompilable spec

@@ -194,6 +194,24 @@ type BoundaryAware interface {
 	SuppressUntilBoundary()
 }
 
+// BoundaryTail is an OPTIONAL refinement of BoundaryAware for the same swap.
+// AtBlockBoundary judges the outgoing detector's buffered lines by the OUTGOING
+// format's rules, but what the replacement will be reading is the NEW format.
+// When the newest line the outgoing detector holds is a boundary by the new
+// format's rules (switching RMUD to alter-aeon right after an Alter Aeon
+// prompt, which RMUD does not recognise), nothing of the next block has been
+// seen yet, so nothing can be torn and nothing is suppressed. Without this the
+// replacement, if it is bounded by its prompt alone, swallowed the whole first
+// room after the switch.
+type BoundaryTail interface {
+	// LastBufferedLine returns the stripped form of the newest line held since
+	// the last emitted block; ok is false when nothing is held.
+	LastBufferedLine() (stripped string, ok bool)
+	// IsBlockBoundary reports whether a stripped line ends a block by this
+	// detector's own rules.
+	IsBlockBoundary(stripped string) bool
+}
+
 // SpecProvider is an OPTIONAL interface implemented by declarative detectors: it
 // hands out the ProfileSpec behind the detector so the settings UI can offer
 // «make a copy» into an editable user format. A Go detector does not implement
@@ -472,6 +490,13 @@ func SafeSuppressUntilBoundary(outgoing, incoming RoomDetector) (applied bool) {
 	in, ok := incoming.(BoundaryAware)
 	if !ok {
 		return false
+	}
+	if outTail, ok := outgoing.(BoundaryTail); ok {
+		if inTail, ok := incoming.(BoundaryTail); ok {
+			if last, held := outTail.LastBufferedLine(); held && inTail.IsBlockBoundary(last) {
+				return false
+			}
+		}
 	}
 	in.SuppressUntilBoundary()
 	return true
