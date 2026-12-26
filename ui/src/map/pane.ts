@@ -440,6 +440,9 @@ export class MapPaneController {
     this.zoneSelect.className = "map-pane__zone";
     this.zoneSelect.title = this.i18n.t('zone');
     this.zoneSelect.addEventListener("change", () => {
+      // The user picked a zone to look at: a zone the player entered earlier
+      // no longer takes the view when the list learns it.
+      this.pendingFollowZone = null;
       void this.showZone(this.zoneSelect.value, { resetView: true }, this.nextLoadGeneration());
     });
     bar.appendChild(this.zoneSelect);
@@ -518,6 +521,7 @@ export class MapPaneController {
     followLabel.classList.add("on");
     this.followToggle.addEventListener("change", () => {
       followLabel.classList.toggle("on", this.followToggle.checked);
+      if (!this.followToggle.checked) this.pendingFollowZone = null;
       if (this.followToggle.checked && this.lastPosition?.valid) {
         void this.applyPosition(this.lastPosition, true);
       }
@@ -705,9 +709,13 @@ export class MapPaneController {
     // as the lost banner says). Elsewhere a click on empty map does nothing.
     this.renderer.onEmptyCellClick = (cell, clientX, clientY) => {
       const target = { z: this.currentZone, x: cell.x, y: cell.y, l: cell.l };
-      if (!this.renderer.isDeathTrapMarked(cell) && !isNeighbourOfPlayer(this.lastPosition, target) &&
-        !(this.lostOffersAllowed() && this.positionLostWithLiveRoom())) return;
-      this.openCellMenu(target, null, clientX, clientY, { empty: true });
+      if (this.renderer.isDeathTrapMarked(cell) || isNeighbourOfPlayer(this.lastPosition, target)) {
+        this.openCellMenu(target, null, clientX, clientY, { empty: true });
+      } else if (this.currentZone && this.lostOffersShown()) {
+        // Only the lost offer brings this cell a menu: nothing else is
+        // offered on it (no death-trap mark far from the player).
+        this.openCellMenu(target, null, clientX, clientY, { empty: true, lostOnly: true });
+      }
     };
     // Click on the boundary BETWEEN two cells opens the edge editor — a separate
     // surface from the cell menu, because an edge is two directed facts and a cell
@@ -985,6 +993,7 @@ export class MapPaneController {
     const id = opts.mapSetID ?? this.config.getActiveMapSetID();
     const setLoad = ++this.mapSetLoadGeneration;
     if (id !== this.mapSetID) {
+      this.pendingFollowZone = null;
       this.zoneListSetID = null;
       this.closeZoneDialog();
       this.closeSearchPopover(false);
@@ -1065,7 +1074,7 @@ export class MapPaneController {
         // The followed player entered a zone this refresh just brought: follow
         // them there now, as a step between known zones would have.
         const pending = this.pendingFollowZone;
-        if (pending && this.isCurrentLoad(generation, id) && this.zoneNames.includes(pending) &&
+        if (pending && this.followToggle.checked && this.isCurrentLoad(generation, id) && this.zoneNames.includes(pending) &&
           this.lastPosition?.valid && this.lastPosition.zone === pending && this.currentZone !== pending) {
           this.pendingFollowZone = null;
           await this.applyPosition(this.lastPosition, true);
@@ -1701,6 +1710,7 @@ export class MapPaneController {
     const previousReason = this.recordingState.reason;
     this.recordingState = state;
     this.renderRecordingControl(state);
+    this.refreshLostPanel();
     if (state.mode === "off") this.onRoomScan(null);
     // A note the recorder leaves while it keeps going (kxwt: a room placed
     // off its coordinates), and the reason a kxwt write stopped it.
@@ -2002,11 +2012,19 @@ export class MapPaneController {
       !!live && !!live.hint && !live.brief && !live.noColumn;
   }
 
-  private refreshLostPanel(): void {
-    if (!this.lostState) return;
-    const show = this.config.sessionID != null && this.mapSetID != null && this.lostOffersAllowed() &&
+  // lostOffersShown: the lost-position offers apply now (the banner, and
+  // «Record the live room here» on an empty cell): a session on a map set
+  // with zones, a format that offers them, the position lost with a live
+  // room, and no recording conflict waiting.
+  private lostOffersShown(): boolean {
+    return this.config.sessionID != null && this.mapSetID != null && this.lostOffersAllowed() &&
       this.zoneNames.length > 0 && this.positionLostWithLiveRoom() &&
       this.recordingState.mode !== "conflict";
+  }
+
+  private refreshLostPanel(): void {
+    if (!this.lostState) return;
+    const show = this.lostOffersShown();
     if (show) {
       const text = this.i18n.t('lostHere', { room: this.liveRoom?.hint ?? "" });
       if (this.lostStateText.textContent !== text) this.lostStateText.textContent = text;
@@ -2187,7 +2205,7 @@ export class MapPaneController {
     ) {
       if (this.zoneNames.includes(pos.zone)) {
         await this.showZone(pos.zone, { resetView: false }, this.nextLoadGeneration(), signal);
-      } else if (this.mapSetID != null && this.zoneListSetID === this.mapSetID && this.zoneNames.length > 0) {
+      } else if (follow && this.mapSetID != null && this.zoneListSetID === this.mapSetID && this.zoneNames.length > 0) {
         // A zone the list does not know yet: just created («New zone here»,
         // a kxwt area). The rooms_changed of its first room refreshes the list;
         // loadMapSet then shows it.
@@ -2317,11 +2335,15 @@ export class MapPaneController {
     room: SlimRoom | null,
     clientX: number,
     clientY: number,
-    opts: { empty?: boolean } = {},
+    opts: { empty?: boolean; lostOnly?: boolean } = {},
   ): void {
     this.closeCellMenu();
     const pos = this.lastPosition;
     const emptyCell = opts.empty === true && room === null;
+    if (emptyCell && opts.lostOnly) {
+      this.openLostCellMenu(cell, clientX, clientY);
+      return;
+    }
     const dtMarked = this.renderer.isDeathTrapMarked(cell);
 
     const menu = document.createElement("div");
@@ -2419,16 +2441,7 @@ export class MapPaneController {
     }
     // Lost (a portal into an unmapped area): an empty cell of a zone may be
     // where the live room belongs. Anchor there and record it in one action.
-    if (emptyCell && this.lostOffersAllowed() && this.positionLostWithLiveRoom()) {
-      const here = this.menuButton(this.i18n.t('recordLiveHere'), () => {
-        this.closeCellMenu();
-        void this.anchorAndRecord(cell).catch((err) =>
-          this.setStatus(this.i18n.t('recordError', { error: err instanceof Error ? err.message : String(err) }), { sticky: true }));
-      });
-      here.classList.add("map-cell-menu__record-here");
-      here.title = this.i18n.t('recordLiveHereTitle', { room: this.liveRoom?.hint ?? "" });
-      menu.appendChild(here);
-    }
+    if (emptyCell && this.lostOffersShown()) menu.appendChild(this.recordLiveHereButton(cell));
     // An empty neighbour is not where the player stands: nothing to record.
     if (!emptyCell) {
       const recordBtn = this.menuButton(
@@ -2484,6 +2497,37 @@ export class MapPaneController {
     undoBtn.classList.add("map-cell-menu__undo");
     menu.appendChild(undoBtn);
 
+    this.placeCellMenu(menu, clientX, clientY);
+    this.armMenuDismissal(menu);
+  }
+
+  // «Record the live room here»: anchor on the empty cell and record the live
+  // room there, for a position the tracker lost.
+  private recordLiveHereButton(cell: { z: string; x: number; y: number; l: number }): HTMLButtonElement {
+    const here = this.menuButton(this.i18n.t('recordLiveHere'), () => {
+      this.closeCellMenu();
+      void this.anchorAndRecord(cell).catch((err) =>
+        this.setStatus(this.i18n.t('recordError', { error: err instanceof Error ? err.message : String(err) }), { sticky: true }));
+    });
+    here.classList.add("map-cell-menu__record-here");
+    here.title = this.i18n.t('recordLiveHereTitle', { room: this.liveRoom?.hint ?? "" });
+    return here;
+  }
+
+  // The menu of a far empty cell that only the lost offer opens: the status
+  // header, «Record the live room here» and Undo.
+  private openLostCellMenu(cell: { z: string; x: number; y: number; l: number }, clientX: number, clientY: number): void {
+    const menu = document.createElement("div");
+    menu.className = "map-cell-menu";
+    menu.setAttribute("role", "menu");
+    const header = document.createElement("div");
+    header.className = "map-cell-menu__header";
+    header.textContent = statusHeaderText(this.lastPosition, this.i18n);
+    menu.appendChild(header);
+    menu.appendChild(this.recordLiveHereButton(cell));
+    const undoBtn = this.menuButton(this.i18n.t('undo'), () => void this.undoMapWrite());
+    undoBtn.classList.add("map-cell-menu__undo");
+    menu.appendChild(undoBtn);
     this.placeCellMenu(menu, clientX, clientY);
     this.armMenuDismissal(menu);
   }

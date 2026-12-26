@@ -1591,14 +1591,22 @@ body {
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
+  max-height: calc(100% - 16px);
   pointer-events: none;
 }
 .map-pane__dock > * {
   pointer-events: auto;
 }
+/* A long status scrolls inside a few lines and gives way first, so the lost
+   banner below it always stays whole and the status never reaches the top of
+   a short pane. */
 .map-pane__status {
   box-sizing: border-box;
   max-width: min(70%, 100%);
+  max-height: calc(4 * 1.4em + 10px);
+  min-height: 0;
+  flex: 0 1 auto;
+  overflow-y: auto;
   background: rgba(9, 14, 11, 0.85);
   border: 1px solid #1b2a20;
   border-radius: 6px;
@@ -2747,6 +2755,7 @@ body {
    clickable (an empty cell's menu offers «Record the live room here»). */
 .map-pane__lost {
   align-self: stretch;
+  flex: 0 0 auto;
   box-sizing: border-box;
   display: flex;
   flex-wrap: wrap;

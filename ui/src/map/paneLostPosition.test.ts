@@ -210,4 +210,95 @@ describe("map pane when the position is lost on a non-empty map set", () => {
     await settle();
     expect(shownZone()).toBe("Tin Area");
   });
+
+  async function loseWithLiveRoom(): Promise<void> {
+    await pane.onRoomPosition({ valid: true, zone: "Meadow", x: 0, y: 0, l: 0, confidence: "red", pendingMoves: 0 } as never);
+    pane.onRoomEvent({ hint: "Inside a Hollow Stump", desc: "Dry leaves.", exits: "up" });
+    await settle();
+  }
+  const menuItems = () => [...document.querySelectorAll<HTMLButtonElement>(".map-cell-menu button")].map((b) => b.textContent);
+
+  // Turning Follow off after the player entered the unknown zone keeps the
+  // view where the user leaves it; so does picking a zone in the list.
+  it("does not follow into the new zone once Follow is off or a zone is picked", async () => {
+    await settle();
+    const follow = pane.root.querySelector<HTMLInputElement>(".map-pane__follow input")!;
+    await pane.onRoomPosition({ valid: true, zone: "Copper Area", x: 0, y: 0, l: 0, confidence: "green", pendingMoves: 0 } as never);
+    follow.checked = false;
+    follow.dispatchEvent(new Event("change"));
+    zones = ["Meadow", "Copper Area"];
+    await pane.refreshRooms();
+    await settle();
+    expect(shownZone()).toBe("Meadow");
+
+    // Follow back on shows the player's (now known) zone at once.
+    follow.checked = true;
+    follow.dispatchEvent(new Event("change"));
+    await settle();
+    expect(shownZone()).toBe("Copper Area");
+    await pane.onRoomPosition({ valid: true, zone: "Tin Area", x: 0, y: 0, l: 0, confidence: "green", pendingMoves: 0 } as never);
+    const select = pane.root.querySelector<HTMLSelectElement>(".map-pane__zone")!;
+    select.value = "Meadow";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    expect(shownZone()).toBe("Meadow");
+    zones = ["Meadow", "Copper Area", "Tin Area"];
+    await pane.refreshRooms();
+    await settle();
+    expect(shownZone()).toBe("Meadow");
+  });
+
+  // Far from the player the lost offer is the whole menu: no death-trap mark
+  // there. A neighbour cell keeps its usual items.
+  it("offers only the live room and Undo on a far empty cell", async () => {
+    await settle();
+    await loseWithLiveRoom();
+    clickEmpty({ x: 3, y: 1, l: 0 });
+    expect(menuItems()).toEqual(["Record the live room here", "Undo last map change"]);
+    clickEmpty({ x: 1, y: 0, l: 0 });
+    expect(menuItems()).toContain("Mark as death trap");
+    expect(menuItems()).toContain("Record the live room here");
+  });
+
+  // The empty-cell offer follows the banner: not during a recording conflict.
+  it("offers nothing on a far empty cell during a recording conflict", async () => {
+    await settle();
+    await loseWithLiveRoom();
+    expect(lost().hidden).toBe(false);
+    pane.onMapRecordingState({ mode: "conflict", pending: 0, revision: 1 });
+    expect(lost().hidden).toBe(true);
+    clickEmpty({ x: 3, y: 1, l: 0 });
+    expect(document.querySelector(".map-cell-menu")).toBeNull();
+  });
+});
+
+// An empty map set has no zone to click into: the lost offer stays away and
+// an empty cell opens nothing (the start-mapping form is the way in there).
+describe("map pane when the position is lost on an empty map set", () => {
+  it("offers nothing on an empty cell", async () => {
+    stubCanvas();
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === "/api/map-sets/9/zones") return jsonRes([]);
+      if (url.endsWith("/map-live-room")) return jsonRes({ seen: false });
+      return jsonRes({});
+    });
+    const pane = new MapPaneController({ sessionID: 7, getActiveMapSetID: () => 9, locale: "en" });
+    pane.setMapperFormat("builtin:alter-aeon");
+    document.body.appendChild(pane.root);
+    try {
+      await settle();
+      await pane.onRoomPosition({ valid: false, zone: "", x: 0, y: 0, l: 0, confidence: "red", pendingMoves: 0 } as never);
+      pane.onRoomEvent({ hint: "Inside a Hollow Stump", desc: "Dry leaves.", exits: "up" });
+      await settle();
+      (pane as unknown as { renderer: { onEmptyCellClick?: (c: unknown, x: number, y: number) => void } })
+        .renderer.onEmptyCellClick?.({ x: 3, y: 1, l: 0 }, 10, 10);
+      expect(document.querySelector(".map-cell-menu")).toBeNull();
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes("map-anchor"))).toBe(false);
+    } finally {
+      pane.dispose();
+      pane.root.remove();
+      vi.restoreAllMocks();
+    }
+  });
 });
