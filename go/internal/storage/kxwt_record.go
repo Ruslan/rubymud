@@ -227,6 +227,10 @@ func kxwtPlaceTx(tx *gorm.DB, mapSetID int64, zone string, in KxwtRecordInput, s
 		if source != nil && source.Zone == zone && source.KxX != nil && source.KxY != nil && source.KxZ != nil && source.KxPlane != nil && *source.KxPlane == in.Plane && sameSize(source) {
 			anchor = source
 		} else {
+			// The first 256 coordinate rooms of the zone (by id) are searched
+			// for one of the same size: a zone mixing sizes beyond that falls
+			// back to the step. Areas are one size in practice, so it is left
+			// bounded rather than indexed.
 			var candidates []Room
 			err := tx.Where("map_set_id=? AND zone=? AND kx_x IS NOT NULL AND kx_y IS NOT NULL AND kx_z IS NOT NULL AND kx_plane=?", mapSetID, zone, in.Plane).
 				Order("id").Limit(256).Find(&candidates).Error
