@@ -181,6 +181,8 @@ test("kxwt: hidden protocol lines, OBS by vnum, area zones, coordinates, portals
   await send("enter oak", room(oak, "Inside a hollow oak", "Light filters through knotholes.", "down"));
   await expectRoom(72010, OAK_ZONE, 0, 0);
   await expect.poll(() => live.query(`SELECT command FROM map_edges WHERE map_set_id=${activeSet()} AND kind='seam' AND target_zone='${OAK_ZONE}'`)).toEqual([{ command: "enter oak" }]);
+  // The map follows the player into the zone the area just opened.
+  await expect.poll(async () => (await mapProbe(page)).zone).toBe(OAK_ZONE);
 
   // A recall: back to the jetty, no passage.
   await send("recall", room([...jetty, "kxwt_audio move/recall"], "A tarred jetty", "Planks creak over grey water.", "north east"));
@@ -263,7 +265,44 @@ test("kxwt: hidden protocol lines, OBS by vnum, area zones, coordinates, portals
   await expectRows(`climb the rack → ${ZONE}`, `enter oak → ${OAK_ZONE}`);
   await page.reload();
   await expectRows(`climb the rack → ${ZONE}`, `enter oak → ${OAK_ZONE}`);
+
+  // Text mode (the protocol turned off): a portal into an unmapped room loses
+  // the position, and the banner offers a new zone or any empty cell.
+  await send("set kxwt off", ["Client trigger mode disabled.", PROMPT]);
+  await send("enter stump", textRoom("Inside a hollow stump", "Dry leaves crackle underfoot.", "up"));
+  const banner = page.locator(".map-pane__lost");
+  await expect(banner).toBeVisible();
+  const zoneField = banner.getByRole("textbox", { name: "Name of the new zone" });
+  const newZone = banner.getByRole("button", { name: "New zone here" });
+  // A status line (here: the zone already exists) leaves both clickable.
+  await zoneField.click();
+  await zoneField.fill(ZONE);
+  await newZone.click();
+  await expect(page.locator(".map-pane__status-text")).toContainText("already exists");
+  await zoneField.click({ timeout: 2_000 });
+  await expect(newZone).toBeEnabled();
+  await newZone.click({ trial: true, timeout: 2_000 });
+  // A far empty cell of the shown zone offers to record the live room there.
+  await expect.poll(async () => (await mapProbe(page)).zone).toBe(ZONE);
+  await canvas.click({ position: await cellPoint(page, { x: -3, y: 0 }) });
+  await expect(menu.getByRole("button", { name: "Record the live room here" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  // A new zone: the room is its first, and the map follows the player there,
+  // also after a reload.
+  await zoneField.fill("Stump Hollow");
+  await newZone.click();
+  await expect.poll(() => live.query<{ hint: string }>(`SELECT hint FROM rooms WHERE map_set_id=${activeSet()} AND zone='Stump Hollow'`)).toEqual([{ hint: "Inside a hollow stump" }]);
+  await expect.poll(async () => (await mapProbe(page)).zone).toBe("Stump Hollow");
+  await expect(banner).toBeHidden();
+  await page.reload();
+  await expect.poll(async () => (await mapProbe(page)).zone).toBe("Stump Hollow");
 });
+
+// A room as the server sends it with kxwt off: no frame, no prompt values.
+function textRoom(name: string, desc: string, exits: string): string[] {
+  return ["", `\x1b[1m${name}\x1b[0m`, `\x1b[37m\x1b[0m${desc}`, `\x1b[37m\x1b[0m[Exits: ${exits} ]`, "", "\x1b[1m<70hp 60m 150mv>\x1b[0m"];
+}
 
 async function mapProbe(page: Page): Promise<{ zone?: string; view?: { s: number; ox: number; oy: number }; cell?: number }> {
   return await page.evaluate(() => JSON.parse(JSON.stringify((window as Window & { __rubymudMapProbe?: object }).__rubymudMapProbe ?? {})));

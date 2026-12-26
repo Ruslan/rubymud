@@ -320,6 +320,11 @@ export class MapPaneController {
   // Lost on a map set that has zones (a portal into an unmapped area): start a
   // new zone with the live room. See refreshLostPanel.
   private lostState: HTMLFormElement;
+  private bottomDock: HTMLElement;
+  // A zone the followed player entered before the pane's zone list knew it
+  // (a zone just created by «New zone here» or kxwt): shown once a zone list
+  // refresh brings it. See applyPosition and loadMapSet.
+  private pendingFollowZone: string | null = null;
   private lostStateText: HTMLElement;
   private lostZoneInput: HTMLInputElement;
   private lostButton: HTMLButtonElement;
@@ -593,7 +598,13 @@ export class MapPaneController {
     closeStatus.addEventListener("click", () => this.dismissStatus());
     this.statusLine.appendChild(closeStatus);
     this.statusLine.style.display = "none";
-    stage.appendChild(this.statusLine);
+    // The status line and the lost-position banner share one bottom dock, so
+    // they stack instead of overlapping: the banner's zone field and button
+    // stay clickable whatever status is shown.
+    this.bottomDock = document.createElement("div");
+    this.bottomDock.className = "map-pane__dock";
+    this.bottomDock.appendChild(this.statusLine);
+    stage.appendChild(this.bottomDock);
 
     this.newExitHint = document.createElement("div");
     this.newExitHint.className = "map-pane__new-exit";
@@ -659,7 +670,7 @@ export class MapPaneController {
     this.localizeEmptyState();
     stage.appendChild(this.emptyState);
     stage.appendChild(this.startState);
-    stage.appendChild(this.lostState);
+    this.bottomDock.appendChild(this.lostState);
 
     this.root.appendChild(stage);
 
@@ -683,12 +694,14 @@ export class MapPaneController {
         clientY,
       );
     // An empty cell gets a menu only where marking it makes sense: next to the
-    // player (the unknown neighbour a step would enter) or where a death-trap
-    // mark already is (to take it back). Elsewhere a click on empty map still
-    // does nothing.
+    // player (the unknown neighbour a step would enter), where a death-trap
+    // mark already is (to take it back), or anywhere while the position is lost
+    // with a live room to place (its menu offers «Record the live room here»,
+    // as the lost banner says). Elsewhere a click on empty map does nothing.
     this.renderer.onEmptyCellClick = (cell, clientX, clientY) => {
       const target = { z: this.currentZone, x: cell.x, y: cell.y, l: cell.l };
-      if (!this.renderer.isDeathTrapMarked(cell) && !isNeighbourOfPlayer(this.lastPosition, target)) return;
+      if (!this.renderer.isDeathTrapMarked(cell) && !isNeighbourOfPlayer(this.lastPosition, target) &&
+        !(this.lostOffersAllowed() && this.positionLostWithLiveRoom())) return;
       this.openCellMenu(target, null, clientX, clientY, { empty: true });
     };
     // Click on the boundary BETWEEN two cells opens the edge editor — a separate
@@ -1044,6 +1057,14 @@ export class MapPaneController {
             this.lastPosition,
             this.followToggle.checked,
           );
+        // The followed player entered a zone this refresh just brought: follow
+        // them there now, as a step between known zones would have.
+        const pending = this.pendingFollowZone;
+        if (pending && this.isCurrentLoad(generation, id) && this.zoneNames.includes(pending) &&
+          this.lastPosition?.valid && this.lastPosition.zone === pending && this.currentZone !== pending) {
+          this.pendingFollowZone = null;
+          await this.applyPosition(this.lastPosition, true);
+        }
       }
     } catch (err) {
       if (!this.isCurrentLoad(generation, id)) return;
@@ -1602,6 +1623,7 @@ export class MapPaneController {
     try {
       this.updateConfidence(pos);
       if (!pos.valid) {
+        this.pendingFollowZone = null;
         // Lost/red: keep the last marker where it was, just recolor via confidence.
         // The candidate cell is dropped — there is no coord to offer recording at.
         this.refreshGhost();
@@ -2150,6 +2172,7 @@ export class MapPaneController {
     if (!pos.valid) return;
     // Switch zone if the player left the currently displayed one and we're
     // following (or no zone is shown yet).
+    if (this.zoneNames.includes(pos.zone)) this.pendingFollowZone = null;
     if (
       pos.zone &&
       pos.zone !== this.currentZone &&
@@ -2157,6 +2180,11 @@ export class MapPaneController {
     ) {
       if (this.zoneNames.includes(pos.zone)) {
         await this.showZone(pos.zone, { resetView: false }, this.nextLoadGeneration(), signal);
+      } else if (this.mapSetID != null && this.zoneListSetID === this.mapSetID && this.zoneNames.length > 0) {
+        // A zone the list does not know yet: just created («New zone here»,
+        // a kxwt area). The rooms_changed of its first room refreshes the list;
+        // loadMapSet then shows it.
+        this.pendingFollowZone = pos.zone;
       } else if (this.mapSetID != null && this.zoneListSetID === this.mapSetID && this.zoneNames.length === 0) {
         // An empty set: the anchored zone has no rooms yet, but the player's
         // cell must still be shown so Record room can be reached from it.
