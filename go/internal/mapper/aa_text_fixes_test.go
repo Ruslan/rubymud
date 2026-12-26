@@ -34,6 +34,29 @@ func TestAlterAeonTownLineBeforeTheName(t *testing.T) {
 	}
 }
 
+// header.skip on its own: a bold line before the name that does not read
+// like a finished sentence would otherwise be taken for the name (the bold
+// run only extends past prose). Only the skip pattern keeps it out.
+func TestHeaderSkipAloneKeepsANonProseLineFromTheName(t *testing.T) {
+	lines := ansiLines(
+		"\x1b[1m<120hp 80m 150mv>\x1b[0m",
+		"",
+		"\x1b[1m[Entering: Grumbleford]",
+		"\x1b[1mA Muddy Crossroads",
+		"\x1b[0mCart ruts cross in the mud.",
+		"\x1b[37m\x1b[0m[Exits: north east ]",
+	)
+	spec := AlterAeonSpec()
+	spec.Header.Skip = nil
+	if got := feedAll(t, MustCompile(spec), lines); len(got) != 1 || got[0].Hint != "[Entering: Grumbleford]" {
+		t.Fatalf("without skip: events = %+v (the case must need the skip)", got)
+	}
+	spec.Header.Skip = []string{`^\[Entering: .+\]$`}
+	if got := feedAll(t, MustCompile(spec), lines); len(got) != 1 || got[0].Hint != "A Muddy Crossroads" {
+		t.Fatalf("with skip: events = %+v", got)
+	}
+}
+
 // Two bold lines in a row: the room name is the last one. A narration line the
 // format does not know (no skip pattern) still does not steal the name.
 func TestAnsiLineStartNameIsTheLastOfABoldRun(t *testing.T) {
