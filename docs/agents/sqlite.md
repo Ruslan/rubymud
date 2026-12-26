@@ -317,6 +317,22 @@ The following row counts were observed in the current `data/mudhost.db` at inspe
   `16/32`). An empty `edirs` therefore does **not** prove a hidden passage for a
   pipe cell. The canvas keeps CH-backed pipe faces solid; only additional graph
   faces absent from both `edirs` and `ch` receive concealed styling.
+- `rooms.vnum` (migration `042`, nullable INTEGER): the server's own room
+  number, set only by the kxwt mode of a room format (Alter Aeon,
+  `kxwt_rvnum`). Unique per map set where present (partial UNIQUE index
+  `idx_rooms_set_vnum ON rooms(map_set_id, vnum) WHERE vnum IS NOT NULL`); any
+  number of rooms have none (every text-recorded and imported room). A fork
+  copies it. `rooms.kx_area` (the server's area number, indexed where present:
+  `idx_rooms_set_kx_area`) keys the zone an area was recorded into: the next
+  unknown room of that area goes to the zone holding most rooms of it, so a
+  renamed zone keeps receiving its area. `rooms.kx_x`, `kx_y`, `kx_z`,
+  `kx_plane` are the coordinates the server reported, kept so a later room of
+  the same area is placed relative to one already recorded. None of these is
+  part of the fingerprint; undo restores them with the rest of the room row.
+- `sessions.show_kxwt` (migration `042`, `0` default): show the server's
+  `kxwt…` protocol lines in the game output. Hidden lines are still stored in
+  `log_entries`, with a `gag` overlay (`source_type` `kxwt`), so search and
+  export find them while the game window and a restore do not show them.
 - `room_annotations`: per-map-set overlay keyed by (`map_set_id`, `zone`, `x`, `y`, `l`); a row may name a cell with no room. `dt` marks a death trap; `dt_safe_var` / `dt_safe_value` (migration `040`, both nullable TEXT) make it safe while the session variable equals the value (exact string). A condition exists only with `dt=1` or over a native `rooms.is_dt` room; clearing `dt` clears it. Writes are overlay-only and do not fork a frozen set.
 - `room_inhabitants`: room-specific placements (`zone,x,y,l`, `presence_text`, `resident`). The composite FK keeps the entity in the same map set, but there is intentionally no FK to `rooms`: knowledge can survive a temporary room delete/undo. Writes are overlay-only and do not fork a frozen set or advance `topology_revision`.
   Catalogue search keeps ASCII queries in SQLite. SQLite `NOCASE` is

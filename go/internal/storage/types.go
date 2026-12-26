@@ -99,6 +99,9 @@ type SessionRecord struct {
 	Timezone              string      `gorm:"default:UTC" json:"timezone"`
 	TZFollow              int         `gorm:"column:tz_follow;default:1" json:"tz_follow"`
 	MCCPEnabled           int         `gorm:"default:1" json:"mccp_enabled"`
+	// ShowKxwt shows the server's kxwt protocol lines in the game output
+	// (migration 042); 0, the default, hides them. They are logged either way.
+	ShowKxwt int `gorm:"column:show_kxwt" json:"show_kxwt"`
 	MCCPActive            bool        `gorm:"-" json:"mccp_active"`
 	MCCPCompressedBytes   uint64      `gorm:"-" json:"mccp_compressed_bytes"`
 	MCCPDecompressedBytes uint64      `gorm:"-" json:"mccp_decompressed_bytes"`

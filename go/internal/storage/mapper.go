@@ -83,6 +83,16 @@ type Room struct {
 	RecordBatchID     string      `gorm:"column:record_batch_id" json:"record_batch_id"`
 	RecordedAt        *SQLiteTime `gorm:"column:recorded_at" json:"recorded_at"`
 	RecordOrigin      string      `gorm:"column:record_origin" json:"record_origin"`
+	// Vnum is the server's own room number (Alter Aeon kxwt), unique within a
+	// map set where present (migration 042); nil for a room known by its text.
+	// KxArea and KxX/KxY/KxZ/KxPlane are the area number and coordinates the
+	// server reported with it. None of them is part of the fingerprint.
+	Vnum    *int64 `gorm:"column:vnum" json:"vnum,omitempty"`
+	KxArea  *int64 `gorm:"column:kx_area" json:"kx_area,omitempty"`
+	KxX     *int   `gorm:"column:kx_x" json:"kx_x,omitempty"`
+	KxY     *int   `gorm:"column:kx_y" json:"kx_y,omitempty"`
+	KxZ     *int   `gorm:"column:kx_z" json:"kx_z,omitempty"`
+	KxPlane *int   `gorm:"column:kx_plane" json:"kx_plane,omitempty"`
 }
 
 func (Room) TableName() string { return "rooms" }

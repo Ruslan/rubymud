@@ -39,6 +39,10 @@ type IndexRoom struct {
 	// this, never against Fingerprint, so its missing description reads as
 	// "unknown" rather than "must be empty".
 	BriefFingerprint string
+	// Vnum is the server's room number (Alter Aeon kxwt), 0 when the room is
+	// known by its text only. Kx is what the server reported with it.
+	Vnum int64
+	Kx   *KxwtCoords
 
 	// grid holds this room's MATERIALIZED outgoing grid edges, indexed by dirOrder
 	// position (== chBitOrder bit), nil where there is no edge. One entry = one
@@ -130,6 +134,7 @@ type Index struct {
 	byFP            map[string][]*IndexRoom         // fingerprint -> rooms (may collide)
 	byBrief         map[string][]*IndexRoom         // BriefFingerprint -> rooms (name+exits twins collide)
 	byTag           map[string]map[int][]*IndexRoom // zone -> tag -> rooms
+	byVnum          map[int64]*IndexRoom            // server room number -> room (kxwt)
 	rooms           []*IndexRoom
 	// doorOpen is the SESSION's room-format profile template for opening a door the
 	// map has no per-edge command for (ProfileSpec.DoorOpen). It sits on the index
@@ -314,6 +319,14 @@ func buildRoomIndex(mapSetID int64, rooms []storage.Room) *Index {
 			ImageIndex:   r.ImageIndex,
 			Fingerprint:  fp,
 		}
+		if r.Vnum != nil && *r.Vnum > 0 {
+			ir.Vnum = *r.Vnum
+			ir.Kx = kxwtCoordsOf(r)
+			if idx.byVnum == nil {
+				idx.byVnum = make(map[int64]*IndexRoom)
+			}
+			idx.byVnum[ir.Vnum] = ir
+		}
 		ir.BriefFingerprint = briefPrefix + roomFingerprints.fingerprint(r.Hint, "", r.Exits)
 		idx.byCoord[ir.Coord] = ir
 		idx.byFP[fp] = append(idx.byFP[fp], ir)
@@ -329,6 +342,37 @@ func buildRoomIndex(mapSetID int64, rooms []storage.Room) *Index {
 		idx.rooms = append(idx.rooms, ir)
 	}
 	return idx
+}
+
+// KxwtCoords is the area and position the server reported for a room
+// (storage.Room.KxArea, KxX…); HasPos is false when it reported none.
+type KxwtCoords struct {
+	Area          int64
+	X, Y, Z       int
+	Plane         int
+	HasPos        bool
+}
+
+func kxwtCoordsOf(r *storage.Room) *KxwtCoords {
+	c := &KxwtCoords{}
+	if r.KxArea != nil {
+		c.Area = *r.KxArea
+	}
+	if r.KxX != nil && r.KxY != nil && r.KxZ != nil {
+		c.X, c.Y, c.Z, c.HasPos = *r.KxX, *r.KxY, *r.KxZ, true
+	}
+	if r.KxPlane != nil {
+		c.Plane = *r.KxPlane
+	}
+	return c
+}
+
+// RoomByVnum returns the room with this server room number, or nil.
+func (idx *Index) RoomByVnum(vnum int64) *IndexRoom {
+	if idx == nil || vnum <= 0 {
+		return nil
+	}
+	return idx.byVnum[vnum]
 }
 
 // fingerprintMemo remembers mapimport.Fingerprint results across index builds.

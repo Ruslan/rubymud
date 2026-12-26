@@ -393,6 +393,15 @@ func runMigrations(db *gorm.DB) error {
 				}
 				skipSQL = true
 			}
+			if file == "042_room_vnum_kxwt.sql" {
+				// Same reason as 032: historical probes replay the mapper tail or
+				// build no rooms/sessions table at all. The SQL file documents the
+				// shape; ensureRoomVnumColumns applies it idempotently.
+				if err := ensureRoomVnumColumns(tx); err != nil {
+					return err
+				}
+				skipSQL = true
+			}
 			if !skipSQL {
 				if err := tx.Exec(string(content)).Error; err != nil {
 					return err
@@ -448,6 +457,58 @@ func ensureAutorecordProvenance(tx *gorm.DB) error {
 		}
 	}
 	return tx.Exec(`CREATE INDEX IF NOT EXISTS idx_rooms_record_batch ON rooms(map_set_id,record_batch_id) WHERE record_batch_id <> ''`).Error
+}
+
+// ensureRoomVnumColumns applies migration 042 (see its SQL file) adding only
+// what is missing, to whichever of rooms and sessions exists.
+func ensureRoomVnumColumns(tx *gorm.DB) error {
+	type columnInfo struct {
+		Name string `gorm:"column:name"`
+	}
+	columnsOf := func(table string) (map[string]bool, bool, error) {
+		var n int64
+		if err := tx.Raw(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&n).Error; err != nil || n == 0 {
+			return nil, false, err
+		}
+		var columns []columnInfo
+		if err := tx.Raw(`PRAGMA table_info('` + table + `')`).Scan(&columns).Error; err != nil {
+			return nil, false, err
+		}
+		present := make(map[string]bool, len(columns))
+		for _, c := range columns {
+			present[c.Name] = true
+		}
+		return present, true, nil
+	}
+	rooms, ok, err := columnsOf("rooms")
+	if err != nil {
+		return err
+	}
+	if ok {
+		for _, col := range []string{"vnum", "kx_area", "kx_x", "kx_y", "kx_z", "kx_plane"} {
+			if !rooms[col] {
+				if err := tx.Exec(`ALTER TABLE rooms ADD COLUMN ` + col + ` INTEGER`).Error; err != nil {
+					return err
+				}
+			}
+		}
+		for _, ddl := range []string{
+			`CREATE UNIQUE INDEX IF NOT EXISTS idx_rooms_set_vnum ON rooms(map_set_id, vnum) WHERE vnum IS NOT NULL`,
+			`CREATE INDEX IF NOT EXISTS idx_rooms_set_kx_area ON rooms(map_set_id, kx_area) WHERE kx_area IS NOT NULL`,
+		} {
+			if err := tx.Exec(ddl).Error; err != nil {
+				return err
+			}
+		}
+	}
+	sessions, ok, err := columnsOf("sessions")
+	if err != nil {
+		return err
+	}
+	if ok && !sessions["show_kxwt"] {
+		return tx.Exec(`ALTER TABLE sessions ADD COLUMN show_kxwt INTEGER NOT NULL DEFAULT 0`).Error
+	}
+	return nil
 }
 
 func (s *Store) Close() error {
