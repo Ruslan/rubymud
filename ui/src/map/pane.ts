@@ -348,6 +348,7 @@ export class MapPaneController {
   private stickyStatusAt = 0;
   // The session's room-format door-opening template, from the server (see above).
   private doorOpen = "";
+  private mapperFormat = "";
   private walk: MapWalkState = {
     active: false,
     current: 0,
@@ -1637,6 +1638,20 @@ export class MapPaneController {
   // from the `mapper_profile` message. It changes what the edge editor PROMISES a
   // route will send, so a pane already showing the editor is closed rather than left
   // displaying the previous mud's verb.
+  // The session's room format reference ("builtin:rmud", "builtin:alter-aeon",
+  // "db:7"), from the `mapper_profile` message. The lost-position offers are
+  // for formats whose maps are built by hand; RMUD's pane stays as it was.
+  setMapperFormat(ref: string): void {
+    if (ref === this.mapperFormat) return;
+    this.mapperFormat = ref;
+    this.refreshLostPanel();
+  }
+
+  // lostOffersAllowed: the format is known and is not RMUD.
+  private lostOffersAllowed(): boolean {
+    return this.mapperFormat !== "" && this.mapperFormat !== "builtin:rmud";
+  }
+
   setDoorOpenTemplate(tmpl: string): void {
     if (tmpl === this.doorOpen) return;
     this.doorOpen = tmpl;
@@ -1958,7 +1973,7 @@ export class MapPaneController {
 
   private refreshLostPanel(): void {
     if (!this.lostState) return;
-    const show = this.config.sessionID != null && this.mapSetID != null &&
+    const show = this.config.sessionID != null && this.mapSetID != null && this.lostOffersAllowed() &&
       this.zoneNames.length > 0 && this.positionLostWithLiveRoom() &&
       this.recordingState.mode !== "conflict";
     if (show) {
@@ -2367,7 +2382,7 @@ export class MapPaneController {
     }
     // Lost (a portal into an unmapped area): an empty cell of a zone may be
     // where the live room belongs. Anchor there and record it in one action.
-    if (emptyCell && this.positionLostWithLiveRoom()) {
+    if (emptyCell && this.lostOffersAllowed() && this.positionLostWithLiveRoom()) {
       const here = this.menuButton(this.i18n.t('recordLiveHere'), () => {
         this.closeCellMenu();
         void this.anchorAndRecord(cell).catch((err) =>

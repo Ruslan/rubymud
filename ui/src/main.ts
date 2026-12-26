@@ -903,6 +903,7 @@ function attachSocketHandlers(target: WebSocket) {
       // it from here rather than holding a literal of its own. An absent field means
       // "this format does not describe doors", and the editor says so.
       renderer.handleDoorOpenTemplate(message.mapper_door_open ?? "");
+      renderer.handleMapperFormat(message.mapper_format ?? "");
       if (message.mapper_profile_error) {
         renderer.appendEntry({
           text: `\u001b[31m[mapper] ${message.mapper_profile_error}\u001b[0m`,

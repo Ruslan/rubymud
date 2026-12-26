@@ -136,6 +136,7 @@ export function createRenderer({
   // "" until the `mapper_profile` message says otherwise — which is also the right
   // value for a format that describes no door verb.
   let lastDoorOpen = "";
+  let lastMapperFormat = "";
   // Latest server-owned route state, replayed into map panes mounted after the
   // corresponding websocket update or restore message.
   let lastMapWalk: MapWalkState | null = null;
@@ -579,6 +580,7 @@ export function createRenderer({
           });
         }
         controller.setDoorOpenTemplate(lastDoorOpen);
+        controller.setMapperFormat(lastMapperFormat);
         controller.setTrapVariables(lastTrapVariables);
         controller.onDeathTrapAllow(lastDTAllow.armed, {
           seq: lastDTAllow.seq,
@@ -2400,6 +2402,11 @@ export function createRenderer({
     mapControllers.forEach((c) => c.setDoorOpenTemplate(tmpl));
   }
 
+  function handleMapperFormat(ref: string) {
+    lastMapperFormat = ref;
+    mapControllers.forEach((c) => c.setMapperFormat(ref));
+  }
+
   function handleMapWalk(walk: MapWalkState) {
     if (walk.epoch && walk.epoch < lastMapWalkEpoch) return;
     if (walk.epoch && walk.epoch > lastMapWalkEpoch) {
@@ -2517,6 +2524,7 @@ export function createRenderer({
     handleRoomKnowledgeChanged,
     handleMapKnowledgeChanged,
     handleDoorOpenTemplate,
+    handleMapperFormat,
     handleDeathTrapAllow,
     handleAnnotationsChanged,
     handleMapWalk,

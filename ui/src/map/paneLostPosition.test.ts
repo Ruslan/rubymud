@@ -49,6 +49,8 @@ describe("map pane when the position is lost on a non-empty map set", () => {
       return jsonRes({});
     });
     pane = new MapPaneController({ sessionID: 7, getActiveMapSetID: () => 9, locale: "en" });
+    // A text-mode room format other than RMUD (Alter Aeon without kxwt).
+    pane.setMapperFormat("builtin:alter-aeon");
     document.body.appendChild(pane.root);
   });
 
@@ -96,6 +98,21 @@ describe("map pane when the position is lost on a non-empty map set", () => {
     await pane.onRoomPosition({ valid: true, zone: "Meadow", x: 0, y: 0, l: 0, confidence: "green", pendingMoves: 0 } as never);
     await settle();
     expect(lost().hidden).toBe(true);
+  });
+
+  it("offers neither on RMUD, nor before the room format is known", async () => {
+    for (const format of ["builtin:rmud", ""]) {
+      pane.setMapperFormat(format);
+      await pane.onRoomPosition({ valid: true, zone: "Meadow", x: 0, y: 0, l: 0, confidence: "red", pendingMoves: 0 } as never);
+      pane.onRoomEvent({ hint: "Inside a Hollow Stump", desc: "Dry leaves.", exits: "up" });
+      await settle();
+      expect(lost().hidden).toBe(true);
+      (pane as unknown as { openCellMenu: (c: unknown, r: unknown, x: number, y: number, o: unknown) => void })
+        .openCellMenu({ z: "Meadow", x: 3, y: 1, l: 0 }, null, 10, 10, { empty: true });
+      const item = [...document.querySelectorAll<HTMLButtonElement>(".map-cell-menu button")]
+        .find((b) => b.textContent?.includes("Record the live room here"));
+      expect(item, format).toBeUndefined();
+    }
   });
 
   it("records the live room on an empty cell of an existing zone from its cell menu", async () => {
