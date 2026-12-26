@@ -22,3 +22,7 @@ CREATE INDEX IF NOT EXISTS idx_rooms_set_kx_area ON rooms(map_set_id, kx_area) W
 -- Show the server's kxwt lines in the game output (0 = hidden, the default;
 -- they are stored in the log either way).
 ALTER TABLE sessions ADD COLUMN show_kxwt INTEGER NOT NULL DEFAULT 0;
+-- Startup commands (the session's auto-login lines, which may carry a
+-- password) are no longer kept in the command history: remove the ones kept
+-- before.
+DELETE FROM history_entries WHERE kind = 'connect';

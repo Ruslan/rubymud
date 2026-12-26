@@ -334,6 +334,8 @@ The following row counts were observed in the current `data/mudhost.db` at inspe
   8×8 in open country, 1×1 in streets). Positions are tile corners on one fine
   grid, so placement steps in units of the size and only between rooms of the
   same size; NULL reads as 1×1.
+- Migration `042` also runs `DELETE FROM history_entries WHERE kind =
+  'connect'` (startup commands are no longer history).
 - `sessions.show_kxwt` (migration `042`, `0` default): show the server's
   `kxwt…` protocol lines in the game output. Hidden lines are still stored in
   `log_entries`, with a `gag` overlay (`source_type` `kxwt`), so search and
@@ -365,6 +367,9 @@ The following row counts were observed in the current `data/mudhost.db` at inspe
 - `timers` and `timer_subscriptions`: runtime timer state and per-second command hooks.
 - `profile_timers` and `profile_timer_subscriptions`: profile-level timer defaults and hooks.
 - `history_entries`: command/input history by session/client and `kind`.
+  Connect-sourced commands (the session's startup commands, which may carry
+  a password, and the client's own `set kxwt on`) are never stored; migration
+  `042` deletes the rows with kind `connect` kept before.
 - `events`: structured event stream with optional links to `log_entries`/`clients` and JSON payload.
 - `clients`: connected client identity and activity (`client_uid`, `mode`, `last_seen_at`).
 - `plugins`: plugin runtime registration (`runtime`, `status`, `capabilities_json`).

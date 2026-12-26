@@ -40,3 +40,28 @@ func TestRoomVnumIsUniquePerMapSetWherePresent(t *testing.T) {
 		t.Fatalf("the fork lost the vnum: %+v", f)
 	}
 }
+
+// Migration 042 also removes the startup commands command history used to
+// keep (kind "connect": auto-login lines, maybe a password); other history
+// stays.
+func TestMigration042RemovesConnectHistory(t *testing.T) {
+	store := newMapperTestStore(t)
+	db := store.DB()
+	if err := db.Exec(`INSERT INTO history_entries (session_id, kind, line) VALUES
+		(1, 'connect', 'Adventurer'), (1, 'connect', 'hunter2'), (1, 'input', 'look'), (1, 'trigger', 'wave')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`DELETE FROM schema_migrations WHERE version = '042_room_vnum_kxwt.sql'`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := runMigrations(db); err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	if err := db.Raw(`SELECT kind FROM history_entries ORDER BY id`).Scan(&kinds).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(kinds) != 2 || kinds[0] != "input" || kinds[1] != "trigger" {
+		t.Fatalf("history kinds after 042 = %v, want [input trigger]", kinds)
+	}
+}

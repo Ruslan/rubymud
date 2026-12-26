@@ -191,7 +191,6 @@
     { value: 'key', label: i18n.t('historyKindKey') },
     { value: 'button', label: i18n.t('historyKindButton') },
     { value: 'scheduler', label: i18n.t('historyKindScheduler') },
-    { value: 'connect', label: i18n.t('historyKindConnect') },
   ];
   const historyKindLabels: Record<string, string> = Object.fromEntries(historyKindOptions.map(option => [option.value, option.label]));
 

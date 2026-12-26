@@ -506,7 +506,16 @@ func ensureRoomVnumColumns(tx *gorm.DB) error {
 		return err
 	}
 	if ok && !sessions["show_kxwt"] {
-		return tx.Exec(`ALTER TABLE sessions ADD COLUMN show_kxwt INTEGER NOT NULL DEFAULT 0`).Error
+		if err := tx.Exec(`ALTER TABLE sessions ADD COLUMN show_kxwt INTEGER NOT NULL DEFAULT 0`).Error; err != nil {
+			return err
+		}
+	}
+	// Startup commands (auto-login lines, which may carry a password) are no
+	// longer kept in the command history; remove the ones it kept.
+	if _, ok, err := columnsOf("history_entries"); err != nil {
+		return err
+	} else if ok {
+		return tx.Exec(`DELETE FROM history_entries WHERE kind = 'connect'`).Error
 	}
 	return nil
 }

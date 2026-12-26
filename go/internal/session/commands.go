@@ -317,8 +317,13 @@ func (s *Session) sendInputItem(b *dtLineBatch, item outgoing) error {
 		}
 		b.directManualMove = false
 	}
-	if err := s.store.AppendHistoryEntry(s.sessionID, historyKind, cmd); err != nil {
-		log.Printf("append history entry failed: %v", err)
+	// Connect-sourced commands (the session's startup commands: auto-login
+	// lines that may carry a password, the client's own "set kxwt on") are
+	// sent but never kept in the command history.
+	if source != "connect" {
+		if err := s.store.AppendHistoryEntry(s.sessionID, historyKind, cmd); err != nil {
+			log.Printf("append history entry failed: %v", err)
+		}
 	}
 	var hintEntryID int64
 	var hintBuffer string
