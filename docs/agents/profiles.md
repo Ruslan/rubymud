@@ -18,6 +18,37 @@ in room fingerprints or reconciliation. The bounded response is isolated from
 the room detector; any later game command cancels publication and the remaining
 response is discarded through its boundary. A missing `scan` object disables the feature.
 
+Other optional room-format fields, all `omitempty` so a format without them
+(RMUD, diku-en) keeps its stored JSON and its fingerprints byte for byte:
+
+- `header.skip`: whole-line patterns (at most 16) of lines that may stand
+  between the block's start and the name line and are never the name (Alter
+  Aeon's "You have left/entered <town>.").
+- `block.ignore_lines`: whole-line patterns of lines inside the body that are
+  never description (ambient lines a server mixes into the room).
+- `block.paren_asides`: a paragraph in parentheses (a newbie hint) is not
+  description.
+- `exits.pattern` may have a second capture group: a separate doors segment
+  (`[Exits: north ] [Doors: east ]`); its words are recorded as door exits.
+  With `exits.known_tokens`, short plain words in the exits line (`tree`) are
+  kept in the exits text instead of rejecting the block.
+- `kxwt` — Alter Aeon's out-of-band protocol (`go/internal/mapper/kxwt.go`,
+  `go/internal/session/kxwt.go`): `{enabled, auto_enable, enable_command,
+  teleport_commands}`. When enabled, lines starting with `kxwt` are kept from
+  the detector and the scan window and hidden from the game window unless the
+  session shows them (`sessions.show_kxwt`; stored with a `gag` overlay,
+  `source_type` `kxwt`); the frame before a room block (`kxwt_rvnum vnum xsize
+  ysize x y z plane`, `kxwt_rshort`, `kxwt_area n name`, `kxwt_walkdir`,
+  `kxwt_audio move/recall`) identifies that room: a known vnum is 🟢 whatever
+  the text, `kxwt_rshort` is the name. During OBS each frame goes to a serial
+  per-session worker and `storage.TopoKxwtRecord` (zone by `rooms.kx_area`,
+  placement by the game coordinates — north is y+1 there and x−1 on the grid,
+  east is x+1 there and y+1 on the grid — with a step/nearest-free fallback,
+  passage by verified walkdir 0..3 = N E S W, a portal for a non-step command
+  answered without walkdir, nothing for recall/teleports). `auto_enable` sends
+  `enable_command` (default `set kxwt on`) once per connection on
+  `kxwt_supported`. Only the builtin `alter-aeon` format enables it.
+
 Everything below is about the layered configuration profiles only.
 
 ## Layering Logic

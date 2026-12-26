@@ -741,10 +741,13 @@ moved, cancel active map-walk planning, and have one `mud_map_undo` entry.
 
 ### `mud_room_delete`
 
-Arguments: required `zone`, `x`, `y`, `l`; optional `session_id`. Deletes the
-room and returns confirmation, possibly with `forked_to`. Logical-coordinate
-annotations and images can remain dangling by design. `mud_map_undo` restores
-the room's fields, exits, and fingerprint. No active set or missing room is a
+Arguments: required `zone`, `x`, `y`, `l`; optional `session_id`, `leaf_only`.
+Deletes the room with every passage into and out of it (grid, exact corridors,
+portals) and returns confirmation with the number of passages, possibly with
+`forked_to`. `leaf_only: true` refuses a room joined to more than one
+neighbour, as the tool did before. Logical-coordinate annotations and images
+can remain dangling by design. `mud_map_undo` restores the room's fields,
+exits, fingerprint and its passages. No active set or missing room is a
 soft error. A death-trap room (native `is_dt` or a `dt` annotation) is not
 deleted: only the player removes a death trap.
 
