@@ -141,3 +141,182 @@ func TestKxwtLinesAreOrdinaryTextWithoutTheOptIn(t *testing.T) {
 		t.Fatal("RMUD assembled a frame")
 	}
 }
+
+// aaKxwtRoom is one room as Alter Aeon sends it with kxwt on: the frame
+// before the text, the prompt values after the exits. Synthetic text.
+func aaKxwtRoom(frame []string, name, desc, exits string) []string {
+	out := []string{"", "kxwt_audio move/step", "kxwt_time 600 morning 10:00 am"}
+	out = append(out, frame...)
+	out = append(out,
+		"\x1b[1m"+name+"\x1b[0m",
+		"\x1b[37m\x1b[0m"+desc,
+		"\x1b[37m\x1b[0m[Exits: "+exits+" ]",
+		"kxwt_prompt 70 70 60 60 150 150",
+		"",
+		"\x1b[1m<70hp 60m 150mv>\x1b[0m",
+	)
+	return out
+}
+
+func newKxwtRecordingSession(t *testing.T) (*Session, *storage.Store, int64) {
+	t.Helper()
+	store := newProfileTestStore(t)
+	setID, err := store.CreateEmptyMapSet("alter aeon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := store.CreateSession("kxwt-obs", "localhost", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetActiveMapSetID(rec.ID, setID); err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{
+		sessionID: rec.ID, store: store, conn: &recordingConn{},
+		mapTracker:       mapper.NewTracker(mapper.BuildIndexWithEdges(setID, nil, nil)),
+		mapDetector:      mapper.NewSpecDetector(mapper.BuiltinAlterAeon(), mapper.DetectorInfo{Key: "alter-aeon"}),
+		mapRecordingMode: MapRecordingOff, clients: map[int]clientSink{}, done: make(chan struct{}),
+		cmdQueue: make(chan cmdItem, 8),
+	}
+	s.mapMu.Lock()
+	s.syncFormatRulesLocked()
+	s.mapMu.Unlock()
+	return s, store, setID
+}
+
+func (s *Session) kxwtTestLines(lines []string) {
+	for _, raw := range lines {
+		s.observeIncomingLine(stripANSI(raw), raw)
+	}
+}
+
+func (s *Session) kxwtTestSend(cmd string) {
+	if _, err := s.writeCommandPayload([]byte(cmd + "\n")); err != nil {
+		panic(err)
+	}
+	s.observeOutgoingMove(cmd, "input")
+}
+
+func (s *Session) kxwtTestIdle() bool {
+	s.kxwtJobMu.Lock()
+	defer s.kxwtJobMu.Unlock()
+	return !s.kxwtJobRunning && len(s.kxwtJobs) == 0
+}
+
+// OBS with kxwt on an empty map set: the start room opens a zone named after
+// its area, steps are placed by the game's coordinates and recorded as
+// corridors, a portal into a new area opens a new zone and records the
+// command, a look and a recall record nothing, and a revisit is green by vnum
+// even when a line of the description changed — no conflict anywhere.
+func TestKxwtObsRecordsAreasCoordinatesPortalsAndRevisitsByVnum(t *testing.T) {
+	s, store, setID := newKxwtRecordingSession(t)
+	const landing = "You are near the ferry landing."
+	jetty := []string{"kxwt_rvnum 71002 1 1 -3100 41 0 0", "kxwt_rshort A tarred jetty", "kxwt_area 7100 " + landing}
+	s.kxwtTestLines(aaKxwtRoom(jetty, "A tarred jetty", "Planks creak over grey water.", "north east"))
+	if pos := s.mapTracker.Position(); pos.Valid {
+		t.Fatalf("an empty map placed the player: %+v", pos)
+	}
+	if _, err := s.StartMapRecording(); err != nil {
+		t.Fatalf("start on an empty set with kxwt: %v", err)
+	}
+	waitFor(t, s.kxwtTestIdle)
+	zone := "You are near the ferry landing"
+	want := func(cell mapper.Coord, vnum int64) {
+		t.Helper()
+		waitFor(t, s.kxwtTestIdle)
+		s.mapMu.Lock()
+		pos := s.mapTracker.Position()
+		room := s.mapTracker.Index().RoomByVnum(vnum)
+		mode := s.mapRecordingMode
+		s.mapMu.Unlock()
+		if room == nil || room.Coord != cell {
+			t.Fatalf("vnum %d at %+v, want %+v", vnum, room, cell)
+		}
+		if !pos.Valid || pos.Confidence != mapper.Green || pos.Coord != cell {
+			t.Fatalf("position %+v, want green at %+v", pos, cell)
+		}
+		if mode != MapRecordingRecording && mode != MapRecordingArmed {
+			t.Fatalf("recording mode %q (reason %q)", mode, s.MapRecordingState().Reason)
+		}
+	}
+	want(mapper.Coord{Zone: zone}, 71002)
+
+	s.kxwtTestSend("north")
+	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 71001 1 1 -3100 42 0 0", "kxwt_rshort A rope walk", "kxwt_area 7100 " + landing, "kxwt_walkdir 0"},
+		"A rope walk", "Coils of rope lie in the sun.", "east south"))
+	want(mapper.Coord{Zone: zone, X: -1}, 71001)
+
+	s.kxwtTestSend("east")
+	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 71003 1 1 -3099 42 0 0", "kxwt_rshort A net loft", "kxwt_area 7100 " + landing, "kxwt_walkdir 1"},
+		"A net loft", "Nets hang drying from the rafters.", "west"))
+	want(mapper.Coord{Zone: zone, X: -1, Y: 1}, 71003)
+
+	s.kxwtTestSend("enter oak")
+	oak := []string{"kxwt_rvnum 72010 1 1 900 -40 0 0", "kxwt_rshort Inside a hollow oak", "kxwt_area 7200 The Hollow Oak"}
+	s.kxwtTestLines(aaKxwtRoom(oak, "Inside a hollow oak", "Light filters through knotholes.", "down"))
+	want(mapper.Coord{Zone: "The Hollow Oak"}, 72010)
+
+	s.kxwtTestSend("look")
+	s.kxwtTestLines(aaKxwtRoom(oak, "Inside a hollow oak", "Light filters through knotholes.", "down"))
+	want(mapper.Coord{Zone: "The Hollow Oak"}, 72010)
+
+	s.kxwtTestSend("recall")
+	s.kxwtTestLines(aaKxwtRoom(append(append([]string{}, jetty...), "kxwt_audio move/recall"), "A tarred jetty", "Planks creak over grey water.", "north east"))
+	want(mapper.Coord{Zone: zone}, 71002)
+
+	// The same room with a different line of description: still the room.
+	s.kxwtTestSend("north")
+	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 71001 1 1 -3100 42 0 0", "kxwt_rshort A rope walk", "kxwt_area 7100 " + landing, "kxwt_walkdir 0"},
+		"A rope walk", "Coils of rope lie in the rain.", "east south"))
+	want(mapper.Coord{Zone: zone, X: -1}, 71001)
+
+	rooms, _ := store.ListRooms(setID)
+	edges, _ := store.ListMapEdges(setID)
+	if len(rooms) != 4 {
+		t.Fatalf("rooms = %d, want 4", len(rooms))
+	}
+	var corridors, portals int
+	for _, e := range edges {
+		switch {
+		case e.Kind == storage.EdgeKindCorridor:
+			corridors++
+		case e.Kind == storage.EdgeKindSeam:
+			portals++
+			if e.Command != "enter oak" || e.FromZone != zone || e.TargetZone != "The Hollow Oak" {
+				t.Errorf("portal %+v", e)
+			}
+		}
+	}
+	if corridors != 4 || portals != 1 {
+		t.Fatalf("corridors=%d portals=%d, want 4 and 1 (recall and look record nothing)", corridors, portals)
+	}
+	if st := s.MapRecordingState(); st.Conflict != nil {
+		t.Fatalf("conflict: %+v", st.Conflict)
+	}
+}
+
+func TestKxwtLocatesByVnumWithoutRecording(t *testing.T) {
+	s, _, _ := newKxwtRecordingSession(t)
+	v1, v2 := int64(301), int64(302)
+	rooms := []storage.Room{
+		{Zone: "Hall", X: 0, Y: 0, Hint: "A long hall", Desc: "Torches gutter.", Exits: "north", EDirs: `["N"]`, Doors: `[]`, Vnum: &v1},
+		{Zone: "Hall", X: -1, Y: 0, Hint: "A long hall", Desc: "Torches gutter.", Exits: "south", EDirs: `["S"]`, Doors: `[]`, Vnum: &v2},
+	}
+	s.mapMu.Lock()
+	s.mapTracker = mapper.NewTracker(mapper.BuildIndexWithEdges(s.mapTracker.Index().MapSetID, rooms, nil))
+	s.mapMu.Unlock()
+	// Text that matches nothing on the map, a vnum the map knows.
+	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 302 1 1 0 1 0 0", "kxwt_rshort A long hall", "kxwt_area 3 Halls"},
+		"A long hall", "Torches gutter and smoke.", "south"))
+	if pos := s.mapTracker.Position(); !pos.Valid || pos.Confidence != mapper.Green || pos.Coord != (mapper.Coord{Zone: "Hall", X: -1}) {
+		t.Fatalf("known vnum, changed text: %+v", pos)
+	}
+	// An unknown vnum whose text is exactly a mapped room with another vnum.
+	s.kxwtTestSend("look")
+	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 399 1 1 5 5 0 0", "kxwt_rshort A long hall", "kxwt_area 3 Halls"},
+		"A long hall", "Torches gutter.", "north"))
+	if pos := s.mapTracker.Position(); pos.Confidence == mapper.Green {
+		t.Fatalf("the text put an unknown vnum on another vnum's room: %+v", pos)
+	}
+}

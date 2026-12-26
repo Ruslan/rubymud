@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"rubymud/go/internal/mapimport"
 )
 
 // ---------------------------------------------------------------------------
@@ -298,3 +300,83 @@ func (f *KxwtFrames) Take() *KxwtRoom {
 
 // Reset forgets everything (a new connection).
 func (f *KxwtFrames) Reset() { *f = KxwtFrames{} }
+
+// LocateVnum puts the position on room, the map's room with the server room
+// number the block's kxwt frame carries: 🟢, whatever the block's text says
+// (a changing line of the description cannot make a known room a stranger).
+// popMove consumes the head of the move queue (the frame answered a step).
+// ev may be nil when the frame's room block never completed.
+func (t *Tracker) LocateVnum(ev *RoomEvent, room *IndexRoom, popMove bool) (pos Position, changed bool) {
+	before := t.snapshot()
+	queued := len(t.pending)
+	from := t.pos.Coord
+	if popMove && queued > 0 {
+		t.pending = t.pending[1:]
+	}
+	t.briefGuess = false
+	t.pos = Position{Valid: true, Coord: room.Coord, Confidence: Green, EventDescribesCell: true}
+	if ev != nil {
+		matchFP := ""
+		if strings.TrimSpace(ev.Hint) != "" {
+			if ev.Brief {
+				matchFP = BriefFingerprint(ev.Hint, ev.Exits)
+			} else {
+				matchFP = mapimport.Fingerprint(ev.Hint, ev.Desc, ev.Exits)
+			}
+		}
+		evExits, _ := mapimport.NormExits(ev.Exits)
+		if !popMove {
+			queued = 0
+		}
+		t.noteEvent(*ev, matchFP, evExits, from, queued)
+	} else {
+		t.lastFP, t.liveExits = "", nil
+		t.pos.ExitsNewLive = nil
+		t.anchorUnseen = false
+	}
+	if len(t.pending) == 0 {
+		t.commandSent, t.lookSent = false, false
+	}
+	return t.pos, before != t.snapshot()
+}
+
+// LoseVnum marks the position lost because the block's server room number is
+// not the one of the room the text put us on (the text matched a different,
+// identical-looking room).
+func (t *Tracker) LoseVnum(vnum int64) (pos Position, changed bool) {
+	before := t.snapshot()
+	t.pos.Confidence = Red
+	t.pos.Reason = fmt.Sprintf("the server's room %d is not on the map", vnum)
+	t.pos.EventDescribesCell = false
+	t.pos.ExitsAddedLive, t.pos.ExitsRemovedMap, t.pos.ExitsNewLive = nil, nil, nil
+	t.lastFP, t.liveExits, t.briefGuess = "", nil, false
+	return t.pos, before != t.snapshot()
+}
+
+// RelocateRecorded puts the position on a room just recorded for the current
+// frame, keeping the move queue (the player may already be walking on).
+func (t *Tracker) RelocateRecorded(room *IndexRoom) (pos Position, changed bool) {
+	before := t.snapshot()
+	t.pos = Position{Valid: true, Coord: room.Coord, Confidence: Green, EventDescribesCell: true}
+	t.briefGuess, t.anchorUnseen = false, false
+	t.pos.ExitsNewLive = t.newLiveExits()
+	return t.pos, before != t.snapshot()
+}
+
+// HasPassageTo reports whether the room already has a passable edge to
+// target: the grid edge in dir when dir is set, else a seam (portal) to it.
+func (r *IndexRoom) HasPassageTo(dir string, target Coord) bool {
+	if r == nil {
+		return false
+	}
+	if dir != "" {
+		e := r.GridEdge(dir)
+		return e != nil && e.Passable && e.To != nil && *e.To == target
+	}
+	for _, e := range r.seams {
+		if e.Passable && e.To != nil && *e.To == target {
+			return true
+		}
+	}
+	return false
+}

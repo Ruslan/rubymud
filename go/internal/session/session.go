@@ -134,6 +134,10 @@ type Session struct {
 	kxwtEnableSent bool
 	kxwtCmds       []kxwtCommand
 	kxwtLastVnum   int64
+	// kxwtJobs is the kxwt record worker's queue (kxwtJobMu, never mapMu).
+	kxwtJobMu      sync.Mutex
+	kxwtJobs       []mapKxwtJob
+	kxwtJobRunning bool
 	mapDetectorFellBack  bool
 	mapDetectorDisabled  bool
 	mapTracker           *mapper.Tracker

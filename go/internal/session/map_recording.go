@@ -255,7 +255,8 @@ func (s *Session) StartMapRecording() (MapRecordingState, error) {
 		return s.mapRecordingStateLocked(), fmt.Errorf("active map set changed")
 	}
 	pos := s.mapTracker.Position()
-	if !pos.Valid || pos.Confidence != mapper.Green || !pos.EventDescribesCell {
+	kxwtStart := s.mapKxwt != nil && s.lastRoomOK && s.lastRoom.Kxwt != nil
+	if !kxwtStart && (!pos.Valid || pos.Confidence != mapper.Green || !pos.EventDescribesCell) {
 		return s.mapRecordingStateLocked(), fmt.Errorf("green confirmed anchor required")
 	}
 	if s.lastRoomOK && !s.lastRoom.Recordable() {
@@ -272,6 +273,14 @@ func (s *Session) StartMapRecording() (MapRecordingState, error) {
 	s.mapRecordingPending = s.mapRecordingPending[:0]
 	s.mapRecordingEpoch++
 	s.mapRecordingRevision++
+	if kxwtStart {
+		// The room the player stands in is recorded at once when the map does
+		// not know its vnum: on an empty map set it is the zone's first room.
+		if job := s.kxwtStartJobLocked(); job != nil {
+			s.enqueueKxwtJob(*job) // takes only kxwtJobMu; keeps the start room first in the queue
+		}
+		return s.mapRecordingStateLocked(), nil
+	}
 	go s.scheduleMapScan()
 	return s.mapRecordingStateLocked(), nil
 }
@@ -670,6 +679,11 @@ func (s *Session) recordAcceptedMapMoveLocked(command, dir, source string, autho
 	s.cancelMapScanCaptureLocked()
 	s.mapScanSnapshot = nil
 	if s.mapTracker == nil || (s.mapRecordingMode != MapRecordingArmed && s.mapRecordingMode != MapRecordingRecording) {
+		return
+	}
+	if s.kxwtRecordingLocked() {
+		// kxwt mode records by the server's frames (kxwt.go): no expected
+		// cell, no one-step-at-a-time rule, no scan probe.
 		return
 	}
 	// Dedupe scan per VISIT, not per coordinate for the whole OBS run. A loop may

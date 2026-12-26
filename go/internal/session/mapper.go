@@ -726,7 +726,23 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 	})
 
 	var autorecordJob *mapAutorecordJob
-	if s.mapTracker != nil {
+	var kxwtJob *mapKxwtJob
+	if s.mapTracker != nil && ev.Kxwt != nil {
+		// The server named the room (kxwt.go): no text guesswork, no single-step
+		// recorder; a lost position does not stop OBS, the next frame or the
+		// record worker places the player again.
+		beforeRecordingRevision := s.mapRecordingRevision
+		var pos mapper.Position
+		var changed bool
+		pos, changed, kxwtJob = s.observeKxwtRoomLocked(&ev, ev.Kxwt)
+		walkPosition = &pos
+		if changed {
+			toBroadcast = append(toBroadcast, s.roomPositionMsgLocked())
+		}
+		if s.mapRecordingRevision != beforeRecordingRevision {
+			toBroadcast = append(toBroadcast, mapRecordingMsg(s.mapRecordingStateLocked()))
+		}
+	} else if s.mapTracker != nil {
 		beforeRecordingRevision := s.mapRecordingRevision
 		var conflicted bool
 		conflicted, autorecordJob = s.observeMapRecordingRoomLockedForAutorecord(ev)
@@ -748,6 +764,9 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 	// keeps SQLite off the incoming-line path; OBS admits no second step meanwhile.
 	if autorecordJob != nil {
 		s.startMapAutorecord(*autorecordJob)
+	}
+	if kxwtJob != nil {
+		s.enqueueKxwtJob(*kxwtJob)
 	}
 
 	s.broadcastAll(toBroadcast)
@@ -1454,7 +1473,7 @@ func (s *Session) applyTopologyToSet(setID int64, op storage.TopologyOp, res Top
 	res.Applied = true
 	var recordingStopped MapRecordingState
 	recordingWasStopped := false
-	if journal && op.Kind != storage.TopoAutorecordRoom && op.Kind != storage.TopoSetMutableExits {
+	if journal && op.Kind != storage.TopoAutorecordRoom && op.Kind != storage.TopoSetMutableExits && op.Kind != storage.TopoKxwtRecord {
 		// A manual/admin topology edit invalidates predicted cells waiting in
 		// the autorecord queue. The lifecycle lock held by WriteTopology makes
 		// this epoch change atomic with the write, so no stale job can publish
@@ -1488,7 +1507,7 @@ func (s *Session) applyTopologyToSet(setID int64, op storage.TopologyOp, res Top
 
 	// Refresh the tracker index (the graph changed) preserving position, and tell
 	// open map panes to reload the zone (carry the set id so a pane can filter).
-	if op.Kind == storage.TopoAutorecordRoom || op.Kind == storage.TopoSetMutableExits {
+	if op.Kind == storage.TopoAutorecordRoom || op.Kind == storage.TopoSetMutableExits || op.Kind == storage.TopoKxwtRecord {
 		// The worker publishes one coherent position/state/rooms_changed batch
 		// after it anchors the newly-created target. Do not expose the transient
 		// pre-anchor yellow position between the DB commit and that publication.
@@ -1498,7 +1517,7 @@ func (s *Session) applyTopologyToSet(setID int64, op storage.TopologyOp, res Top
 	} else {
 		s.reloadPreservingPosition()
 	}
-	if op.Kind != storage.TopoAutorecordRoom {
+	if op.Kind != storage.TopoAutorecordRoom && op.Kind != storage.TopoKxwtRecord {
 		s.broadcastRoomsChanged(setID)
 	}
 	if recordingWasStopped {

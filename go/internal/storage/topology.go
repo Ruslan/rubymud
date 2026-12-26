@@ -300,6 +300,8 @@ type TopologyOp struct {
 	OneWay bool
 	// Autorecord is the payload for TopoAutorecordRoom.
 	Autorecord *AutorecordInput
+	// Kxwt is the payload for TopoKxwtRecord (kxwt_record.go).
+	Kxwt *KxwtRecordInput
 }
 
 // NormalizeTopologyOp canonicalizes every zone-bearing member of a topology
@@ -700,6 +702,11 @@ func (s *Store) applyTopologyOpUnfenced(mapSetID int64, op TopologyOp) (before T
 			return TopologyBefore{}, false, fmt.Errorf("autorecord payload is required")
 		}
 		return s.autorecordRoomWithSnapshotTx(s.db, mapSetID, *op.Autorecord)
+	case TopoKxwtRecord:
+		if op.Kxwt == nil {
+			return TopologyBefore{}, false, fmt.Errorf("kxwt payload is required")
+		}
+		return s.kxwtRecordWithSnapshotTx(s.db, mapSetID, *op.Kxwt)
 	default:
 		return TopologyBefore{}, false, nil
 	}
@@ -755,6 +762,11 @@ func (op TopologyOp) UndoLabel() string {
 		return "move rooms between zones"
 	case TopoAutorecordRoom:
 		return "autorecord provisional room"
+	case TopoKxwtRecord:
+		if op.Kxwt != nil {
+			return fmt.Sprintf("record room by server number %d", op.Kxwt.Vnum)
+		}
+		return "record room by server number"
 	default:
 		return string(op.Kind)
 	}

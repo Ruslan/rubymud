@@ -156,6 +156,14 @@ describe("map pane compact toolbar", () => {
     expect(label.classList.contains("on")).toBe(false);
   });
 
+  it("shows a note the recorder leaves while it keeps recording, and the reason it stopped", () => {
+    pane.onMapRecordingState({ mode: "recording", pending: 0, revision: 2 });
+    pane.onMapRecordingState({ mode: "recording", pending: 0, revision: 3, reason: "room 71004: placed at the nearest free cell" });
+    expect(pane.root.querySelector(".map-pane__status-text")!.textContent).toBe("room 71004: placed at the nearest free cell");
+    pane.onMapRecordingState({ mode: "off", pending: 0, revision: 4, reason: "kxwt record: the room to give vnum 9 is gone or has another vnum" });
+    expect(pane.root.querySelector(".map-pane__status-text")!.textContent).toContain("kxwt record:");
+  });
+
   it("renders OBS lifecycle states, fences stale updates, and resets for restore", async () => {
 	const button = [...pane.root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "OBS")!;
 	expect(button.classList.contains("map-pane__recording-toggle")).toBe(true);

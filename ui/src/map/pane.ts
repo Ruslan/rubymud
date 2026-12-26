@@ -1654,9 +1654,18 @@ export class MapPaneController {
   onMapRecordingState(state: MapRecordingState): void {
     if (state.revision < this.recordingState.revision) return;
     const previousMode = this.recordingState.mode;
+    const previousReason = this.recordingState.reason;
     this.recordingState = state;
     this.renderRecordingControl(state);
     if (state.mode === "off") this.onRoomScan(null);
+    // A note the recorder leaves while it keeps going (kxwt: a room placed
+    // off its coordinates), and the reason a kxwt write stopped it.
+    if ((state.mode === "recording" || state.mode === "armed") && state.reason && state.reason !== previousReason) {
+      this.setStatus(state.reason);
+    }
+    if (state.mode === "off" && previousMode !== "off" && state.reason?.startsWith("kxwt record:")) {
+      this.setStatus(state.reason, { sticky: true });
+    }
     if (state.mode === "off" && previousMode !== "off" && state.reason && (state.reason_code === "mapper.recording.room_obscured" || state.reason_code === "mapper.recording.brief_room" || state.reason_code === "mapper.recording.no_column_room")) {
       this.setStatus(state.reason, { sticky: true });
     }
