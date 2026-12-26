@@ -80,6 +80,25 @@ describe("map pane server walk", () => {
     expect(status()).toBe("");
   });
 
+  // A walk that failed before its start reply keeps its reason; the
+  // conditional-trap note joins it.
+  it("keeps a failed walk's reason when the start reply comes later", async () => {
+    let reply!: (r: Response) => void;
+    fetchMock.mockImplementation((url: string) => {
+      if (url === "/api/sessions/7/map-walk") return new Promise<Response>((resolve) => { reply = resolve; });
+      return Promise.resolve(jsonRes({ seen: false }));
+    });
+    const started = internals.routeToCell(room, room, "send");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    pane.onMapWalk({ active: false, epoch: 1, job_id: 9, current: 0, total: 3, state: "stopped", reason: "Blocked by a gate" });
+    reply(jsonRes({ active: true, epoch: 1, job_id: 9, current: 0, total: 3, state: "running", conditions: ["fly = 1"] }));
+    await started;
+    const status = pane.root.querySelector(".map-pane__status-text")?.textContent ?? "";
+    expect(status).toContain("Blocked by a gate");
+    expect(status).toContain("fly = 1");
+    expect(status).not.toContain("Route to");
+  });
+
   // A conditional death trap the walk went through stays named after it ends.
   it("keeps the conditional-trap note when the walk ends", async () => {
     fetchMock.mockImplementation((url: string) => {

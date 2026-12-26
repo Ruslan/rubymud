@@ -4149,7 +4149,13 @@ export class MapPaneController {
         // A walk that already ended (its terminal state can overtake this
         // reply) leaves no progress line behind.
         if (!this.walk.active) {
-          if (note) this.setStatus(note);
+          // A completed walk leaves the note; a failed one has already shown
+          // its reason, which the note joins rather than replaces.
+          if (note) {
+            const ended = this.walk;
+            const failed = !!ended.reason && ended.reason_code !== WALK_COMPLETED_CODE && ended.reason !== "completed";
+            this.setStatus(failed ? `${ended.reason} · ${note}` : note);
+          }
           return;
         }
         this.setStatus(status);
