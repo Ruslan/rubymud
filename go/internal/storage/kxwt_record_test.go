@@ -154,6 +154,26 @@ func TestKxwtRecordFallsBackToTheStep(t *testing.T) {
 	}
 }
 
+// A step into a new room that prints no way back (a chute) records the step
+// only: a made-up reverse corridor would be offered before a portal back and
+// win the route with a direction the server refuses.
+func TestKxwtRecordNewRoomWithoutTheWayBackGetsNoReverse(t *testing.T) {
+	store := newMapperTestStore(t)
+	setID, _ := store.CreateEmptyMapSet("aa")
+	kxwtRecord(t, store, setID, kxwtStep{vnum: 20, area: 2, areaName: "Chute", x: 0, y: 0, hint: "Chute top", desc: "A slick slope.", exits: "east"})
+	res, _ := kxwtRecord(t, store, setID, kxwtStep{vnum: 21, area: 2, areaName: "Chute", x: 1, y: 0, hint: "Chute bottom", desc: "Mud everywhere.", exits: "north", fromVnum: 20, dir: "E"})
+	top, bottom := EdgeCell{"Chute", 0, 0, 0}, EdgeCell{"Chute", 0, 1, 0}
+	if !res.Created || res.Cell != bottom || res.Edge != "corridor" {
+		t.Fatalf("step: %+v", res)
+	}
+	if e := edgeBetween(t, store, setID, top, bottom, EdgeKindCorridor); e == nil || e.Dir != "E" {
+		t.Fatalf("no corridor east: %+v", e)
+	}
+	if e := edgeBetween(t, store, setID, bottom, top, EdgeKindCorridor); e != nil {
+		t.Fatalf("a reverse corridor the new room never printed: %+v", e)
+	}
+}
+
 // A room recorded from text before kxwt was on gets the vnum instead of a
 // twin; undo takes a created room and its passages away again.
 func TestKxwtRecordAdoptsATextRoomAndUndoes(t *testing.T) {

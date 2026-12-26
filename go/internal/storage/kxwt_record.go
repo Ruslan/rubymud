@@ -476,7 +476,7 @@ func (s *Store) kxwtRecordWithSnapshotTx(tx *gorm.DB, mapSetID int64, in KxwtRec
 	if edgeFrom {
 		srcCell := roomCell(*source)
 		if in.Dir != "" {
-			added, note, e := kxwtCorridorTx(tx, mapSetID, srcCell, targetCell, in.Dir, in.Command, res.Created)
+			added, note, e := kxwtCorridorTx(tx, mapSetID, srcCell, targetCell, in.Dir, in.Command)
 			if e != nil {
 				return before, false, e
 			}
@@ -507,10 +507,11 @@ func joinNote(a, b string) string {
 }
 
 // kxwtCorridorTx records the step src→dst in dir as an exact corridor, and
-// the way back when dst prints it (or was just created from a block that
-// does). An existing face is replaced only when it is a derived grid face;
-// one that already leads to dst is kept as it is.
-func kxwtCorridorTx(tx *gorm.DB, mapSetID int64, src, dst EdgeCell, dir, command string, created bool) (bool, string, error) {
+// the way back only when dst prints it (a new room's exits are its block's):
+// a one-way step (a chute) gets no made-up reverse. An existing face is
+// replaced only when it is a derived grid face; one that already leads to dst
+// is kept as it is.
+func kxwtCorridorTx(tx *gorm.DB, mapSetID int64, src, dst EdgeCell, dir, command string) (bool, string, error) {
 	faceTo := func(cell EdgeCell, d string) (*MapEdge, error) {
 		var row MapEdge
 		err := tx.Where("map_set_id=? AND kind IN ? AND from_zone=? AND from_x=? AND from_y=? AND from_l=? AND dir=?",
@@ -545,7 +546,7 @@ func kxwtCorridorTx(tx *gorm.DB, mapSetID int64, src, dst EdgeCell, dir, command
 		door     bool
 	}
 	wants := []want{{src, dst, dir, command, roomRecordsDoor(*srcRoom, dir)}}
-	if created || containsDirLetter(decodeStrArray(dstRoom.EDirs), reverse) {
+	if containsDirLetter(decodeStrArray(dstRoom.EDirs), reverse) {
 		wants = append(wants, want{dst, src, reverse, strings.ToLower(reverse), roomRecordsDoor(*dstRoom, reverse)})
 	}
 	added := false
