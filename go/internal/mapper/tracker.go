@@ -1517,22 +1517,37 @@ func (t *Tracker) skipPipeRun(c Coord, dir string) (Coord, bool) {
 	return cur, true
 }
 
-// seamDir maps a seam command ("на восток", "восток", "в") to a canonical dir.
+// seamDir maps a seam command that IS a direction expression ("на восток",
+// "восток", "в", "east") to a canonical dir, and anything else to "".
 // A seam command is a word of the IMPORTED map file, not of the server the
 // session talks to, so it is read with the default vocabulary (see
 // defaultMoveCommands), never with the session's format.
+//
+// Only a bare direction word, or one after a seamDirPrefixes word, counts.
+// Imported .mm2 seams are exactly that ("на север", or a bare "вниз"),
+// and so are the legacy seams a player re-targeted or annotated, which keep
+// the imported command. A command that merely ENDS in a direction word is
+// the player's own ("climb up", "crawl north", a portal kxwt recorded from a
+// typed command): it is not a step that way, so the route sends it verbatim
+// and the tracker does not take a typed "u" for it.
 func seamDir(cmd string) string {
-	if d, ok := defaultMoves.MoveDir(cmd); ok {
-		return d
-	}
-	// Multi-word seam command: take the last token (e.g. "на восток" -> "восток").
 	fields := strings.Fields(strings.ToLower(cmd))
-	if len(fields) == 0 {
+	switch {
+	case len(fields) == 1:
+	case len(fields) == 2 && seamDirPrefixes[fields[0]]:
+		fields = fields[1:]
+	default:
 		return ""
 	}
-	d, _ := defaultMoves.MoveDir(fields[len(fields)-1])
+	d, _ := defaultMoves.MoveDir(fields[0])
 	return d
 }
+
+// seamDirPrefixes are the words an imported seam command puts before its
+// direction: the .mm2 "на восток" ("to the east"). The client must never send
+// that form itself (it reads "на" as "надеть", to wear), which is why the
+// router translates such a seam to the direction's step command.
+var seamDirPrefixes = map[string]bool{"на": true}
 
 // SeamDir is seamDir for callers outside the package that annotate an imported
 // seam command with its direction (MCP, the map pane payload).

@@ -67,13 +67,15 @@ const SEAM_MOVE_WORDS: Record<string, string> = {
   d: 'D', 'вн': 'D', 'вниз': 'D', 'опуститься': 'D', down: 'D',
 };
 
-// Mirrors mapper.seamDir: accept a bare movement word, then the final word of a
-// multi-word seam command such as "на восток". The UI uses the result only to
-// preview the same default door-opening command the backend route will send.
+// Mirrors mapper.seamDir: a bare movement word, or one after the imported
+// "на" ("на восток"); any other command ("climb up") is not a direction. The UI
+// uses the result only to preview the same default door-opening command the
+// backend route will send.
 export function seamDirection(command: string): string {
   const words = command.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return '';
-  return SEAM_MOVE_WORDS[words.length === 1 ? words[0]! : words.at(-1)!] ?? '';
+  if (words.length === 2 && words[0] === 'на') return SEAM_MOVE_WORDS[words[1]!] ?? '';
+  if (words.length !== 1) return '';
+  return SEAM_MOVE_WORDS[words[0]!] ?? '';
 }
 
 // Every authoritative edge in its persisted source order. Legacy `a` is never

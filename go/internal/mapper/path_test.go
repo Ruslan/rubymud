@@ -482,3 +482,40 @@ func TestFindPathPortalIntoNeighbourCellBeatsDerivedGridEdgeOnTie(t *testing.T) 
 		t.Errorf("hand-drawn grid face: hop = %+v, want it to keep its place", got)
 	}
 }
+
+// A portal's command is sent as it is unless the whole command is a
+// direction expression: "climb up" into the cell above (whose own "down"
+// derives a grid edge up) and a far-away "crawl north" go verbatim, while an
+// imported-style "на восток" (kept by a re-targeted legacy seam) and a bare
+// "east" still become the step command. Room names are invented.
+func TestFindPathPortalCommandEndingInDirectionIsSentVerbatim(t *testing.T) {
+	rooms := []storage.Room{
+		mkRoom("Fern", 0, 0, 0, 1, "loft", "planks", "N", chMask("N")),
+		mkRoom("Fern", 0, 0, 1, 2, "attic", "dust", "D", chMask("D")),
+		mkRoom("Fern", 5, 5, 0, 3, "far den", "earth", "S", chMask("S")),
+		mkRoom("Fern", 9, 9, 0, 4, "far shore", "sand", "S", chMask("S")),
+		mkRoom("Fern", 7, 7, 0, 5, "far ridge", "rock", "S", chMask("S")),
+	}
+	portal := func(command string, to storage.EdgeCell, order int) storage.MapEdge {
+		e := storage.MapEdge{MapSetID: 1, Kind: storage.EdgeKindSeam, Source: storage.EdgeSourceManual, Passable: true,
+			FromZone: "Fern", Command: command, TargetZone: "Fern", SeamOrder: order, EdgeAttrs: storage.EdgeAttrs{Weight: 1}}
+		e.SetTo(&to)
+		return e
+	}
+	edges := append(storage.DeriveEdges(1, rooms),
+		portal("climb up", storage.EdgeCell{Zone: "Fern", L: 1}, 0),
+		portal("crawl north", storage.EdgeCell{Zone: "Fern", X: 5, Y: 5}, 1),
+		portal("на восток", storage.EdgeCell{Zone: "Fern", X: 9, Y: 9}, 2),
+		portal("EAST", storage.EdgeCell{Zone: "Fern", X: 7, Y: 7}, 3),
+	)
+	idx := BuildIndexWithEdges(1, rooms, edges)
+	for hint, want := range map[string]string{"attic": "climb up", "far den": "crawl north", "far shore": "e", "far ridge": "e"} {
+		res := idx.FindPath(Coord{"Fern", 0, 0, 0}, func(r *IndexRoom) bool { return r.Hint == hint })
+		if !res.Reachable || len(res.Steps) != 1 || res.Steps[0].Command != want || !res.Steps[0].Seam {
+			t.Errorf("route to %s = %+v, want the single portal hop %q", hint, res, want)
+		}
+	}
+	if d := SeamDir("climb up"); d != "" {
+		t.Errorf("SeamDir(climb up) = %q, want none", d)
+	}
+}

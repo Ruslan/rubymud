@@ -111,11 +111,14 @@ describe('resolveSeamTarget', () => {
 });
 
 describe('seamDirection', () => {
-  it('mirrors backend movement words and final-token seam parsing', () => {
+  it('mirrors backend movement words and the imported "на <direction>" form', () => {
     expect(seamDirection('на восток')).toBe('E');
     expect(seamDirection(' подняться ')).toBe('U');
-    expect(seamDirection('GO NORTH')).toBe('N');
+    expect(seamDirection('EAST')).toBe('E');
     expect(seamDirection('teleport')).toBe('');
+    // A command that only ends in a direction word is the player's own.
+    expect(seamDirection('GO NORTH')).toBe('');
+    expect(seamDirection('climb up')).toBe('');
   });
 });
 

@@ -551,7 +551,7 @@ func (s *Session) dispatchMapWalk(id uint64) (MapWalkState, bool) {
 	moveScript := step.Command
 	scriptedTraversal := step.Phrase != "" || step.SeamUnparsed
 	if step.Phrase == "" && step.Seam && vm.HasMultipleStatements(step.SeamCommand) {
-		// seamDir intentionally recognizes the final direction word, but a raw
+		// seamDir recognizes only a whole direction expression, but a raw
 		// multi-statement seam is still a script. Preserve its prefix before the
 		// mapper's canonical command can discard it.
 		moveScript = step.SeamCommand
