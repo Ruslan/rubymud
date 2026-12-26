@@ -122,7 +122,7 @@ With no map archive to import you can build the map yourself while you play. Alt
 - a room the map already has is found by its number, so your position is green at once even when a line of its description changed (no conflict dialog), and `look` only confirms where you are;
 - OBS can start on an empty map set or after the position was lost, with no first cell to set up: the room you stand in is recorded at once;
 - each new area of the game opens a zone of its own, named after the area as the server prints it (a trailing period dropped). Rename the zone as you like: the area's next rooms still go there;
-- rooms are placed by the game's coordinates (north is up). If the coordinates point at a cell another room holds, or the server marks them unreliable, the room is placed one step from the room you came from (or at the nearest free cell) and the map pane says so;
+- rooms are placed by the game's coordinates (north is up; a large open-country tile is one cell, like a street room). If the coordinates point at a cell another room holds, the room's tile size differs from its zone's, or the server marks them unreliable, the room is placed one step from the room you came from (or at the nearest free cell) and the map pane says so;
 - a step records a passage in its direction; going in by a command you typed (`enter tree`, a portal word; the input line including your aliases, a hotkey or a button) records a portal with that command when the room comes in answer to that very command; `recall`, other teleports, a summon and commands sent by triggers, MCP or Lua record no passage;
 - rooms recorded from their text before kxwt was on get their number on your next visit during OBS instead of being recorded twice.
 

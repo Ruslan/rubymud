@@ -12,6 +12,7 @@ type kxwtStep struct {
 	areaName   string
 	x, y, z    int
 	plane      int
+	size       int // xsize = ysize; 0 means 1
 	hint, desc string
 	exits      string
 	fromVnum   int64
@@ -21,9 +22,14 @@ type kxwtStep struct {
 func kxwtRecord(t *testing.T, store *Store, setID int64, st kxwtStep) (KxwtRecordResult, TopologyBefore) {
 	t.Helper()
 	hint, desc, exits := st.hint, st.desc, st.exits
+	size := st.size
+	if size == 0 {
+		size = 1
+	}
 	var res KxwtRecordResult
 	before, found, err := store.ApplyTopologyOp(setID, TopologyOp{Kind: TopoKxwtRecord, Kxwt: &KxwtRecordInput{
 		Vnum: st.vnum, Area: st.area, AreaName: st.areaName, X: st.x, Y: st.y, Z: st.z, Plane: st.plane, HasPos: true,
+		XSize: size, YSize: size,
 		Fields:   RoomFields{Hint: &hint, Desc: &desc, Exits: &exits},
 		FromVnum: st.fromVnum, Dir: st.dir, Command: st.cmd,
 		RecordBatchID: "kx-test", RecordOrigin: "session:1", Result: &res,
@@ -191,5 +197,63 @@ func TestKxwtRecordClampsTheLevel(t *testing.T) {
 	res, _ := kxwtRecord(t, store, setID, kxwtStep{vnum: 2, area: 1, areaName: "Tower", x: 0, y: 0, z: 5000, hint: "Spire", desc: "A spire.", exits: "down", fromVnum: 1, dir: "U"})
 	if res.Cell.L != kxwtMaxLevel {
 		t.Fatalf("level %d, want %d", res.Cell.L, kxwtMaxLevel)
+	}
+}
+
+// Rooms of a larger tile (xsize×ysize 8×8 in open country) report the corner
+// of their tile on the fine global grid: neighbours differ by the size, and
+// one step is one cell. Synthetic numbers with the real shape.
+func TestKxwtRecordStepsInUnitsOfTheRoomSize(t *testing.T) {
+	store := newMapperTestStore(t)
+	setID, _ := store.CreateEmptyMapSet("aa")
+	village := "Village"
+	fields := "Open fields"
+	// A 1×1 village street, then east over the edge into 8×8 fields.
+	kxwtRecord(t, store, setID, kxwtStep{vnum: 100, area: 10, areaName: village, x: -3001, y: 21, hint: "A lane end", desc: "The lane ends at a stile.", exits: "east"})
+	res, _ := kxwtRecord(t, store, setID, kxwtStep{vnum: 200, area: 20, areaName: fields, x: -3000, y: 16, size: 8, hint: "Stubble field", desc: "Cut stalks crunch underfoot.", exits: "east west north", fromVnum: 100, dir: "E"})
+	if res.Cell != (EdgeCell{fields, 0, 0, 0}) || res.Placement != "coords" {
+		t.Fatalf("first field: %+v", res)
+	}
+	// Straight east: one cell per room, not eight.
+	res, _ = kxwtRecord(t, store, setID, kxwtStep{vnum: 201, area: 20, areaName: fields, x: -2992, y: 16, size: 8, hint: "Barley field", desc: "Barley sways.", exits: "east west north", fromVnum: 200, dir: "E"})
+	if res.Cell != (EdgeCell{fields, 0, 1, 0}) || res.Placement != "coords" {
+		t.Fatalf("east: %+v", res)
+	}
+	res, _ = kxwtRecord(t, store, setID, kxwtStep{vnum: 202, area: 20, areaName: fields, x: -2984, y: 16, size: 8, hint: "Fallow field", desc: "Weeds grow tall.", exits: "west north", fromVnum: 201, dir: "E"})
+	if res.Cell != (EdgeCell{fields, 0, 2, 0}) {
+		t.Fatalf("east again: %+v", res)
+	}
+	// A 2×2 block and a loop back: north, west, then south closes on 201.
+	res, _ = kxwtRecord(t, store, setID, kxwtStep{vnum: 203, area: 20, areaName: fields, x: -2984, y: 24, size: 8, hint: "Hay meadow", desc: "Hay stands in ricks.", exits: "south west", fromVnum: 202, dir: "N"})
+	if res.Cell != (EdgeCell{fields, -1, 2, 0}) {
+		t.Fatalf("north: %+v", res)
+	}
+	res, _ = kxwtRecord(t, store, setID, kxwtStep{vnum: 204, area: 20, areaName: fields, x: -2992, y: 24, size: 8, hint: "Clover meadow", desc: "Bees drone in clover.", exits: "east south", fromVnum: 203, dir: "W"})
+	if res.Cell != (EdgeCell{fields, -1, 1, 0}) || res.Placement != "coords" {
+		t.Fatalf("west: %+v", res)
+	}
+	res, _ = kxwtRecord(t, store, setID, kxwtStep{vnum: 201, area: 20, areaName: fields, x: -2992, y: 16, size: 8, fromVnum: 204, dir: "S"})
+	if res.Created || res.Cell != (EdgeCell{fields, 0, 1, 0}) || res.Edge != "corridor" {
+		t.Fatalf("loop back: %+v", res)
+	}
+	r := roomAt(t, store, setID, fields, -1, 1, 0)
+	if r.KxXSize == nil || *r.KxXSize != 8 || r.KxYSize == nil || *r.KxYSize != 8 {
+		t.Fatalf("stored size: %+v", r)
+	}
+}
+
+// A room of another size than the zone's rooms, or one whose position is
+// not a whole number of steps away, is placed by the step, with a note.
+func TestKxwtRecordMixedSizesFallBackToTheStep(t *testing.T) {
+	store := newMapperTestStore(t)
+	setID, _ := store.CreateEmptyMapSet("aa")
+	kxwtRecord(t, store, setID, kxwtStep{vnum: 1, area: 1, areaName: "Moor", x: 0, y: 0, size: 8, hint: "Moor", desc: "Heather.", exits: "east north"})
+	res, _ := kxwtRecord(t, store, setID, kxwtStep{vnum: 2, area: 1, areaName: "Moor", x: 8, y: 3, hint: "A cairn", desc: "Stones piled high.", exits: "west", fromVnum: 1, dir: "E"})
+	if res.Cell != (EdgeCell{"Moor", 0, 1, 0}) || res.Placement != "step" || !strings.Contains(res.Note, "size") {
+		t.Fatalf("1x1 among 8x8: %+v", res)
+	}
+	res, _ = kxwtRecord(t, store, setID, kxwtStep{vnum: 3, area: 1, areaName: "Moor", x: 0, y: 12, size: 8, hint: "Bog", desc: "Black water.", exits: "south", fromVnum: 1, dir: "N"})
+	if res.Cell != (EdgeCell{"Moor", -1, 0, 0}) || res.Placement != "step" || !strings.Contains(res.Note, "whole") {
+		t.Fatalf("half a step off: %+v", res)
 	}
 }

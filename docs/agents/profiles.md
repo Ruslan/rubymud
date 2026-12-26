@@ -43,7 +43,9 @@ Other optional room-format fields, all `omitempty` so a format without them
   the text, `kxwt_rshort` is the name. During OBS each frame goes to a serial
   per-session worker and `storage.TopoKxwtRecord` (zone by `rooms.kx_area`,
   placement by the game coordinates — north is y+1 there and x−1 on the grid,
-  east is x+1 there and y+1 on the grid — with a step/nearest-free fallback,
+  east is x+1 there and y+1 on the grid, one xsize×ysize tile per cell,
+  anchored only on rooms of the same tile size — with a step/nearest-free
+  fallback,
   passage by verified walkdir 0..3 = N E S W, a portal for a non-step command
   answered without walkdir, nothing for recall/teleports). Which command a
   frame answers is the response-window model of `session/kxwt.go`: every

@@ -329,6 +329,11 @@ The following row counts were observed in the current `data/mudhost.db` at inspe
   `kx_plane` are the coordinates the server reported, kept so a later room of
   the same area is placed relative to one already recorded. None of these is
   part of the fingerprint; undo restores them with the rest of the room row.
+- `rooms.kx_xsize`, `rooms.kx_ysize` (migration `043`, nullable): the tile
+  size the server reports with the room (`kxwt_rvnum vnum xsize ysize …`;
+  8×8 in open country, 1×1 in streets). Positions are tile corners on one fine
+  grid, so placement steps in units of the size and only between rooms of the
+  same size; NULL reads as 1×1. Applied idempotently in Go like 042.
 - `sessions.show_kxwt` (migration `042`, `0` default): show the server's
   `kxwt…` protocol lines in the game output. Hidden lines are still stored in
   `log_entries`, with a `gag` overlay (`source_type` `kxwt`), so search and

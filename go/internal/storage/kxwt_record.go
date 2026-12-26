@@ -27,11 +27,14 @@ const TopoKxwtRecord TopologyOpKind = "kxwt_record"
 //     no room in it belongs to another area; with no area at all, the zone of
 //     the room the player came from.
 //   - cell: the server's coordinates relative to a room of the zone that has
-//     them (north is y+1 there, x−1 on the grid; east is x+1 there, y+1 on the
-//     grid; z is the level). The first room of an empty zone goes to (0,0).
-//     A negative plane, no such room, or a cell already taken falls back to a
-//     step from the room the player came from, then to the nearest free cell
-//     around it; Result.Note says so.
+//     them and the same tile size (north is y+1 there, x−1 on the grid; east
+//     is x+1 there, y+1 on the grid; z is the level). Positions are tile
+//     corners on a fine global grid, so an xsize×ysize room steps by its size
+//     and one tile is one cell. The first room of an empty zone goes to
+//     (0,0). A negative plane, no such room, rooms of another size only, a
+//     position that is not a whole number of tiles away, or a cell already
+//     taken falls back to a step from the room the player came from, then to
+//     the nearest free cell around it; Result.Note says so.
 //
 // The passage: Dir (a step) records an exact corridor from the source room,
 // and its reverse when the target prints the way back; Command (a portal,
@@ -44,6 +47,8 @@ type KxwtRecordInput struct {
 	X, Y, Z  int
 	Plane    int
 	HasPos   bool
+	// XSize/YSize: the room's tile size; 0 is read as 1.
+	XSize, YSize int
 	Fields   RoomFields
 	// FromVnum / FromCell: the room the player came from, by vnum or (when it
 	// has none) by cell. Zero/nil: no passage is recorded.
@@ -81,6 +86,12 @@ const (
 func validateKxwtRecord(in *KxwtRecordInput) error {
 	if in.Vnum <= 0 {
 		return fmt.Errorf("kxwt vnum is required")
+	}
+	if in.XSize <= 0 {
+		in.XSize = 1
+	}
+	if in.YSize <= 0 {
+		in.YSize = 1
 	}
 	if utf8.RuneCountInString(in.AreaName) > kxwtMaxAreaName {
 		in.AreaName = string([]rune(in.AreaName)[:kxwtMaxAreaName])
@@ -208,26 +219,45 @@ func kxwtPlaceTx(tx *gorm.DB, mapSetID int64, zone string, in KxwtRecordInput, s
 	}
 	note := ""
 	if in.HasPos && in.Plane >= 0 {
+		// An anchor: a room of this zone with the server's coordinates on the
+		// same plane and of the same tile size (positions are tile corners on
+		// a fine grid, so only rooms of one size step by a whole tile).
+		sameSize := func(r *Room) bool { return kxSize(r.KxXSize) == in.XSize && kxSize(r.KxYSize) == in.YSize }
 		var anchor *Room
-		if source != nil && source.Zone == zone && source.KxX != nil && source.KxY != nil && source.KxZ != nil && source.KxPlane != nil && *source.KxPlane == in.Plane {
+		if source != nil && source.Zone == zone && source.KxX != nil && source.KxY != nil && source.KxZ != nil && source.KxPlane != nil && *source.KxPlane == in.Plane && sameSize(source) {
 			anchor = source
 		} else {
-			var r Room
+			var candidates []Room
 			err := tx.Where("map_set_id=? AND zone=? AND kx_x IS NOT NULL AND kx_y IS NOT NULL AND kx_z IS NOT NULL AND kx_plane=?", mapSetID, zone, in.Plane).
-				Order("id").First(&r).Error
-			if err != nil && err != gorm.ErrRecordNotFound {
+				Order("id").Limit(256).Find(&candidates).Error
+			if err != nil {
 				return EdgeCell{}, "", "", err
 			}
-			if err == nil {
-				anchor = &r
+			for i := range candidates {
+				if sameSize(&candidates[i]) {
+					anchor = &candidates[i]
+					break
+				}
+			}
+			if anchor == nil && len(candidates) > 0 {
+				note = fmt.Sprintf("the zone's rooms have another tile size than this %dx%d room; placed by the step", in.XSize, in.YSize)
+			}
+		}
+		if anchor != nil {
+			dx, dy := in.X-*anchor.KxX, in.Y-*anchor.KxY
+			if dx%in.XSize != 0 || dy%in.YSize != 0 {
+				note = fmt.Sprintf("the server's position is not a whole number of %dx%d steps from %s %d,%d,%d; placed by the step", in.XSize, in.YSize, anchor.Zone, anchor.X, anchor.Y, anchor.L)
+				anchor = nil
 			}
 		}
 		var cell EdgeCell
 		ok := false
 		if anchor != nil {
-			cell = EdgeCell{Zone: zone, X: anchor.X - (in.Y - *anchor.KxY), Y: anchor.Y + (in.X - *anchor.KxX), L: clampKxwtLevel(anchor.L + (in.Z - *anchor.KxZ))}
+			// North is y+1 there and x−1 on the grid; east is x+1 there and y+1
+			// on the grid; one tile is one cell.
+			cell = EdgeCell{Zone: zone, X: anchor.X - (in.Y-*anchor.KxY)/in.YSize, Y: anchor.Y + (in.X-*anchor.KxX)/in.XSize, L: clampKxwtLevel(anchor.L + (in.Z - *anchor.KxZ))}
 			ok = true
-		} else {
+		} else if note == "" {
 			var n int64
 			if err := tx.Model(&Room{}).Where("map_set_id=? AND zone=?", mapSetID, zone).Count(&n).Error; err != nil {
 				return EdgeCell{}, "", "", err
@@ -335,6 +365,7 @@ func (s *Store) kxwtRecordWithSnapshotTx(tx *gorm.DB, mapSetID int64, in KxwtRec
 		}
 		if in.HasPos {
 			cols["kx_x"], cols["kx_y"], cols["kx_z"], cols["kx_plane"] = in.X, in.Y, in.Z, in.Plane
+			cols["kx_xsize"], cols["kx_ysize"] = in.XSize, in.YSize
 		}
 		return cols
 	}
@@ -601,4 +632,12 @@ func clampKxwtLevel(l int) int {
 		return -kxwtMaxLevel
 	}
 	return l
+}
+
+// kxSize reads a stored tile size; a room recorded without one is 1×1.
+func kxSize(v *int) int {
+	if v == nil || *v <= 0 {
+		return 1
+	}
+	return *v
 }

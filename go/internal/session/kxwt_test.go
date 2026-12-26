@@ -368,6 +368,9 @@ func TestKxwtRefusedStepDoesNotLeakIntoALaterMove(t *testing.T) {
 	startKxwtObs(t, s)
 	s.kxwtTestSend("west")
 	s.kxwtTestLines([]string{"A locked grate bars the way.", "", kxwtPrompt})
+	// A creature blocking the way: a refusal with no frame too.
+	s.kxwtTestSend("west")
+	s.kxwtTestLines([]string{"A surly ogre blocks your path, preventing you from passing.", "", kxwtPrompt})
 	s.kxwtTestSend("up")
 	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 801 1 1 0 0 1 0", "kxwt_rshort A stair head", "kxwt_area 8 Stairs", "kxwt_walkdir 4"},
 		"A stair head", "Wind moans through a slit.", "down"))
@@ -450,5 +453,33 @@ func TestKxwtFramelessBlockDoesNotMoveThePosition(t *testing.T) {
 	waitFor(t, s.kxwtTestIdle)
 	if n := len(s.mapTracker.Index().Rooms()); n != 1 {
 		t.Fatalf("rooms = %d, want 1", n)
+	}
+}
+
+// Open country: 8×8 tiles step by 8 on the server's grid and by one cell on
+// the map, across the edge from a 1×1 area.
+func TestKxwtObsPlacesLargeTilesOneCellPerStep(t *testing.T) {
+	s, _, _ := newKxwtRecordingSession(t)
+	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 100 1 1 -3001 21 0 0", "kxwt_rshort A lane end", "kxwt_area 10 Village"},
+		"A lane end", "The lane ends at a stile.", "east"))
+	if _, err := s.StartMapRecording(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s.kxwtTestIdle)
+	s.kxwtTestSend("east")
+	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 200 8 8 -3000 16 0 0", "kxwt_rshort Stubble field", "kxwt_area 20 Open fields", "kxwt_walkdir 1"},
+		"Stubble field", "Cut stalks crunch underfoot.", "east west"))
+	s.kxwtTestSend("east")
+	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 201 8 8 -2992 16 0 0", "kxwt_rshort Barley field", "kxwt_area 20 Open fields", "kxwt_walkdir 1"},
+		"Barley field", "Barley sways.", "west north"))
+	s.kxwtTestSend("north")
+	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 202 8 8 -2992 24 0 0", "kxwt_rshort Hay meadow", "kxwt_area 20 Open fields", "kxwt_walkdir 0"},
+		"Hay meadow", "Hay stands in ricks.", "south"))
+	waitFor(t, s.kxwtTestIdle)
+	idx := s.mapTracker.Index()
+	for vnum, want := range map[int64]mapper.Coord{200: {Zone: "Open fields"}, 201: {Zone: "Open fields", Y: 1}, 202: {Zone: "Open fields", X: -1, Y: 1}} {
+		if r := idx.RoomByVnum(vnum); r == nil || r.Coord != want {
+			t.Fatalf("vnum %d at %+v, want %+v", vnum, r, want)
+		}
 	}
 }

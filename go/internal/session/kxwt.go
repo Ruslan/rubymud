@@ -351,6 +351,7 @@ func (s *Session) observeKxwtRoomLocked(ev *mapper.RoomEvent, frame *mapper.Kxwt
 	in := storage.KxwtRecordInput{
 		Vnum: frame.Vnum, Area: frame.Area, AreaName: frame.AreaName,
 		X: frame.X, Y: frame.Y, Z: frame.Z, Plane: frame.Plane, HasPos: frame.HasPos,
+		XSize: frame.XSize, YSize: frame.YSize,
 		RecordBatchID: fmt.Sprintf("session-%d-kxwt-%d", s.sessionID, frame.Vnum),
 		RecordOrigin:  fmt.Sprintf("session:%d", s.sessionID),
 	}
@@ -557,6 +558,7 @@ func (s *Session) kxwtStartJobLocked() *mapKxwtJob {
 	in := storage.KxwtRecordInput{
 		Vnum: frame.Vnum, Area: frame.Area, AreaName: frame.AreaName,
 		X: frame.X, Y: frame.Y, Z: frame.Z, Plane: frame.Plane, HasPos: frame.HasPos,
+		XSize: frame.XSize, YSize: frame.YSize,
 		Fields:        storage.RoomFields{Hint: &hint, Desc: &desc, Exits: &exits},
 		RecordBatchID: fmt.Sprintf("session-%d-kxwt-%d", s.sessionID, frame.Vnum),
 		RecordOrigin:  fmt.Sprintf("session:%d", s.sessionID),
