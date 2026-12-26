@@ -152,6 +152,12 @@ func (s *Session) noteKxwtCommandLocked(command string, look, typed bool) {
 		return
 	}
 	command = strings.TrimSpace(command)
+	if typed && strings.EqualFold(strings.Join(strings.Fields(command), " "), "set kxwt off") {
+		// The player turned the protocol off: blocks come without frames
+		// from now on and are tracked by their text again.
+		s.kxwtFrames.Reset()
+		s.kxwtFrameless = 0
+	}
 	dir, _ := s.moveDir(command)
 	now := s.kxwtClock()
 	s.pruneKxwtCommandsLocked(now)
@@ -213,6 +219,7 @@ func (s *Session) attachKxwtFrameLocked(ev *mapper.RoomEvent) {
 	if frame == nil {
 		return
 	}
+	s.kxwtFrameless = 0
 	ev.Kxwt = frame
 	if frame.Short != "" && !ev.Obscured {
 		ev.Hint = frame.Short
@@ -623,4 +630,23 @@ func (s *Session) kxwtStartJobLocked() *mapKxwtJob {
 	s.kxwtLastVnum = frame.Vnum
 	s.mapRecordingWrites++
 	return &mapKxwtJob{Epoch: s.mapRecordingEpoch, MapSetID: idx.MapSetID, Input: in}
+}
+
+// kxwtFramelessResume is how many room blocks in a row without a frame turn
+// kxwt mode off for the connection (the protocol was turned off in a way
+// the client did not see): text tracking resumes with the last of them.
+const kxwtFramelessResume = 3
+
+// kxwtFramelessLocked counts a room block that came without a frame while
+// frames have been seen, and reports whether that ends kxwt mode (the block
+// is then tracked by its text). Caller holds mapMu.
+func (s *Session) kxwtFramelessLocked() bool {
+	s.kxwtFrameless++
+	if s.kxwtFrameless < kxwtFramelessResume {
+		return false
+	}
+	log.Printf("kxwt: %d room blocks without a frame; tracking by text again", s.kxwtFrameless)
+	s.kxwtFrames.Reset()
+	s.kxwtFrameless = 0
+	return true
 }

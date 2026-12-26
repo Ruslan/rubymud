@@ -706,7 +706,7 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 	}
 	if s.mapKxwt != nil {
 		s.attachKxwtFrameLocked(&ev)
-		if ev.Kxwt == nil && s.kxwtFrames.Seen {
+		if ev.Kxwt == nil && s.kxwtFrames.Seen && !s.kxwtFramelessLocked() {
 			// The server is in kxwt mode and sends a frame before every room
 			// the player enters or looks at (a look included). A block without
 			// one is a room seen from elsewhere (a scry, a look into a

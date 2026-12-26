@@ -196,7 +196,9 @@ type KxwtFrames struct {
 	// belongs to started.
 	recallSeen bool
 	// Seen reports at least one rvnum on this connection: the server is in
-	// kxwt mode, so a room block without a frame did not change rooms.
+	// kxwt mode, so a room block without a frame did not change rooms. The
+	// session resets it (Reset) when the player types "set kxwt off" and
+	// after a few frameless room blocks in a row.
 	Seen bool
 }
 

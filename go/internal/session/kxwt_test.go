@@ -520,3 +520,37 @@ func TestKxwtPortalAfterAPromptlessResponse(t *testing.T) {
 		t.Fatalf("portals %v, want [enter oak]", portals)
 	}
 }
+
+// kxwt turned off in the game: the player typing "set kxwt off" resumes text
+// tracking at once; otherwise three room blocks in a row without a frame do.
+func TestKxwtFramelessBlocksResumeTextTrackingWhenKxwtIsOff(t *testing.T) {
+	block := func(name string) []string {
+		return []string{"\x1b[1m" + name + "\x1b[0m", "\x1b[37m\x1b[0mA plain room.", "\x1b[37m\x1b[0m[Exits: north ]", "", kxwtPrompt}
+	}
+	live := func(s *Session) string { r, _ := s.LastRoomEvent(); return r.Hint }
+
+	s, _, _ := newKxwtRecordingSession(t)
+	startKxwtObs(t, s)
+	s.kxwtTestSend("look")
+	s.kxwtTestLines(block("First plain room"))
+	s.kxwtTestSend("look")
+	s.kxwtTestLines(block("Second plain room"))
+	if got := live(s); got != "A stair foot" {
+		t.Fatalf("live room %q after two frameless blocks, want the framed one", got)
+	}
+	s.kxwtTestSend("look")
+	s.kxwtTestLines(block("Third plain room"))
+	if got := live(s); got != "Third plain room" {
+		t.Fatalf("live room %q after three frameless blocks, want text tracking back", got)
+	}
+
+	s, _, _ = newKxwtRecordingSession(t)
+	startKxwtObs(t, s)
+	s.kxwtTestSend("set kxwt off")
+	s.kxwtTestLines([]string{"Client trigger mode disabled.", "", kxwtPrompt})
+	s.kxwtTestSend("look")
+	s.kxwtTestLines(block("A plain room"))
+	if got := live(s); got != "A plain room" {
+		t.Fatalf("live room %q after set kxwt off, want text tracking back", got)
+	}
+}
