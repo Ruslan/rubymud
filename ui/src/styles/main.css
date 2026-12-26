@@ -2274,6 +2274,54 @@ body {
 .map-edge-menu__attr input:focus {
   border-color: #2c5a3c;
 }
+/* The portal's command and target part, captioned like the attributes. */
+.map-edge-menu__portal-details {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid #1b2a20;
+}
+.map-edge-menu__attr select {
+  background: #090c0a;
+  color: #cfe6d6;
+  border: 1px solid #1b2a20;
+  border-radius: 4px;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+.map-edge-menu__attr select:focus {
+  border-color: #2c5a3c;
+}
+.map-edge-menu__cell {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.map-edge-menu__cell legend {
+  padding: 2px 6px 0;
+  color: #7b9585;
+  font-size: 11px;
+}
+.map-edge-menu__cell .map-edge-menu__attr {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.map-edge-menu__portal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 6px 0;
+}
 .map-edge-menu__clear {
   border-color: #7b9585;
   color: #7b9585;
@@ -2748,7 +2796,8 @@ body {
    dark background above; drop the native look there only and draw the arrow.
    .engine-webkit is set by ui/src/engine.ts; Chrome and Firefox are unchanged. */
 .engine-webkit .pane-select,
-.engine-webkit .map-pane__zone {
+.engine-webkit .map-pane__zone,
+.engine-webkit .map-edge-menu__attr select {
   -webkit-appearance: none;
   appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5' viewBox='0 0 8 5'%3E%3Cpath d='M0 0h8L4 5z' fill='%238b949e'/%3E%3C/svg%3E");

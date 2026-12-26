@@ -407,6 +407,22 @@ describe("map pane seam chooser", () => {
     });
   });
 
+  // Every field of the portal's command and target part has a caption.
+  it("labels each portal field", () => {
+    const internal = pane as unknown as { zoneNames: string[] };
+    internal.zoneNames = ["Город", "Другая зона"];
+    clickRoom({
+      ...room,
+      se: [{ o: 0, k: "seam", r: "manual", p: true, tz: "Другая зона", c: "climb rack", z: "Другая зона", x: 4, y: 5, l: 0 }],
+    });
+    pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!.click();
+    const details = pane.root.querySelector<HTMLElement>(".map-edge-menu__portal-details")!;
+    const captions = [...details.querySelectorAll("input, select")].map((control) =>
+      control.closest("label")?.querySelector("span")?.textContent ?? "(none)");
+    expect(captions).toEqual(["Transition command", "Target zone", "Find target room", "Target room", "x", "y", "level"]);
+    expect(details.querySelector("fieldset legend")?.textContent).toBe("Target cell");
+  });
+
   it("keeps only the latest target-zone response in the portal picker", async () => {
     const b = deferred<Response>();
     const c = deferred<Response>();

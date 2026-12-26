@@ -2950,12 +2950,24 @@ export class MapPaneController {
     }
     const details = document.createElement("div");
     details.className = "map-edge-menu__portal-details";
+    // Every field of the command and target part carries its own caption, in
+    // the attribute controls' style above.
+    const labelled = (caption: string, control: HTMLElement): HTMLLabelElement => {
+      const wrap = document.createElement("label");
+      wrap.className = "map-edge-menu__attr";
+      const cap = document.createElement("span");
+      cap.textContent = caption;
+      // The caption alone names the control: a wrapped select would otherwise
+      // be named by its caption followed by its chosen option.
+      control.setAttribute("aria-label", caption);
+      wrap.append(cap, control);
+      return wrap;
+    };
     const command = document.createElement("input");
     command.type = "text";
     command.value = seam?.command ?? "";
-    command.placeholder = this.i18n.t('transitionCommand');
     command.className = "map-edge-menu__input";
-    details.appendChild(command);
+    details.appendChild(labelled(this.i18n.t('transitionCommand'), command));
 
     const zone = document.createElement("select");
     zone.className = "map-edge-menu__input";
@@ -2971,17 +2983,24 @@ export class MapPaneController {
     zone.value = seam == null
       ? room.z
       : seam.to?.zone ?? (seam.zone !== "" && this.zoneNames.includes(seam.zone) ? seam.zone : room.z);
-    details.appendChild(zone);
+    details.appendChild(labelled(this.i18n.t('portalTargetZone'), zone));
 
     const targetSearch = document.createElement("input");
     targetSearch.type = "search";
     targetSearch.className = "map-edge-menu__input";
     targetSearch.placeholder = this.i18n.t('searchTarget');
-    details.appendChild(targetSearch);
+    details.appendChild(labelled(this.i18n.t('portalTargetSearch'), targetSearch));
     const targetRoom = document.createElement("select");
     targetRoom.className = "map-edge-menu__input";
     const x = document.createElement("input"), y = document.createElement("input"), l = document.createElement("input");
     for (const input of [x, y, l]) { input.type = "number"; input.className = "map-edge-menu__input"; }
+    // The target cell: x, y and level side by side under one caption.
+    const cell = document.createElement("fieldset");
+    cell.className = "map-edge-menu__cell";
+    const legend = document.createElement("legend");
+    legend.textContent = this.i18n.t('portalTargetCell');
+    cell.append(legend,
+      labelled(this.i18n.t('cellX'), x), labelled(this.i18n.t('cellY'), y), labelled(this.i18n.t('cellLevel'), l));
     // The zone the x/y/l inputs refer to: the zone shown when they were set.
     // After a zone switch they name a room only once the user picks or types
     // one there, so a room at the same coordinates elsewhere is never chosen
@@ -3095,7 +3114,7 @@ export class MapPaneController {
     });
     for (const input of [x, y, l]) input.addEventListener("input", () => { targetZone = zone.value; syncTargetSelection(); });
     zone.addEventListener("change", () => void populateTargets());
-    details.append(targetRoom, retryTargets, x, y, l);
+    details.append(labelled(this.i18n.t('portalTargetRoom'), targetRoom), retryTargets, cell);
     void populateTargets();
 
     // Validated here rather than by the server so the refusal is localized and
@@ -3122,14 +3141,17 @@ export class MapPaneController {
       this.closeCellMenu();
       void this.writePortal(room, seam, value);
     });
-    details.appendChild(save);
+    const actions = document.createElement("div");
+    actions.className = "map-edge-menu__portal-actions";
+    actions.appendChild(save);
     if (seam) {
       const remove = this.menuButton(this.i18n.t('deletePortal'), () => {
         if (window.confirm(this.i18n.t('deletePortalConfirm'))) void this.deletePortal(room, seam);
       });
       remove.classList.add("map-edge-menu__delete");
-      details.appendChild(remove);
+      actions.appendChild(remove);
     }
+    details.appendChild(actions);
     box.appendChild(details);
     menu.appendChild(box);
 
