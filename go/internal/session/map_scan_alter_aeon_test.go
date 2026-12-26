@@ -81,7 +81,7 @@ func TestMapScanAlterAeonExitsReply(t *testing.T) {
 	for _, h := range got.RoomScan {
 		hints[h.Dir] = h.Hint
 	}
-	want := map[string]string{"N": "A Small Lean-to", "NE": "Under a Leaning Oak", "U": "A Dusty Loft", "D": "Too dark to tell"}
+	want := map[string]string{"N": "A Small Lean-to", "NE": "Under a Leaning Oak", "U": "A Dusty Loft", "D": ""} // a dark exit gives no name (scan.hint_ignore)
 	if len(hints) != len(want) {
 		t.Fatalf("hints = %v, want %v", hints, want)
 	}

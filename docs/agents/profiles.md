@@ -11,7 +11,10 @@ single-step recording, a confirmed frontier room may send the configured command
 once per visit and capture only the configured direction line prefixes (the
 six letters and the diagonals; Alter Aeon's probe is `exits`, whose lines name
 the room behind each exit; an optional `hint_pattern` keeps one capture group
-of a line as its hint),
+of a line as its hint; an optional `hint_ignore` list of whole-hint patterns
+drops answers that are not a room name, such as Alter Aeon's night-time
+"Too dark to tell.", and the session then keeps a name it already learned
+for that exit on this connection),
 bounded by the format's existing block limit/boundaries and a short timeout.
 Results are ephemeral UI hints: they are never persisted and never participate
 in room fingerprints or reconciliation. The bounded response is isolated from

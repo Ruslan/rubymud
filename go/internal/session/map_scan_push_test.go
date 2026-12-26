@@ -147,3 +147,42 @@ func TestMapRecordingAutoScanHandsBackDescriptionLinesThatLookLikeScanLines(t *t
 		t.Fatalf("pushed room = %+v, want desc %q", room, want)
 	}
 }
+
+// A night-time "Too dark to tell." answer is no hint, and a name the same
+// room's exit got from an earlier scan on this connection is kept for it.
+func TestMapScanKeepsAKnownHintWhenTheAnswerIsTooDark(t *testing.T) {
+	s, conn, messages := scanHarness(t)
+	s.mapDetector = mapper.NewSpecDetector(mapper.BuiltinAlterAeon(), mapper.DetectorInfo{Key: "alter-aeon"})
+	lastScan := func() []RoomScanHint {
+		var hints []RoomScanHint
+		for _, m := range messages.snapshot() {
+			if m.Type == "room_scan" {
+				hints = m.RoomScan
+			}
+		}
+		return hints
+	}
+	reply := func(lines ...string) {
+		for _, raw := range append([]string{"You can go the following directions:"}, append(lines, "\x1b[1m<120hp 80m 150mv>\x1b[0m")...) {
+			s.observeIncomingLine(stripANSI(raw), raw)
+		}
+	}
+	if _, err := s.StartMapRecording(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return conn.String() == "exits\n" })
+	reply("east         - A sunny square", "up           - Too dark to tell.")
+	if got := lastScan(); len(got) != 2 || got[0] != (RoomScanHint{Dir: "E", Hint: "A sunny square"}) || got[1] != (RoomScanHint{Dir: "U", Hint: ""}) {
+		t.Fatalf("first scan hints %+v", got)
+	}
+	s.StopMapRecording("test")
+	conn.Reset()
+	if _, err := s.StartMapRecording(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return conn.String() == "exits\n" })
+	reply("east         - Too dark to tell.", "up           - Too dark to tell.")
+	if got := lastScan(); len(got) != 2 || got[0] != (RoomScanHint{Dir: "E", Hint: "A sunny square"}) || got[1].Hint != "" {
+		t.Fatalf("night scan hints %+v, want the known name kept", got)
+	}
+}

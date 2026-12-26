@@ -226,7 +226,6 @@ func (s *Session) attachKxwtFrameLocked(ev *mapper.RoomEvent) {
 	}
 }
 
-
 // kxwtMoveKind is what a frame says the player did to get to its room.
 type kxwtMoveKind int
 

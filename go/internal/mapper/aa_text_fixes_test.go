@@ -1,7 +1,9 @@
 package mapper
 
 import (
+	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"rubymud/go/internal/mapimport"
@@ -204,6 +206,32 @@ func TestTextFixesAreOptIn(t *testing.T) {
 	for _, spec := range []ProfileSpec{RMUDSpec(), DikuENSpec()} {
 		if spec.Block.ParenAsides || len(spec.Block.IgnoreLines) > 0 || len(spec.Header.Skip) > 0 {
 			t.Errorf("%s opted in", spec.Name)
+		}
+	}
+}
+
+// At night Alter Aeon's `exits` answers "Too dark to tell." for every exit:
+// not a room name, so no hint (scan.hint_ignore, case-insensitive, the
+// trailing period optional). Formats without the field are unchanged.
+func TestAlterAeonScanIgnoresTooDarkToTell(t *testing.T) {
+	p := BuiltinAlterAeon()
+	scan, ok := p.Scan()
+	if !ok {
+		t.Fatal("alter-aeon has no scan")
+	}
+	for _, line := range []string{"north        - Too dark to tell.", "north - too dark to tell", "north        - TOO DARK TO TELL."} {
+		dir, hint, isScan, neighbour := scan.MatchNeighbour(line)
+		if dir != "N" || hint != "" || !isScan || !neighbour {
+			t.Errorf("%q: dir=%q hint=%q scan=%v neighbour=%v", line, dir, hint, isScan, neighbour)
+		}
+	}
+	if _, hint, _, _ := scan.MatchNeighbour("east         - A dark alley"); hint != "A dark alley" {
+		t.Errorf("a real name was dropped: %q", hint)
+	}
+	for _, spec := range []ProfileSpec{RMUDSpec(), DikuENSpec()} {
+		raw, _ := json.Marshal(spec)
+		if strings.Contains(string(raw), "hint_ignore") {
+			t.Errorf("%s spec JSON has hint_ignore", spec.Name)
 		}
 	}
 }

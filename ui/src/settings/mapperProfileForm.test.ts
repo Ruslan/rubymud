@@ -305,6 +305,14 @@ describe('mapper profile form <-> spec', () => {
     expect(off.header).not.toHaveProperty('skip');
   });
 
+  it('round-trips scan hint_ignore and omits it when empty', () => {
+    const spec: MapperSpec = { ...rmudSpec, scan: { command: 'exits', directions: [{ dir: 'N', prefix: 'north' }], hint_ignore: ['(?i)^too dark to tell\\.?$'] } };
+    const form = specToForm(spec);
+    expect(form.scan_hint_ignore).toBe('(?i)^too dark to tell\\.?$');
+    expect(formToSpec(form).scan?.hint_ignore).toEqual(['(?i)^too dark to tell\\.?$']);
+    expect(formToSpec({ ...form, scan_hint_ignore: ' \n ' }).scan).not.toHaveProperty('hint_ignore');
+  });
+
   it('round-trips kxwt and omits it when everything is off', () => {
     const spec: MapperSpec = { ...rmudSpec, kxwt: { enabled: true, auto_enable: true, teleport_commands: ['recall', 'homeward'] } };
     const form = specToForm(spec);

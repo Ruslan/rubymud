@@ -297,6 +297,10 @@
           {i18n.t('scanHintLabel')}
           <input type="text" bind:value={mapperForm.scan_hint_pattern} on:blur={validateMapperProfileDraft} placeholder={i18n.t('scanHintPlaceholder')} aria-label={i18n.t('scanHintAria')} />
         </label>
+        <label class="field wide">
+          {i18n.t('scanHintIgnoreLabel')}
+          <textarea rows="2" bind:value={mapperForm.scan_hint_ignore} on:blur={validateMapperProfileDraft} aria-label={i18n.t('scanHintIgnoreLabel')}></textarea>
+        </label>
         <p class="section-note wide">{i18n.t('scanNearHelp')}</p>
         {#each scanNearFields as [dir, field]}
           <label class="field">

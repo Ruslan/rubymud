@@ -242,6 +242,8 @@ export interface MapperSpecScan {
   near_directions?: Array<{ dir: MapperScanDirection; prefix: string }>;
   /** Regex with one capture group, the hint text (e.g. the room name after " - "). */
   hint_pattern?: string;
+  /** Whole-hint patterns of answers that are not a room name ("Too dark to tell."). */
+  hint_ignore?: string[];
 }
 
 export interface MapperSpec {

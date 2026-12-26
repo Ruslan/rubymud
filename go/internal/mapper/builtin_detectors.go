@@ -511,6 +511,8 @@ func AlterAeonSpec() ProfileSpec {
 				{Dir: "SE", Prefix: "southeast"}, {Dir: "SW", Prefix: "southwest"},
 			},
 			HintPattern: `^-\s*(.*)$`,
+			// At night every exit answers this instead of a room name.
+			HintIgnore: []string{`(?i)^too dark to tell\.?$`},
 		},
 		LookCommands: []string{"look", "l"},
 		MoveCommands: map[string][]string{

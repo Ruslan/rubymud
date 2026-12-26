@@ -1,6 +1,7 @@
 package session
 
 import (
+	"fmt"
 	"io"
 	"strings"
 	"time"
@@ -422,6 +423,7 @@ func (s *Session) finishMapScanLocked(token uint64) *ServerMsg {
 	hints := make([]RoomScanHint, 0, len(capture.hints))
 	for _, dir := range capture.config.Dirs() {
 		if hint, ok := capture.hints[dir]; ok {
+			hint = s.knownMapScanHintLocked(capture.key, dir, hint)
 			hints = append(hints, RoomScanHint{Dir: dir, Hint: hint})
 		}
 	}
@@ -512,4 +514,23 @@ func (s *Session) cancelMapScanForOutbound() {
 	s.mapScanAfterBoundary = nil
 	s.cancelMapScanCaptureLocked()
 	s.mapMu.Unlock()
+}
+
+// mapScanKnownCap bounds the per-connection memory of scan hints.
+const mapScanKnownCap = 1024
+
+// knownMapScanHintLocked remembers a real hint for this room's exit, and
+// gives the remembered one back for an empty answer (a dark room's "Too dark
+// to tell.", dropped by scan.hint_ignore), so a name learned earlier on this
+// connection is not replaced by nothing. Caller holds mapMu.
+func (s *Session) knownMapScanHintLocked(key mapScanKey, dir, hint string) string {
+	k := fmt.Sprintf("%d|%s|%d|%d|%d|%s", key.setID, key.coord.Zone, key.coord.X, key.coord.Y, key.coord.L, dir)
+	if hint == "" {
+		return s.mapScanKnown[k]
+	}
+	if s.mapScanKnown == nil || len(s.mapScanKnown) >= mapScanKnownCap {
+		s.mapScanKnown = make(map[string]string)
+	}
+	s.mapScanKnown[k] = hint
+	return hint
 }

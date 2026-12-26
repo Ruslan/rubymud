@@ -300,6 +300,12 @@ type ScanSpec struct {
 	// (it is only UI context, such as a "too dark" note). Absent: the whole
 	// text is the hint, as before.
 	HintPattern string `json:"hint_pattern,omitempty"`
+	// HintIgnore are whole-hint patterns (at most 16, after HintPattern) of
+	// answers that are not a room name — Alter Aeon's night-time "Too dark to
+	// tell." for every exit. Such an answer gives no hint, and a name the
+	// session already knows for that exit is kept. Absent: every answer is a
+	// hint.
+	HintIgnore []string `json:"hint_ignore,omitempty"`
 }
 
 // ProfileSpec is the pure-data description of one server's room format. It is
@@ -489,6 +495,9 @@ func (s ProfileSpec) clone() ProfileSpec {
 	if s.Scan != nil {
 		scan := *s.Scan
 		scan.Directions = append([]ScanDirectionSpec(nil), s.Scan.Directions...)
+		if s.Scan.HintIgnore != nil {
+			scan.HintIgnore = append([]string(nil), s.Scan.HintIgnore...)
+		}
 		if s.Scan.NearDirections != nil {
 			scan.NearDirections = append([]ScanDirectionSpec(nil), s.Scan.NearDirections...)
 		}
@@ -580,7 +589,9 @@ type ScanConfig struct {
 	// distanceRE is the compiled ScanSpec.DistancePattern, nil when unset.
 	distanceRE *regexp.Regexp
 	// hintRE is the compiled ScanSpec.HintPattern, nil when unset.
-	hintRE    *regexp.Regexp
+	hintRE *regexp.Regexp
+	// hintIgnore is the compiled ScanSpec.HintIgnore.
+	hintIgnore []*regexp.Regexp
 	MaxLines  int
 	StopBlank bool
 	promptRE  *regexp.Regexp
@@ -643,6 +654,12 @@ func (s ScanConfig) MatchNeighbour(line string) (dir, hint string, ok, neighbour
 		if s.hintRE != nil {
 			if m := s.hintRE.FindStringSubmatchIndex(rest); m != nil && m[2] >= 0 {
 				rest = strings.TrimSpace(rest[m[2]:m[3]])
+			}
+		}
+		for _, re := range s.hintIgnore {
+			if re.MatchString(rest) {
+				rest = ""
+				break
 			}
 		}
 		return rule.Dir, rest, true, true
@@ -1085,6 +1102,10 @@ func Compile(spec ProfileSpec) (Profile, error) {
 			}
 			hintRE = re
 		}
+		hintIgnore, err := compileList("scan hint_ignore", spec.Scan.HintIgnore)
+		if err != nil {
+			return fail("%w", err)
+		}
 		byLength := make([]scanRule, 0, len(rules)+len(nearRules))
 		for _, rule := range rules {
 			byLength = append(byLength, scanRule{ScanDirectionSpec: rule})
@@ -1097,7 +1118,7 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		if p.stopPrompt {
 			scanPromptRE = p.promptRE
 		}
-		p.scan = &ScanConfig{Command: command, Directions: rules, Near: nearRules, dirs: dirs, byLength: byLength, distanceRE: distanceRE, hintRE: hintRE, MaxLines: spec.Block.MaxLines, StopBlank: p.stopBlank, promptRE: scanPromptRE, exitsRules: p.exitsRules, knownTokens: spec.Exits.KnownTokens, noneToken: spec.Exits.NoneToken}
+		p.scan = &ScanConfig{Command: command, Directions: rules, Near: nearRules, dirs: dirs, byLength: byLength, distanceRE: distanceRE, hintRE: hintRE, hintIgnore: hintIgnore, MaxLines: spec.Block.MaxLines, StopBlank: p.stopBlank, promptRE: scanPromptRE, exitsRules: p.exitsRules, knownTokens: spec.Exits.KnownTokens, noneToken: spec.Exits.NoneToken}
 	}
 
 	// --- strip ---

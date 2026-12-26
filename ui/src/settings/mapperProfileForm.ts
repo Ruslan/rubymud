@@ -90,6 +90,8 @@ export interface MapperProfileForm {
   scan_distance_pattern: string;
   // Optional regex with one group: the hint text kept from a matched line.
   scan_hint_pattern: string;
+  // One pattern per line; empty = absent.
+  scan_hint_ignore: string;
   // Exact visibility-loss markers, one server line per textarea line.
   obscured_lines: string;
   // Look commands, one whole command per textarea line.
@@ -198,6 +200,7 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     scan_near_sw: '',
     scan_distance_pattern: '',
     scan_hint_pattern: '',
+    scan_hint_ignore: '',
     obscured_lines: '',
     look_commands: '',
     move_n: '',
@@ -280,6 +283,7 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     scan_near_sw: scanNear.get('SW') ?? '',
     scan_distance_pattern: spec.scan?.distance_pattern ?? '',
     scan_hint_pattern: spec.scan?.hint_pattern ?? '',
+    scan_hint_ignore: (spec.scan?.hint_ignore ?? []).join('\n'),
     obscured_lines: (spec.obscured_lines ?? []).join('\n'),
     look_commands: (spec.look_commands ?? []).join('\n'),
     move_n: (spec.move_commands?.N ?? []).join(' '),
@@ -384,6 +388,8 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
     const near = scanNear.filter(([, prefix]) => prefix !== '').map(([dir, prefix]) => ({ dir, prefix }));
     if (near.length > 0) spec.scan.near_directions = near;
     if (form.scan_hint_pattern) spec.scan.hint_pattern = form.scan_hint_pattern;
+    const hintIgnore = lines(form.scan_hint_ignore);
+    if (hintIgnore.length > 0) spec.scan.hint_ignore = hintIgnore;
   }
   const obscuredLines = form.obscured_lines
     .split(/\r?\n/)

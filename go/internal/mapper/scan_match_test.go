@@ -191,7 +191,7 @@ func TestAlterAeonExitsProbe(t *testing.T) {
 		{"northeast    - Under a Leaning Oak", "NE", "Under a Leaning Oak", true},
 		{"southwest    - Along a Dry Ditch", "SW", "Along a Dry Ditch", true},
 		{"up           - A Dusty Loft", "U", "A Dusty Loft", true},
-		{"down         - Too dark to tell", "D", "Too dark to tell", true},
+		{"down         - Too dark to tell", "D", "", true}, // scan.hint_ignore: not a name
 		{"  west         -   A Quiet Clearing   ", "W", "A Quiet Clearing", true},
 		{"north        (somewhere misty)", "N", "(somewhere misty)", true},
 		{"northern lights flicker", "", "", false},

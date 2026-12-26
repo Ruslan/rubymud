@@ -124,7 +124,7 @@ type Session struct {
 	// mapMoves is the movement vocabulary of mapDetector's format (see
 	// syncFormatRulesLocked), readable without mapMu by the command path; nil
 	// means the default vocabulary.
-	mapMoves             atomic.Pointer[mapper.MoveTable]
+	mapMoves atomic.Pointer[mapper.MoveTable]
 	// kxwt (kxwt.go): the format's opt-in (mapMu), lock-free mirrors for the
 	// line path, the frame being assembled, the commands a frame may answer.
 	mapKxwt        *mapper.KxwtConfig
@@ -139,9 +139,9 @@ type Session struct {
 	// kxwtNow is the kxwt command log's clock: time.Now unless a test sets it.
 	kxwtNow func() time.Time
 	// kxwtJobs is the kxwt record worker's queue (kxwtJobMu, never mapMu).
-	kxwtJobMu      sync.Mutex
-	kxwtJobs       []mapKxwtJob
-	kxwtJobRunning bool
+	kxwtJobMu            sync.Mutex
+	kxwtJobs             []mapKxwtJob
+	kxwtJobRunning       bool
 	mapDetectorFellBack  bool
 	mapDetectorDisabled  bool
 	mapTracker           *mapper.Tracker
@@ -189,10 +189,13 @@ type Session struct {
 	mapScanLast                    mapScanKey
 	mapScanLastOK                  bool
 	mapScanCapture                 *mapScanCapture
-	mapScanAfterBoundary           *mapScanJob
-	mapAutorecordBoundary          *mapAutorecordBoundary
-	mapScanTimer                   *time.Timer
-	mapScanSnapshot                *ServerMsg
+	// mapScanKnown: the last real scan hint per room exit on this connection
+	// (knownMapScanHintLocked).
+	mapScanKnown          map[string]string
+	mapScanAfterBoundary  *mapScanJob
+	mapAutorecordBoundary *mapAutorecordBoundary
+	mapScanTimer          *time.Timer
+	mapScanSnapshot       *ServerMsg
 
 	// mapWalk is a server-owned, confirmation-paced route. It deliberately has a
 	// separate lock from mapMu: path/tracker reads stay short and no network write
