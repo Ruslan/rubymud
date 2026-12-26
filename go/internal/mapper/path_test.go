@@ -483,6 +483,23 @@ func TestFindPathPortalIntoNeighbourCellBeatsDerivedGridEdgeOnTie(t *testing.T) 
 	}
 }
 
+// A grid face the source room's own exits line lists keeps winning a tie over
+// a portal into the same cell: "e" is the server's own word there.
+func TestFindPathOwnExitBeatsPortalIntoSameCellOnTie(t *testing.T) {
+	rooms := []storage.Room{
+		mkRoom("Fern", 0, 0, 0, 1, "threshold", "moss", "N E", chMask("N", "E")),
+		mkRoom("Fern", 0, 1, 0, 2, "burrow", "earth", "W", chMask("W")),
+	}
+	e := storage.MapEdge{MapSetID: 1, Kind: storage.EdgeKindSeam, Source: storage.EdgeSourceManual, Passable: true,
+		FromZone: "Fern", Command: "pull lever", TargetZone: "Fern", EdgeAttrs: storage.EdgeAttrs{Weight: 1}}
+	e.SetTo(&storage.EdgeCell{Zone: "Fern", X: 0, Y: 1})
+	res := BuildIndexWithEdges(1, rooms, append(storage.DeriveEdges(1, rooms), e)).
+		FindPath(Coord{"Fern", 0, 0, 0}, func(r *IndexRoom) bool { return r.Hint == "burrow" })
+	if !res.Reachable || len(res.Steps) != 1 || res.Steps[0].Command != "e" || res.Steps[0].Seam {
+		t.Fatalf("route = %+v, want the listed exit \"e\"", res)
+	}
+}
+
 // A portal's command is sent as it is unless the whole command is a
 // direction expression: "climb up" into the cell above (whose own "down"
 // derives a grid edge up) and a far-away "crawl north" go verbatim, while an

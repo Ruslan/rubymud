@@ -256,9 +256,8 @@ func (idx *Index) routeNeighbors(c Coord, rules routeRules) (out []worldNeighbor
 		}
 		return nil, nil, nil
 	}
-	portals := portalTargets(r, rules)
 	// deferred holds the derived grid hops into a cell a portal of this room
-	// also leads to; they are offered after the seams (see portalTargets).
+	// also leads to; they are offered after the seams (see yieldsToPortal).
 	var deferred []worldNeighbor
 	for i, dir := range dirOrder {
 		e := r.grid[i]
@@ -337,7 +336,7 @@ func (idx *Index) routeNeighbors(c Coord, rules routeRules) (out []worldNeighbor
 			weight:       e.EffectiveWeight(),
 			exactCommand: exact,
 		}
-		if portals[nc] && derivedGridEdge(e) {
+		if yieldsToPortal(r, dir, e, nc, rules) {
 			deferred = append(deferred, hop)
 			continue
 		}
@@ -413,41 +412,42 @@ func (idx *Index) routeNeighbors(c Coord, rules routeRules) (out []worldNeighbor
 	return out, vetoedTo, trapsTo
 }
 
-// portalTargets is the set of cells this room's routable portals (manual
-// seams: hand-made in the editor or recorded by kxwt from a typed command)
-// lead to; nil when it has none.
+// yieldsToPortal reports a grid hop from r in dir into nc that routeNeighbors
+// offers only after the seams, so that a portal of r into the same cell wins
+// a tie.
 //
-// A portal into a grid-adjacent cell usually has a derived grid edge beside
-// it: the target's exits line has the way back, and RoomsConnect trusts
-// either side. Both reach the same room at the same weight, and the search
-// keeps the first of two equal costs, so the grid edge, offered first, won:
-// the route sent "e" where the player recorded "enter cave". A derived edge
-// rests on an exits line and a guess at which room fills the cell; the
-// portal is the passage the player (or the server's own room number) proved.
-// So routeNeighbors offers such a derived hop after the seams: on a tie the
-// portal wins, a lighter derived edge still wins on weight, and a hand-drawn
-// or recorded (corridor) face is never deferred.
-func portalTargets(r *IndexRoom, rules routeRules) map[Coord]bool {
-	var out map[Coord]bool
-	for _, e := range r.seams {
-		if e == nil || e.Source != storage.EdgeSourceManual || e.To == nil || !e.Passable {
-			continue
-		}
-		if e.NoRoute && !rules.ignoreVetoes {
-			continue
-		}
-		if out == nil {
-			out = make(map[Coord]bool, 1)
-		}
-		out[*e.To] = true
+// A portal into a grid-adjacent cell often has a derived grid edge beside it
+// although the source room prints no exit that way: the target's exits line
+// has the way back, and RoomsConnect trusts either side. Both reach the same
+// room at the same weight, and the search keeps the first of two equal costs,
+// so the grid edge, offered first, won: the route sent "e" where the player
+// recorded "enter cave". That edge rests on someone else's exits line and a
+// guess at which room fills the cell; the portal is the passage the player
+// (or the server's own room number) proved.
+//
+// Only such an edge yields: derived (parsed or bare-adjacency), and not
+// printed by r's own exits line. When r itself lists the direction, "e" is
+// the server's own word and keeps winning a tie over a portal ("pull lever"
+// into the same cell). Hand-drawn, reconciled and recorded (corridor) faces
+// never yield, a lighter derived edge still wins on weight, and a portal the
+// router may not use (avoid in routes) does not count.
+func yieldsToPortal(r *IndexRoom, dir string, e *Edge, nc Coord, rules routeRules) bool {
+	if e.Kind != storage.EdgeKindGrid || (e.Source != storage.EdgeSourceParsed && e.Source != storage.EdgeSourceGrid) {
+		return false
 	}
-	return out
-}
-
-// derivedGridEdge reports a grid row the derivation made from exits lines
-// (or bare adjacency), as opposed to a hand-drawn, reconciled or recorded one.
-func derivedGridEdge(e *Edge) bool {
-	return e.Kind == storage.EdgeKindGrid && (e.Source == storage.EdgeSourceParsed || e.Source == storage.EdgeSourceGrid)
+	if r.HasExplicitExits() && r.ExitsInDir(dir) {
+		return false
+	}
+	for _, p := range r.seams {
+		if p == nil || p.Source != storage.EdgeSourceManual || p.To == nil || *p.To != nc || !p.Passable {
+			continue
+		}
+		if p.NoRoute && !rules.ignoreVetoes {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // markedCellNeighbors leads out of an empty marked coordinate: to every room
