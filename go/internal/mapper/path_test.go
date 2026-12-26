@@ -438,3 +438,47 @@ func TestBuildIndexKeepsAutomapsOrderWithManualSeam(t *testing.T) {
 		t.Fatalf("runtime seam order = %+v", from)
 	}
 }
+
+// A portal into the grid cell next door beats the derived grid edge beside it
+// on a tie (the target's own exits line derives that edge); weight still
+// decides, a vetoed portal leaves the grid edge, and a hand-drawn grid face is
+// never pushed behind the portal. Room names are invented.
+func TestFindPathPortalIntoNeighbourCellBeatsDerivedGridEdgeOnTie(t *testing.T) {
+	rooms := []storage.Room{
+		mkRoom("Fern", 0, 0, 0, 1, "threshold", "moss", "N", chMask("N")),
+		mkRoom("Fern", 0, 1, 0, 2, "burrow", "earth", "W", chMask("W")),
+	}
+	derived := storage.DeriveEdges(1, rooms)
+	portal := func(attrs storage.EdgeAttrs) storage.MapEdge {
+		e := storage.MapEdge{MapSetID: 1, Kind: storage.EdgeKindSeam, Source: storage.EdgeSourceManual, Passable: true,
+			FromZone: "Fern", Command: "crawl burrow", TargetZone: "Fern", EdgeAttrs: attrs}
+		e.SetTo(&storage.EdgeCell{Zone: "Fern", X: 0, Y: 1})
+		return e
+	}
+	route := func(edges []storage.MapEdge) PathResult {
+		t.Helper()
+		res := BuildIndexWithEdges(1, rooms, edges).FindPath(Coord{"Fern", 0, 0, 0}, func(r *IndexRoom) bool { return r.Hint == "burrow" })
+		if !res.Reachable || len(res.Steps) != 1 {
+			t.Fatalf("route = %+v", res)
+		}
+		return res
+	}
+	if got := route(append(append([]storage.MapEdge{}, derived...), portal(storage.EdgeAttrs{Weight: 1}))).Steps[0]; got.Command != "crawl burrow" || !got.Seam {
+		t.Errorf("tie: hop = %+v, want the portal", got)
+	}
+	if got := route(append(append([]storage.MapEdge{}, derived...), portal(storage.EdgeAttrs{Weight: 3}))).Steps[0]; got.Command != "e" {
+		t.Errorf("heavier portal: hop = %+v, want the lighter grid edge", got)
+	}
+	if got := route(append(append([]storage.MapEdge{}, derived...), portal(storage.EdgeAttrs{Weight: 1, NoRoute: true}))).Steps[0]; got.Command != "e" {
+		t.Errorf("vetoed portal: hop = %+v, want the grid edge", got)
+	}
+	manual := append([]storage.MapEdge{}, derived...)
+	for i := range manual {
+		if manual[i].Kind == storage.EdgeKindGrid && manual[i].FromY == 0 && manual[i].Dir == "E" {
+			manual[i].Source = storage.EdgeSourceManual
+		}
+	}
+	if got := route(append(manual, portal(storage.EdgeAttrs{Weight: 1}))).Steps[0]; got.Command != "e" {
+		t.Errorf("hand-drawn grid face: hop = %+v, want it to keep its place", got)
+	}
+}

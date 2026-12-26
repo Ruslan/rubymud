@@ -256,6 +256,10 @@ func (idx *Index) routeNeighbors(c Coord, rules routeRules) (out []worldNeighbor
 		}
 		return nil, nil, nil
 	}
+	portals := portalTargets(r, rules)
+	// deferred holds the derived grid hops into a cell a portal of this room
+	// also leads to; they are offered after the seams (see portalTargets).
+	var deferred []worldNeighbor
 	for i, dir := range dirOrder {
 		e := r.grid[i]
 		if e == nil {
@@ -318,7 +322,7 @@ func (idx *Index) routeNeighbors(c Coord, rules routeRules) (out []worldNeighbor
 		if exact {
 			cmd = e.Command
 		}
-		out = append(out, worldNeighbor{
+		hop := worldNeighbor{
 			to:           nc,
 			command:      cmd,
 			dir:          dir,
@@ -332,7 +336,12 @@ func (idx *Index) routeNeighbors(c Coord, rules routeRules) (out []worldNeighbor
 			locked:       locked,
 			weight:       e.EffectiveWeight(),
 			exactCommand: exact,
-		})
+		}
+		if portals[nc] && derivedGridEdge(e) {
+			deferred = append(deferred, hop)
+			continue
+		}
+		out = append(out, hop)
 	}
 	for _, e := range r.seams {
 		if e.To == nil {
@@ -400,7 +409,45 @@ func (idx *Index) routeNeighbors(c Coord, rules routeRules) (out []worldNeighbor
 			weight:       e.EffectiveWeight(),
 		})
 	}
+	out = append(out, deferred...)
 	return out, vetoedTo, trapsTo
+}
+
+// portalTargets is the set of cells this room's routable portals (manual
+// seams: hand-made in the editor or recorded by kxwt from a typed command)
+// lead to; nil when it has none.
+//
+// A portal into a grid-adjacent cell usually has a derived grid edge beside
+// it: the target's exits line has the way back, and RoomsConnect trusts
+// either side. Both reach the same room at the same weight, and the search
+// keeps the first of two equal costs, so the grid edge, offered first, won:
+// the route sent "e" where the player recorded "enter cave". A derived edge
+// rests on an exits line and a guess at which room fills the cell; the
+// portal is the passage the player (or the server's own room number) proved.
+// So routeNeighbors offers such a derived hop after the seams: on a tie the
+// portal wins, a lighter derived edge still wins on weight, and a hand-drawn
+// or recorded (corridor) face is never deferred.
+func portalTargets(r *IndexRoom, rules routeRules) map[Coord]bool {
+	var out map[Coord]bool
+	for _, e := range r.seams {
+		if e == nil || e.Source != storage.EdgeSourceManual || e.To == nil || !e.Passable {
+			continue
+		}
+		if e.NoRoute && !rules.ignoreVetoes {
+			continue
+		}
+		if out == nil {
+			out = make(map[Coord]bool, 1)
+		}
+		out[*e.To] = true
+	}
+	return out
+}
+
+// derivedGridEdge reports a grid row the derivation made from exits lines
+// (or bare adjacency), as opposed to a hand-drawn, reconciled or recorded one.
+func derivedGridEdge(e *Edge) bool {
+	return e.Kind == storage.EdgeKindGrid && (e.Source == storage.EdgeSourceParsed || e.Source == storage.EdgeSourceGrid)
 }
 
 // markedCellNeighbors leads out of an empty marked coordinate: to every room
