@@ -706,6 +706,16 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 	}
 	if s.mapKxwt != nil {
 		s.attachKxwtFrameLocked(&ev)
+		if ev.Kxwt == nil && s.kxwtFrames.Seen {
+			// The server is in kxwt mode and sends a frame before every room
+			// the player enters or looks at (a look included). A block without
+			// one is a room seen from elsewhere (a scry, a look into a
+			// neighbouring room): it neither moves the position nor becomes
+			// the live room.
+			s.mapMu.Unlock()
+			s.broadcastAll(toBroadcast)
+			return
+		}
 	}
 
 	// Retain the live room so a human "record this room" write can reuse the

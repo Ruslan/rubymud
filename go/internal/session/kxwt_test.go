@@ -430,3 +430,25 @@ func TestKxwtPortalOnlyForATypedCommandInItsOwnResponse(t *testing.T) {
 		t.Fatal("the step after the portal lost its direction")
 	}
 }
+
+// Once the server has sent frames this connection, a room block without
+// one (a scry, a look into the next room) does not move the position.
+func TestKxwtFramelessBlockDoesNotMoveThePosition(t *testing.T) {
+	s, _, _ := newKxwtRecordingSession(t)
+	startKxwtObs(t, s)
+	before := s.mapTracker.Position()
+	s.kxwtTestSend("look west")
+	s.kxwtTestLines([]string{"\x1b[1mA stair foot\x1b[0m", "\x1b[37m\x1b[0mSteps climb into the dark.", "\x1b[37m\x1b[0m[Exits: west up ]", "", kxwtPrompt})
+	s.kxwtTestSend("scry")
+	s.kxwtTestLines([]string{"\x1b[1mA distant crypt\x1b[0m", "\x1b[37m\x1b[0mBones line the walls.", "\x1b[37m\x1b[0m[Exits: north ]", "", kxwtPrompt})
+	if pos := s.mapTracker.Position(); pos.Coord != before.Coord || pos.Confidence != before.Confidence {
+		t.Fatalf("a frameless block moved the position: %+v -> %+v", before, pos)
+	}
+	if room, _ := s.LastRoomEvent(); room.Hint != "A stair foot" || room.Kxwt == nil {
+		t.Fatalf("live room became %+v", room)
+	}
+	waitFor(t, s.kxwtTestIdle)
+	if n := len(s.mapTracker.Index().Rooms()); n != 1 {
+		t.Fatalf("rooms = %d, want 1", n)
+	}
+}
