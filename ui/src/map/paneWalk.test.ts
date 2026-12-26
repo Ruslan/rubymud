@@ -62,6 +62,40 @@ describe("map pane server walk", () => {
     vi.restoreAllMocks();
   });
 
+  // The "Route to …" line goes once the walk has arrived or stopped; the
+  // toolbar progress is what shows a running walk.
+  it("clears its route status when the walk ends", async () => {
+    fetchMock.mockImplementation((url: string) => {
+      if (url === "/api/sessions/7/map-walk") {
+        return Promise.resolve(jsonRes({ active: true, epoch: 1, job_id: 9, current: 0, total: 3, state: "running" }));
+      }
+      return Promise.resolve(jsonRes({ seen: false }));
+    });
+    await internals.routeToCell(room, room, "send");
+    const status = () => pane.root.querySelector(".map-pane__status-text")?.textContent ?? "";
+    expect(status()).toBe('Route to "Target": 1/3');
+    pane.onMapWalk({ active: true, epoch: 1, job_id: 9, current: 2, total: 3, state: "running" });
+    expect(status()).toBe('Route to "Target": 1/3');
+    pane.onMapWalk({ active: false, epoch: 1, job_id: 9, current: 3, total: 3, state: "stopped", reason: "completed", reason_code: "mapper.walk.completed" });
+    expect(status()).toBe("");
+  });
+
+  // A conditional death trap the walk went through stays named after it ends.
+  it("keeps the conditional-trap note when the walk ends", async () => {
+    fetchMock.mockImplementation((url: string) => {
+      if (url === "/api/sessions/7/map-walk") {
+        return Promise.resolve(jsonRes({ active: true, epoch: 1, job_id: 9, current: 0, total: 3, state: "running", conditions: ["fly = 1"] }));
+      }
+      return Promise.resolve(jsonRes({ seen: false }));
+    });
+    await internals.routeToCell(room, room, "send");
+    const status = () => pane.root.querySelector(".map-pane__status-text")?.textContent ?? "";
+    expect(status()).toContain('Route to "Target": 1/3');
+    pane.onMapWalk({ active: false, epoch: 1, job_id: 9, current: 3, total: 3, state: "stopped", reason: "completed", reason_code: "mapper.walk.completed" });
+    expect(status()).not.toContain("Route to");
+    expect(status()).toContain("fly = 1");
+  });
+
   it("starts the paced server walk and renders its progress", async () => {
     fetchMock.mockImplementation((url: string) => {
       if (url === "/api/sessions/7/map-walk") {

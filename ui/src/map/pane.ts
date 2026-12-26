@@ -325,6 +325,11 @@ export class MapPaneController {
   // (a zone just created by «New zone here» or kxwt): shown once a zone list
   // refresh brings it. See applyPosition and loadMapSet.
   private pendingFollowZone: string | null = null;
+  // The status the pane set when it started a walk, and what of it outlives
+  // the walk (the conditional death traps it went through): when the walk
+  // ends, the progress goes and only that note stays.
+  private walkStatus = "";
+  private walkStatusNote = "";
   private lostStateText: HTMLElement;
   private lostZoneInput: HTMLInputElement;
   private lostButton: HTMLButtonElement;
@@ -1922,6 +1927,8 @@ export class MapPaneController {
     this.renderWalkControl(next);
     const completed = next.reason_code === WALK_COMPLETED_CODE || (next.reason_code === undefined && next.reason === "completed");
     if (!next.active && next.reason && !completed) this.setStatus(next.reason);
+    else if (!next.active && this.walkStatus && this.statusText.textContent === this.walkStatus) this.setStatus(this.walkStatusNote);
+    if (!next.active) { this.walkStatus = ""; this.walkStatusNote = ""; }
   }
 
   private renderWalkControl(next: MapWalkState, useSnapshotReason = true): void {
@@ -4091,9 +4098,19 @@ export class MapPaneController {
           return;
         }
         let status = this.i18n.t('routeToProgress', { room: room.h, current: state.current + 1, total: state.total });
-        if (state.conditions && state.conditions.length > 0)
-          status += ` · ${this.i18n.t('routeThroughConditional', { conditions: state.conditions.join(", ") })}`;
+        const note = state.conditions && state.conditions.length > 0
+          ? this.i18n.t('routeThroughConditional', { conditions: state.conditions.join(", ") })
+          : "";
+        if (note) status += ` · ${note}`;
+        // A walk that already ended (its terminal state can overtake this
+        // reply) leaves no progress line behind.
+        if (!this.walk.active) {
+          if (note) this.setStatus(note);
+          return;
+        }
         this.setStatus(status);
+        this.walkStatus = this.statusText.textContent ?? "";
+        this.walkStatusNote = note;
         return;
       }
       const res = await fetchWithToken(
