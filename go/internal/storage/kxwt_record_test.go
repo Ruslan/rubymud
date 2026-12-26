@@ -181,3 +181,15 @@ func TestKxwtRecordAdoptsATextRoomAndUndoes(t *testing.T) {
 		t.Fatalf("undo left the corridor: %+v", e)
 	}
 }
+
+// A level taken from the server's z stays within kxwtMaxLevel of the map's
+// origin, also relative to a room of the zone.
+func TestKxwtRecordClampsTheLevel(t *testing.T) {
+	store := newMapperTestStore(t)
+	setID, _ := store.CreateEmptyMapSet("aa")
+	kxwtRecord(t, store, setID, kxwtStep{vnum: 1, area: 1, areaName: "Tower", x: 0, y: 0, z: 0, hint: "Base", desc: "A base.", exits: "up"})
+	res, _ := kxwtRecord(t, store, setID, kxwtStep{vnum: 2, area: 1, areaName: "Tower", x: 0, y: 0, z: 5000, hint: "Spire", desc: "A spire.", exits: "down", fromVnum: 1, dir: "U"})
+	if res.Cell.L != kxwtMaxLevel {
+		t.Fatalf("level %d, want %d", res.Cell.L, kxwtMaxLevel)
+	}
+}

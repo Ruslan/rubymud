@@ -225,7 +225,7 @@ func kxwtPlaceTx(tx *gorm.DB, mapSetID int64, zone string, in KxwtRecordInput, s
 		var cell EdgeCell
 		ok := false
 		if anchor != nil {
-			cell = EdgeCell{Zone: zone, X: anchor.X - (in.Y - *anchor.KxY), Y: anchor.Y + (in.X - *anchor.KxX), L: anchor.L + (in.Z - *anchor.KxZ)}
+			cell = EdgeCell{Zone: zone, X: anchor.X - (in.Y - *anchor.KxY), Y: anchor.Y + (in.X - *anchor.KxX), L: clampKxwtLevel(anchor.L + (in.Z - *anchor.KxZ))}
 			ok = true
 		} else {
 			var n int64
@@ -589,4 +589,16 @@ func kxwtPortalTx(tx *gorm.DB, mapSetID int64, src, dst EdgeCell, command string
 		return false, err
 	}
 	return true, nil
+}
+
+// clampKxwtLevel keeps a level derived from the server's z within
+// ±kxwtMaxLevel.
+func clampKxwtLevel(l int) int {
+	if l > kxwtMaxLevel {
+		return kxwtMaxLevel
+	}
+	if l < -kxwtMaxLevel {
+		return -kxwtMaxLevel
+	}
+	return l
 }

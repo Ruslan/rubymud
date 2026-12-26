@@ -43,14 +43,14 @@ func TestRESTDeleteInteriorRoomWithItsPassages(t *testing.T) {
 		t.Fatalf("current room dry run status=%d body=%q", status, body)
 	}
 	status, out, body := post(`{"zone":"Z","x":1,"y":0,"l":0,"dry_run":true}`)
-	if status != http.StatusOK || out["exists"] != true || out["passages"] != float64(4) {
+	if status != http.StatusOK || out["exists"] != true || out["passages"] != float64(2) {
 		t.Fatalf("dry run status=%d body=%q", status, body)
 	}
 	if slimRoomAt(t, s, setID, "Z", 1, 0, 0) == nil {
 		t.Fatal("a dry run deleted the room")
 	}
 	status, out, body = post(`{"zone":"Z","x":1,"y":0,"l":0}`)
-	if status != http.StatusOK || out["deleted"] != true || out["passages"] != float64(4) {
+	if status != http.StatusOK || out["deleted"] != true || out["passages"] != float64(2) {
 		t.Fatalf("delete status=%d body=%q", status, body)
 	}
 	// The seeded set is frozen: the first write forked it.
@@ -82,7 +82,7 @@ func TestMCPRoomDeleteLeafOnlyAndPassageCount(t *testing.T) {
 		t.Fatalf("leaf_only on an interior room = %q", toolText(t, res))
 	}
 	res = callTool(t, s, "mud_room_delete", fmt.Sprintf(`{"session_id":%d,"zone":"Z","x":1,"y":0,"l":0}`, sid))
-	if res["isError"] == true || !strings.Contains(toolText(t, res), "with 4 passage(s)") {
+	if res["isError"] == true || !strings.Contains(toolText(t, res), "with 2 passage(s)") {
 		t.Fatalf("delete = %q", toolText(t, res))
 	}
 }

@@ -2330,8 +2330,9 @@ func (s *Store) deleteRoomWithSnapshotMode(mapSetID int64, zone string, x, y, l 
 	return before, found, nil
 }
 
-// CountRoomPassages counts the passable map_edges rows leaving or arriving at a
-// cell: what deleting its room takes away (a confirm dialog says how many).
+// CountRoomPassages counts the passages leaving or arriving at a cell as a
+// player sees them (a two-way passage once): what deleting its room takes
+// away (a confirm dialog says how many).
 // A self-portal counts once; reconciliation tombstones and blocked marks are
 // not passages.
 func (s *Store) CountRoomPassages(mapSetID int64, cell EdgeCell) (int, error) {
@@ -2339,12 +2340,39 @@ func (s *Store) CountRoomPassages(mapSetID int64, cell EdgeCell) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	var n int64
-	err = s.db.Model(&MapEdge{}).Where(`map_set_id=? AND passable=1 AND (
+	cell.Zone = zone
+	var rows []MapEdge
+	err = s.db.Where(`map_set_id=? AND passable=1 AND (
 		(from_zone=? AND from_x=? AND from_y=? AND from_l=?) OR
 		(to_zone=? AND to_x=? AND to_y=? AND to_l=?))`,
-		mapSetID, zone, cell.X, cell.Y, cell.L, zone, cell.X, cell.Y, cell.L).Count(&n).Error
-	return int(n), err
+		mapSetID, zone, cell.X, cell.Y, cell.L, zone, cell.X, cell.Y, cell.L).Find(&rows).Error
+	if err != nil {
+		return 0, err
+	}
+	// One passage per way a player sees: a directed row and its reverse
+	// between the same two rooms are one passage (keyed by the other room and
+	// the direction as seen from this one); a portal is one passage per
+	// command and direction of travel.
+	seen := make(map[string]bool, len(rows))
+	for _, e := range rows {
+		from := EdgeCell{Zone: e.FromZone, X: e.FromX, Y: e.FromY, L: e.FromL}
+		to, hasTo := e.To()
+		var key string
+		switch {
+		case e.Kind == EdgeKindSeam && from == cell:
+			key = fmt.Sprintf("out|%s|%v|%s", e.Command, to, e.TargetZone)
+		case e.Kind == EdgeKindSeam:
+			key = fmt.Sprintf("in|%s|%v", e.Command, from)
+		case from == cell && hasTo:
+			key = fmt.Sprintf("dir|%v|%s", to, e.Dir)
+		case from == cell:
+			key = "dir||" + e.Dir
+		default:
+			key = fmt.Sprintf("dir|%v|%s", from, oppositeDir[e.Dir])
+		}
+		seen[key] = true
+	}
+	return len(seen), nil
 }
 
 // applyExitPatch adds or removes a single canonical direction on room (within tx),

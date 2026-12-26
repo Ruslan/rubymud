@@ -7,8 +7,8 @@ import (
 
 // An interior room (a crossroads) is deleted together with its passages: the
 // grid faces it shared, a manual portal into it and one out of it. The count a
-// confirm dialog shows is every passable row arriving or leaving; Undo puts
-// every row back literally.
+// confirm dialog shows is the passages a player sees (a two-way passage once);
+// Undo puts every row back literally.
 func TestDeleteInteriorRoomCountsItsPassagesAndUndoRestoresThem(t *testing.T) {
 	store := newMapperTestStore(t)
 	id, err := store.CreateMapSet(MapSetInput{Name: "cross", Rooms: []Room{
@@ -39,9 +39,13 @@ func TestDeleteInteriorRoomCountsItsPassagesAndUndoRestoresThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// N, S, W out; N arm's S, S arm's N, W arm's E in; two portals.
-	if n != 8 {
-		t.Fatalf("passages = %d, want 8", n)
+	// As a player sees them: the way to each of three neighbours once (its
+	// two directed rows are one passage), and the two portals.
+	if n != 5 {
+		t.Fatalf("passages = %d, want 5", n)
+	}
+	if n, err := store.CountRoomPassages(id, EdgeCell{Zone: "Z", X: 0, Y: 1}); err != nil || n != 1 {
+		t.Fatalf("north arm passages = %d (%v), want 1", n, err)
 	}
 	if _, _, err := store.ApplyTopologyOp(id, TopologyOp{Kind: TopoDeleteLeafRoom, Zone: "Z", X: 1, Y: 1}); err == nil {
 		t.Fatal("the crossroads passed for a leaf")
