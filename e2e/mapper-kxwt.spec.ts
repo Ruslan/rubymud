@@ -1,0 +1,185 @@
+// Alter Aeon's kxwt protocol, end to end: the scripting test MUD
+// (bin/e2e-script-mud) plays the server's side with invented rooms in the
+// real shape (frame lines before the room text, prompt values after the
+// exits), the player types in the browser and OBS records on an empty map
+// set. The database and MCP are used to assert and, before connecting, to
+// pick the room format and create the empty map set.
+import { appendFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+
+import { LiveStack } from "./live-stack";
+
+const GREETING = "Welcome to the scripting test hall.";
+const LANDING = "You are near the ferry landing.";
+const ZONE = "You are near the ferry landing";
+const OAK_ZONE = "The Hollow Oak";
+
+let stack: LiveStack | undefined;
+let probeReplies: ReturnType<typeof setInterval> | undefined;
+
+test.afterEach(async ({}, testInfo) => {
+  clearInterval(probeReplies);
+  probeReplies = undefined;
+  const current = stack;
+  stack = undefined;
+  if (!current) return;
+  const preserve = testInfo.status !== testInfo.expectedStatus || process.env.KEEP_E2E_ARTIFACTS === "1";
+  const target = await current.cleanup(preserve);
+  if (target) console.log(`E2E artifacts: ${target}`);
+});
+
+// One room as the server sends it with kxwt on.
+function room(frame: string[], name: string, desc: string, exits: string): string[] {
+  return [
+    "\x1b[1m<70hp 60m 150mv>\x1b[0m",
+    "",
+    "kxwt_audio move/step",
+    "kxwt_time 600 morning 10:00 am",
+    ...frame,
+    `\x1b[1m${name}\x1b[0m`,
+    `\x1b[37m\x1b[0m${desc}`,
+    `\x1b[37m\x1b[0m[Exits: ${exits} ]`,
+    "kxwt_prompt 70 70 60 60 150 150",
+    "",
+    "\x1b[1m<70hp 60m 150mv>\x1b[0m",
+  ];
+}
+
+const jetty = ["kxwt_rvnum 71002 1 1 -3100 41 0 0", "kxwt_terrain 2", "kxwt_rshort A tarred jetty", "kxwt_area 7100 " + LANDING];
+const ropeWalk = ["kxwt_rvnum 71001 1 1 -3100 42 0 0", "kxwt_rshort A rope walk", "kxwt_area 7100 " + LANDING, "kxwt_walkdir 0"];
+const netLoft = ["kxwt_rvnum 71003 1 1 -3099 42 0 0", "kxwt_rshort A net loft", "kxwt_area 7100 " + LANDING, "kxwt_walkdir 1"];
+const oak = ["kxwt_rvnum 72010 1 1 900 -40 0 0", "kxwt_rshort Inside a hollow oak", "kxwt_area 7200 " + OAK_ZONE];
+
+test("kxwt: hidden protocol lines, OBS by vnum, area zones, coordinates, a portal and a clean revisit", async ({ page }) => {
+  test.setTimeout(120_000);
+  const live = await LiveStack.start({ scriptMud: true });
+  stack = live;
+  const consolePath = join(live.artifactsDir, "browser.log");
+  page.on("console", (message) => { if (existsSync(live.artifactsDir)) appendFileSync(consolePath, `[console:${message.type()}] ${message.text()}\n`); });
+  const session = live.seed.session_id;
+  await page.context().addInitScript(() => {
+    localStorage.setItem("pane-layout", JSON.stringify({
+      columns: [{ id: "col-e2e", panes: [{ id: "pane-main", buffer: "main" }, { id: "pane-map", buffer: "~map" }], rowSizes: [45, 55] }],
+      colSizes: [100],
+    }));
+  });
+  await page.goto(`${live.baseURL}/?session_id=${session}`);
+  const token = await page.evaluate(() => (window as Window & { API_TOKEN?: string }).API_TOKEN ?? "");
+  const headers = { "X-Session-Token": token };
+  const created = await page.request.post(`${live.baseURL}/api/map-sets`, { data: { name: "Alter Aeon", session_id: session }, headers });
+  expect(created.ok()).toBe(true);
+  const setID = (await created.json() as { id: number }).id;
+  const format = await page.request.post(`${live.baseURL}/api/sessions/${session}/mapper-profile`, { data: { format: "builtin:alter-aeon" }, headers });
+  expect(format.ok()).toBe(true);
+
+  await page.locator("#connection-status").click();
+  await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "connected");
+  await expect(lineWithText(page, GREETING)).toHaveCount(1);
+  // OBS probes each new room with `exits` (the reply carries no kxwt lines);
+  // the server's side answers it in the background, and the probes are left
+  // out of the commands the player is expected to have sent.
+  let answered = 0;
+  let probes = 0;
+  probeReplies = setInterval(() => {
+    void live.receivedCommands(answered).then(async (rows) => {
+      for (const row of rows) {
+        answered = Math.max(answered, row.sequence);
+        if (row.line !== "exits") continue;
+        probes += 1;
+        await live.pushLines("You can go the following directions:", "\x1b[1m<70hp 60m 150mv>\x1b[0m");
+      }
+    }).catch(() => {});
+  }, 100);
+  let cursor = 0;
+  const expectSent = async (...lines: string[]) => {
+    let last = cursor;
+    await expect.poll(async () => {
+      const rows = await live.receivedCommands(cursor);
+      const sent = rows.filter((row) => row.line !== "exits");
+      last = sent.length === lines.length && sent.length > 0 ? sent[sent.length - 1].sequence : cursor;
+      return sent.map((row) => row.line);
+    }).toEqual(lines);
+    cursor = last;
+  };
+
+  // The server announces kxwt; the format turns it on once.
+  await live.pushLines("kxwt_supported");
+  await expectSent("set kxwt on");
+  await live.pushLines("kxwt_myname Tester", "kxwt_gold 0", "kxwt_position standing", "Client trigger mode enabled.");
+  await expect(lineWithText(page, "Client trigger mode enabled.")).toHaveCount(1);
+
+  const where = async () => {
+    const response = await fetch(`${live.baseURL}/mcp`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", method: "tools/call", id: 1, params: { name: "mud_where", arguments: { session_id: session } } }),
+    });
+    const text = ((await response.json()) as { result?: { content?: Array<{ text?: string }> } }).result?.content?.[0]?.text ?? "";
+    const pos = /Position: zone="((?:[^"\\]|\\.)*)" x=(-?\d+) y=(-?\d+)/.exec(text);
+    const confidence = /Confidence: (\w+)/.exec(text)?.[1] ?? "";
+    return pos ? `${confidence} ${JSON.parse(`"${pos[1]}"`)} ${pos[2]},${pos[3]}` : confidence;
+  };
+  const send = async (command: string) => {
+    await page.locator("#input").fill(command);
+    await page.locator("#input").press("Enter");
+    await expectSent(command);
+  };
+  const roomByVnum = (vnum: number) => live.query<{ zone: string; x: number; y: number }>(
+    `SELECT zone, x, y FROM rooms WHERE map_set_id=${activeSet()} AND vnum=${vnum}`)[0];
+  const activeSet = () => live.query<{ id: number }>(`SELECT active_map_set_id AS id FROM sessions WHERE id=${session}`)[0]?.id ?? setID;
+  const expectRoom = async (vnum: number, zone: string, x: number, y: number) => {
+    await expect.poll(() => { const r = roomByVnum(vnum); return r ? `${r.zone} ${r.x},${r.y}` : "absent"; }).toBe(`${zone} ${x},${y}`);
+    await expect.poll(where).toBe(`green ${zone} ${x},${y}`);
+  };
+
+  // A look shows the room; the kxwt lines never reach the game window.
+  await send("look");
+  await live.pushLines(...room(jetty, "A tarred jetty", "Planks creak over grey water.", "north east"));
+  await expect(lineWithText(page, "Planks creak over grey water.")).toHaveCount(1);
+  await expect(lineWithText(page, "kxwt_")).toHaveCount(0);
+
+  // OBS on an empty map set: the live room opens a zone named after its area.
+  const obs = page.locator(".map-pane__recording-toggle");
+  await obs.click();
+  await expect(obs).toHaveText("STOP OBS");
+  await expectRoom(71002, ZONE, 0, 0);
+
+  // Steps are placed by the game's coordinates: north (y+1) is up on the map.
+  await send("north");
+  await live.pushLines(...room(ropeWalk, "A rope walk", "Coils of rope lie in the sun.", "east south"));
+  await expectRoom(71001, ZONE, -1, 0);
+  await send("east");
+  await live.pushLines(...room(netLoft, "A net loft", "Nets hang drying from the rafters.", "west"));
+  await expectRoom(71003, ZONE, -1, 1);
+
+  // A portal into a new area: a zone of its own and a portal with the command.
+  await send("enter oak");
+  await live.pushLines(...room(oak, "Inside a hollow oak", "Light filters through knotholes.", "down"));
+  await expectRoom(72010, OAK_ZONE, 0, 0);
+  await expect.poll(() => live.query(`SELECT command FROM map_edges WHERE map_set_id=${activeSet()} AND kind='seam' AND target_zone='${OAK_ZONE}'`)).toEqual([{ command: "enter oak" }]);
+
+  // A recall: back to the jetty, no passage.
+  await send("recall");
+  await live.pushLines(...room([...jetty, "kxwt_audio move/recall"], "A tarred jetty", "Planks creak over grey water.", "north east"));
+  await expect.poll(where).toBe(`green ${ZONE} 0,0`);
+
+  // Revisit with a changed line of description: green by vnum, no conflict.
+  await send("north");
+  await live.pushLines(...room(ropeWalk, "A rope walk", "Coils of rope lie in the rain.", "east south"));
+  await expect.poll(where).toBe(`green ${ZONE} -1,0`);
+  await expect(page.getByRole("dialog", { name: "Resolve mapper conflict" })).toHaveCount(0);
+  await expect(obs).toHaveText("STOP OBS");
+
+  expect(live.query<{ n: number }>(`SELECT count(*) AS n FROM rooms WHERE map_set_id=${activeSet()}`)[0].n).toBe(4);
+  expect(live.query<{ n: number }>(`SELECT count(*) AS n FROM map_edges WHERE map_set_id=${activeSet()} AND kind='corridor'`)[0].n).toBe(4);
+  expect(live.query<{ n: number }>(`SELECT count(*) AS n FROM map_edges WHERE map_set_id=${activeSet()} AND kind='seam'`)[0].n).toBe(1);
+  // The protocol lines are in the log, hidden.
+  expect(live.query<{ n: number }>(`SELECT count(*) AS n FROM log_entries WHERE session_id=${session} AND plain_text LIKE 'kxwt_rvnum%'`)[0].n).toBeGreaterThan(0);
+  await page.locator(".map-pane").screenshot({ path: join(live.artifactsDir, "kxwt-map.png") });
+  // The probe is not answered by a frame, so it moved nothing.
+  expect(probes).toBeGreaterThan(0);
+});
+
+function lineWithText(page: Page, text: string) {
+  return page.locator(".pane-output .output-line .output-text").filter({ hasText: text });
+}
