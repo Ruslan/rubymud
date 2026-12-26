@@ -2873,6 +2873,20 @@ export class MapPaneController {
         });
         row.appendChild(repair);
       }
+      // Deleting needs no detour through the editor: a portal recorded by
+      // itself (kxwt) or by hand is removed from its row, with Undo.
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "map-cell-menu__seam-delete";
+      remove.textContent = "✕";
+      remove.setAttribute("aria-label", this.i18n.t('deleteTransitionAria', { command: seam.command || this.i18n.t('transition'), zone: seam.zone }));
+      remove.title = this.i18n.t('deletePortal');
+      remove.addEventListener("click", () => {
+        if (!window.confirm(this.i18n.t('deletePortalConfirm'))) return;
+        this.closeCellMenu();
+        void this.deletePortal(room, seam);
+      });
+      row.appendChild(remove);
       section.appendChild(row);
     }
     menu.appendChild(section);

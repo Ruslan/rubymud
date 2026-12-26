@@ -2167,6 +2167,19 @@ body {
 .map-cell-menu__seam-item:hover:not(:disabled) {
   border-color: #f0b64e;
 }
+.map-cell-menu__seam-delete {
+  flex: 0 0 30px;
+  min-width: 30px;
+  padding: 0;
+  color: #df6868;
+  border: 1px solid #7a3030;
+  background: #171b22;
+  cursor: pointer;
+}
+.map-cell-menu__seam-delete:hover,
+.map-cell-menu__seam-delete:focus-visible {
+  border-color: #df6868;
+}
 .map-cell-menu__grid {
   display: flex;
   flex-direction: column;

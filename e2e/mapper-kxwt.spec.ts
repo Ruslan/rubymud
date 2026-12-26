@@ -50,8 +50,14 @@ const jetty = ["kxwt_rvnum 71002 1 1 -3100 41 0 0", "kxwt_terrain 2", "kxwt_rsho
 const ropeWalk = ["kxwt_rvnum 71001 1 1 -3100 42 0 0", "kxwt_rshort A rope walk", "kxwt_area 7100 " + LANDING, "kxwt_walkdir 0"];
 const netLoft = ["kxwt_rvnum 71003 1 1 -3099 42 0 0", "kxwt_rshort A net loft", "kxwt_area 7100 " + LANDING, "kxwt_walkdir 1"];
 const oak = ["kxwt_rvnum 72010 1 1 900 -40 0 0", "kxwt_rshort Inside a hollow oak", "kxwt_area 7200 " + OAK_ZONE];
+// East of the net loft by the game's coordinates, reached by a typed command
+// (no walkdir): a portal into the grid cell next door. Its "west" exit makes
+// the map derive a plain grid edge east from the loft as well.
+const rack = ["kxwt_rvnum 71004 1 1 -3098 42 0 0", "kxwt_rshort A drying rack", "kxwt_area 7100 " + LANDING];
+const loftBack = [...netLoft.slice(0, 3), "kxwt_walkdir 3"];
+const RACK = room(rack, "A drying rack", "Salted fish hang in rows.", "west");
 
-test("kxwt: hidden protocol lines, OBS by vnum, area zones, coordinates, a portal and a clean revisit", async ({ page }) => {
+test("kxwt: hidden protocol lines, OBS by vnum, area zones, coordinates, portals routed, edited and deleted, a clean revisit", async ({ page }) => {
   test.setTimeout(120_000);
   const live = await LiveStack.start({ scriptMud: true });
   stack = live;
@@ -59,6 +65,7 @@ test("kxwt: hidden protocol lines, OBS by vnum, area zones, coordinates, a porta
   page.on("console", (message) => { if (existsSync(live.artifactsDir)) appendFileSync(consolePath, `[console:${message.type()}] ${message.text()}\n`); });
   const session = live.seed.session_id;
   await page.context().addInitScript(() => {
+    (window as Window & { __rubymudMapProbe?: object }).__rubymudMapProbe = {};
     localStorage.setItem("pane-layout", JSON.stringify({
       columns: [{ id: "col-e2e", panes: [{ id: "pane-main", buffer: "main" }, { id: "pane-map", buffer: "~map" }], rowSizes: [45, 55] }],
       colSizes: [100],
@@ -163,6 +170,13 @@ test("kxwt: hidden protocol lines, OBS by vnum, area zones, coordinates, a porta
   await send("east", room(netLoft, "A net loft", "Nets hang drying from the rafters.", "west"));
   await expectRoom(71003, ZONE, -1, 1);
 
+  // A portal into the next cell of the same area, and the step back.
+  await send("climb rack", RACK);
+  await expectRoom(71004, ZONE, -1, 2);
+  await expect.poll(() => live.query(`SELECT command FROM map_edges WHERE map_set_id=${activeSet()} AND kind='seam' AND target_zone='${ZONE}'`)).toEqual([{ command: "climb rack" }]);
+  await send("west", room(loftBack, "A net loft", "Nets hang drying from the rafters.", "west"));
+  await expectRoom(71003, ZONE, -1, 1);
+
   // A portal into a new area: a zone of its own and a portal with the command.
   await send("enter oak", room(oak, "Inside a hollow oak", "Light filters through knotholes.", "down"));
   await expectRoom(72010, OAK_ZONE, 0, 0);
@@ -178,15 +192,88 @@ test("kxwt: hidden protocol lines, OBS by vnum, area zones, coordinates, a porta
   await expect(page.getByRole("dialog", { name: "Resolve mapper conflict" })).toHaveCount(0);
   await expect(obs).toHaveText("STOP OBS");
 
-  expect(live.query<{ n: number }>(`SELECT count(*) AS n FROM rooms WHERE map_set_id=${activeSet()}`)[0].n).toBe(4);
+  expect(live.query<{ n: number }>(`SELECT count(*) AS n FROM rooms WHERE map_set_id=${activeSet()}`)[0].n).toBe(5);
   expect(live.query<{ n: number }>(`SELECT count(*) AS n FROM map_edges WHERE map_set_id=${activeSet()} AND kind='corridor'`)[0].n).toBe(4);
-  expect(live.query<{ n: number }>(`SELECT count(*) AS n FROM map_edges WHERE map_set_id=${activeSet()} AND kind='seam'`)[0].n).toBe(1);
+  expect(live.query<{ n: number }>(`SELECT count(*) AS n FROM map_edges WHERE map_set_id=${activeSet()} AND kind='seam'`)[0].n).toBe(2);
   // The protocol lines are in the log, hidden.
   expect(live.query<{ n: number }>(`SELECT count(*) AS n FROM log_entries WHERE session_id=${session} AND plain_text LIKE 'kxwt_rvnum%'`)[0].n).toBeGreaterThan(0);
   await page.locator(".map-pane").screenshot({ path: join(live.artifactsDir, "kxwt-map.png") });
   // The probe is not answered by a frame, so it moved nothing.
   expect(probes).toBeGreaterThan(0);
+
+  // Routes into the rack take the recorded portal by its command, not the
+  // derived grid edge east beside it.
+  const canvas = page.locator(".map-pane__canvas");
+  const menu = page.locator(".map-cell-menu");
+  const openCell = async (cell: { x: number; y: number }) => {
+    await expect.poll(async () => (await mapProbe(page)).zone).toBe(ZONE);
+    await canvas.click({ position: await cellPoint(page, cell) });
+    await expect(menu).toBeVisible();
+  };
+  await openCell({ x: -1, y: 2 });
+  await menu.getByRole("button", { name: "Insert route into chat" }).click();
+  await expect(page.locator("#input")).toHaveValue(/^(e|east);climb rack$/);
+  await page.locator("#input").fill("");
+  answers.push(room([...netLoft.slice(0, 3), "kxwt_walkdir 1"], "A net loft", "Nets hang drying from the rafters.", "west"), RACK);
+  await openCell({ x: -1, y: 2 });
+  await menu.getByRole("button", { name: "Start route" }).click();
+  await expect.poll(async () => (await live.receivedCommands(cursor)).filter((row) => row.line !== "exits").map((row) => row.line))
+    .toEqual([expect.stringMatching(/^(e|east)$/), "climb rack"]);
+  cursor = (await live.receivedCommands(cursor)).at(-1)!.sequence;
+  await expect.poll(where).toBe(`green ${ZONE} -1,2`);
+
+  // The recorded portal is edited in its editor and deleted from its row in
+  // the loft's cell menu, with undo; each change shows without a reload, and
+  // after one.
+  const portalRows = () => live.query<{ command: string; to_y: number }>(
+    `SELECT command, to_y FROM map_edges WHERE map_set_id=${activeSet()} AND kind='seam' AND from_x=-1 AND from_y=1 ORDER BY seam_order`);
+  const expectRows = async (...labels: string[]) => {
+    await expect(async () => {
+      await openCell({ x: -1, y: 1 });
+      await expect(menu.locator(".map-cell-menu__seam-item")).toHaveText(labels, { timeout: 500 });
+    }).toPass();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+  };
+  await openCell({ x: -1, y: 1 });
+  await menu.getByRole("button", { name: `Transition properties for climb rack to ${ZONE}` }).click();
+  const details = menu.locator(".map-edge-menu__portal-details");
+  await expect(details.getByLabel("Transition command", { exact: true })).toHaveValue("climb rack");
+  await expect(details.getByLabel("Target zone", { exact: true })).toHaveValue(ZONE);
+  await expect(details.getByLabel("Target room", { exact: true })).toHaveValue("-1,2,0");
+  await expect(details.getByLabel("level", { exact: true })).toHaveValue("0");
+  await page.locator(".map-pane").screenshot({ path: join(live.artifactsDir, "kxwt-portal-editor.png") });
+  await details.getByLabel("Transition command", { exact: true }).fill("climb the rack");
+  await details.getByRole("button", { name: "Save portal" }).click();
+  await expect.poll(portalRows).toEqual([{ command: "climb the rack", to_y: 2 }, { command: "enter oak", to_y: 0 }]);
+  await expectRows(`climb the rack → ${ZONE}`, `enter oak → ${OAK_ZONE}`);
+
+  await openCell({ x: -1, y: 1 });
+  page.once("dialog", (dialog) => void dialog.accept());
+  await menu.getByRole("button", { name: `Delete transition climb the rack to ${ZONE}` }).click();
+  await expect.poll(portalRows).toEqual([{ command: "enter oak", to_y: 0 }]);
+  await expect(page.locator(".map-pane__status-text")).toContainText("Portal deleted");
+  await expectRows(`enter oak → ${OAK_ZONE}`);
+
+  await openCell({ x: -1, y: 1 });
+  await menu.getByRole("button", { name: "Undo last map change" }).click();
+  await expect.poll(portalRows).toEqual([{ command: "climb the rack", to_y: 2 }, { command: "enter oak", to_y: 0 }]);
+  await expectRows(`climb the rack → ${ZONE}`, `enter oak → ${OAK_ZONE}`);
+  await page.reload();
+  await expectRows(`climb the rack → ${ZONE}`, `enter oak → ${OAK_ZONE}`);
 });
+
+async function mapProbe(page: Page): Promise<{ zone?: string; view?: { s: number; ox: number; oy: number }; cell?: number }> {
+  return await page.evaluate(() => JSON.parse(JSON.stringify((window as Window & { __rubymudMapProbe?: object }).__rubymudMapProbe ?? {})));
+}
+
+// Canvas-relative position of a display cell (see the renderer's probe).
+async function cellPoint(page: Page, display: { x: number; y: number }): Promise<{ x: number; y: number }> {
+  const probe = await mapProbe(page);
+  if (!probe.view || !probe.cell) throw new Error("map probe has no view yet");
+  const step = probe.cell * probe.view.s;
+  return { x: probe.view.ox + display.y * step, y: probe.view.oy + display.x * step };
+}
 
 function lineWithText(page: Page, text: string) {
   return page.locator(".pane-output .output-line .output-text").filter({ hasText: text });

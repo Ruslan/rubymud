@@ -386,7 +386,7 @@ describe("map pane seam chooser", () => {
     clickRoom(value);
     const props = pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!;
     expect(props.disabled).toBe(false);
-    expect(props.title).toBe("Transition properties");
+    expect(props.title).toBe("Edit the transition: command, target, route options");
     expect(pane.root.querySelector(".map-cell-menu__portal-repair")).toBeNull();
     props.click();
 
@@ -405,6 +405,36 @@ describe("map pane seam chooser", () => {
       zone: "Город", x: 0, y: 0, l: 0, order: 7, weight: 3,
       expect_command: "enter", expect_target: { zone: "Другая зона", x: 4, y: 5, l: 0 },
     });
+  });
+
+  // A portal recorded by kxwt (or drawn by hand) is deleted from its own row,
+  // after a confirmation, through the same occurrence endpoint as the editor.
+  it("deletes a portal from its row after a confirmation", async () => {
+    const value: SlimRoom = {
+      ...room,
+      se: [{
+        o: 3, k: "seam", r: "manual", p: true, tz: "Другая зона", c: "climb rack",
+        z: "Другая зона", x: 4, y: 5, l: 0,
+      }],
+    };
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    clickRoom(value);
+    const remove = pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-delete")!;
+    expect(remove.getAttribute("aria-label")).toBe("Delete transition climb rack to Другая зона");
+    remove.click();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/sessions/7/map-portals")).toBe(false);
+    expect(pane.root.querySelector(".map-cell-menu")).not.toBeNull();
+
+    remove.click();
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === "/api/sessions/7/map-portals")).toBe(true));
+    const [, init] = fetchMock.mock.calls.find(([url]) => url === "/api/sessions/7/map-portals") as [string, RequestInit];
+    expect(init.method).toBe("DELETE");
+    expect(JSON.parse(String(init.body))).toEqual({
+      zone: "Город", x: 0, y: 0, l: 0, order: 3,
+      expect_command: "climb rack", expect_target: { zone: "Другая зона", x: 4, y: 5, l: 0 },
+    });
+    expect(pane.root.querySelector(".map-cell-menu")).toBeNull();
   });
 
   // Every field of the portal's command and target part has a caption.
