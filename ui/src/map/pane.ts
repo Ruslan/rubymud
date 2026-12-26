@@ -49,6 +49,7 @@ import {
 } from "./geometry";
 import { MapRenderer, dtConditionHolds, type DTCondition } from "./renderer";
 import { LatestRequest } from "./latestRequest";
+import { canonicalExits, sameRoomText } from "./exitsNotation";
 import { RoomKnowledgeDialog, type KnowledgeRoom } from "./inhabitants";
 import {
   canonicalZoneName,
@@ -1748,7 +1749,14 @@ export class MapPaneController {
     const dialog=document.createElement("dialog");dialog.className="map-zone-dialog";dialog.setAttribute("aria-modal","true");dialog.setAttribute("aria-label",this.i18n.t('reconcileDialog'));backdrop.appendChild(dialog);
     const title=document.createElement("h3");title.textContent=this.i18n.t('reconcileTitle');dialog.appendChild(title);
     const expectedName=conflict.expected_hint || `${conflict.expected.zone} (${conflict.expected.x}, ${conflict.expected.y}, ${conflict.expected.l})`;const summary=document.createElement("p");summary.textContent=this.i18n.t('reconcileSummary',{observed:conflict.observed.hint||this.i18n.t('unnamed'),expected:expectedName,command:conflict.move.command});dialog.appendChild(summary);
-    const fieldLabels={hint:this.i18n.t('fieldHint'),desc:this.i18n.t('fieldDesc'),exits:this.i18n.t('fieldExits')};const diff=document.createElement("div");diff.className="map-reconciliation-diff";for(const field of ["hint","desc","exits"] as const){const row=document.createElement("div");const heading=document.createElement("strong");heading.textContent=fieldLabels[field];const expected=document.createElement("pre");expected.textContent=this.i18n.t('expected',{value:conflict.expected_room?.[field]??''});const observed=document.createElement("pre");observed.textContent=this.i18n.t('observed',{value:conflict.observed[field]??''});row.append(heading,expected,observed);diff.appendChild(row)}dialog.appendChild(diff);
+    const fieldLabels={hint:this.i18n.t('fieldHint'),desc:this.i18n.t('fieldDesc'),exits:this.i18n.t('fieldExits')};const diff=document.createElement("div");diff.className="map-reconciliation-diff";for(const field of ["hint","desc","exits"] as const){const row=document.createElement("div");const heading=document.createElement("strong");heading.textContent=fieldLabels[field];
+      // Both sides in one notation (the map stores "N S E W", the server prints
+      // "north east south west"), and a field that agrees is shown once.
+      let expectedValue=conflict.expected_room?.[field]??'';let observedValue=conflict.observed[field]??'';
+      if(field==="exits"){expectedValue=canonicalExits(expectedValue);observedValue=canonicalExits(observedValue)}
+      if(sameRoomText(expectedValue,observedValue)){const same=document.createElement("pre");same.className="map-reconciliation-same";same.textContent=this.i18n.t('sameOnBothSides',{value:observedValue});row.append(heading,same)}
+      else{const expected=document.createElement("pre");expected.textContent=this.i18n.t('expected',{value:expectedValue});const observed=document.createElement("pre");observed.textContent=this.i18n.t('observed',{value:observedValue});row.append(heading,expected,observed)}
+      diff.appendChild(row)}dialog.appendChild(diff);
     const targetZone = conflict.expected.zone;
     const targetRooms = rooms.filter((room) => room.z === targetZone);
     const expected = conflict.expected;
