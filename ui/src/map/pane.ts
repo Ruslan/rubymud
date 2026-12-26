@@ -325,6 +325,8 @@ export class MapPaneController {
   // (a zone just created by «New zone here» or kxwt): shown once a zone list
   // refresh brings it. See applyPosition and loadMapSet.
   private pendingFollowZone: string | null = null;
+  // The far-empty-cell menu only the lost offers open; closed when they lapse.
+  private lostCellMenu: HTMLElement | null = null;
   // The status the pane set when it started a walk, and what of it outlives
   // the walk (the conditional death traps it went through): when the walk
   // ends, the progress goes and only that note stays.
@@ -2030,6 +2032,9 @@ export class MapPaneController {
       if (this.lostStateText.textContent !== text) this.lostStateText.textContent = text;
     }
     this.lostState.hidden = !show;
+    // A conflict started or the position came back: the lost-only menu of a
+    // far cell has nothing left to offer.
+    if (!show && this.lostCellMenu && this.cellMenu === this.lostCellMenu) this.closeCellMenu();
   }
 
   // anchorAndRecord puts the player on an unmapped cell they chose and records
@@ -2530,6 +2535,7 @@ export class MapPaneController {
     menu.appendChild(undoBtn);
     this.placeCellMenu(menu, clientX, clientY);
     this.armMenuDismissal(menu);
+    this.lostCellMenu = menu;
   }
 
   // Cross-zone transitions are direct room-menu actions. The menu already has a
@@ -4093,6 +4099,7 @@ export class MapPaneController {
     document.removeEventListener("keydown", this.onMenuKeydown, true);
     this.cellMenuValid = null;
     this.cellMenuAnchor = null;
+    this.lostCellMenu = null;
     if (this.cellMenu) {
       this.cellMenu.remove();
       this.cellMenu = null;
