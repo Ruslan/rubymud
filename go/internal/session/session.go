@@ -134,6 +134,8 @@ type Session struct {
 	kxwtEnableSent bool
 	kxwtCmds       []kxwtCommand
 	kxwtLastVnum   int64
+	// kxwtNow is the kxwt command log's clock: time.Now unless a test sets it.
+	kxwtNow func() time.Time
 	// kxwtJobs is the kxwt record worker's queue (kxwtJobMu, never mapMu).
 	kxwtJobMu      sync.Mutex
 	kxwtJobs       []mapKxwtJob

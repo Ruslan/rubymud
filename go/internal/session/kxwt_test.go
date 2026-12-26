@@ -490,3 +490,33 @@ func kxwtWait(t *testing.T, cond func() bool) {
 	t.Helper()
 	waitForWithin(t, 10*time.Second, cond)
 }
+
+// A response without a prompt (a pager) leaves the log one command behind.
+// A portal is still recorded for the command that caused the room: a typed
+// command at the head of the commands sent within the last 5 s, with only
+// steps after it — not for an older one whose answer had no prompt.
+func TestKxwtPortalAfterAPromptlessResponse(t *testing.T) {
+	s, store, _ := newKxwtRecordingSession(t)
+	now := time.Now()
+	s.kxwtNow = func() time.Time { return now }
+	startKxwtObs(t, s)
+	s.kxwtTestSend("help maps")
+	s.kxwtTestLines([]string{"MAPS", "Maps are drawn by hand.", "[Press return to continue, q to quit]"})
+	s.kxwtTestSend("q")
+	s.kxwtTestLines([]string{"", kxwtPrompt})
+	now = now.Add(20 * time.Second) // the player reads, then walks on
+	s.kxwtTestSend("enter oak")
+	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 950 1 1 300 300 0 0", "kxwt_rshort Inside an oak", "kxwt_area 95 Oakwood"},
+		"Inside an oak", "Sap smells sweet here.", "out"))
+	kxwtWait(t, s.kxwtTestIdle)
+	edges, _ := store.ListMapEdges(s.mapTracker.Index().MapSetID)
+	var portals []string
+	for _, e := range edges {
+		if e.Kind == storage.EdgeKindSeam {
+			portals = append(portals, e.Command)
+		}
+	}
+	if len(portals) != 1 || portals[0] != "enter oak" {
+		t.Fatalf("portals %v, want [enter oak]", portals)
+	}
+}

@@ -53,7 +53,17 @@ type kxwtCommand struct {
 	typed bool
 	// framed: a frame has already been read in this command's response.
 	framed bool
-	at     time.Time
+	// portalSeen: a frame came while this command was the portal candidate.
+	portalSeen bool
+	at         time.Time
+}
+
+// kxwtClock is the kxwt command log's clock.
+func (s *Session) kxwtClock() time.Time {
+	if s.kxwtNow != nil {
+		return s.kxwtNow()
+	}
+	return time.Now()
 }
 
 const (
@@ -143,7 +153,7 @@ func (s *Session) noteKxwtCommandLocked(command string, look, typed bool) {
 	}
 	command = strings.TrimSpace(command)
 	dir, _ := s.moveDir(command)
-	now := time.Now()
+	now := s.kxwtClock()
 	s.pruneKxwtCommandsLocked(now)
 	if len(s.kxwtCmds) >= kxwtCommandCap {
 		s.kxwtCmds = append(s.kxwtCmds[:0], s.kxwtCmds[1:]...)
@@ -162,7 +172,7 @@ func (s *Session) noteKxwtWrite(command string, typed bool) {
 // popKxwtResponseLocked ends the head command's response at a prompt. A
 // step that got no frame was refused; it goes with it. Caller holds mapMu.
 func (s *Session) popKxwtResponseLocked() {
-	s.pruneKxwtCommandsLocked(time.Now())
+	s.pruneKxwtCommandsLocked(s.kxwtClock())
 	if len(s.kxwtCmds) == 0 {
 		return
 	}
@@ -238,19 +248,26 @@ type kxwtMove struct {
 //   - an unverified walkdir: the direction of the one step command
 //     outstanding, logged; with none or several, unknown;
 //   - the recall sound, or a teleport command at the head: a teleport;
-//   - otherwise a command the player typed, at the head, in whose response
-//     no frame came yet, that is neither a step nor a look: a portal with
-//     that command. Anything else (a trigger, MCP, a server push, a summon
-//     after the prompt of the last command): unknown, no passage.
+//   - otherwise the portal candidate (kxwtPortalCandidateLocked: a command
+//     the player typed within kxwtPortalWindow, neither a step nor a look,
+//     with only steps after it, no frame yet): a portal with that command.
+//     Anything else (a trigger, MCP, a server push, a summon after the
+//     prompt of the last command, an old command whose answer had no
+//     prompt): unknown, no passage.
 func (s *Session) resolveKxwtMoveLocked(frame *mapper.KxwtRoom) kxwtMove {
-	s.pruneKxwtCommandsLocked(time.Now())
+	now := s.kxwtClock()
+	s.pruneKxwtCommandsLocked(now)
 	var head *kxwtCommand
 	if len(s.kxwtCmds) > 0 {
 		head = &s.kxwtCmds[0]
 	}
-	firstFrame := head != nil && !head.framed
 	if head != nil {
 		head.framed = true
+	}
+	// Whatever this frame turns out to be, the portal candidate of this
+	// moment has now had a frame: a second frame is not its answer.
+	if c := s.kxwtPortalCandidateLocked(now); c != nil {
+		defer func() { c.portalSeen = true }()
 	}
 	if s.kxwtLastVnum == frame.Vnum {
 		return kxwtMove{kind: kxwtMoveLook}
@@ -280,10 +297,42 @@ func (s *Session) resolveKxwtMoveLocked(frame *mapper.KxwtRoom) kxwtMove {
 	if frame.Recall || head != nil && s.mapKxwt.IsTeleport(head.cmd) {
 		return kxwtMove{kind: kxwtMoveTeleport}
 	}
-	if firstFrame && head.typed && !head.look && head.dir == "" && head.cmd != "" {
-		return kxwtMove{kind: kxwtMovePortal, command: head.cmd}
+	if c := s.kxwtPortalCandidateLocked(now); c != nil {
+		return kxwtMove{kind: kxwtMovePortal, command: c.cmd}
 	}
 	return kxwtMove{kind: kxwtMoveUnknown}
+}
+
+// kxwtPortalWindow is how recently a command must have been sent for a frame
+// without walkdir to be read as its answer (a portal's room comes right
+// after it). Older outstanding commands are taken as answered by output
+// without a prompt (a pager, a menu) and are not portal candidates.
+const kxwtPortalWindow = 5 * time.Second
+
+// kxwtPortalCandidateLocked is the command a frame without walkdir records a
+// portal for: the oldest command sent within kxwtPortalWindow, typed by the
+// player, neither a step nor a look, in whose response no frame came yet,
+// with nothing but steps sent after it (typed ahead). nil otherwise. Caller
+// holds mapMu.
+func (s *Session) kxwtPortalCandidateLocked(now time.Time) *kxwtCommand {
+	var cand *kxwtCommand
+	for i := range s.kxwtCmds {
+		c := &s.kxwtCmds[i]
+		if now.Sub(c.at) > kxwtPortalWindow {
+			continue
+		}
+		if cand == nil {
+			cand = c
+			continue
+		}
+		if c.dir == "" {
+			return nil
+		}
+	}
+	if cand == nil || !cand.typed || cand.look || cand.dir != "" || cand.cmd == "" || cand.portalSeen {
+		return nil
+	}
+	return cand
 }
 
 // kxwtRecordingLocked reports an OBS run on a session in kxwt mode: rooms

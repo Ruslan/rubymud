@@ -54,8 +54,10 @@ Other optional room-format fields, all `omitempty` so a format without them
   frame belongs to the head. A step whose response ends without a frame was
   refused; an unverified walkdir is read only when exactly one step is
   outstanding; a portal is recorded only for a command the player typed
-  (sources `input`, `key`, `button`; an alias they typed counts) at the head
-  of its own response. `auto_enable` sends
+  (sources `input`, `key`, `button`; an alias they typed counts), sent within
+  the last 5 s, the oldest such recent command with only steps after it, and
+  only for the first frame after it (a pager answers without a prompt and
+  leaves older commands outstanding; the 5 s window keeps them out). `auto_enable` sends
   `enable_command` (default `set kxwt on`) once per connection on
   `kxwt_supported`. Only the builtin `alter-aeon` format enables it.
 
