@@ -2119,13 +2119,13 @@ body {
 .map-cell-menu__item:hover:not(:disabled) {
   border-color: #2f8a52;
 }
-.map-cell-menu__item.map-cell-menu__delete-leaf {
+.map-cell-menu__item.map-cell-menu__delete-room {
   width: 100%;
   background: #6f2020;
   border-color: #b74a4a;
   color: #fff;
 }
-.map-cell-menu__item.map-cell-menu__delete-leaf:hover:not(:disabled) {
+.map-cell-menu__item.map-cell-menu__delete-room:hover:not(:disabled) {
   background: #8a2929;
   border-color: #df6868;
 }

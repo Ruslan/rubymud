@@ -300,11 +300,11 @@ test("confirms a crate-revealed mutable down exit and keeps OBS recording", asyn
   await canvas.click({ position: { x: box!.width / 2, y: box!.height / 2 } });
   const menu = page.locator(".map-cell-menu");
   await menu.locator("summary", { hasText: "Room properties…" }).click();
-  await expect(menu.getByRole("button", { name: "Delete leaf room" }))
+  await expect(menu.getByRole("button", { name: "Delete room…" }))
     .toHaveCSS("background-color", "rgb(111, 32, 32)");
   page.once("dialog", (dialog) => dialog.accept());
-  await menu.getByRole("button", { name: "Delete leaf room" }).click();
-  await expect(page.locator(".map-pane__status")).toContainText("Room deleted; Undo is available");
+  await menu.getByRole("button", { name: "Delete room…" }).click();
+  await expect(page.locator(".map-pane__status")).toContainText(/Room deleted with \d+ passage\(s\); Undo is available/);
   await expect.poll(() => stack.query<{ n: number }>(
     `SELECT count(*) AS n FROM rooms WHERE map_set_id=${stack.seed.map_set_id} AND zone='Кривояр' AND l=-1`,
   )).toEqual([{ n: 0 }]);
@@ -1100,8 +1100,8 @@ test("deletes a placed leaf room together with its screen position and Undo rest
   await expect(menu).toBeVisible();
   await menu.locator(".map-cell-menu__room-properties > summary").click();
   page.once("dialog", (dialog) => void dialog.accept());
-  await menu.getByRole("button", { name: "Delete leaf room" }).click();
-  await expect(page.locator(".map-pane__status")).toContainText("Room deleted; Undo is available");
+  await menu.getByRole("button", { name: "Delete room…" }).click();
+  await expect(page.locator(".map-pane__status")).toContainText(/Room deleted with \d+ passage\(s\); Undo is available/);
   await expect.poll(annex).toEqual([]);
   expect(annexLayout()).toEqual([]);
 
