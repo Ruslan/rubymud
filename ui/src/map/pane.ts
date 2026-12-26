@@ -4660,6 +4660,8 @@ export class MapPaneController {
     if (!apply) return;
     this.clearStatusTimer();
     this.statusText.textContent = text;
+    // A new status starts at its first line, not where a long old one was scrolled.
+    this.statusText.scrollTop = 0;
     this.statusLine.style.display = text ? "" : "none";
     if (text && opts?.autoHide) this.scheduleStatusDismissal(text);
   }

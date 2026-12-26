@@ -1580,7 +1580,10 @@ body {
   color: #f0b64e;
 }
 /* The bottom dock stacks the status line over the lost-position banner, so
-   neither covers the other. It lets pans and clicks through where it is empty. */
+   neither covers the other. It is anchored at the bottom and grows upward:
+   the banner stays whole at the bottom, and in a pane too short for both the
+   status is what goes off the top. It lets pans and clicks through where it
+   is empty. */
 .map-pane__dock {
   position: absolute;
   left: 8px;
@@ -1590,23 +1593,17 @@ body {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  justify-content: flex-end;
   gap: 6px;
-  max-height: calc(100% - 16px);
   pointer-events: none;
 }
 .map-pane__dock > * {
   pointer-events: auto;
 }
-/* A long status scrolls inside a few lines and gives way first, so the lost
-   banner below it always stays whole and the status never reaches the top of
-   a short pane. */
 .map-pane__status {
   box-sizing: border-box;
   max-width: min(70%, 100%);
-  max-height: calc(4 * 1.4em + 10px);
-  min-height: 0;
-  flex: 0 1 auto;
-  overflow-y: auto;
+  flex: 0 0 auto;
   background: rgba(9, 14, 11, 0.85);
   border: 1px solid #1b2a20;
   border-radius: 6px;
@@ -1679,9 +1676,13 @@ body {
     opacity: 0.6;
   }
 }
+/* A long status scrolls inside four lines; only the text scrolls, so the ×
+   beside it stays in view. */
 .map-pane__status-text {
   min-width: 0;
   overflow-wrap: anywhere;
+  max-height: calc(4 * 1.4em);
+  overflow-y: auto;
 }
 .map-pane__status-close {
   flex: 0 0 16px;

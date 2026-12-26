@@ -87,6 +87,18 @@ describe("map pane status", () => {
     expect(status(pane).style.display).toBe("none");
   });
 
+  // Only the text scrolls (the × stays beside it), and a new status starts
+  // at its top, not where a long old one was scrolled to.
+  it("scrolls the text alone and starts a new status at its top", () => {
+    internals.setStatus("one\ntwo\nthree\nfour\nfive\nsix");
+    const text = pane.root.querySelector<HTMLElement>(".map-pane__status-text")!;
+    expect(text.parentElement?.querySelector(".map-pane__status-close")).not.toBeNull();
+    expect(text.contains(pane.root.querySelector(".map-pane__status-close"))).toBe(false);
+    text.scrollTop = 40;
+    internals.setStatus("a new status");
+    expect(text.scrollTop).toBe(0);
+  });
+
   it("auto-hides an unflagged successful route inserted into input", async () => {
     fetchMock.mockResolvedValue(
       jsonRes({ reachable: true, directions: ["N", "E"], summary: "2 steps" }),
