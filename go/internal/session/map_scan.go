@@ -266,6 +266,9 @@ func (s *Session) writeManualMapScan(command string) (bool, error) {
 		err = io.ErrShortWrite
 	}
 	s.mapMu.Lock()
+	if err == nil {
+		s.noteKxwtCommandLocked(command, false, false)
+	}
 	if err != nil {
 		if s.mapScanCapture != nil && s.mapScanCapture.token == job.token {
 			s.clearMapScanCaptureLocked()
@@ -315,6 +318,9 @@ func (s *Session) writeMapScan(job mapScanJob) {
 		err = io.ErrShortWrite
 	}
 	s.mapMu.Lock()
+	if err == nil {
+		s.noteKxwtCommandLocked(job.config.Command, false, false)
+	}
 	if err != nil {
 		if s.mapScanCapture != nil && s.mapScanCapture.token == job.token {
 			s.clearMapScanCaptureLocked()

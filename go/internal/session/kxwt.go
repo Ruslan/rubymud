@@ -30,21 +30,44 @@ import (
 //     send its enable command once per connection.
 // ---------------------------------------------------------------------------
 
-// kxwtCommand is one command the player sent (input, key, alias, trigger,
-// MCP) while the format reads kxwt: what a later frame may be the answer to.
+// kxwtCommand is one command line written to the server while the format
+// reads kxwt — by the player, a trigger, MCP, Lua, a route hop or the scan
+// probe alike — whose response has not ended yet.
+//
+// The response-window model: the server answers commands in order, and
+// each answer ends with a prompt (the format's block boundary). So the head
+// of the log is the command whose response is arriving: a frame belongs to
+// it, and the next prompt ends it (popKxwtResponseLocked). A step whose
+// response ended without a frame was refused, whatever the words were. A
+// prompt the server prints on its own (a tick, a fight round) ends the head
+// early; then its frame finds the wrong command or none, which costs at
+// most a passage (a portal is recorded only for a typed command in its own
+// window, a step's direction comes from the frame's walkdir).
 type kxwtCommand struct {
 	cmd  string
 	dir  string // canonical direction when the command is a step
 	look bool
-	at   time.Time
+	// typed: the player sent it from the input line (with whatever their
+	// alias or speedwalk expanded it to), a hotkey or a UI button. Triggers,
+	// MCP, Lua, timers, startup commands and the mapper's own writes are not.
+	typed bool
+	// framed: a frame has already been read in this command's response.
+	framed bool
+	at     time.Time
 }
 
 const (
 	// kxwtCommandCap bounds the outstanding command log.
 	kxwtCommandCap = 32
-	// kxwtCommandAge drops a command no frame answered within this long.
-	kxwtCommandAge = 15 * time.Second
+	// kxwtCommandAge drops a command whose response never ended this long
+	// (a server that stopped printing prompts).
+	kxwtCommandAge = 30 * time.Second
 )
+
+// kxwtTypedSource reports a command source the player typed (kxwtCommand).
+func kxwtTypedSource(source string) bool {
+	return source == "" || source == "input" || source == "key" || source == "button"
+}
 
 // detectorKxwt is mapper.DetectorKxwt behind a recover: a contributed
 // detector is third-party code.
@@ -111,23 +134,39 @@ func (s *Session) queueKxwtEnable(command string) {
 	}
 }
 
-// noteKxwtCommandLocked records a command a later frame may answer. Caller
-// holds mapMu.
-func (s *Session) noteKxwtCommandLocked(command string, look bool) {
+// noteKxwtCommandLocked records a command line written to the server (every
+// write site calls it after a complete write; an empty line counts, the
+// server answers it with a prompt). Caller holds mapMu.
+func (s *Session) noteKxwtCommandLocked(command string, look, typed bool) {
 	if s.mapKxwt == nil {
 		return
 	}
 	command = strings.TrimSpace(command)
-	if command == "" {
-		return
-	}
 	dir, _ := s.moveDir(command)
 	now := time.Now()
 	s.pruneKxwtCommandsLocked(now)
 	if len(s.kxwtCmds) >= kxwtCommandCap {
 		s.kxwtCmds = append(s.kxwtCmds[:0], s.kxwtCmds[1:]...)
 	}
-	s.kxwtCmds = append(s.kxwtCmds, kxwtCommand{cmd: command, dir: dir, look: look, at: now})
+	s.kxwtCmds = append(s.kxwtCmds, kxwtCommand{cmd: command, dir: dir, look: look, typed: typed && command != "", at: now})
+}
+
+// noteKxwtWrite is noteKxwtCommandLocked for write sites that do not hold
+// mapMu (route hops, the scan probe).
+func (s *Session) noteKxwtWrite(command string, typed bool) {
+	s.mapMu.Lock()
+	s.noteKxwtCommandLocked(command, false, typed)
+	s.mapMu.Unlock()
+}
+
+// popKxwtResponseLocked ends the head command's response at a prompt. A
+// step that got no frame was refused; it goes with it. Caller holds mapMu.
+func (s *Session) popKxwtResponseLocked() {
+	s.pruneKxwtCommandsLocked(time.Now())
+	if len(s.kxwtCmds) == 0 {
+		return
+	}
+	s.kxwtCmds = append(s.kxwtCmds[:0], s.kxwtCmds[1:]...)
 }
 
 func (s *Session) pruneKxwtCommandsLocked(now time.Time) {
@@ -188,71 +227,64 @@ type kxwtMove struct {
 	command string
 }
 
-// resolveKxwtMoveLocked pairs a frame with the command it answers and drops
-// the commands it settles from the log. Caller holds mapMu.
+// resolveKxwtMoveLocked reads what a frame says the player did, from the
+// command whose response it arrived in (the head of the log). Caller holds
+// mapMu.
 //
 //   - the same vnum as the previous frame: a look (or a command that did not
 //     move the player);
-//   - a verified walkdir: a step that way (the command typed, when one walked
-//     that way, is kept for the passage);
-//   - an unverified walkdir: the first step command, logged;
-//   - the recall sound, or a teleport command: a teleport;
-//   - otherwise the last command sent, within lookReplyWindow, when it is not
-//     a step or a look: a portal with that command; anything else: unknown.
+//   - a verified walkdir: a step that way (the head's command when it walked
+//     that way, for the passage);
+//   - an unverified walkdir: the direction of the one step command
+//     outstanding, logged; with none or several, unknown;
+//   - the recall sound, or a teleport command at the head: a teleport;
+//   - otherwise a command the player typed, at the head, in whose response
+//     no frame came yet, that is neither a step nor a look: a portal with
+//     that command. Anything else (a trigger, MCP, a server push, a summon
+//     after the prompt of the last command): unknown, no passage.
 func (s *Session) resolveKxwtMoveLocked(frame *mapper.KxwtRoom) kxwtMove {
-	now := time.Now()
-	s.pruneKxwtCommandsLocked(now)
-	consume := func(i int) { s.kxwtCmds = append(s.kxwtCmds[:0], s.kxwtCmds[i+1:]...) }
+	s.pruneKxwtCommandsLocked(time.Now())
+	var head *kxwtCommand
+	if len(s.kxwtCmds) > 0 {
+		head = &s.kxwtCmds[0]
+	}
+	firstFrame := head != nil && !head.framed
+	if head != nil {
+		head.framed = true
+	}
 	if s.kxwtLastVnum == frame.Vnum {
-		for i, c := range s.kxwtCmds {
-			if c.look {
-				consume(i)
-				break
-			}
-		}
 		return kxwtMove{kind: kxwtMoveLook}
 	}
 	if frame.HasWalkdir {
 		if d, ok := mapper.KxwtWalkDir(frame.Walkdir); ok {
-			for i, c := range s.kxwtCmds {
-				if c.dir == d {
-					consume(i)
-					return kxwtMove{kind: kxwtMoveStep, dir: d, command: c.cmd}
-				}
+			if head != nil && head.dir == d {
+				return kxwtMove{kind: kxwtMoveStep, dir: d, command: head.cmd}
 			}
 			return kxwtMove{kind: kxwtMoveStep, dir: d}
 		}
-		for i, c := range s.kxwtCmds {
-			if c.dir != "" {
-				log.Printf("kxwt: walkdir %d (not verified) read as %s from the command %q", frame.Walkdir, c.dir, c.cmd)
-				consume(i)
-				return kxwtMove{kind: kxwtMoveStep, dir: c.dir, command: c.cmd}
+		var step *kxwtCommand
+		steps := 0
+		for i := range s.kxwtCmds {
+			if s.kxwtCmds[i].dir != "" {
+				steps++
+				step = &s.kxwtCmds[i]
 			}
 		}
-		log.Printf("kxwt: walkdir %d (not verified) with no step command sent; no passage recorded", frame.Walkdir)
+		if steps == 1 {
+			log.Printf("kxwt: walkdir %d (not verified) read as %s from the command %q", frame.Walkdir, step.dir, step.cmd)
+			return kxwtMove{kind: kxwtMoveStep, dir: step.dir, command: step.cmd}
+		}
+		log.Printf("kxwt: walkdir %d (not verified) with %d step commands outstanding; no passage recorded", frame.Walkdir, steps)
 		return kxwtMove{kind: kxwtMoveUnknown}
 	}
-	if frame.Recall {
-		s.kxwtCmds = s.kxwtCmds[:0]
+	if frame.Recall || head != nil && s.mapKxwt.IsTeleport(head.cmd) {
 		return kxwtMove{kind: kxwtMoveTeleport}
 	}
-	if n := len(s.kxwtCmds); n > 0 {
-		last := s.kxwtCmds[n-1]
-		s.kxwtCmds = s.kxwtCmds[:0]
-		switch {
-		case last.look || last.dir != "" || now.Sub(last.at) > kxwtPortalWindow:
-		case s.mapKxwt.IsTeleport(last.cmd):
-			return kxwtMove{kind: kxwtMoveTeleport}
-		default:
-			return kxwtMove{kind: kxwtMovePortal, command: last.cmd}
-		}
+	if firstFrame && head.typed && !head.look && head.dir == "" && head.cmd != "" {
+		return kxwtMove{kind: kxwtMovePortal, command: head.cmd}
 	}
 	return kxwtMove{kind: kxwtMoveUnknown}
 }
-
-// kxwtPortalWindow bounds how long before a frame without walkdir the command
-// it answers may have been sent (a portal's room comes right after it).
-const kxwtPortalWindow = 3 * time.Second
 
 // kxwtRecordingLocked reports an OBS run on a session in kxwt mode: rooms
 // are recorded by their frames (kxwt job worker), not by the single-step

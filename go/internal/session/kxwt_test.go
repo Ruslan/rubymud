@@ -1,6 +1,7 @@
 package session
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -191,11 +192,20 @@ func (s *Session) kxwtTestLines(lines []string) {
 	}
 }
 
+// kxwtTestSend writes a command as the player typed it.
 func (s *Session) kxwtTestSend(cmd string) {
-	if _, err := s.writeCommandPayload([]byte(cmd + "\n")); err != nil {
+	if _, err := s.writeCommandPayloadFrom([]byte(cmd+"\n"), true); err != nil {
 		panic(err)
 	}
 	s.observeOutgoingMove(cmd, "input")
+}
+
+// kxwtTestSendTrigger writes a command a trigger sent.
+func (s *Session) kxwtTestSendTrigger(cmd string) {
+	if _, err := s.writeCommandPayload([]byte(cmd + "\n")); err != nil {
+		panic(err)
+	}
+	s.observeOutgoingMove(cmd, "trigger")
 }
 
 func (s *Session) kxwtTestIdle() bool {
@@ -318,5 +328,105 @@ func TestKxwtLocatesByVnumWithoutRecording(t *testing.T) {
 		"A long hall", "Torches gutter.", "north"))
 	if pos := s.mapTracker.Position(); pos.Confidence == mapper.Green {
 		t.Fatalf("the text put an unknown vnum on another vnum's room: %+v", pos)
+	}
+}
+
+// kxwtPrompt is the server's prompt line, which ends every response.
+const kxwtPrompt = "\x1b[1m<70hp 60m 150mv>\x1b[0m"
+
+func kxwtCorridors(t *testing.T, store *storage.Store, setID int64) map[string]string {
+	t.Helper()
+	edges, err := store.ListMapEdges(setID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, e := range edges {
+		if e.Kind == storage.EdgeKindCorridor && e.ToZone != nil {
+			out[fmt.Sprintf("%d,%d %s", e.FromX, e.FromY, e.Dir)] = fmt.Sprintf("%d,%d", *e.ToX, *e.ToY)
+		}
+	}
+	return out
+}
+
+func startKxwtObs(t *testing.T, s *Session) {
+	t.Helper()
+	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 800 1 1 0 0 0 0", "kxwt_rshort A stair foot", "kxwt_area 8 Stairs"},
+		"A stair foot", "Steps climb into the dark.", "west up"))
+	if _, err := s.StartMapRecording(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s.kxwtTestIdle)
+}
+
+// A step the server refuses in words the format does not know ends its
+// response (the prompt) with no frame: it is dropped, and a later step whose
+// walkdir is not one of the verified values is read through its own command,
+// not through the refused one.
+func TestKxwtRefusedStepDoesNotLeakIntoALaterMove(t *testing.T) {
+	s, store, setID := newKxwtRecordingSession(t)
+	startKxwtObs(t, s)
+	s.kxwtTestSend("west")
+	s.kxwtTestLines([]string{"A locked grate bars the way.", "", kxwtPrompt})
+	s.kxwtTestSend("up")
+	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 801 1 1 0 0 1 0", "kxwt_rshort A stair head", "kxwt_area 8 Stairs", "kxwt_walkdir 4"},
+		"A stair head", "Wind moans through a slit.", "down"))
+	waitFor(t, s.kxwtTestIdle)
+	got := kxwtCorridors(t, store, s.mapTracker.Index().MapSetID)
+	if got["0,0 U"] != "0,0" || got["0,0 W"] != "" {
+		t.Fatalf("corridors %v: want the climb recorded as up, nothing west", got)
+	}
+	_ = setID
+}
+
+// A frame without walkdir records a portal only for a command the player
+// typed, read in that command's own response: not after "say" has been
+// answered (a summon), not for a trigger's command; typed ahead, the portal
+// keeps its command and the step after it its direction.
+func TestKxwtPortalOnlyForATypedCommandInItsOwnResponse(t *testing.T) {
+	s, store, _ := newKxwtRecordingSession(t)
+	startKxwtObs(t, s)
+	portals := func() []string {
+		edges, _ := store.ListMapEdges(s.mapTracker.Index().MapSetID)
+		var out []string
+		for _, e := range edges {
+			if e.Kind == storage.EdgeKindSeam {
+				out = append(out, e.Command)
+			}
+		}
+		return out
+	}
+	// "say hello" is answered; then the server moves the player (a summon).
+	s.kxwtTestSend("say hello")
+	s.kxwtTestLines([]string{"You say 'hello'", "", kxwtPrompt})
+	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 900 1 1 50 50 0 0", "kxwt_rshort A summoning circle", "kxwt_area 9 Circle"},
+		"A summoning circle", "Chalk lines glow faintly.", "east"))
+	waitFor(t, s.kxwtTestIdle)
+	if p := portals(); len(p) != 0 {
+		t.Fatalf("a summon recorded portals %v", p)
+	}
+	// A trigger's command answered by a move.
+	s.kxwtTestSendTrigger("enter circle")
+	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 901 1 1 51 50 0 0", "kxwt_rshort Beyond the circle", "kxwt_area 9 Circle"},
+		"Beyond the circle", "Ash drifts on a still wind.", "west"))
+	waitFor(t, s.kxwtTestIdle)
+	if p := portals(); len(p) != 0 {
+		t.Fatalf("a trigger's command recorded portals %v", p)
+	}
+	// Typed ahead: "enter arch" then "east" before either is answered.
+	s.kxwtTestSend("enter arch")
+	s.kxwtTestSend("east")
+	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 902 1 1 70 70 0 0", "kxwt_rshort Under the arch", "kxwt_area 9 Circle"},
+		"Under the arch", "Vines hang from old stone.", "east"))
+	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 903 1 1 71 70 0 0", "kxwt_rshort A vine tunnel", "kxwt_area 9 Circle", "kxwt_walkdir 1"},
+		"A vine tunnel", "Leaves brush your face.", "west"))
+	waitFor(t, s.kxwtTestIdle)
+	if p := portals(); len(p) != 1 || p[0] != "enter arch" {
+		t.Fatalf("typed-ahead portals %v, want [enter arch]", p)
+	}
+	idx := s.mapTracker.Index()
+	arch, tunnel := idx.RoomByVnum(902), idx.RoomByVnum(903)
+	if arch == nil || tunnel == nil || !arch.HasPassageTo("E", tunnel.Coord) {
+		t.Fatal("the step after the portal lost its direction")
 	}
 }

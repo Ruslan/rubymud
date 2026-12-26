@@ -857,6 +857,7 @@ func (s *Session) writeMapWalkCommands(id uint64, commands []string) (sent bool,
 		if n != len(payload) {
 			return sent, io.ErrShortWrite
 		}
+		s.noteKxwtWrite(command, false)
 		if err := s.store.AppendHistoryEntry(s.sessionID, "map_walk", command); err != nil {
 			// The command is already on the wire. Treat history as best-effort here:
 			// failing the hop would falsely imply an unknown transport outcome.

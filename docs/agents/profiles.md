@@ -45,7 +45,15 @@ Other optional room-format fields, all `omitempty` so a format without them
   placement by the game coordinates — north is y+1 there and x−1 on the grid,
   east is x+1 there and y+1 on the grid — with a step/nearest-free fallback,
   passage by verified walkdir 0..3 = N E S W, a portal for a non-step command
-  answered without walkdir, nothing for recall/teleports). `auto_enable` sends
+  answered without walkdir, nothing for recall/teleports). Which command a
+  frame answers is the response-window model of `session/kxwt.go`: every
+  line written to the server (player, trigger, MCP, Lua, route hop, scan
+  probe) enters a FIFO, the format's prompt ends the head's response, and a
+  frame belongs to the head. A step whose response ends without a frame was
+  refused; an unverified walkdir is read only when exactly one step is
+  outstanding; a portal is recorded only for a command the player typed
+  (sources `input`, `key`, `button`; an alias they typed counts) at the head
+  of its own response. `auto_enable` sends
   `enable_command` (default `set kxwt on`) once per connection on
   `kxwt_supported`. Only the builtin `alter-aeon` format enables it.
 

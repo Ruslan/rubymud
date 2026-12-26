@@ -209,7 +209,7 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 
 	// Special case: empty enter from user input sends just a newline
 	if command == "" && source == "input" {
-		_, err := s.writeCommandPayload([]byte("\n"))
+		_, err := s.writeCommandPayloadFrom([]byte("\n"), true)
 		return nil, err
 	}
 
@@ -371,7 +371,7 @@ func (s *Session) sendInputItem(b *dtLineBatch, item outgoing) error {
 			s.testBeforePassageWrite()
 		}
 		payload := []byte(cmd + "\n")
-		n, err := s.writeCommandPayload(payload)
+		n, err := s.writeCommandPayloadFrom(payload, kxwtTypedSource(source))
 		if err == nil && n != len(payload) {
 			err = io.ErrShortWrite
 		}
@@ -398,7 +398,7 @@ func (s *Session) sendInputItem(b *dtLineBatch, item outgoing) error {
 		return nil
 	}
 	payload := []byte(cmd + "\n")
-	n, err := s.writeCommandPayload(payload)
+	n, err := s.writeCommandPayloadFrom(payload, kxwtTypedSource(source))
 	if err == nil && n != len(payload) {
 		err = io.ErrShortWrite
 	}
@@ -428,12 +428,19 @@ func (s *Session) sendInputItem(b *dtLineBatch, item outgoing) error {
 // a command, from input, keys, aliases, triggers or MCP alike. The note is taken
 // before the parser gate opens, so a fast response cannot be reconciled first.
 func (s *Session) writeCommandPayload(payload []byte) (int, error) {
+	return s.writeCommandPayloadFrom(payload, false)
+}
+
+// writeCommandPayloadFrom is writeCommandPayload for a command whose origin
+// is known: typed says the player sent it (kxwtTypedSource), which only the
+// kxwt passage rules read.
+func (s *Session) writeCommandPayloadFrom(payload []byte, typed bool) (int, error) {
 	s.mapWalkIOMu.Lock()
 	defer s.mapWalkIOMu.Unlock()
 	s.cancelMapScanForOutbound()
 	n, err := s.conn.Write(payload)
 	if err == nil && n == len(payload) {
-		s.noteMapCommandSent(string(payload))
+		s.noteMapCommandSent(string(payload), typed)
 	}
 	return n, err
 }
@@ -447,7 +454,7 @@ func (s *Session) writeCommandPayload(payload []byte) (int, error) {
 // this code's. Mapper-owned writes (route hops, the scan probe) and the
 // player's scan command, whose reply the capture swallows, never call it.
 // Caller holds mapWalkIOMu, not mapMu.
-func (s *Session) noteMapCommandSent(command string) {
+func (s *Session) noteMapCommandSent(command string, typed bool) {
 	s.mapMu.Lock()
 	if s.mapTracker == nil {
 		s.mapMu.Unlock()
@@ -459,7 +466,7 @@ func (s *Session) noteMapCommandSent(command string) {
 	} else {
 		s.mapTracker.NoteCommand()
 	}
-	s.noteKxwtCommandLocked(command, look)
+	s.noteKxwtCommandLocked(command, look, typed)
 	s.mapMu.Unlock()
 	if panicked != nil {
 		s.recoverFromDetectorPanic(panicked)
@@ -612,6 +619,7 @@ func (s *Session) commitManualMapMove(cmd, dir, source string) error {
 			s.mapTracker.PushMove(dir)
 			s.recordAcceptedMapMoveLocked(cmd, dir, source, nil)
 		}
+		s.noteKxwtCommandLocked(cmd, false, kxwtTypedSource(source))
 		if s.mapRecordingRevision != beforeRevision {
 			state := s.mapRecordingStateLocked()
 			recordingState = &state

@@ -589,11 +589,16 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 		}
 		return
 	}
-	var kxwtOrphan *mapper.KxwtRoom
-	if s.mapKxwt != nil && s.kxwtFrames.Pending() && detectorBoundary(s.mapDetector, plainText) {
-		// The block the frame announced never completed (a room the format
-		// could not read). The frame still says where the player is.
-		kxwtOrphan = s.kxwtFrames.Take()
+	if s.mapKxwt != nil && detectorBoundary(s.mapDetector, plainText) {
+		if s.kxwtFrames.Pending() {
+			// The block the frame announced never completed (a room the
+			// format could not read). The frame still says where the player is.
+			if msg, moved := s.locateKxwtOrphanLocked(s.kxwtFrames.Take()); moved {
+				toBroadcast = append(toBroadcast, msg)
+			}
+		}
+		// The prompt ends the response of the oldest outstanding command.
+		s.popKxwtResponseLocked()
 	}
 	s.noteMapAutorecordBoundaryLocked(plainText)
 	scanAfterBoundary = s.takeMapScanAfterRoomBoundaryLocked(plainText)
@@ -695,11 +700,6 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 		return
 	}
 	if !ok {
-		if kxwtOrphan != nil {
-			if msg, moved := s.locateKxwtOrphanLocked(kxwtOrphan); moved {
-				toBroadcast = append(toBroadcast, msg)
-			}
-		}
 		s.mapMu.Unlock()
 		s.broadcastAll(toBroadcast)
 		return
