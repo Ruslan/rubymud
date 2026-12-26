@@ -423,6 +423,7 @@ describe("map pane seam chooser", () => {
     expect(remove.getAttribute("aria-label")).toBe("Delete transition climb rack to Другая зона");
     remove.click();
     expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledWith("Delete transition “climb rack” → Другая зона?");
     expect(fetchMock.mock.calls.some(([url]) => url === "/api/sessions/7/map-portals")).toBe(false);
     expect(pane.root.querySelector(".map-cell-menu")).not.toBeNull();
 

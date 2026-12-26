@@ -2882,7 +2882,7 @@ export class MapPaneController {
       remove.setAttribute("aria-label", this.i18n.t('deleteTransitionAria', { command: seam.command || this.i18n.t('transition'), zone: seam.zone }));
       remove.title = this.i18n.t('deletePortal');
       remove.addEventListener("click", () => {
-        if (!window.confirm(this.i18n.t('deletePortalConfirm'))) return;
+        if (!window.confirm(this.i18n.t('deleteTransitionConfirm', { command: seam.command || this.i18n.t('transition'), zone: seam.zone }))) return;
         this.closeCellMenu();
         void this.deletePortal(room, seam);
       });

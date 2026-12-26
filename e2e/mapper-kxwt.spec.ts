@@ -249,8 +249,10 @@ test("kxwt: hidden protocol lines, OBS by vnum, area zones, coordinates, portals
   await expectRows(`climb the rack → ${ZONE}`, `enter oak → ${OAK_ZONE}`);
 
   await openCell({ x: -1, y: 1 });
-  page.once("dialog", (dialog) => void dialog.accept());
+  let asked = "";
+  page.once("dialog", (dialog) => { asked = dialog.message(); void dialog.accept(); });
   await menu.getByRole("button", { name: `Delete transition climb the rack to ${ZONE}` }).click();
+  await expect.poll(() => asked).toBe(`Delete transition “climb the rack” → ${ZONE}?`);
   await expect.poll(portalRows).toEqual([{ command: "enter oak", to_y: 0 }]);
   await expect(page.locator(".map-pane__status-text")).toContainText("Portal deleted");
   await expectRows(`enter oak → ${OAK_ZONE}`);
