@@ -12,9 +12,9 @@ func TestRoomVnumIsUniquePerMapSetWherePresent(t *testing.T) {
 	store := newMapperTestStore(t)
 	v := int64(50003)
 	area := int64(5000)
-	x, y := -12243, 84
+	x, y, size := -12243, 84, 8
 	a, err := store.CreateMapSet(MapSetInput{Name: "a", Rooms: []Room{
-		{Zone: "Z", X: 0, Hint: "One", EDirs: `[]`, Doors: `[]`, Vnum: &v, KxArea: &area, KxX: &x, KxY: &y},
+		{Zone: "Z", X: 0, Hint: "One", EDirs: `[]`, Doors: `[]`, Vnum: &v, KxArea: &area, KxX: &x, KxY: &y, KxXSize: &size, KxYSize: &size},
 		{Zone: "Z", X: 1, Hint: "Two", EDirs: `[]`, Doors: `[]`},
 		{Zone: "Z", X: 2, Hint: "Three", EDirs: `[]`, Doors: `[]`},
 	}})
@@ -29,7 +29,7 @@ func TestRoomVnumIsUniquePerMapSetWherePresent(t *testing.T) {
 		t.Fatalf("a second room with the same vnum in one set: %v", err)
 	}
 	got := roomAt(t, store, a, "Z", 0, 0, 0)
-	if got.Vnum == nil || *got.Vnum != v || got.KxArea == nil || *got.KxArea != area || got.KxX == nil || *got.KxX != x || got.KxY == nil || *got.KxY != y || got.KxZ != nil {
+	if got.Vnum == nil || *got.Vnum != v || got.KxArea == nil || *got.KxArea != area || got.KxX == nil || *got.KxX != x || got.KxY == nil || *got.KxY != y || got.KxZ != nil || got.KxXSize == nil || *got.KxXSize != size || *got.KxYSize != size {
 		t.Fatalf("room = %+v", got)
 	}
 	fork, err := store.ForkMapSet(a)

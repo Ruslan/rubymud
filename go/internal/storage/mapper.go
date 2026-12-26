@@ -93,7 +93,7 @@ type Room struct {
 	KxY     *int   `gorm:"column:kx_y" json:"kx_y,omitempty"`
 	KxZ     *int   `gorm:"column:kx_z" json:"kx_z,omitempty"`
 	KxPlane *int   `gorm:"column:kx_plane" json:"kx_plane,omitempty"`
-	// KxXSize/KxYSize are the room's tile size (migration 043): placement
+	// KxXSize/KxYSize are the room's tile size (migration 042): placement
 	// steps in units of it.
 	KxXSize *int `gorm:"column:kx_xsize" json:"kx_xsize,omitempty"`
 	KxYSize *int `gorm:"column:kx_ysize" json:"kx_ysize,omitempty"`

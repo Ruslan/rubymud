@@ -393,7 +393,7 @@ func runMigrations(db *gorm.DB) error {
 				}
 				skipSQL = true
 			}
-			if file == "042_room_vnum_kxwt.sql" || file == "043_room_kx_size.sql" {
+			if file == "042_room_vnum_kxwt.sql" {
 				// Same reason as 032: historical probes replay the mapper tail or
 				// build no rooms/sessions table at all. The SQL file documents the
 				// shape; ensureRoomVnumColumns applies it idempotently.
@@ -459,8 +459,8 @@ func ensureAutorecordProvenance(tx *gorm.DB) error {
 	return tx.Exec(`CREATE INDEX IF NOT EXISTS idx_rooms_record_batch ON rooms(map_set_id,record_batch_id) WHERE record_batch_id <> ''`).Error
 }
 
-// ensureRoomVnumColumns applies migrations 042 and 043 (see their SQL files)
-// adding only what is missing, to whichever of rooms and sessions exists.
+// ensureRoomVnumColumns applies migration 042 (see its SQL file) adding only
+// what is missing, to whichever of rooms and sessions exists.
 func ensureRoomVnumColumns(tx *gorm.DB) error {
 	type columnInfo struct {
 		Name string `gorm:"column:name"`
