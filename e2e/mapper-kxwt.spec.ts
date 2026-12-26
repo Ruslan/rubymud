@@ -29,10 +29,10 @@ test.afterEach(async ({}, testInfo) => {
   if (target) console.log(`E2E artifacts: ${target}`);
 });
 
-// One room as the server sends it with kxwt on.
+// One room as the server sends it with kxwt on, in answer to a command: the
+// frame, the room, the prompt values, the prompt that ends the answer.
 function room(frame: string[], name: string, desc: string, exits: string): string[] {
   return [
-    "\x1b[1m<70hp 60m 150mv>\x1b[0m",
     "",
     "kxwt_audio move/step",
     "kxwt_time 600 morning 10:00 am",
@@ -76,21 +76,33 @@ test("kxwt: hidden protocol lines, OBS by vnum, area zones, coordinates, a porta
   await page.locator("#connection-status").click();
   await expect(page.locator("#connection-status")).toHaveAttribute("data-state", "connected");
   await expect(lineWithText(page, GREETING)).toHaveCount(1);
-  // OBS probes each new room with `exits` (the reply carries no kxwt lines);
-  // the server's side answers it in the background, and the probes are left
-  // out of the commands the player is expected to have sent.
+  // The server's side answers every command in the order received, each
+  // answer ending with a prompt, as the real server does: OBS's `exits` probe
+  // (its reply carries no kxwt lines) by itself, every other command with
+  // the answer the test queued for it. The probes are left out of the
+  // commands the player is expected to have sent.
+  const PROMPT = "\x1b[1m<70hp 60m 150mv>\x1b[0m";
+  const answers: string[][] = [];
   let answered = 0;
   let probes = 0;
+  let busy = false;
   probeReplies = setInterval(() => {
+    if (busy) return;
+    busy = true;
     void live.receivedCommands(answered).then(async (rows) => {
       for (const row of rows) {
-        answered = Math.max(answered, row.sequence);
-        if (row.line !== "exits") continue;
-        probes += 1;
-        await live.pushLines("You can go the following directions:", "\x1b[1m<70hp 60m 150mv>\x1b[0m");
+        if (row.line === "exits") {
+          probes += 1;
+          await live.pushLines("You can go the following directions:", PROMPT);
+        } else {
+          const answer = answers.shift();
+          if (!answer) return; // the test has not queued it yet
+          await live.pushLines(...answer);
+        }
+        answered = row.sequence;
       }
-    }).catch(() => {});
-  }, 100);
+    }).catch(() => {}).finally(() => { busy = false; });
+  }, 50);
   let cursor = 0;
   const expectSent = async (...lines: string[]) => {
     let last = cursor;
@@ -104,9 +116,9 @@ test("kxwt: hidden protocol lines, OBS by vnum, area zones, coordinates, a porta
   };
 
   // The server announces kxwt; the format turns it on once.
+  answers.push(["kxwt_myname Tester", "kxwt_gold 0", "kxwt_position standing", "Client trigger mode enabled.", PROMPT]);
   await live.pushLines("kxwt_supported");
   await expectSent("set kxwt on");
-  await live.pushLines("kxwt_myname Tester", "kxwt_gold 0", "kxwt_position standing", "Client trigger mode enabled.");
   await expect(lineWithText(page, "Client trigger mode enabled.")).toHaveCount(1);
 
   const where = async () => {
@@ -119,7 +131,9 @@ test("kxwt: hidden protocol lines, OBS by vnum, area zones, coordinates, a porta
     const confidence = /Confidence: (\w+)/.exec(text)?.[1] ?? "";
     return pos ? `${confidence} ${JSON.parse(`"${pos[1]}"`)} ${pos[2]},${pos[3]}` : confidence;
   };
-  const send = async (command: string) => {
+  // The player types a command; the server answers it with `answer`.
+  const send = async (command: string, answer: string[]) => {
+    answers.push(answer);
     await page.locator("#input").fill(command);
     await page.locator("#input").press("Enter");
     await expectSent(command);
@@ -133,8 +147,7 @@ test("kxwt: hidden protocol lines, OBS by vnum, area zones, coordinates, a porta
   };
 
   // A look shows the room; the kxwt lines never reach the game window.
-  await send("look");
-  await live.pushLines(...room(jetty, "A tarred jetty", "Planks creak over grey water.", "north east"));
+  await send("look", room(jetty, "A tarred jetty", "Planks creak over grey water.", "north east"));
   await expect(lineWithText(page, "Planks creak over grey water.")).toHaveCount(1);
   await expect(lineWithText(page, "kxwt_")).toHaveCount(0);
 
@@ -145,27 +158,22 @@ test("kxwt: hidden protocol lines, OBS by vnum, area zones, coordinates, a porta
   await expectRoom(71002, ZONE, 0, 0);
 
   // Steps are placed by the game's coordinates: north (y+1) is up on the map.
-  await send("north");
-  await live.pushLines(...room(ropeWalk, "A rope walk", "Coils of rope lie in the sun.", "east south"));
+  await send("north", room(ropeWalk, "A rope walk", "Coils of rope lie in the sun.", "east south"));
   await expectRoom(71001, ZONE, -1, 0);
-  await send("east");
-  await live.pushLines(...room(netLoft, "A net loft", "Nets hang drying from the rafters.", "west"));
+  await send("east", room(netLoft, "A net loft", "Nets hang drying from the rafters.", "west"));
   await expectRoom(71003, ZONE, -1, 1);
 
   // A portal into a new area: a zone of its own and a portal with the command.
-  await send("enter oak");
-  await live.pushLines(...room(oak, "Inside a hollow oak", "Light filters through knotholes.", "down"));
+  await send("enter oak", room(oak, "Inside a hollow oak", "Light filters through knotholes.", "down"));
   await expectRoom(72010, OAK_ZONE, 0, 0);
   await expect.poll(() => live.query(`SELECT command FROM map_edges WHERE map_set_id=${activeSet()} AND kind='seam' AND target_zone='${OAK_ZONE}'`)).toEqual([{ command: "enter oak" }]);
 
   // A recall: back to the jetty, no passage.
-  await send("recall");
-  await live.pushLines(...room([...jetty, "kxwt_audio move/recall"], "A tarred jetty", "Planks creak over grey water.", "north east"));
+  await send("recall", room([...jetty, "kxwt_audio move/recall"], "A tarred jetty", "Planks creak over grey water.", "north east"));
   await expect.poll(where).toBe(`green ${ZONE} 0,0`);
 
   // Revisit with a changed line of description: green by vnum, no conflict.
-  await send("north");
-  await live.pushLines(...room(ropeWalk, "A rope walk", "Coils of rope lie in the rain.", "east south"));
+  await send("north", room(ropeWalk, "A rope walk", "Coils of rope lie in the rain.", "east south"));
   await expect.poll(where).toBe(`green ${ZONE} -1,0`);
   await expect(page.getByRole("dialog", { name: "Resolve mapper conflict" })).toHaveCount(0);
   await expect(obs).toHaveText("STOP OBS");
