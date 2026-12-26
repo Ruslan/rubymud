@@ -508,9 +508,9 @@ func joinNote(a, b string) string {
 
 // kxwtCorridorTx records the step src→dst in dir as an exact corridor, and
 // the way back only when dst prints it (a new room's exits are its block's):
-// a one-way step (a chute) gets no made-up reverse. An existing face is
-// replaced only when it is a derived grid face; one that already leads to dst
-// is kept as it is.
+// a one-way step (a chute) gets no made-up reverse corridor. An existing
+// face is replaced only when it is a derived grid face; one that already
+// leads to dst is kept as it is.
 func kxwtCorridorTx(tx *gorm.DB, mapSetID int64, src, dst EdgeCell, dir, command string) (bool, string, error) {
 	faceTo := func(cell EdgeCell, d string) (*MapEdge, error) {
 		var row MapEdge

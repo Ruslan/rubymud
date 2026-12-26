@@ -536,3 +536,31 @@ func TestFindPathPortalCommandEndingInDirectionIsSentVerbatim(t *testing.T) {
 		t.Errorf("SeamDir(climb up) = %q, want none", d)
 	}
 }
+
+// Two rooms without exit data are joined by the bare-adjacency fallback
+// (source "grid"); a portal of the first into the second wins the tie, since
+// no exits line of the source names that direction.
+func TestFindPathPortalBeatsBareAdjacencyOnTie(t *testing.T) {
+	rooms := []storage.Room{
+		mkRoom("Fern", 0, 0, 0, 1, "threshold", "moss", "", 0),
+		mkRoom("Fern", 0, 1, 0, 2, "burrow", "earth", "", 0),
+	}
+	derived := storage.DeriveEdges(1, rooms)
+	grid := false
+	for _, e := range derived {
+		if e.Kind == storage.EdgeKindGrid && e.Source == storage.EdgeSourceGrid && e.FromY == 0 && e.Dir == "E" {
+			grid = true
+		}
+	}
+	if !grid {
+		t.Fatalf("precondition: no bare-adjacency edge east: %+v", derived)
+	}
+	e := storage.MapEdge{MapSetID: 1, Kind: storage.EdgeKindSeam, Source: storage.EdgeSourceManual, Passable: true,
+		FromZone: "Fern", Command: "crawl burrow", TargetZone: "Fern", EdgeAttrs: storage.EdgeAttrs{Weight: 1}}
+	e.SetTo(&storage.EdgeCell{Zone: "Fern", X: 0, Y: 1})
+	res := BuildIndexWithEdges(1, rooms, append(derived, e)).
+		FindPath(Coord{"Fern", 0, 0, 0}, func(r *IndexRoom) bool { return r.Hint == "burrow" })
+	if !res.Reachable || len(res.Steps) != 1 || res.Steps[0].Command != "crawl burrow" || !res.Steps[0].Seam {
+		t.Fatalf("route = %+v, want the portal", res)
+	}
+}

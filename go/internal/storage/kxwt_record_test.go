@@ -154,10 +154,11 @@ func TestKxwtRecordFallsBackToTheStep(t *testing.T) {
 	}
 }
 
-// A step into a new room that prints no way back (a chute) records the step
-// only: a made-up reverse corridor would be offered before a portal back and
-// win the route with a direction the server refuses.
-func TestKxwtRecordNewRoomWithoutTheWayBackGetsNoReverse(t *testing.T) {
+// A step into a new room that prints no way back (a chute) records no
+// reverse corridor: the recorded passage is the step alone. (The grid face
+// back that derivation makes from the top room's own exits line is another
+// matter and is unchanged.)
+func TestKxwtRecordNewRoomWithoutTheWayBackGetsNoReverseCorridor(t *testing.T) {
 	store := newMapperTestStore(t)
 	setID, _ := store.CreateEmptyMapSet("aa")
 	kxwtRecord(t, store, setID, kxwtStep{vnum: 20, area: 2, areaName: "Chute", x: 0, y: 0, hint: "Chute top", desc: "A slick slope.", exits: "east"})

@@ -469,7 +469,7 @@ describe("map pane portal editor", () => {
       clickRoom({ ...source, se: [exact] });
       pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__seam-props")!.click();
       pane.root.querySelector<HTMLButtonElement>(".map-edge-menu__delete")!.click();
-      expect(confirm).toHaveBeenCalled();
+      expect(confirm).toHaveBeenCalledWith("Delete transition “enter” → Beta?");
       await vi.waitFor(() => expect(writes()).toHaveLength(1));
       expect(writes()[0]![1].method).toBe("DELETE");
       expect(lastWriteBody()).toEqual({

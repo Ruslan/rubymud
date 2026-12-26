@@ -3160,7 +3160,7 @@ export class MapPaneController {
     actions.appendChild(save);
     if (seam) {
       const remove = this.menuButton(this.i18n.t('deletePortal'), () => {
-        if (window.confirm(this.i18n.t('deletePortalConfirm'))) void this.deletePortal(room, seam);
+        if (window.confirm(this.i18n.t('deleteTransitionConfirm', { command: seam.command || this.i18n.t('transition'), zone: seam.zone }))) void this.deletePortal(room, seam);
       });
       remove.classList.add("map-edge-menu__delete");
       actions.appendChild(remove);
