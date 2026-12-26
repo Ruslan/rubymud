@@ -3,6 +3,7 @@ package session
 import (
 	"fmt"
 	"strings"
+	"time"
 	"testing"
 
 	"rubymud/go/internal/mapper"
@@ -230,11 +231,11 @@ func TestKxwtObsRecordsAreasCoordinatesPortalsAndRevisitsByVnum(t *testing.T) {
 	if _, err := s.StartMapRecording(); err != nil {
 		t.Fatalf("start on an empty set with kxwt: %v", err)
 	}
-	waitFor(t, s.kxwtTestIdle)
+	kxwtWait(t, s.kxwtTestIdle)
 	zone := "You are near the ferry landing"
 	want := func(cell mapper.Coord, vnum int64) {
 		t.Helper()
-		waitFor(t, s.kxwtTestIdle)
+		kxwtWait(t, s.kxwtTestIdle)
 		s.mapMu.Lock()
 		pos := s.mapTracker.Position()
 		room := s.mapTracker.Index().RoomByVnum(vnum)
@@ -356,7 +357,7 @@ func startKxwtObs(t *testing.T, s *Session) {
 	if _, err := s.StartMapRecording(); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, s.kxwtTestIdle)
+	kxwtWait(t, s.kxwtTestIdle)
 }
 
 // A step the server refuses in words the format does not know ends its
@@ -374,7 +375,7 @@ func TestKxwtRefusedStepDoesNotLeakIntoALaterMove(t *testing.T) {
 	s.kxwtTestSend("up")
 	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 801 1 1 0 0 1 0", "kxwt_rshort A stair head", "kxwt_area 8 Stairs", "kxwt_walkdir 4"},
 		"A stair head", "Wind moans through a slit.", "down"))
-	waitFor(t, s.kxwtTestIdle)
+	kxwtWait(t, s.kxwtTestIdle)
 	got := kxwtCorridors(t, store, s.mapTracker.Index().MapSetID)
 	if got["0,0 U"] != "0,0" || got["0,0 W"] != "" {
 		t.Fatalf("corridors %v: want the climb recorded as up, nothing west", got)
@@ -404,7 +405,7 @@ func TestKxwtPortalOnlyForATypedCommandInItsOwnResponse(t *testing.T) {
 	s.kxwtTestLines([]string{"You say 'hello'", "", kxwtPrompt})
 	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 900 1 1 50 50 0 0", "kxwt_rshort A summoning circle", "kxwt_area 9 Circle"},
 		"A summoning circle", "Chalk lines glow faintly.", "east"))
-	waitFor(t, s.kxwtTestIdle)
+	kxwtWait(t, s.kxwtTestIdle)
 	if p := portals(); len(p) != 0 {
 		t.Fatalf("a summon recorded portals %v", p)
 	}
@@ -412,7 +413,7 @@ func TestKxwtPortalOnlyForATypedCommandInItsOwnResponse(t *testing.T) {
 	s.kxwtTestSendTrigger("enter circle")
 	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 901 1 1 51 50 0 0", "kxwt_rshort Beyond the circle", "kxwt_area 9 Circle"},
 		"Beyond the circle", "Ash drifts on a still wind.", "west"))
-	waitFor(t, s.kxwtTestIdle)
+	kxwtWait(t, s.kxwtTestIdle)
 	if p := portals(); len(p) != 0 {
 		t.Fatalf("a trigger's command recorded portals %v", p)
 	}
@@ -423,7 +424,7 @@ func TestKxwtPortalOnlyForATypedCommandInItsOwnResponse(t *testing.T) {
 		"Under the arch", "Vines hang from old stone.", "east"))
 	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 903 1 1 71 70 0 0", "kxwt_rshort A vine tunnel", "kxwt_area 9 Circle", "kxwt_walkdir 1"},
 		"A vine tunnel", "Leaves brush your face.", "west"))
-	waitFor(t, s.kxwtTestIdle)
+	kxwtWait(t, s.kxwtTestIdle)
 	if p := portals(); len(p) != 1 || p[0] != "enter arch" {
 		t.Fatalf("typed-ahead portals %v, want [enter arch]", p)
 	}
@@ -450,7 +451,7 @@ func TestKxwtFramelessBlockDoesNotMoveThePosition(t *testing.T) {
 	if room, _ := s.LastRoomEvent(); room.Hint != "A stair foot" || room.Kxwt == nil {
 		t.Fatalf("live room became %+v", room)
 	}
-	waitFor(t, s.kxwtTestIdle)
+	kxwtWait(t, s.kxwtTestIdle)
 	if n := len(s.mapTracker.Index().Rooms()); n != 1 {
 		t.Fatalf("rooms = %d, want 1", n)
 	}
@@ -465,7 +466,7 @@ func TestKxwtObsPlacesLargeTilesOneCellPerStep(t *testing.T) {
 	if _, err := s.StartMapRecording(); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, s.kxwtTestIdle)
+	kxwtWait(t, s.kxwtTestIdle)
 	s.kxwtTestSend("east")
 	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 200 8 8 -3000 16 0 0", "kxwt_rshort Stubble field", "kxwt_area 20 Open fields", "kxwt_walkdir 1"},
 		"Stubble field", "Cut stalks crunch underfoot.", "east west"))
@@ -475,11 +476,17 @@ func TestKxwtObsPlacesLargeTilesOneCellPerStep(t *testing.T) {
 	s.kxwtTestSend("north")
 	s.kxwtTestLines(aaKxwtRoom([]string{"kxwt_rvnum 202 8 8 -2992 24 0 0", "kxwt_rshort Hay meadow", "kxwt_area 20 Open fields", "kxwt_walkdir 0"},
 		"Hay meadow", "Hay stands in ricks.", "south"))
-	waitFor(t, s.kxwtTestIdle)
+	kxwtWait(t, s.kxwtTestIdle)
 	idx := s.mapTracker.Index()
 	for vnum, want := range map[int64]mapper.Coord{200: {Zone: "Open fields"}, 201: {Zone: "Open fields", Y: 1}, 202: {Zone: "Open fields", X: -1, Y: 1}} {
 		if r := idx.RoomByVnum(vnum); r == nil || r.Coord != want {
 			t.Fatalf("vnum %d at %+v, want %+v", vnum, r, want)
 		}
 	}
+}
+
+// kxwtWait waits for the kxwt record worker; generous for -race runs.
+func kxwtWait(t *testing.T, cond func() bool) {
+	t.Helper()
+	waitForWithin(t, 10*time.Second, cond)
 }
