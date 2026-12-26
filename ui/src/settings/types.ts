@@ -148,6 +148,8 @@ export interface Session {
   timezone: string;
   tz_follow: number;
   mccp_enabled: number;
+  /** 1 shows the server's kxwt protocol lines in the game output; 0 (default) hides them. */
+  show_kxwt?: number;
   mccp_active?: boolean;
   mccp_compressed_bytes?: number;
   mccp_decompressed_bytes?: number;
@@ -271,6 +273,18 @@ export interface MapperSpec {
   // spec stored before the field existed has no key and keeps the legacy rule;
   // an explicit [] recognizes no refusals. See mapper.ProfileSpec.Refusals.
   refusals?: string[];
+  /** Alter Aeon's out-of-band kxwt protocol: room identity by vnum, zones by area. */
+  kxwt?: MapperSpecKxwt;
+}
+
+export interface MapperSpecKxwt {
+  enabled: boolean;
+  /** Send enable_command once per connection when the server says kxwt_supported. */
+  auto_enable?: boolean;
+  /** Empty means "set kxwt on". */
+  enable_command?: string;
+  /** First words of commands that relocate without a passage (recall): no portal edge. */
+  teleport_commands?: string[];
 }
 
 // MapperProfile is one entry of GET /api/mapper-profiles — a room format the

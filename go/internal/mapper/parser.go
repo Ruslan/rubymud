@@ -28,6 +28,10 @@ type RoomEvent struct {
 	// chatter the heuristics did not recognise), so the tracker follows it as
 	// usual but nothing records it into the map.
 	NoColumn bool `json:"no_column,omitempty"`
+	// Kxwt is the server's kxwt frame for this room (vnum, area,
+	// coordinates), attached by the session when the format reads kxwt and the
+	// frame arrived before the block. Detectors never set it.
+	Kxwt *KxwtRoom `json:"kxwt,omitempty"`
 }
 
 // Recordable reports whether the block may be written into the map as a

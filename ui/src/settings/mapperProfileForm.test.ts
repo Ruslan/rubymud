@@ -305,6 +305,17 @@ describe('mapper profile form <-> spec', () => {
     expect(off.header).not.toHaveProperty('skip');
   });
 
+  it('round-trips kxwt and omits it when everything is off', () => {
+    const spec: MapperSpec = { ...rmudSpec, kxwt: { enabled: true, auto_enable: true, teleport_commands: ['recall', 'homeward'] } };
+    const form = specToForm(spec);
+    expect(form.kxwt_enabled).toBe(true);
+    expect(form.kxwt_teleport_commands).toBe('recall homeward');
+    expect(formToSpec(form).kxwt).toEqual({ enabled: true, auto_enable: true, teleport_commands: ['recall', 'homeward'] });
+    expect(formToSpec({ ...form, kxwt_enabled: false, kxwt_auto_enable: false, kxwt_teleport_commands: '' })).not.toHaveProperty('kxwt');
+    expect(formToSpec(specToForm(rmudSpec))).not.toHaveProperty('kxwt');
+    expect(formToSpec({ ...form, kxwt_enable_command: ' set kxwt on ' }).kxwt?.enable_command).toBe('set kxwt on');
+  });
+
   it('round-trips known_tokens and omits it when off', () => {
     const spec: MapperSpec = { ...rmudSpec, exits: { ...rmudSpec.exits, known_tokens: true } };
     const form = specToForm(spec);

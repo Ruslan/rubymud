@@ -303,6 +303,7 @@
                 <label>{i18n.t('port')} <input type="number" bind:value={editingSessionDraft.mud_port} aria-label={i18n.t('mudPortAria')} /></label>
                 <label class="inline-field-wide">{i18n.t('initialCommands')} <textarea bind:value={editingSessionDraft.initial_commands} rows="3" aria-label={i18n.t('initialCommandsAria')}></textarea></label>
                 <label class="checkbox-label inline-checkbox"><input type="checkbox" checked={editingSessionDraft.mccp_enabled === 1} on:change={(e) => editingSessionDraft = { ...editingSessionDraft, mccp_enabled: (e.currentTarget as HTMLInputElement).checked ? 1 : 0 }} /> {i18n.t('enableMccp')}</label>
+                <label class="checkbox-label inline-checkbox"><input type="checkbox" checked={editingSessionDraft.show_kxwt === 1} on:change={(e) => editingSessionDraft = { ...editingSessionDraft, show_kxwt: (e.currentTarget as HTMLInputElement).checked ? 1 : 0 }} /> {i18n.t('showKxwt')}</label>
                 <label>{i18n.t('ansiTheme')}
                   <select bind:value={editingSessionDraft.ansi_theme} aria-label={i18n.t('ansiTheme')}>
                       <option value="classic">{i18n.t('themeClassic')}</option>

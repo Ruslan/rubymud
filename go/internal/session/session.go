@@ -125,6 +125,15 @@ type Session struct {
 	// syncFormatRulesLocked), readable without mapMu by the command path; nil
 	// means the default vocabulary.
 	mapMoves             atomic.Pointer[mapper.MoveTable]
+	// kxwt (kxwt.go): the format's opt-in (mapMu), lock-free mirrors for the
+	// line path, the frame being assembled, the commands a frame may answer.
+	mapKxwt        *mapper.KxwtConfig
+	kxwtOn         atomic.Bool
+	kxwtShow       atomic.Bool
+	kxwtFrames     mapper.KxwtFrames
+	kxwtEnableSent bool
+	kxwtCmds       []kxwtCommand
+	kxwtLastVnum   int64
 	mapDetectorFellBack  bool
 	mapDetectorDisabled  bool
 	mapTracker           *mapper.Tracker

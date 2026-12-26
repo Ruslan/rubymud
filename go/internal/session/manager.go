@@ -293,6 +293,7 @@ func (m *Manager) Connect(id int64) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	sess.SetShowKxwt(record.ShowKxwt != 0)
 	// Build the mapper tracker index from the session's active map set (off the
 	// hot path; degrades to an empty tracker if no/dangling set).
 	sess.LoadActiveMapSet()
@@ -370,6 +371,7 @@ func (m *Manager) UpdateSession(record storage.SessionRecord) error {
 	// mirroring the follow/pin sync on the WS-connect path.
 	if sess, ok := m.GetSession(record.ID); ok {
 		sess.SetTimezoneLocation(storage.LoadLocationOrUTC(storage.NormalizeTimezone(record.Timezone)))
+		sess.SetShowKxwt(record.ShowKxwt != 0)
 	}
 	return nil
 }

@@ -127,19 +127,19 @@ func TestIgnoreLinesDropDescriptionLines(t *testing.T) {
 func TestAlterAeonExitsWithSpecialWordsAndDoors(t *testing.T) {
 	p := BuiltinAlterAeon()
 	for line, want := range map[string]string{
-		"[Exits: north west tree ]":                      "north west tree",
-		"[Exits: north south west ] [Doors: east ]":      "north south west (east)",
-		"[Exits: none ] [Doors: north up ]":              "(north) (up)",
-		"[Exits: east ]  [Doors: south ]":                "east (south)",
-		"[Exits: north (west) ]":                         "north (west)",
-		"[Exits: north statue ] [Doors: west ]":          "north statue (west)",
-		"[Exits: southeast hole ladder ]":                "southeast hole ladder",
-		"[Exits: <directions> ]":                         "",
-		"[Exits: north and south ]":                      "",
-		"[Exits: what you make of them ]":                "",
-		"[Exits: north ] and some more text":             "",
-		"[Exits: north ] [Doors: <directions> ]":         "",
-		"[Exits: tree ]":                                 "tree",
+		"[Exits: north west tree ]":                     "north west tree",
+		"[Exits: north south west ] [Doors: east ]":     "north south west (east)",
+		"[Exits: none ] [Doors: north up ]":             "(north) (up)",
+		"[Exits: east ]  [Doors: south ]":               "east (south)",
+		"[Exits: north (west) ]":                        "north (west)",
+		"[Exits: north statue ] [Doors: west ]":         "north statue (west)",
+		"[Exits: southeast hole ladder ]":               "southeast hole ladder",
+		"[Exits: <directions> ]":                        "",
+		"[Exits: north and south ]":                     "",
+		"[Exits: what you make of them ]":               "",
+		"[Exits: north ] and some more text":            "",
+		"[Exits: north ] [Doors: <directions> ]":        "",
+		"[Exits: tree ]":                                "tree",
 		"[Exits: north ] [Doors: east ] [Doors: west ]": "",
 	} {
 		inner, ok := p.ParseExits(line)

@@ -459,6 +459,7 @@ func (s *Session) noteMapCommandSent(command string) {
 	} else {
 		s.mapTracker.NoteCommand()
 	}
+	s.noteKxwtCommandLocked(command, look)
 	s.mapMu.Unlock()
 	if panicked != nil {
 		s.recoverFromDetectorPanic(panicked)

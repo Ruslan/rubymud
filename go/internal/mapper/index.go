@@ -347,10 +347,10 @@ func buildRoomIndex(mapSetID int64, rooms []storage.Room) *Index {
 // KxwtCoords is the area and position the server reported for a room
 // (storage.Room.KxArea, KxX…); HasPos is false when it reported none.
 type KxwtCoords struct {
-	Area          int64
-	X, Y, Z       int
-	Plane         int
-	HasPos        bool
+	Area    int64
+	X, Y, Z int
+	Plane   int
+	HasPos  bool
 }
 
 func kxwtCoordsOf(r *storage.Room) *KxwtCoords {

@@ -30,7 +30,12 @@ type ReplayResult struct {
 func ReplayProfile(profile Profile, lines []ReplayLine, sampleLimit int) ReplayResult {
 	result := ReplayResult{ScannedLines: len(lines), Samples: make([]ReplaySample, 0, sampleLimit)}
 	detector := NewSpecDetector(profile, DetectorInfo{})
+	kxwt := profile.Kxwt() != nil
 	for _, line := range lines {
+		if kxwt && IsKxwtLine(line.Plain) {
+			// The live session keeps protocol lines from the detector too.
+			continue
+		}
 		if profile.LooksLikeExits(strings.TrimSpace(strings.TrimRight(line.Plain, "\r"))) {
 			result.CandidateLines++
 		}

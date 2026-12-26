@@ -145,6 +145,10 @@ func (s *Session) processLine(line string) {
 
 	plainText := stripANSI(processed)
 	parseDuration = time.Since(phaseStartedAt)
+	// A kxwt protocol line (on a format that reads kxwt) is stored and seen by
+	// triggers like any line, but the game window shows it only when the
+	// session asks to (kxwt.go).
+	kxwtHidden := s.kxwtHidden(plainText)
 
 	// Mapper room-block detector. Off the DB/critical path: it consumes
 	// the already-stripped plainText (no second ANSI strip), a cheap prefix guard
@@ -195,6 +199,11 @@ func (s *Session) processLine(line string) {
 	if luaOut.Gag {
 		overlays = append(overlays, luaGagOverlay(luaOut))
 	}
+	if kxwtHidden {
+		overlays = append(overlays, kxwtHiddenOverlay())
+	}
+	// hidden: the line is stored but not shown (a Lua gag, a hidden kxwt line).
+	hidden := luaOut.Gag || kxwtHidden
 	vmSubsDuration += time.Since(phaseStartedAt)
 
 	dbStartedAt := time.Now()
@@ -207,7 +216,7 @@ func (s *Session) processLine(line string) {
 		log.Printf("append log entry failed, line shown unstored: %v", err)
 		s.recordLua(luaOut, plainText)
 		unstored := storage.LogEntry{Buffer: routing.TargetBuffer, RawText: processed, PlainText: plainText, DisplayRaw: displayRaw, DisplayPlain: displayPlain, Overlays: overlays}
-		if !luaOut.Gag {
+		if !hidden {
 			s.broadcastEntryWithTextAt(unstored, s.renderHighlightedForBuffer(routing.TargetBuffer, displayRaw, processed), lineStartedAt)
 		}
 		s.finishLineLatency("append_error", len(line), mudRTT, parseDuration, vmGagDuration, vmTriggersDuration, vmSubsDuration, dbMainDuration, dbExtraDuration, effectsDuration, highlightDuration, wsQueueDuration, time.Since(lineStartedAt))
@@ -247,19 +256,19 @@ func (s *Session) processLine(line string) {
 
 	phaseStartedAt = time.Now()
 	highlighted := ""
-	if !luaOut.Gag {
+	if !hidden {
 		highlighted = s.renderHighlightedForBuffer(routing.TargetBuffer, displayRaw, processed)
 	}
 	highlightDuration += time.Since(phaseStartedAt)
 
 	phaseStartedAt = time.Now()
-	if !luaOut.Gag {
+	if !hidden {
 		s.broadcastEntryWithTextAt(entry, highlighted, lineStartedAt)
 	}
 	wsQueueDuration += time.Since(phaseStartedAt)
 
 	for _, copyBuffer := range routing.CopyBuffers {
-		if luaOut.Gag {
+		if hidden {
 			break
 		}
 		dbStartedAt := time.Now()

@@ -123,6 +123,7 @@ func (s *Session) LoadActiveMapSetUnlocked() {
 //
 // Caller holds mapMu; both s.mapDetector and the tracker's index are read under it.
 func (s *Session) syncFormatRulesLocked() {
+	s.syncKxwtLocked()
 	moves := detectorMoves(s.mapDetector)
 	s.mapMoves.Store(moves)
 	if s.vm != nil {
@@ -578,6 +579,22 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 	recordingConflict := false
 
 	s.mapMu.Lock()
+	if s.mapKxwt != nil && mapper.IsKxwtLine(plainText) {
+		// A protocol line: never room text, never a scan reply line. It only
+		// feeds the frame the next room block is identified by (kxwt.go).
+		enable := s.observeKxwtLineLocked(plainText)
+		s.mapMu.Unlock()
+		if enable != "" {
+			s.queueKxwtEnable(enable)
+		}
+		return
+	}
+	var kxwtOrphan *mapper.KxwtRoom
+	if s.mapKxwt != nil && s.kxwtFrames.Pending() && detectorBoundary(s.mapDetector, plainText) {
+		// The block the frame announced never completed (a room the format
+		// could not read). The frame still says where the player is.
+		kxwtOrphan = s.kxwtFrames.Take()
+	}
 	s.noteMapAutorecordBoundaryLocked(plainText)
 	scanAfterBoundary = s.takeMapScanAfterRoomBoundaryLocked(plainText)
 	line := mapper.Line{Stripped: plainText, Raw: raw}
@@ -678,9 +695,17 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 		return
 	}
 	if !ok {
+		if kxwtOrphan != nil {
+			if msg, moved := s.locateKxwtOrphanLocked(kxwtOrphan); moved {
+				toBroadcast = append(toBroadcast, msg)
+			}
+		}
 		s.mapMu.Unlock()
 		s.broadcastAll(toBroadcast)
 		return
+	}
+	if s.mapKxwt != nil {
+		s.attachKxwtFrameLocked(&ev)
 	}
 
 	// Retain the live room so a human "record this room" write can reuse the

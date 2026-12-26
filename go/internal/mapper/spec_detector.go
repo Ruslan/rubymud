@@ -98,6 +98,9 @@ func (d *SpecDetector) IsLookCommand(command string) bool { return d.acc.IsLookC
 // server probe contract.
 func (d *SpecDetector) ScanConfig() (ScanConfig, bool) { return d.acc.Profile().Scan() }
 
+// KxwtConfig implements KxwtProvider from ProfileSpec.Kxwt.
+func (d *SpecDetector) KxwtConfig() *KxwtConfig { p := d.acc.Profile(); return p.Kxwt() }
+
 // ConformanceCases / FillerLine implement Conformer.
 func (d *SpecDetector) ConformanceCases() []ConformanceCase { return d.cases }
 func (d *SpecDetector) FillerLine() Line                    { return d.filler }

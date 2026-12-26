@@ -545,6 +545,10 @@ func AlterAeonSpec() ProfileSpec {
 			`^You are too exhausted\.$`,
 			`^You need a boat to go there\.$`,
 		),
+		// The server's kxwt protocol, turned on at login: room identity by vnum,
+		// zones by area, placement by the game's coordinates. A recall is a
+		// teleport, not a passage.
+		Kxwt: &KxwtSpec{Enabled: true, AutoEnable: true, TeleportCommands: []string{"recall"}},
 	}
 }
 

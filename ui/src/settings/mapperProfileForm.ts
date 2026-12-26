@@ -114,6 +114,12 @@ export interface MapperProfileForm {
   // the key absent rather than turning it into an empty list, which would
   // silently switch refusal detection off on the next save.
   refusals_legacy: boolean;
+  // kxwt (Alter Aeon's out-of-band protocol); all off = the field is absent.
+  kxwt_enabled: boolean;
+  kxwt_auto_enable: boolean;
+  kxwt_enable_command: string;
+  // Teleport command words separated by spaces.
+  kxwt_teleport_commands: string;
 }
 
 // LEGACY_REFUSAL_PATTERNS are the regex equivalents of the backend's legacy
@@ -207,6 +213,10 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     // A new format states its own list; empty means it recognizes no refusals.
     refusals: '',
     refusals_legacy: false,
+    kxwt_enabled: false,
+    kxwt_auto_enable: false,
+    kxwt_enable_command: '',
+    kxwt_teleport_commands: '',
   };
 }
 
@@ -285,6 +295,10 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     refusals: (spec.refusals ?? []).join('\n'),
     // `null` is read as absent by the backend too.
     refusals_legacy: spec.refusals == null,
+    kxwt_enabled: spec.kxwt?.enabled === true,
+    kxwt_auto_enable: spec.kxwt?.auto_enable === true,
+    kxwt_enable_command: spec.kxwt?.enable_command ?? '',
+    kxwt_teleport_commands: (spec.kxwt?.teleport_commands ?? []).join(' '),
   };
 }
 
@@ -402,6 +416,15 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
   // "legacy rule" — so the key is emitted for every non-legacy form, even empty.
   // Lines are trimmed; the backend rejects edge whitespace in a pattern, and a
   // significant edge space is written as \s or [ ].
+  // kxwt: omitempty like Go, but a disabled block with other fields set is
+  // kept so turning it off does not lose what was typed.
+  const teleports = words(form.kxwt_teleport_commands);
+  if (form.kxwt_enabled || form.kxwt_auto_enable || form.kxwt_enable_command.trim() !== '' || teleports.length > 0) {
+    spec.kxwt = { enabled: form.kxwt_enabled };
+    if (form.kxwt_auto_enable) spec.kxwt.auto_enable = true;
+    if (form.kxwt_enable_command.trim() !== '') spec.kxwt.enable_command = form.kxwt_enable_command.trim();
+    if (teleports.length > 0) spec.kxwt.teleport_commands = teleports;
+  }
   if (!form.refusals_legacy) {
     spec.refusals = form.refusals
       .split(/\r?\n/)

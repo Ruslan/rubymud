@@ -98,7 +98,7 @@ describe('settings mapper i18n catalog', () => {
     const rawValues: Readonly<Record<string, readonly string[]>> = {
       'MapperProfilesSection.svelte': [
         '[ Exits:', '^\\[ Exits:\\s*(.*?)\\s*\\]$', 'ansi_delimited', 'fixed_width',
-        'last_before_stripped', 'min_run', 'none', 'open door {dir_en}', 'rmud',
+        'last_before_stripped', 'min_run', 'none', 'open door {dir_en}', 'recall', 'rmud', 'set kxwt on',
         '{dir}', '{dir_en}', 'откр две {dir}',
       ],
       'SessionsSection.svelte': ['~map'],

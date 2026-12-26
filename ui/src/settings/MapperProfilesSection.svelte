@@ -360,6 +360,29 @@
         {/each}
       </div>
 
+      <h4 class="group-title">{i18n.t('kxwtHeading')}</h4>
+      <p class="section-note">{i18n.t('kxwtHelp')}</p>
+      <div class="form-row">
+        <label class="checkbox-label">
+          <input type="checkbox" bind:checked={mapperForm.kxwt_enabled} on:change={validateMapperProfileDraft} />
+          {i18n.t('kxwtEnabled')}
+        </label>
+        <label class="checkbox-label">
+          <input type="checkbox" bind:checked={mapperForm.kxwt_auto_enable} on:change={validateMapperProfileDraft} />
+          {i18n.t('kxwtAutoEnable')}
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="field">
+          {i18n.t('kxwtEnableCommand')}
+          <input type="text" bind:value={mapperForm.kxwt_enable_command} on:blur={validateMapperProfileDraft} placeholder="set kxwt on" aria-label={i18n.t('kxwtEnableCommand')} />
+        </label>
+        <label class="field wide">
+          {i18n.t('kxwtTeleports')}
+          <input type="text" bind:value={mapperForm.kxwt_teleport_commands} on:blur={validateMapperProfileDraft} placeholder="recall" aria-label={i18n.t('kxwtTeleports')} />
+        </label>
+      </div>
+
       <h4 class="group-title">{i18n.t('refusalsHeading')}</h4>
       <p class="section-note">{i18n.t('refusalsHelp')}</p>
       <div class="form-row">

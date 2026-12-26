@@ -404,6 +404,11 @@ type ProfileSpec struct {
 	//   - present, including `[]`: used as-is. An empty list means "this format
 	//     describes no refusals".
 	Refusals *[]string `json:"refusals,omitempty"`
+	// Kxwt opts this format into Alter Aeon's out-of-band kxwt protocol (see
+	// kxwt.go): room identity by the server's room number, recording zones by
+	// its area and placement by its coordinates. Absent (every other format)
+	// changes nothing.
+	Kxwt *KxwtSpec `json:"kxwt,omitempty"`
 }
 
 // legacyRefusalPhrases is the refusal rule every profile had before
@@ -496,6 +501,7 @@ func (s ProfileSpec) clone() ProfileSpec {
 		// Explicitly non-nil even when empty: `[]` and absent mean different things.
 		out.Refusals = refusalList(*s.Refusals...)
 	}
+	out.Kxwt = s.Kxwt.clone()
 	return out
 }
 
@@ -540,8 +546,8 @@ type Profile struct {
 	parenAsides bool
 	// headerSkipREs are HeaderSpec.Skip, compiled once.
 	headerSkipREs []*regexp.Regexp
-	scan         *ScanConfig
-	obscured     []string
+	scan          *ScanConfig
+	obscured      []string
 	// looks holds LookCommands lowercased; nil when the format names none.
 	looks map[string]bool
 	// moves is the compiled MoveCommands, defaultMoves when the spec has none.
@@ -555,6 +561,8 @@ type Profile struct {
 	refusalREs []*regexp.Regexp
 	// legacyRefusals: the spec has no refusals field; apply legacyRefusal.
 	legacyRefusals bool
+	// kxwt is the compiled ProfileSpec.Kxwt, nil unless enabled.
+	kxwt *KxwtConfig
 }
 
 // ScanConfig is the validated, bounded scan contract exposed to the session.
@@ -895,6 +903,10 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		return fail("%w", err)
 	}
 	p.parenAsides = spec.Block.ParenAsides
+	if err := validateKxwtSpec(spec.Kxwt); err != nil {
+		return fail("%w", err)
+	}
+	p.kxwt = compileKxwt(spec.Kxwt)
 
 	// Exact phrases only. This is intentionally not regex-driven: an obscured
 	// room is a safety boundary, so a broad user expression must not suppress
