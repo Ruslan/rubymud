@@ -2669,6 +2669,52 @@ body {
   pointer-events: none;
 }
 
+/* Lost on a map set with zones: a banner at the bottom, so the map stays
+   clickable (an empty cell's menu offers «Record the live room here»). */
+.map-pane__lost {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #3b4261;
+  border-radius: 6px;
+  background: rgba(22, 22, 30, 0.92);
+  color: #a9b1d6;
+  font-size: 13px;
+}
+
+.map-pane__lost[hidden] {
+  display: none;
+}
+
+.map-pane__lost p {
+  margin: 0;
+  flex: 1 1 100%;
+}
+
+.map-pane__lost-zone {
+  width: min(16em, 60%);
+  padding: 4px 8px;
+  border: 1px solid #3b4261;
+  border-radius: 6px;
+  background: #16161e;
+  color: #c0caf5;
+}
+
+.map-pane__lost-button {
+  padding: 4px 12px;
+  border: 1px solid #3b4261;
+  border-radius: 6px;
+  background: #1f2335;
+  color: #c0caf5;
+  cursor: pointer;
+}
+
 .map-pane__start[hidden] {
   display: none;
 }

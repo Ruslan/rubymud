@@ -317,6 +317,12 @@ export class MapPaneController {
   private startStateText: HTMLElement;
   private startZoneInput: HTMLInputElement;
   private startButton: HTMLButtonElement;
+  // Lost on a map set that has zones (a portal into an unmapped area): start a
+  // new zone with the live room. See refreshLostPanel.
+  private lostState: HTMLFormElement;
+  private lostStateText: HTMLElement;
+  private lostZoneInput: HTMLInputElement;
+  private lostButton: HTMLButtonElement;
   private newExitText: HTMLElement;
   private newExitIcon: HTMLElement;
   private statusText: HTMLElement;
@@ -633,9 +639,26 @@ export class MapPaneController {
       void this.startMappingHere();
     });
     this.startState.append(this.startStateText, this.startZoneInput, this.startButton);
+    this.lostState = document.createElement("form");
+    this.lostState.className = "map-pane__lost";
+    this.lostState.hidden = true;
+    this.lostStateText = document.createElement("p");
+    this.lostZoneInput = document.createElement("input");
+    this.lostZoneInput.type = "text";
+    this.lostZoneInput.maxLength = 256;
+    this.lostZoneInput.className = "map-pane__lost-zone";
+    this.lostButton = document.createElement("button");
+    this.lostButton.type = "submit";
+    this.lostButton.className = "map-pane__lost-button";
+    this.lostState.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.newZoneHere();
+    });
+    this.lostState.append(this.lostStateText, this.lostZoneInput, this.lostButton);
     this.localizeEmptyState();
     stage.appendChild(this.emptyState);
     stage.appendChild(this.startState);
+    stage.appendChild(this.lostState);
 
     this.root.appendChild(stage);
 
@@ -859,6 +882,10 @@ export class MapPaneController {
     this.startZoneInput.setAttribute("aria-label", this.i18n.t('startZoneAria'));
     if (!this.startZoneInput.value) this.startZoneInput.value = this.i18n.t('startZoneDefault');
     this.startButton.textContent = this.i18n.t('startMapping');
+    this.lostZoneInput.setAttribute("aria-label", this.i18n.t('newZoneAria'));
+    if (!this.lostZoneInput.value) this.lostZoneInput.value = this.i18n.t('newZoneDefault');
+    this.lostButton.textContent = this.i18n.t('newZoneHere');
+    this.refreshLostPanel();
   }
 
   // With no active map set, tell a player who has no maps at all how to get
@@ -1910,7 +1937,67 @@ export class MapPaneController {
   // Recompute the candidate (ghost) cell from the current position + the rooms
   // loaded for the displayed zone. Called after every position/zone/live-room
   // change; setGhost no-ops when nothing actually changed.
+  // positionLostWithLiveRoom: the tracker has no trustworthy position (invalid or
+  // red) while the parser holds a recordable live room — the case a portal into
+  // an unmapped area leaves on a map set that already has zones.
+  private positionLostWithLiveRoom(): boolean {
+    const pos = this.lastPosition;
+    const live = this.liveRoom;
+    return (!pos || !pos.valid || pos.confidence === "red") &&
+      !!live && !!live.hint && !live.brief && !live.noColumn;
+  }
+
+  private refreshLostPanel(): void {
+    if (!this.lostState) return;
+    const show = this.config.sessionID != null && this.mapSetID != null &&
+      this.zoneNames.length > 0 && this.positionLostWithLiveRoom() &&
+      this.recordingState.mode !== "conflict";
+    if (show) {
+      const text = this.i18n.t('lostHere', { room: this.liveRoom?.hint ?? "" });
+      if (this.lostStateText.textContent !== text) this.lostStateText.textContent = text;
+    }
+    this.lostState.hidden = !show;
+  }
+
+  // anchorAndRecord puts the player on an unmapped cell they chose and records
+  // the live room there: the same two steps as «Я здесь» on that cell followed by
+  // «Записать комнату», for a position the tracker lost.
+  private async anchorAndRecord(cell: { z: string; x: number; y: number; l: number }): Promise<boolean> {
+    if (this.config.sessionID == null) return false;
+    const res = await fetchWithToken(`/api/sessions/${this.config.sessionID}/map-anchor`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ zone: cell.z, x: cell.x, y: cell.y, l: cell.l }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data: { ok?: boolean; reason?: string } = await res.json();
+    if (!data.ok) throw new Error(data.reason ?? "?");
+    await this.recordRoom(cell);
+    return true;
+  }
+
+  private async newZoneHere(): Promise<void> {
+    const { value: zone, error } = canonicalZoneName(this.lostZoneInput.value, this.i18n);
+    if (error) {
+      this.setStatus(this.i18n.t('newZoneFailed', { error }));
+      return;
+    }
+    if (this.zoneNames.includes(zone)) {
+      this.setStatus(this.i18n.t('newZoneExists', { zone }), { sticky: true });
+      return;
+    }
+    this.lostButton.disabled = true;
+    try {
+      if (await this.anchorAndRecord({ z: zone, x: 0, y: 0, l: 0 })) this.lostState.hidden = true;
+    } catch (err) {
+      this.setStatus(this.i18n.t('newZoneFailed', { error: err instanceof Error ? err.message : String(err) }), { sticky: true });
+    } finally {
+      this.lostButton.disabled = false;
+    }
+  }
+
   private refreshGhost(): void {
+    this.refreshLostPanel();
     this.renderer.setGhost(this.ghostForState());
     // The new-exit highlight reads the same position + cached zone rooms.
     this.refreshNewExit();
@@ -2268,6 +2355,18 @@ export class MapPaneController {
         box.textContent = lines.join("\n");
         menu.appendChild(box);
       }
+    }
+    // Lost (a portal into an unmapped area): an empty cell of a zone may be
+    // where the live room belongs. Anchor there and record it in one action.
+    if (emptyCell && this.positionLostWithLiveRoom()) {
+      const here = this.menuButton(this.i18n.t('recordLiveHere'), () => {
+        this.closeCellMenu();
+        void this.anchorAndRecord(cell).catch((err) =>
+          this.setStatus(this.i18n.t('recordError', { error: err instanceof Error ? err.message : String(err) }), { sticky: true }));
+      });
+      here.classList.add("map-cell-menu__record-here");
+      here.title = this.i18n.t('recordLiveHereTitle', { room: this.liveRoom?.hint ?? "" });
+      menu.appendChild(here);
     }
     // An empty neighbour is not where the player stands: nothing to record.
     if (!emptyCell) {
