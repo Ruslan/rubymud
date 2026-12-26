@@ -898,7 +898,7 @@ func (s *Server) mcpListTools() any {
 			},
 			map[string]any{
 				"name":        "mud_room_delete",
-				"description": "Delete the room at the cell {zone,x,y,l} of the session's ACTIVE map set. Topology write — forks a frozen set (forked_to reported). The cell's room_annotations / room_images are left dangling (the annotation overlay is keyed by logical coord and outlives the room). Reversible with mud_map_undo (recreates the room with all fields, exits, and fingerprint intact). Soft-fails (isError) with no active set or no room at the cell. An omitted session_id defaults to the first session.",
+				"description": "Delete the room at the cell {zone,x,y,l} of the session's ACTIVE map set, together with every passage leaving or arriving at it (grid faces, exact corridors, portals); the result says how many. leaf_only=true refuses a room with more than one mapped neighbour instead (the map pane's former behaviour). Topology write — forks a frozen set (forked_to reported). The cell's room_annotations / room_images are left dangling (the annotation overlay is keyed by logical coord and outlives the room). Reversible with mud_map_undo (recreates the room and its passages with all fields, exits, and fingerprint intact). Soft-fails (isError) with no active set or no room at the cell. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -907,6 +907,7 @@ func (s *Server) mcpListTools() any {
 						"x":          map[string]any{"type": "integer"},
 						"y":          map[string]any{"type": "integer"},
 						"l":          map[string]any{"type": "integer"},
+						"leaf_only":  map[string]any{"type": "boolean", "description": "Refuse a room with more than one mapped neighbour (default false: delete it with its passages)."},
 					},
 					"required": []string{"zone", "x", "y", "l"},
 				},
@@ -2062,6 +2063,7 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 	case "mud_room_delete":
 		var args struct {
 			SessionID int64 `json:"session_id"`
+			LeafOnly  bool  `json:"leaf_only"`
 			mcpRequiredCoord
 		}
 		if err := json.Unmarshal(call.Arguments, &args); err != nil {
@@ -2078,7 +2080,7 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			content, isError = "zone,x,y,l are required.", true
 			break
 		}
-		content, isError = s.mcpRoomDelete(sid, coord)
+		content, isError = s.mcpRoomDelete(sid, coord, args.LeafOnly)
 
 	case "mud_map_set_create":
 		var args struct {

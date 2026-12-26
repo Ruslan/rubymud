@@ -276,15 +276,20 @@ describe("map pane compact toolbar", () => {
     const properties = pane.root.querySelector<HTMLDetailsElement>(".map-cell-menu__room-properties")!;
     expect(properties.querySelector("summary")?.textContent).toBe("Room properties…");
     properties.open = true;
-    const deleteButton = properties.querySelector<HTMLButtonElement>(".map-cell-menu__delete-leaf")!;
-    expect(deleteButton.textContent).toBe("Delete leaf room");
+    const deleteButton = properties.querySelector<HTMLButtonElement>(".map-cell-menu__delete-room")!;
+    expect(deleteButton.textContent).toBe("Delete room…");
     expect(deleteButton.closest(".map-cell-menu__room-properties")).toBe(properties);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    fetchMock.mockResolvedValueOnce(json({ deleted: true, set_id: 1 }));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    fetchMock.mockResolvedValueOnce(json({ exists: true, passages: 3 }));
+    fetchMock.mockResolvedValueOnce(json({ deleted: true, set_id: 1, passages: 3 }));
     deleteButton.click();
-    await vi.waitFor(() => expect(pane.root.textContent).toContain("Room deleted; Undo is available"));
-    const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/map-room-delete-leaf"))!;
-    expect(JSON.parse(String((call[1] as RequestInit).body))).toEqual({ zone: "A", x: 1, y: 0, l: 1 });
+    await vi.waitFor(() => expect(pane.root.textContent).toContain("Room deleted with 3 passage(s); Undo is available"));
+    expect(confirm.mock.calls[0][0]).toContain("and the 3 passage(s) leaving or arriving at it");
+    const calls = fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/map-room-delete"));
+    expect(calls.map((call) => JSON.parse(String((call[1] as RequestInit).body)))).toEqual([
+      { zone: "A", x: 1, y: 0, l: 1, dry_run: true },
+      { zone: "A", x: 1, y: 0, l: 1 },
+    ]);
   });
 
   it("shows why OBS stopped when the room is obscured", () => {

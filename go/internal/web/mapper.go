@@ -948,6 +948,61 @@ func (s *Server) mapDeleteLeafRoom(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"deleted": true, "set_id": res.SetID})
 }
 
+// mapDeleteRoom handles POST /api/sessions/{sessionID}/map-room-delete: delete
+// a room whatever its neighbours, with every passage leaving or arriving at it.
+// {"dry_run":true} only answers {"exists","passages"} for the confirm dialog.
+// The player's current room is refused, as by the leaf delete; Undo restores
+// the room and its passages.
+func (s *Server) mapDeleteRoom(w http.ResponseWriter, r *http.Request) {
+	locale := s.mapperLanguage()
+	_, id, err := s.getSession(r)
+	if err != nil {
+		writeMapperTextError(w, http.StatusBadRequest, locale, appi18n.MapperInvalidSessionID, nil)
+		return
+	}
+	var body struct {
+		Zone   string `json:"zone"`
+		X      int    `json:"x"`
+		Y      int    `json:"y"`
+		L      int    `json:"l"`
+		DryRun bool   `json:"dry_run"`
+	}
+	if !decodeStrictJSON(w, r, &body, locale) {
+		return
+	}
+	sess, ok := s.manager.GetSession(id)
+	if !ok {
+		writeMapperTextError(w, http.StatusConflict, locale, appi18n.MapperSessionNotConnected, nil)
+		return
+	}
+	res, passages, exists, err := sess.DeleteRoom(mapper.Coord{Zone: body.Zone, X: body.X, Y: body.Y, L: body.L}, body.DryRun)
+	if err != nil {
+		switch {
+		case errors.Is(err, session.ErrCannotDeleteCurrentRoom):
+			writeMapperTextError(w, http.StatusConflict, locale, appi18n.MapperDeleteCurrentRoom, nil)
+		case errors.Is(err, session.ErrNoActiveMapSet):
+			writeMapperTextError(w, http.StatusConflict, locale, appi18n.MapperNoActiveMapSet, nil)
+		default:
+			writeMapperTextError(w, http.StatusInternalServerError, locale, appi18n.MapperTopologyWriteFailed, map[string]any{"detail": err.Error()})
+		}
+		return
+	}
+	if body.DryRun {
+		writeJSON(w, map[string]any{"exists": exists, "passages": passages})
+		return
+	}
+	if !exists || !res.Applied {
+		writeMapperTextError(w, http.StatusNotFound, locale, appi18n.MapperRoomNotFound, nil)
+		return
+	}
+	s.manager.RefreshSharedTopology(res.SetID, id)
+	out := map[string]any{"deleted": true, "set_id": res.SetID, "passages": passages}
+	if res.Forked {
+		out["forked_to"] = res.ForkedTo
+	}
+	writeJSON(w, out)
+}
+
 // mapLiveRoom handles GET /api/sessions/{sessionID}/map-live-room — the current
 // live room block the parser last saw, as {seen,hint,desc,exits}.
 //

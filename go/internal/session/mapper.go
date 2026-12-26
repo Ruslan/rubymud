@@ -1255,6 +1255,50 @@ func (s *Session) DeleteLeafRoom(c mapper.Coord) (TopologyWriteResult, error) {
 	return s.writeTopologyLocked(storage.TopologyOp{Kind: storage.TopoDeleteLeafRoom, Zone: c.Zone, X: c.X, Y: c.Y, L: c.L})
 }
 
+// DeleteRoom deletes a room that may have any number of mapped neighbours,
+// together with every passage leaving or arriving at it (grid faces, exact
+// corridors, portals). Like DeleteLeafRoom it refuses the player's current
+// cell. dryRun only counts the passages the delete would remove, for the
+// confirm dialog. The write is the same exact, undoable TopoDeleteRoom the MCP
+// tool uses; passages is the count taken under the same lifecycle lock.
+func (s *Session) DeleteRoom(c mapper.Coord, dryRun bool) (res TopologyWriteResult, passages int, exists bool, err error) {
+	zone, err := storage.NormalizeZoneName(c.Zone)
+	if err != nil {
+		return TopologyWriteResult{}, 0, false, err
+	}
+	c.Zone = zone
+	s.mapReconcileMu.Lock()
+	defer s.mapReconcileMu.Unlock()
+	s.mapMu.Lock()
+	var setID int64
+	if s.mapTracker != nil {
+		pos := s.mapTracker.Position()
+		if pos.Valid && pos.Coord == c {
+			s.mapMu.Unlock()
+			return TopologyWriteResult{}, 0, true, ErrCannotDeleteCurrentRoom
+		}
+		if idx := s.mapTracker.Index(); idx != nil {
+			setID = idx.MapSetID
+		}
+	}
+	s.mapMu.Unlock()
+	if setID == 0 || s.store == nil {
+		return TopologyWriteResult{}, 0, false, ErrNoActiveMapSet
+	}
+	cell := storage.EdgeCell{Zone: c.Zone, X: c.X, Y: c.Y, L: c.L}
+	if exists, err = s.store.RoomExistsInSet(setID, c.Zone, c.X, c.Y, c.L); err != nil || !exists {
+		return TopologyWriteResult{SetID: setID}, 0, false, err
+	}
+	if passages, err = s.store.CountRoomPassages(setID, cell); err != nil {
+		return TopologyWriteResult{}, 0, true, err
+	}
+	if dryRun {
+		return TopologyWriteResult{SetID: setID}, passages, true, nil
+	}
+	res, err = s.writeTopologyLocked(storage.TopologyOp{Kind: storage.TopoDeleteRoom, Zone: c.Zone, X: c.X, Y: c.Y, L: c.L})
+	return res, passages, true, err
+}
+
 // writeTopologyLocked is the unified topology write-path with the session
 // lifecycle reservation already held. Keeping the reservation across the
 // transaction, tracker refresh, and autorecord publication prevents an undo,

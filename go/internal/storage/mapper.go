@@ -2320,6 +2320,23 @@ func (s *Store) deleteRoomWithSnapshotMode(mapSetID int64, zone string, x, y, l 
 	return before, found, nil
 }
 
+// CountRoomPassages counts the passable map_edges rows leaving or arriving at a
+// cell: what deleting its room takes away (a confirm dialog says how many).
+// A self-portal counts once; reconciliation tombstones and blocked marks are
+// not passages.
+func (s *Store) CountRoomPassages(mapSetID int64, cell EdgeCell) (int, error) {
+	zone, err := NormalizeZoneName(cell.Zone)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	err = s.db.Model(&MapEdge{}).Where(`map_set_id=? AND passable=1 AND (
+		(from_zone=? AND from_x=? AND from_y=? AND from_l=?) OR
+		(to_zone=? AND to_x=? AND to_y=? AND to_l=?))`,
+		mapSetID, zone, cell.X, cell.Y, cell.L, zone, cell.X, cell.Y, cell.L).Count(&n).Error
+	return int(n), err
+}
+
 // applyExitPatch adds or removes a single canonical direction on room (within tx),
 // recomputing edirs/ch/exits (door markers preserved for surviving dirs). Reuses
 // computeExitUpdates so link/unlink normalize identically to the exit patch.

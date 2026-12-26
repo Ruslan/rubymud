@@ -1302,9 +1302,22 @@ func (s *Server) mcpRoomMarkEdge(sid int64, c mcpCoordArg, dir string, kind stor
 	return sb.String(), false
 }
 
+// mcpRoomPassages counts the passages a room delete removes (0 when unknown).
+func (s *Server) mcpRoomPassages(sid int64, c mcpCoordArg) int {
+	setID, ok, err := s.store.GetActiveMapSetID(sid)
+	if err != nil || !ok {
+		return 0
+	}
+	n, err := s.store.CountRoomPassages(setID, storage.EdgeCell{Zone: c.Zone, X: c.X, Y: c.Y, L: c.L})
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
 // mcpRoomDelete implements mud_room_delete: delete the room at the cell. Its
 // room_annotations / room_images are left dangling (annotation-overlay model).
-func (s *Server) mcpRoomDelete(sid int64, c mcpCoordArg) (string, bool) {
+func (s *Server) mcpRoomDelete(sid int64, c mcpCoordArg, leafOnly bool) (string, bool) {
 	// Deleting a death-trap room would take the trap off the map with it.
 	trap, errText := s.mcpCellIsDeathTrap(sid, c)
 	if errText != "" {
@@ -1313,8 +1326,13 @@ func (s *Server) mcpRoomDelete(sid int64, c mcpCoordArg) (string, bool) {
 	if trap {
 		return "delete refused: the room is a death trap, and an agent cannot remove a death trap — only the player can, from the map's cell menu.", true
 	}
+	kind := storage.TopoDeleteRoom
+	if leafOnly {
+		kind = storage.TopoDeleteLeafRoom
+	}
+	passages := s.mcpRoomPassages(sid, c)
 	res, errText, isErr := s.topoWrite(sid, storage.TopologyOp{
-		Kind: storage.TopoDeleteRoom, Zone: c.Zone, X: c.X, Y: c.Y, L: c.L,
+		Kind: kind, Zone: c.Zone, X: c.X, Y: c.Y, L: c.L,
 	})
 	if isErr {
 		return errText, true
@@ -1324,8 +1342,8 @@ func (s *Server) mcpRoomDelete(sid int64, c mcpCoordArg) (string, bool) {
 			c.Zone, c.X, c.Y, c.L), true
 	}
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Deleted room {%s %d,%d,%d} on map set %d (any annotations/images left dangling; mud_map_undo recreates it).\n",
-		c.Zone, c.X, c.Y, c.L, res.SetID))
+	sb.WriteString(fmt.Sprintf("Deleted room {%s %d,%d,%d} on map set %d with %d passage(s) leaving or arriving at it (any annotations/images left dangling; mud_map_undo recreates the room and its passages).\n",
+		c.Zone, c.X, c.Y, c.L, res.SetID, passages))
 	writeTopologyResultText(&sb, res)
 	return sb.String(), false
 }

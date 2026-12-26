@@ -2439,10 +2439,10 @@ export class MapPaneController {
 
     const help = document.createElement("p");
     help.className = "map-cell-menu__delete-help";
-    help.textContent = this.i18n.t('deleteLeafRoomHelp');
+    help.textContent = this.i18n.t('deleteRoomHelp');
     details.appendChild(help);
-    const deleteButton = this.menuButton(this.i18n.t('deleteLeafRoom'), () => void this.deleteLeafRoom(room));
-    deleteButton.classList.add("map-cell-menu__delete-leaf");
+    const deleteButton = this.menuButton(this.i18n.t('deleteRoom'), () => void this.deleteRoom(room));
+    deleteButton.classList.add("map-cell-menu__delete-room");
     const pos = this.lastPosition;
     if (pos?.valid && pos.zone === room.z && pos.x === room.x && pos.y === room.y && pos.l === room.l) {
       deleteButton.disabled = true;
@@ -2736,23 +2736,39 @@ export class MapPaneController {
     }
   }
 
-  private async deleteLeafRoom(room: SlimRoom): Promise<void> {
+  // Delete a room whatever its neighbours, with every passage leaving or
+  // arriving at it. A dry run first tells the confirm dialog how many passages
+  // go; Undo restores the room and all of them.
+  private async deleteRoom(room: SlimRoom): Promise<void> {
     if (this.config.sessionID == null) {
       this.closeCellMenu();
       this.setStatus(this.i18n.t('noSessionUpdate'));
       return;
     }
-    const label = room.h || this.i18n.t('unnamed');
-    if (!window.confirm(this.i18n.t('deleteLeafConfirm', { room: label, coords: `${room.z} (${room.x},${room.y},${room.l})` }))) return;
-    try {
-      const res = await fetchWithToken(`/api/sessions/${this.config.sessionID}/map-room-delete-leaf`, {
+    const url = `/api/sessions/${this.config.sessionID}/map-room-delete`;
+    const cell = { zone: room.z, x: room.x, y: room.y, l: room.l };
+    const post = async (body: object) => {
+      const res = await fetchWithToken(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ zone: room.z, x: room.x, y: room.y, l: room.l }),
+        body: JSON.stringify(body),
       });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+      return res.json() as Promise<{ exists?: boolean; passages?: number; deleted?: boolean }>;
+    };
+    try {
+      const preview = await post({ ...cell, dry_run: true });
+      if (!preview.exists) throw new Error(this.i18n.t('deleteRoomGone'));
+      const label = room.h || this.i18n.t('unnamed');
+      const coords = `${room.z} (${room.x},${room.y},${room.l})`;
+      const passages = preview.passages ?? 0;
+      const question = passages > 0
+        ? this.i18n.t('deleteRoomConfirmPassages', { room: label, coords, passages })
+        : this.i18n.t('deleteRoomConfirm', { room: label, coords });
+      if (!window.confirm(question)) return;
+      await post(cell);
       this.closeCellMenu();
-      this.setStatus(this.i18n.t('deleteLeafSuccess'), { sticky: true });
+      this.setStatus(this.i18n.t('deleteRoomSuccess', { passages }), { sticky: true });
     } catch (err) {
       this.closeCellMenu();
       this.setStatus(this.i18n.t('deleteLeafFailed', { error: err instanceof Error ? err.message : String(err) }), { sticky: true });
