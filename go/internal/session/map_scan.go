@@ -29,8 +29,8 @@ type mapScanCapture struct {
 	lines    int
 	hints    map[string]string
 	canceled bool
-	// held are the lines of the reply window that are not scan lines (what the
-	// MUD interleaves: creatures, chat, a pushed room's preamble and body), kept
+	// held are the lines of the reply window (scan lines and what the MUD
+	// interleaves: creatures, chat, a pushed room's preamble and body), kept
 	// from the detector. They are dropped with the reply at its boundary
 	// (blank line or prompt), and handed to the detector, in order, when the
 	// window ends any other way: at a room exits line, at max-lines, at the
@@ -387,7 +387,11 @@ func (s *Session) consumeMapScanLineLocked(line mapper.Line) (msg *ServerMsg, co
 	}
 	trimmed := strings.TrimSpace(line.Stripped)
 	boundary := (capture.config.StopBlank && trimmed == "") || capture.config.Boundary(line.Stripped)
-	if !boundary && !scanLine {
+	if !boundary {
+		// Scan lines are held too: if a room block turns out to be what this
+		// window was reading (its exits line ends the window), a description
+		// line that merely starts with a direction word ("north is a gate …")
+		// belongs to that block.
 		capture.held = append(capture.held, line)
 	}
 	if boundary {

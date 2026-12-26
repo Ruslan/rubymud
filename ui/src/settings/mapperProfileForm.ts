@@ -48,6 +48,9 @@ export interface MapperProfileForm {
   // description end inside the block: 0 = off; SGR lists separated by spaces
   desc_blank_run: number;
   content_sgr: string;
+  // body lines left out of the description: regexes one per line; asides
+  ignore_lines: string;
+  paren_asides: boolean;
   // left-column strip
   strip_mode: MapperStripMode;
   glyphs: string;
@@ -58,6 +61,8 @@ export interface MapperProfileForm {
   column_run: number;
   ansi_start: string;
   ansi_line_start: boolean;
+  // lines that are never the room name, regexes one per line
+  header_skip: string;
   // how a route opens a door on this mud
   door_open: string;
   scan_command: string;
@@ -150,6 +155,8 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     prompt: '',
     desc_blank_run: 0,
     content_sgr: '',
+    ignore_lines: '',
+    paren_asides: false,
     strip_mode: 'greedy',
     glyphs: DEFAULT_GLYPHS,
     min_run: DEFAULT_MIN_RUN,
@@ -158,6 +165,7 @@ export function emptyMapperProfileForm(): MapperProfileForm {
     column_run: DEFAULT_COLUMN_RUN,
     ansi_start: '',
     ansi_line_start: false,
+    header_skip: '',
     // Empty by default, on purpose: a new format describes no door verb until its
     // author says otherwise, and that is the answer that is never wrong.
     door_open: '',
@@ -227,6 +235,8 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     prompt: spec.prompt ?? '',
     desc_blank_run: Number(spec.block?.desc_blank_run) || 0,
     content_sgr: (spec.block?.content_sgr ?? []).join(' '),
+    ignore_lines: (spec.block?.ignore_lines ?? []).join('\n'),
+    paren_asides: spec.block?.paren_asides === true,
     strip_mode: spec.strip?.mode ?? 'greedy',
     glyphs: spec.strip?.glyphs ?? DEFAULT_GLYPHS,
     min_run: num(spec.strip?.min_run, DEFAULT_MIN_RUN),
@@ -235,6 +245,7 @@ export function specToForm(spec: MapperSpec | undefined, name = ''): MapperProfi
     column_run: num(spec.header?.column_run, DEFAULT_COLUMN_RUN),
     ansi_start: spec.header?.ansi_start ?? '',
     ansi_line_start: spec.header?.ansi_line_start === true,
+    header_skip: (spec.header?.skip ?? []).join('\n'),
     door_open: spec.door_open ?? '',
     scan_command: spec.scan?.command ?? '',
     scan_prefix_n: scanPrefixes.get('N') ?? '',
@@ -322,6 +333,12 @@ export function formToSpec(form: MapperProfileForm): MapperSpec {
   }
   const contentSGR = form.content_sgr.split(/[\s,]+/).filter((sgr) => sgr !== '');
   if (contentSGR.length > 0) spec.block.content_sgr = contentSGR;
+  const lines = (text: string) => text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '');
+  const ignoreLines = lines(form.ignore_lines);
+  if (ignoreLines.length > 0) spec.block.ignore_lines = ignoreLines;
+  if (form.paren_asides) spec.block.paren_asides = true;
+  const headerSkip = lines(form.header_skip);
+  if (headerSkip.length > 0) spec.header.skip = headerSkip;
   if (form.exits_alt.length > 0) {
     spec.exits.alt = form.exits_alt.map((rule) => ({ ...rule }));
   }

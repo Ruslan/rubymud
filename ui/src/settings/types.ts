@@ -206,6 +206,10 @@ export interface MapperSpecBlock {
   desc_blank_run?: number;
   /** End the description at a body line opened by one of these SGR parameter lists. */
   content_sgr?: string[];
+  /** Regexes: matching body lines are left out of the description (it goes on). */
+  ignore_lines?: string[];
+  /** Leave a parenthesised aside paragraph "( … )" out of the description. */
+  paren_asides?: boolean;
 }
 
 export interface MapperSpecStrip {
@@ -221,6 +225,8 @@ export interface MapperSpecHeader {
   ansi_start?: string;
   /** ansi_delimited only: the line must START with the SGR; the name may run to end of line. */
   ansi_line_start?: boolean;
+  /** Regexes: a matching line is never the room name (a line printed before it). */
+  skip?: string[];
 }
 
 export type MapperScanDirection = 'N' | 'E' | 'S' | 'W' | 'U' | 'D' | 'NE' | 'NW' | 'SE' | 'SW';

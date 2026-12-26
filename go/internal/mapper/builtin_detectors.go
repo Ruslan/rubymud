@@ -459,10 +459,13 @@ func AlterAeonSpec() ProfileSpec {
 	return ProfileSpec{
 		Name: "alter-aeon",
 		Exits: ExitsSpec{
-			Guard:     "[Exits:",
-			Pattern:   `^\[Exits:\s*(.*?)\s*\]$`,
+			Guard: "[Exits:",
+			// With autodoor on, closed doors follow in their own brackets:
+			// "[Exits: north west ] [Doors: east ]" — the second group.
+			Pattern:   `^\[Exits:\s*(.*?)\s*\](?:\s*\[Doors:\s*(.*?)\s*\])?$`,
 			NoneToken: "none",
-			// In-game help prints "[Exits: <directions> ]": not a room.
+			// In-game help prints "[Exits: <directions> ]": not a room. A word
+			// naming something to enter ("tree") is kept as written.
 			KnownTokens: true,
 		},
 		Block: BlockSpec{
@@ -472,6 +475,9 @@ func AlterAeonSpec() ProfileSpec {
 			Stops:      []BlockStop{StopPrompt, StopMaxLines},
 			MaxLines:   64,
 			ContentSGR: []string{"1;33", "35", "36"},
+			// A parenthesised help paragraph for new players ("(This place
+			// is …)") is not the room's description.
+			ParenAsides: true,
 		},
 		// "<120hp 80m 150mv>"; in a fight more fields and the target follow:
 		// "<71hp 67m 180mv 32ac> a wounded bandit <pretty hurt>".
@@ -485,6 +491,8 @@ func AlterAeonSpec() ProfileSpec {
 			Rule:          HeaderANSIDelimited,
 			ANSIStart:     "1",
 			ANSILineStart: true,
+			// Walking out of or into a town prints this before the room name.
+			Skip: []string{`^You have (?:left|entered) .+\.$`},
 		},
 		// The probe is `exits`, Alter Aeon's counterpart of RMUD's scan: it names
 		// the room each exit leads to ("north        - A small lean-to"), where

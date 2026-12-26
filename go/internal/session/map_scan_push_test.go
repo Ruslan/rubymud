@@ -119,3 +119,31 @@ func TestMapRecordingAutoScanWindowThatGivesUpReleasesWhatItHeld(t *testing.T) {
 		wantRoom(t, s)
 	})
 }
+
+// A room block that arrives inside the reply window is handed back to the
+// detector whole, including its lines that look like scan lines: Alter Aeon's
+// probe prefixes are bare direction words, and a wrapped description line may
+// start with one ("north is a gate …"). Such a line used to be kept back as a
+// scan line and the description lost it mid-sentence. Synthetic text.
+func TestMapRecordingAutoScanHandsBackDescriptionLinesThatLookLikeScanLines(t *testing.T) {
+	s, conn, _ := scanHarness(t)
+	s.mapDetector = mapper.NewSpecDetector(mapper.BuiltinAlterAeon(), mapper.DetectorInfo{Key: "alter-aeon"})
+	if _, err := s.StartMapRecording(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return conn.String() == "exits\n" })
+	for _, raw := range []string{
+		"\x1b[1mA Windy Lane",
+		"\x1b[0mThe lane bends between two hedges. To the",
+		"north is a gate in the taller hedge, and to the",
+		"east the lane opens onto a square.",
+		"\x1b[37m\x1b[0m[Exits: north east ]",
+	} {
+		s.observeIncomingLine(stripANSI(raw), raw)
+	}
+	room, seen := s.LastRoomEvent()
+	want := "The lane bends between two hedges. To the north is a gate in the taller hedge, and to the east the lane opens onto a square."
+	if !seen || room.Hint != "A Windy Lane" || room.Desc != want {
+		t.Fatalf("pushed room = %+v, want desc %q", room, want)
+	}
+}

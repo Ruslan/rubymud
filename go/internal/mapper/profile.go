@@ -135,8 +135,12 @@ type ExitsSpec struct {
 	// or every line pays the regex (AGENTS.md #3). Compile enforces both as far
 	// as it can — see checkGuardMatchesPattern.
 	Guard string `json:"guard"`
-	// Pattern is the full-line exits regex. It must have exactly one capture
-	// group: the token list.
+	// Pattern is the full-line exits regex. Its first capture group is the
+	// token list. An optional second group lists doors printed apart from the
+	// exits (Alter Aeon's "[Exits: north ] [Doors: east ]" with autodoor on):
+	// each of its tokens joins the list as a door, "(east)", so a door is an
+	// exit as it is in RMUD's "(E)". A doors group may only hold direction
+	// words.
 	Pattern string `json:"pattern"`
 	// Alt holds additional guard+pattern pairs in matching order. The primary
 	// pair above remains required for backward-compatible stored JSON; omitempty
@@ -145,12 +149,16 @@ type ExitsSpec struct {
 	// NoneToken is the canonical dead-end token, returned verbatim both when the
 	// capture is empty and when it case-insensitively equals this token.
 	NoneToken string `json:"none_token"`
-	// KnownTokens, when true, accepts a matched line only if every captured
-	// token is a direction word ("east", "ne", "northeast", a door's "(west)")
-	// or the none token. Alter Aeon's in-game help prints
-	// "[Exits: <directions> ]", which must not become a room. Absent (every
-	// format stored before the field existed, RMUD) keeps the capture as is.
-	// Checked only after the pattern matched, never on the per-line guard.
+	// KnownTokens, when true, accepts a matched line only if its tokens read as
+	// exits: direction words ("east", "ne", "northeast", a door's "(west)"),
+	// the none token, and at most three plain lower-case words that name
+	// something to enter ("[Exits: north west tree ]"; such a word stays in the
+	// exits text, where the map shows it, and never becomes a direction). Alter
+	// Aeon's in-game help prints "[Exits: <directions> ]", and prose such as
+	// "north and south" uses common English words; neither becomes a room.
+	// Absent (every format stored before the field existed, RMUD) keeps the
+	// capture as is. Checked only after the pattern matched, never on the
+	// per-line guard.
 	KnownTokens bool `json:"known_tokens,omitempty"`
 }
 
@@ -204,6 +212,18 @@ type BlockSpec struct {
 	// is the robust rule where the blank lines around the contents vary
 	// (Alter Aeon).
 	ContentSGR []string `json:"content_sgr,omitempty"`
+	// IgnoreLines are regexps matched against a body line (escapes removed,
+	// spaces trimmed). A matching line is left out of the description and does
+	// not end it: lines a server inserts into room text now and then (a
+	// weather or time-of-day message without a colour of its own) must not
+	// change a room's identity. Absent keeps every line.
+	IgnoreLines []string `json:"ignore_lines,omitempty"`
+	// ParenAsides leaves out of the description a parenthesised aside: a line
+	// that is wholly "( … )", or a paragraph that opens with "(" (after a blank
+	// line or a finished sentence) and closes with ")" within a few lines. Alter
+	// Aeon adds such help paragraphs to some rooms for new players. An opening
+	// parenthesis that never closes stays description.
+	ParenAsides bool `json:"paren_asides,omitempty"`
 }
 
 // HeaderSpec describes how the room name is located inside a block.
@@ -228,6 +248,13 @@ type HeaderSpec struct {
 	// room name. False (absent) keeps the original rule: anywhere in the line,
 	// closed by the next escape.
 	ANSILineStart bool `json:"ansi_line_start,omitempty"`
+	// Skip are regexps matched against a block line (escapes removed, spaces
+	// trimmed) that is never the room name, whatever its colour: a line a
+	// server prints before the name ("You have left <town>." on Alter Aeon).
+	// Absent skips nothing. Independently of it, under ANSILineStart a run of
+	// lines opening with the start colour, where the earlier ones close a
+	// sentence, names the room after the last of them.
+	Skip []string `json:"skip,omitempty"`
 }
 
 // ScanDirectionSpec identifies one server-authored line in the response to a
@@ -448,6 +475,12 @@ func (s ProfileSpec) clone() ProfileSpec {
 	if s.Block.ContentSGR != nil {
 		out.Block.ContentSGR = append([]string(nil), s.Block.ContentSGR...)
 	}
+	if s.Block.IgnoreLines != nil {
+		out.Block.IgnoreLines = append([]string(nil), s.Block.IgnoreLines...)
+	}
+	if s.Header.Skip != nil {
+		out.Header.Skip = append([]string(nil), s.Header.Skip...)
+	}
 	if s.Scan != nil {
 		scan := *s.Scan
 		scan.Directions = append([]ScanDirectionSpec(nil), s.Scan.Directions...)
@@ -502,6 +535,11 @@ type Profile struct {
 	// BlockSpec); both zero for every format that does not ask for it.
 	descBlankRun int
 	contentSGR   map[string]bool
+	// ignoreREs / parenAsides leave lines out of the description (BlockSpec).
+	ignoreREs   []*regexp.Regexp
+	parenAsides bool
+	// headerSkipREs are HeaderSpec.Skip, compiled once.
+	headerSkipREs []*regexp.Regexp
 	scan         *ScanConfig
 	obscured     []string
 	// looks holds LookCommands lowercased; nil when the format names none.
@@ -642,8 +680,7 @@ func (s ScanConfig) RoomLine(line string) bool {
 			continue
 		}
 		if m := rule.re.FindStringSubmatch(trimmed); m != nil {
-			inner := strings.TrimSpace(m[1])
-			if inner == "" || strings.EqualFold(inner, s.noneToken) || mapimport.AllDirectionWords(inner) {
+			if _, ok := exitsInner(m, s.noneToken, true); ok {
 				return true
 			}
 		}
@@ -747,8 +784,8 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		if err != nil {
 			return fmt.Errorf("%sexits pattern: %w", label, err)
 		}
-		if n := re.NumSubexp(); n != 1 {
-			return fmt.Errorf("%sexits pattern must have exactly 1 capture group, has %d", label, n)
+		if n := re.NumSubexp(); n != 1 && n != 2 {
+			return fmt.Errorf("%sexits pattern must have 1 capture group (the exits) or 2 (exits, doors), has %d", label, n)
 		}
 		if rule.Guard == "" {
 			return fmt.Errorf("%sempty exits guard: every incoming line would pay the exits regex", label)
@@ -832,6 +869,32 @@ func Compile(spec ProfileSpec) (Profile, error) {
 		}
 		p.contentSGR[key] = true
 	}
+
+	compileList := func(field string, patterns []string) ([]*regexp.Regexp, error) {
+		if len(patterns) > maxLinePatterns {
+			return nil, fmt.Errorf("at most %d %s patterns are allowed", maxLinePatterns, field)
+		}
+		out := make([]*regexp.Regexp, 0, len(patterns))
+		for _, pattern := range patterns {
+			if strings.TrimSpace(pattern) == "" {
+				return nil, fmt.Errorf("%s patterns must not be empty", field)
+			}
+			re, err := regexp.Compile(pattern)
+			if err != nil {
+				return nil, fmt.Errorf("%s pattern %q: %w", field, pattern, err)
+			}
+			out = append(out, re)
+		}
+		return out, nil
+	}
+	var err error
+	if p.ignoreREs, err = compileList("block ignore_lines", spec.Block.IgnoreLines); err != nil {
+		return fail("%w", err)
+	}
+	if p.headerSkipREs, err = compileList("header skip", spec.Header.Skip); err != nil {
+		return fail("%w", err)
+	}
+	p.parenAsides = spec.Block.ParenAsides
 
 	// Exact phrases only. This is intentionally not regex-driven: an obscured
 	// room is a safety boundary, so a broad user expression must not suppress
@@ -1101,6 +1164,9 @@ func Compile(spec ProfileSpec) (Profile, error) {
 const (
 	maxDescBlankRun = 8
 	maxContentSGR   = 8
+	// maxLinePatterns bounds BlockSpec.IgnoreLines and HeaderSpec.Skip; both
+	// run only once per completed block, never per incoming line.
+	maxLinePatterns = 16
 )
 
 // scanPrefixesOverlap reports two prefixes one line could match both of. One
@@ -1392,14 +1458,43 @@ func (p *Profile) ParseExits(stripped string) (inner string, ok bool) {
 	if m == nil {
 		return "", false
 	}
-	inner = strings.TrimSpace(m[1])
-	if inner == "" || strings.EqualFold(inner, p.spec.Exits.NoneToken) {
-		return p.spec.Exits.NoneToken, true
+	return exitsInner(m, p.spec.Exits.NoneToken, p.spec.Exits.KnownTokens)
+}
+
+// exitsInner turns an exits-pattern match into the token list: the exits
+// group, then each token of the optional doors group as a door "(dir)". A
+// dead end with no doors is the none token. known applies
+// ExitsSpec.KnownTokens; a doors group always holds direction words only.
+func exitsInner(m []string, noneToken string, known bool) (string, bool) {
+	inner := strings.TrimSpace(m[1])
+	if strings.EqualFold(inner, noneToken) {
+		inner = ""
 	}
-	if p.spec.Exits.KnownTokens && !mapimport.AllDirectionWords(inner) {
+	var doors []string
+	if len(m) > 2 {
+		doors = strings.Fields(m[2])
+		if len(doors) > 0 && !mapimport.AllDirectionWords(m[2]) {
+			return "", false
+		}
+	}
+	if inner == "" && len(doors) == 0 {
+		return noneToken, true
+	}
+	if inner != "" && known && !mapimport.ExitTokensLookValid(inner) {
 		return "", false
 	}
-	return inner, true
+	if len(doors) == 0 {
+		return inner, true
+	}
+	var b strings.Builder
+	b.WriteString(inner)
+	for _, d := range doors {
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString("(" + strings.Trim(d, "()") + ")")
+	}
+	return b.String(), true
 }
 
 // isGlyph reports whether r is in the profile's left-column glyph set.
@@ -1555,22 +1650,32 @@ func (p *Profile) selectHeader(block []bufferedLine) (name string, bodyStart int
 		return "", 0, false, false
 	case HeaderANSIDelimited:
 		if p.spec.Header.ANSILineStart {
+			found := -1
 			for i, l := range block {
-				// The line's opening colour STATE, read as content_sgr reads it:
-				// "\x1b[37m\x1b[0m\x1b[1mName" opens with "1", while a bold
-				// yellow narration line before the name opens with "1;33".
-				state, _, ok := leadingSGR(strings.TrimLeft(l.raw, " \r"))
-				if !ok || state != p.ansiHeaderState {
+				if found >= 0 {
+					// A run of start-coloured lines: a town or narration line
+					// printed in the name's colour just before it closes a
+					// sentence, a room name does not. Blank lines between are
+					// passed over; anything else ends the run.
+					if strings.TrimSpace(l.stripped) == "" {
+						continue
+					}
+					if !p.headerCandidate(l) || !endsLikeProse(strings.TrimSpace(block[found].stripped)) {
+						break
+					}
+					found = i
 					continue
 				}
-				// The name is the whole visible line: a colour change inside it
-				// (a highlighted command word, a shop's web address) does not
-				// end it.
-				if name := strings.TrimSpace(l.stripped); name != "" {
-					return name, i + 1, true, false
+				if p.headerCandidate(l) {
+					found = i
 				}
 			}
-			return "", 0, false, false
+			if found < 0 {
+				return "", 0, false, false
+			}
+			// The name is the whole visible line: a colour change inside it (a
+			// highlighted command word, a shop's web address) does not end it.
+			return strings.TrimSpace(block[found].stripped), found + 1, true, false
 		}
 		for i, l := range block {
 			start := strings.Index(l.raw, p.ansiHeaderPrefix)
@@ -1613,6 +1718,72 @@ func (p *Profile) selectHeader(block []bufferedLine) (name string, bodyStart int
 		}
 		return p.headerWithoutColumn(block)
 	}
+}
+
+// headerCandidate reports a line ANSILineStart may take as the room name: it
+// opens with the start colour STATE, read as content_sgr reads it
+// ("\x1b[37m\x1b[0m\x1b[1mName" opens with "1", a bold yellow narration line
+// with "1;33"), it is not blank, and no HeaderSpec.Skip pattern matches it.
+func (p *Profile) headerCandidate(l bufferedLine) bool {
+	state, _, ok := leadingSGR(strings.TrimLeft(l.raw, " \r"))
+	if !ok || state != p.ansiHeaderState {
+		return false
+	}
+	name := strings.TrimSpace(l.stripped)
+	if name == "" {
+		return false
+	}
+	return !p.headerSkipped(name)
+}
+
+// headerSkipped reports a trimmed line one of HeaderSpec.Skip matches.
+func (p *Profile) headerSkipped(trimmed string) bool {
+	for _, re := range p.headerSkipREs {
+		if re.MatchString(trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
+// ignoredBodyLine reports a body line BlockSpec.IgnoreLines leaves out.
+func (p *Profile) ignoredBodyLine(trimmed string) bool {
+	for _, re := range p.ignoreREs {
+		if re.MatchString(trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
+// maxAsideLines bounds how far a parenthesised aside may run (ParenAsides).
+const maxAsideLines = 8
+
+// asideEnd returns the index of the line closing a parenthesised aside that
+// opens at body[i], or -1 when body[i] opens none. prevEnded says the line
+// before it was blank or closed a sentence: a parenthesis in the middle of a
+// wrapped sentence is description.
+func asideEnd(body []bufferedLine, i int, prevEnded bool) int {
+	first := strings.TrimSpace(body[i].stripped)
+	if !strings.HasPrefix(first, "(") {
+		return -1
+	}
+	if strings.HasSuffix(first, ")") {
+		return i
+	}
+	if !prevEnded {
+		return -1
+	}
+	for j := i + 1; j < len(body) && j <= i+maxAsideLines; j++ {
+		line := strings.TrimSpace(body[j].stripped)
+		if line == "" {
+			return -1
+		}
+		if strings.HasSuffix(line, ")") {
+			return j
+		}
+	}
+	return -1
 }
 
 // headerWithoutColumn picks the room name out of a block that carries no left

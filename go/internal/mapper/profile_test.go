@@ -241,7 +241,7 @@ func TestExitsAlternativesValidateEachRule(t *testing.T) {
 	}{
 		{"empty guard", ExitsRule{Pattern: `^Ways:(.*)$`}, "alternative 1: empty exits guard"},
 		{"empty pattern", ExitsRule{Guard: "Ways:"}, "alternative 1: empty exits pattern"},
-		{"bad capture count", ExitsRule{Guard: "Ways:", Pattern: `^Ways:$`}, "alternative 1: exits pattern must have exactly 1 capture group"},
+		{"bad capture count", ExitsRule{Guard: "Ways:", Pattern: `^Ways:$`}, "alternative 1: exits pattern must have 1 capture group"},
 		{"guard mismatch", ExitsRule{Guard: "Doors:", Pattern: `^Ways:(.*)$`}, "alternative 1: exits guard"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -595,8 +595,8 @@ func TestCompileRejectsBadSpecs(t *testing.T) {
 	}{
 		{"empty exits pattern", func(s *ProfileSpec) { s.Exits.Pattern = "" }, "empty exits pattern"},
 		{"bad exits regex", func(s *ProfileSpec) { s.Exits.Pattern = `^[ Exits(` }, "exits pattern"},
-		{"no capture group", func(s *ProfileSpec) { s.Exits.Pattern = `^\[ Exits:.*\]$` }, "exactly 1 capture group"},
-		{"two capture groups", func(s *ProfileSpec) { s.Exits.Pattern = `^\[ (Exits):\s*(.*?)\s*\]$` }, "exactly 1 capture group"},
+		{"no capture group", func(s *ProfileSpec) { s.Exits.Pattern = `^\[ Exits:.*\]$` }, "must have 1 capture group"},
+		{"three capture groups", func(s *ProfileSpec) { s.Exits.Pattern = `^\[ (E)(xits):\s*(.*?)\s*\]$` }, "has 3"},
 		{"unknown stop", func(s *ProfileSpec) { s.Block.Stops = []BlockStop{"sometimes"} }, "unknown block stop"},
 		{"prompt stop without pattern", func(s *ProfileSpec) { s.Block.Stops = []BlockStop{StopPrompt} }, "needs a prompt pattern"},
 		{"bad prompt regex", func(s *ProfileSpec) {

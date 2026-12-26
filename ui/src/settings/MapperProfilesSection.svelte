@@ -404,6 +404,22 @@
           />
         </label>
       </div>
+      <div class="form-row">
+        <label class="field wide">
+          {i18n.t('ignoreLinesLabel')}
+          <textarea
+            rows="2"
+            bind:value={mapperForm.ignore_lines}
+            on:blur={validateMapperProfileDraft}
+            placeholder={i18n.t('ignoreLinesPlaceholder')}
+            aria-label={i18n.t('ignoreLinesAria')}
+          ></textarea>
+        </label>
+        <label class="checkbox-label">
+          <input type="checkbox" bind:checked={mapperForm.paren_asides} on:change={validateMapperProfileDraft} />
+          {i18n.t('parenAsides')}
+        </label>
+      </div>
 
       <h4 class="group-title">{i18n.t('strip')}</h4>
       <div class="form-row">
@@ -489,6 +505,18 @@
             {i18n.t('ansiLineStart')}
           </label>
         {/if}
+      </div>
+      <div class="form-row">
+        <label class="field wide">
+          {i18n.t('headerSkipLabel')}
+          <textarea
+            rows="2"
+            bind:value={mapperForm.header_skip}
+            on:blur={validateMapperProfileDraft}
+            placeholder={i18n.t('headerSkipPlaceholder')}
+            aria-label={i18n.t('headerSkipAria')}
+          ></textarea>
+        </label>
       </div>
 
       <div class="form-row options-row">

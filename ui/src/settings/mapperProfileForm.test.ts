@@ -286,6 +286,25 @@ describe('mapper profile form <-> spec', () => {
     expect(formToSpec({ ...form, scan_near_e: '', scan_near_sw: '' }).scan).not.toHaveProperty('near_directions');
   });
 
+  it('round-trips header skip, ignore lines and asides, omitting them when empty', () => {
+    const spec: MapperSpec = {
+      ...rmudSpec,
+      block: { ...rmudSpec.block, ignore_lines: ['^The wind rises\\.$'], paren_asides: true },
+      header: { rule: 'ansi_delimited', ansi_start: '1', ansi_line_start: true, skip: ['^You have left .+$'] },
+    };
+    const form = specToForm(spec);
+    expect(form.ignore_lines).toBe('^The wind rises\\.$');
+    expect(form.paren_asides).toBe(true);
+    expect(form.header_skip).toBe('^You have left .+$');
+    expect(formToSpec(form).block.ignore_lines).toEqual(['^The wind rises\\.$']);
+    expect(formToSpec(form).block.paren_asides).toBe(true);
+    expect(formToSpec(form).header.skip).toEqual(['^You have left .+$']);
+    const off = formToSpec({ ...form, ignore_lines: ' \n', paren_asides: false, header_skip: '' });
+    expect(off.block).not.toHaveProperty('ignore_lines');
+    expect(off.block).not.toHaveProperty('paren_asides');
+    expect(off.header).not.toHaveProperty('skip');
+  });
+
   it('round-trips known_tokens and omits it when off', () => {
     const spec: MapperSpec = { ...rmudSpec, exits: { ...rmudSpec.exits, known_tokens: true } };
     const form = specToForm(spec);

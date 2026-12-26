@@ -231,14 +231,31 @@ func (a *Accumulator) reconstruct(inner string) (RoomEvent, bool) {
 	var descParts []string
 	limitDesc := a.profile.descBlankRun > 0 || a.profile.contentSGR != nil
 	blankRun := 0
-	for _, l := range block[bodyStart:] {
+	body := block[bodyStart:]
+	prevEnded := true
+	for i := 0; i < len(body); i++ {
+		l := body[i]
+		trimmed := strings.TrimSpace(l.stripped)
+		if trimmed != "" && len(a.profile.ignoreREs) > 0 && a.profile.ignoredBodyLine(trimmed) {
+			// Not description, and not an end of it (BlockSpec.IgnoreLines).
+			continue
+		}
 		if limitDesc && a.profile.endsDescription(l, &blankRun) {
 			// The rest of the block is the room's contents (BlockSpec.DescBlankRun).
 			break
 		}
+		if a.profile.parenAsides && trimmed != "" {
+			if end := asideEnd(body, i, prevEnded); end >= 0 {
+				i = end
+				continue
+			}
+		}
 		prose := a.profile.StripColumn(l.stripped)
 		if prose != "" {
 			descParts = append(descParts, prose)
+			prevEnded = endsLikeProse(prose)
+		} else if trimmed == "" {
+			prevEnded = true
 		}
 	}
 	desc := strings.Join(descParts, " ")

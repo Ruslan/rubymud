@@ -133,6 +133,45 @@ func AllDirectionWords(tokens string) bool {
 	return true
 }
 
+// ExitTokensLookValid is AllDirectionWords that also admits up to three plain
+// lower-case words naming something to enter ("[Exits: north west tree ]"),
+// provided at least one token is a direction or there is nothing but such
+// words. Help text ("<directions>") and prose ("north and south") are still
+// refused: a special word is letters only and not a common English word.
+func ExitTokensLookValid(tokens string) bool {
+	fields := strings.Fields(tokens)
+	if len(fields) == 0 {
+		return false
+	}
+	specials := 0
+	for _, field := range fields {
+		lower := strings.ToLower(field)
+		if AllDirectionWords(lower) {
+			continue
+		}
+		if field != lower || !plainWordRE.MatchString(field) || exitStopWords[field] {
+			return false
+		}
+		specials++
+		if specials > 3 {
+			return false
+		}
+	}
+	return true
+}
+
+var plainWordRE = regexp.MustCompile(`^[a-z]+$`)
+
+// exitStopWords are common English words that a sentence or a help line puts
+// between direction words; no MUD names an exit after one of them.
+var exitStopWords = map[string]bool{
+	"a": true, "an": true, "and": true, "or": true, "the": true, "to": true, "of": true,
+	"is": true, "are": true, "you": true, "your": true, "what": true, "them": true,
+	"it": true, "in": true, "on": true, "at": true, "for": true, "with": true, "from": true,
+	"by": true, "go": true, "can": true, "not": true, "no": true, "here": true, "there": true,
+	"this": true, "that": true, "these": true, "those": true, "be": true, "make": true,
+}
+
 func normExits(exits string) (dirs []string, doors []string) {
 	if exits == "" {
 		return nil, nil
