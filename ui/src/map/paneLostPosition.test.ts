@@ -100,13 +100,23 @@ describe("map pane when the position is lost on a non-empty map set", () => {
     expect(lost().hidden).toBe(true);
   });
 
-  it("offers neither on RMUD, nor before the room format is known", async () => {
-    for (const format of ["builtin:rmud", ""]) {
+  it("offers them for Alter Aeon and custom formats", async () => {
+    for (const format of ["builtin:alter-aeon", "db:12"]) {
       pane.setMapperFormat(format);
       await pane.onRoomPosition({ valid: true, zone: "Meadow", x: 0, y: 0, l: 0, confidence: "red", pendingMoves: 0 } as never);
       pane.onRoomEvent({ hint: "Inside a Hollow Stump", desc: "Dry leaves.", exits: "up" });
       await settle();
-      expect(lost().hidden).toBe(true);
+      expect(lost().hidden, format).toBe(false);
+    }
+  });
+
+  it("offers neither on RMUD or diku-en, nor before the room format is known", async () => {
+    for (const format of ["builtin:rmud", "builtin:diku-en", ""]) {
+      pane.setMapperFormat(format);
+      await pane.onRoomPosition({ valid: true, zone: "Meadow", x: 0, y: 0, l: 0, confidence: "red", pendingMoves: 0 } as never);
+      pane.onRoomEvent({ hint: "Inside a Hollow Stump", desc: "Dry leaves.", exits: "up" });
+      await settle();
+      expect(lost().hidden, format).toBe(true);
       (pane as unknown as { openCellMenu: (c: unknown, r: unknown, x: number, y: number, o: unknown) => void })
         .openCellMenu({ z: "Meadow", x: 3, y: 1, l: 0 }, null, 10, 10, { empty: true });
       const item = [...document.querySelectorAll<HTMLButtonElement>(".map-cell-menu button")]

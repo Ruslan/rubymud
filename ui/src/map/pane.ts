@@ -1647,9 +1647,11 @@ export class MapPaneController {
     this.refreshLostPanel();
   }
 
-  // lostOffersAllowed: the format is known and is not RMUD.
+  // lostOffersAllowed: the format is known and is not one whose maps are
+  // imported rather than built by hand (RMUD, diku-en): Alter Aeon and any
+  // custom (db:N) format get the offers.
   private lostOffersAllowed(): boolean {
-    return this.mapperFormat !== "" && this.mapperFormat !== "builtin:rmud";
+    return this.mapperFormat !== "" && this.mapperFormat !== "builtin:rmud" && this.mapperFormat !== "builtin:diku-en";
   }
 
   setDoorOpenTemplate(tmpl: string): void {
