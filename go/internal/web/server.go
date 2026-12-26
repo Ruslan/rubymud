@@ -2902,8 +2902,10 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 	}
 	// Pointing a session at a server with a known room format picks that format,
 	// but only when the host really moved to it and the session stores no format
-	// of its own: an explicit choice (or "Default" re-picked after the switch)
-	// is never overwritten by a later save.
+	// of its own: a specific format the player picked is never overwritten, and
+	// "Default" picked after the switch stays until the host changes again.
+	// "Default" is stored as NULL, not as a choice, so moving the session to
+	// another host and back to this one picks the host's format again.
 	if format := mapref.DefaultFormatForHost(record.MudHost); format != "" && format != mapref.DefaultFormatForHost(before.MudHost) {
 		wrote, err := s.store.SetSessionMapperFormatIfUnset(id, format)
 		if err != nil {

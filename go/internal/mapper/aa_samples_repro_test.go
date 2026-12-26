@@ -68,3 +68,41 @@ func TestRMUDExitsTokensUnchecked(t *testing.T) {
 		}
 	}
 }
+
+// A shop's name line changes colour inside it: a highlighted command word, then
+// the shop's web address in another colour. The name is the whole visible line
+// (the address included: it is the same every visit, so the fingerprint stays
+// stable), not the text up to the first colour change. Synthetic text.
+func TestAlterAeonNameKeepsColourChangesInside(t *testing.T) {
+	got := feedAll(t, BuiltinAlterAeon(), ansiLines(
+		"\x1b[1m<120hp 80m 150mv>\x1b[0m",
+		"",
+		"\x1b[1mThe Dusty Junk Pile ('\x1b[33mlist\x1b[37m\x1b[0m' to see items) - \x1b[1m\x1b[35mhttp://example.test:8080/shops/12345",
+		"\x1b[0mOld crates and broken chairs are stacked against the wall.",
+		"\x1b[37m\x1b[0m[Exits: south ]",
+	))
+	want := "The Dusty Junk Pile ('list' to see items) - http://example.test:8080/shops/12345"
+	if len(got) != 1 || got[0].Hint != want {
+		t.Fatalf("events = %+v, want hint %q", got, want)
+	}
+	if got[0].Desc != "Old crates and broken chairs are stacked against the wall." {
+		t.Fatalf("desc = %q", got[0].Desc)
+	}
+}
+
+// The original ansi_delimited rule (no ansi_line_start) still ends the name at
+// the next escape, wherever the start colour opens in the line.
+func TestANSIDelimitedWithoutLineStartStillStopsAtTheNextEscape(t *testing.T) {
+	spec := AlterAeonSpec()
+	spec.Header.ANSILineStart = false
+	got := feedAll(t, MustCompile(spec), ansiLines(
+		"\x1b[1m<120hp 80m 150mv>\x1b[0m",
+		"",
+		"\x1b[1mThe Dusty Junk Pile ('\x1b[33mlist\x1b[37m\x1b[0m' to see items)",
+		"\x1b[0mOld crates and broken chairs are stacked against the wall.",
+		"\x1b[37m\x1b[0m[Exits: south ]",
+	))
+	if len(got) != 1 || got[0].Hint != "The Dusty Junk Pile ('" {
+		t.Fatalf("events = %+v", got)
+	}
+}

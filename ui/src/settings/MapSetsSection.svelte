@@ -301,6 +301,9 @@
   .map-set-activate-shared { margin: 0 0 12px; }
   .map-set-activate { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: #c9d1d9; }
   .map-set-activate label { display: flex; align-items: center; gap: 8px; }
+  /* Same look as the session/profile selectors at the top of Settings. */
+  .map-set-activate select { background: #0d1117; border: 1px solid #30363d; color: #e8edf2; padding: 6px 12px; border-radius: 6px; }
+  .map-set-activate select:disabled { opacity: 0.5; cursor: not-allowed; }
   .map-import-active { color: #7ee787; }
   .map-import-result p.map-import-activation-error { color: #ffb86c; }
   /* Skipped files: identical copies and empty files are notes; a differing

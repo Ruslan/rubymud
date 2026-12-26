@@ -314,7 +314,8 @@ func (s *Store) SetSessionMapperFormat(sessionID int64, ref string) error {
 
 // SetSessionMapperFormatIfUnset stores ref as a session's room format only when
 // the session has none yet (NULL or blank), in one conditional UPDATE so a
-// format the player picked meanwhile is never overwritten. It reports whether
+// specific format the player picked meanwhile is never overwritten ("Default"
+// is stored as NULL, so it is not protected). It reports whether
 // it wrote. Like SetSessionMapperFormat it does not validate ref: the caller
 // passes a canonical reference it already resolved (mapref.DefaultFormatForHost).
 func (s *Store) SetSessionMapperFormatIfUnset(sessionID int64, ref string) (bool, error) {

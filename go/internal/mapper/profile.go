@@ -216,9 +216,12 @@ type HeaderSpec struct {
 	// example "1;36" or "38;5;45". Used only by HeaderANSIDelimited.
 	ANSIStart string `json:"ansi_start,omitempty"`
 	// ANSILineStart narrows HeaderANSIDelimited to a line that OPENS with the
-	// start colour, and lets the name run to the end of the line when no
-	// escape follows it (Alter Aeon prints "\x1b[1mRoom name" and resets on the
-	// next line). The opening colour is read as the same normalised state
+	// start colour, and then the name is the WHOLE visible line, escapes
+	// removed and trimmed: colour changes inside it do not end it (Alter Aeon
+	// prints "\x1b[1mRoom name" and resets on the next line, and a shop's name
+	// line highlights a command word and ends in " - http://…/shops/N" in
+	// another colour; that address is kept in the name, since it is the same
+	// on every visit and keeps the fingerprint stable). The opening colour is read as the same normalised state
 	// ContentSGR uses, so "\x1b[37m\x1b[0m\x1b[1m" opens with "1" and a bold
 	// yellow "\x1b[1m\x1b[33m" line does not. The
 	// same colour inside a line — a bold word in an object line — is never a
@@ -1556,14 +1559,14 @@ func (p *Profile) selectHeader(block []bufferedLine) (name string, bodyStart int
 				// The line's opening colour STATE, read as content_sgr reads it:
 				// "\x1b[37m\x1b[0m\x1b[1mName" opens with "1", while a bold
 				// yellow narration line before the name opens with "1;33".
-				state, remaining, ok := leadingSGR(strings.TrimLeft(l.raw, " \r"))
+				state, _, ok := leadingSGR(strings.TrimLeft(l.raw, " \r"))
 				if !ok || state != p.ansiHeaderState {
 					continue
 				}
-				if end := strings.IndexByte(remaining, '\x1b'); end >= 0 {
-					remaining = remaining[:end]
-				}
-				if name := strings.TrimSpace(remaining); name != "" {
+				// The name is the whole visible line: a colour change inside it
+				// (a highlighted command word, a shop's web address) does not
+				// end it.
+				if name := strings.TrimSpace(l.stripped); name != "" {
 					return name, i + 1, true, false
 				}
 			}
