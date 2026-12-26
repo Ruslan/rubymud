@@ -47,6 +47,7 @@ type PathStep struct {
 	Seam         bool     // true when this hop crosses a zone seam
 	SeamCommand  string   // raw .mm2 seam command ("на восток") — annotation only, not emitted
 	SeamUnparsed bool     // true when a seam command could not be mapped to a direction
+	Portal       bool     // an exact-target portal (manual, no zone/tag): its command is the player's own
 	Door         bool     // true when this hop crosses a door (confirmed OR presumed)
 	DoorKind     DoorKind // grade of the door on this hop (none|confirmed|presumed)
 	ToZone       string   // target zone of the hop (the cell this step lands on)
@@ -197,6 +198,7 @@ type worldNeighbor struct {
 	seam         bool
 	seamCommand  string // raw .mm2 seam command (annotation only)
 	seamUnparsed bool
+	portal       bool     // an exact-target portal (see PathStep.Portal)
 	doorKind     DoorKind // door grade on this edge (none|confirmed|presumed)
 	toPipe       bool     // the cell this edge lands on is a pipe corridor
 	toZone       string
@@ -398,6 +400,7 @@ func (idx *Index) routeNeighbors(c Coord, rules routeRules) (out []worldNeighbor
 			seam:         true,
 			seamCommand:  e.Command,
 			seamUnparsed: unparsed,
+			portal:       e.Source == storage.EdgeSourceManual && e.TargetTag == nil,
 			doorKind:     door,
 			toPipe:       tr.Pipe,
 			toZone:       tr.Zone,
@@ -666,6 +669,7 @@ func (idx *Index) search(start Coord, goal func(*IndexRoom) bool, rules routeRul
 				seam:         nb.seam,
 				seamCommand:  nb.seamCommand,
 				seamUnparsed: nb.seamUnparsed,
+				portal:       nb.portal,
 				doorKind:     nb.doorKind,
 				toPipe:       nb.toPipe,
 				toZone:       nb.toZone,
@@ -731,6 +735,7 @@ type rawStep struct {
 	seam         bool
 	seamCommand  string
 	seamUnparsed bool
+	portal       bool
 	doorKind     DoorKind
 	toPipe       bool // the cell this edge lands on is a pipe corridor
 	toZone       string
@@ -811,6 +816,7 @@ func collapsePipeRuns(raw []rawStep) []PathStep {
 			Seam:         rs.seam,
 			SeamCommand:  rs.seamCommand,
 			SeamUnparsed: rs.seamUnparsed,
+			Portal:       rs.portal,
 			Door:         rs.doorKind != DoorNone,
 			DoorKind:     rs.doorKind,
 			ToZone:       rs.toZone,

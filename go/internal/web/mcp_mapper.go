@@ -272,7 +272,12 @@ func writeExitLine(sb *strings.Builder, t *mapper.Tracker, room *mapper.IndexRoo
 			tag = fmt.Sprintf("%d", edge.TargetTag)
 		}
 		direction := seamDirFor(edge.Command)
-		if direction == "" {
+		switch {
+		case direction != "":
+		case edge.Source == storage.EdgeSourceManual && !edge.HasTargetTag:
+			// An exact-target portal's own command, not an import that failed.
+			direction = "none(portal command)"
+		default:
 			direction = "unparsed"
 		}
 		line := fmt.Sprintf("  seam order=%d selector={target_zone=%q target_tag=%s command=%q} source=%s direction=%s passable=%t resolution=%s target=%s%s",
@@ -564,7 +569,11 @@ func formatPath(targetDesc string, res mapper.PathResult) (string, bool) {
 				tag += ", map cmd \"" + st.SeamCommand + "\""
 			}
 			tag += "]"
-			if st.SeamUnparsed {
+			switch {
+			case st.SeamUnparsed && st.Portal:
+				// The player's own portal command ("climb ladder"), sent as typed.
+				tag += "  [portal command, sent as typed]"
+			case st.SeamUnparsed:
 				tag += "  [WARNING seam command not a direction — sends raw \"" + st.SeamCommand + "\"; verify]"
 			}
 		}

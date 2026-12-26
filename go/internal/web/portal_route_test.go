@@ -68,8 +68,18 @@ func TestRoutesTakeAPortalIntoTheNeighbouringCellByItsCommand(t *testing.T) {
 
 	// MCP mud_path shares the router.
 	text := toolText(t, callTool(t, s, "mud_path", fmt.Sprintf(`{"session_id":%d,"to":{"zone":"Fern Hollow","x":0,"y":1,"l":0}}`, sid)))
-	if !strings.Contains(text, "crawl burrow") {
-		t.Fatalf("mud_path = %q, want the portal command", text)
+	if !strings.Contains(text, "crawl burrow") || !strings.Contains(text, "[portal command, sent as typed]") || strings.Contains(text, "WARNING") {
+		t.Fatalf("mud_path = %q, want the portal command labelled as such, without a warning", text)
+	}
+	look := toolText(t, callTool(t, s, "mud_look_map", fmt.Sprintf(`{"session_id":%d}`, sid)))
+	if !strings.Contains(look, `command="crawl burrow"} source=manual direction=none(portal command)`) {
+		t.Fatalf("mud_look_map = %q, want the portal labelled by its command", look)
+	}
+	// An imported seam whose command names no direction keeps the warning.
+	imported, _ := formatPath("cell", mapper.PathResult{Reachable: true, Steps: []mapper.PathStep{
+		{Seam: true, SeamUnparsed: true, SeamCommand: "wade", Command: "wade", ToZone: "Fern Hollow", Cells: 1}}})
+	if !strings.Contains(imported, "WARNING seam command not a direction") {
+		t.Fatalf("formatPath(imported) = %q, want the warning", imported)
 	}
 
 	// Start route: the walk sends the portal command as its first hop.
