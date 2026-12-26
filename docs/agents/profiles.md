@@ -57,7 +57,9 @@ Other optional room-format fields, all `omitempty` so a format without them
   (sources `input`, `key`, `button`; an alias they typed counts), sent within
   the last 5 s, the oldest such recent command with only steps after it, and
   only for the first frame after it (a pager answers without a prompt and
-  leaves older commands outstanding; the 5 s window keeps them out). `auto_enable` sends
+  leaves older commands outstanding; the 5 s window keeps them out). Known
+  limit: a server move (a summon) arriving while such a typed command is
+  still unanswered is recorded as its portal; delete it on the map. `auto_enable` sends
   `enable_command` (default `set kxwt on`) once per connection on
   `kxwt_supported`. Only the builtin `alter-aeon` format enables it.
 

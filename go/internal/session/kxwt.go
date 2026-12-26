@@ -314,6 +314,9 @@ const kxwtPortalWindow = 5 * time.Second
 // player, neither a step nor a look, in whose response no frame came yet,
 // with nothing but steps sent after it (typed ahead). nil otherwise. Caller
 // holds mapMu.
+//
+// Known limit: a server move (a summon) that arrives while such a command is
+// still unanswered is read as its portal; deleting it on the map undoes it.
 func (s *Session) kxwtPortalCandidateLocked(now time.Time) *kxwtCommand {
 	var cand *kxwtCommand
 	for i := range s.kxwtCmds {
