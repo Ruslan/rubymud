@@ -350,6 +350,7 @@ export class MapRenderer {
     this.levels = levelsOf(rooms);
     this.overlaps = displayOverlaps(rooms);
     this.level = defaultLevel(rooms);
+    this.dropHover();
     this.clearSelection(false);
     this.focusDefault();
     this.render();
@@ -368,6 +369,7 @@ export class MapRenderer {
     this.level = this.levels.includes(previousLevel)
       ? previousLevel
       : defaultLevel(rooms);
+    if (this.level !== previousLevel) this.dropHover();
     // A refresh can only retain coords still present in the displayed zone.
     for (const key of this.selected) if (!this.coords.has(key)) this.selected.delete(key);
     this.emitSelection();
@@ -383,6 +385,7 @@ export class MapRenderer {
     this.levels = [];
     this.overlaps = [];
     this.level = 0;
+    this.dropHover();
     this.marker = null;
     this.ghost = null;
     this.frontier = null;
@@ -399,8 +402,17 @@ export class MapRenderer {
   setLevel(l: number): void {
     if (l === this.level) return;
     this.level = l;
+    this.dropHover();
     this.onLevelChange?.(l);
     this.render();
+  }
+
+  // The hover tip names the room under a still pointer. A zone or floor switch
+  // (follow, the floor stack, a reload) moves the rooms from under it without a
+  // mousemove, so the tip of the old view must go; the next mousemove brings
+  // the right one back.
+  private dropHover(): void {
+    this.onRoomHover?.(null, 0, 0);
   }
 
   setSelectionMode(active: boolean): void {
@@ -479,6 +491,7 @@ export class MapRenderer {
     // makes a vertical predicted ghost visible while its room is still pending.
     if (targetLevel !== this.level) {
       this.level = targetLevel;
+      this.dropHover();
       this.onLevelChange?.(targetLevel);
     }
     const w = this.canvas.clientWidth;
