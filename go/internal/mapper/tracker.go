@@ -80,6 +80,7 @@ type Position struct {
 	//
 	// True only where the event resolved TO the cell now at Coord:
 	//   step 1  confirmed dead-reckoned step (🟢 at the predicted cell)
+	//   step 1b a mapper-owned hop's landing (🟢, or 🟡 with the exits diverged)
 	//   step 2  neighbor/seam match (🟢 at the matched cell)
 	//   step 3  unique-fingerprint auto-resync (🟢 at the resolved cell)
 	//   step 5a hint agrees, exits diverged (🟡 at the assumed cell)
@@ -193,6 +194,13 @@ type Tracker struct {
 
 	// pushedAt is when the newest queued move was pushed (staleStepAge).
 	pushedAt time.Time
+
+	// hop: a mapper-owned move (a map-walk hop across a seam or portal) whose
+	// exact landing the FIFO cannot carry, because the FIFO holds directions and
+	// predicts them against the graph (see ExpectLanding). Outstanding from the
+	// hop's write until the next block, which it is consumed by.
+	hop *expectedHop
+
 	// lookClears counts the queues a look cleared (reconcile step 5d).
 	lookClears uint64
 }
@@ -235,6 +243,7 @@ func (t *Tracker) SetIndex(idx *Index) {
 	t.briefGuess = false
 	t.liveExits = nil
 	t.departedOK = false
+	t.hop = nil
 }
 
 // SetIndexPreservingPosition swaps the index to a rebuilt one (a topology write
@@ -252,6 +261,7 @@ func (t *Tracker) SetIndex(idx *Index) {
 func (t *Tracker) SetIndexPreservingPosition(idx *Index) {
 	prevPos := t.pos
 	prevPending := append([]string(nil), t.pending...)
+	prevHop := t.hop
 
 	if idx == nil {
 		t.SetIndex(nil)
@@ -265,6 +275,12 @@ func (t *Tracker) SetIndexPreservingPosition(idx *Index) {
 	t.idx = idx
 	t.pos = prevPos
 	t.pending = prevPending
+	// An outstanding hop keeps its exact landing while that cell still exists:
+	// the command is already on the wire whatever the edit did to the passage.
+	t.hop = nil
+	if prevHop != nil && idx.Room(prevHop.to) != nil {
+		t.hop = prevHop
+	}
 	// The write may have recorded (or removed) the very exit we were showing as
 	// new: compare the same live block against the rebuilt cell.
 	t.pos.ExitsNewLive = t.newLiveExits()
@@ -298,6 +314,7 @@ func (t *Tracker) Invalidate(reason string) {
 	t.briefGuess = false
 	t.liveExits = nil
 	t.departedOK = false
+	t.hop = nil
 }
 
 // NoteCommand records that the player sent a command that is not a queued move
@@ -358,6 +375,7 @@ func (t *Tracker) PushMove(dir string) {
 	}
 	t.pending = append(t.pending, dir)
 	t.pushedAt = t.clock()
+	t.hop = nil
 	// Replies come in order: whatever was sent before this move is answered
 	// before the move's own block, so it can no longer be what a later block
 	// answers. A look typed after the move ("e;см") is noted after this.
@@ -366,6 +384,48 @@ func (t *Tracker) PushMove(dir string) {
 	if len(t.pending) > pendingCap {
 		t.pending = t.pending[len(t.pending)-pendingCap:]
 	}
+}
+
+// expectedHop is an outstanding mapper-owned move: sent from the cell from, it
+// lands on the cell to.
+type expectedHop struct {
+	from, to Coord
+	dir      string // the hop's canonical direction letter, "" when it has none
+}
+
+// ExpectLanding records that a mapper-owned move just sent from the cell from
+// lands on the cell to — a map-walk hop across a seam or a portal; dir is its
+// canonical direction letter when it has one (it only names the hop in a
+// reason), else "". The FIFO cannot carry it: it holds direction letters and
+// predicts each against the graph (predict takes the first seam whose command reads as that direction),
+// and a portal's or an unparsed seam's command is no direction at all. With
+// nothing queued, the hop's block would otherwise be searched for among every
+// neighbour and seam target, and in brief mode (name and exits only) the
+// landing can be a word-for-word twin of a grid neighbour: two candidates, a
+// 🟡 "ambiguous match", and a walk that never confirms.
+//
+// The next block is read as that hop's answer, exactly as a queued step's
+// block is read against its predicted cell (reconcile, step 1b): the landing
+// cell confirms it 🟢 when the block is that cell, and only then; anything else
+// is decided as before. It is one-shot — the next block consumes it, whatever
+// it says — and it is void once the position is no longer from. Replies come in
+// order, so, as with PushMove, a command sent before the hop can no longer be
+// what a later block answers.
+//
+// Caller guarantees the FIFO is empty (a walk hop is only sent then); a move
+// pushed after it supersedes it.
+func (t *Tracker) ExpectLanding(from, to Coord, dir string) {
+	t.hop = &expectedHop{from: from, to: to, dir: dir}
+	t.commandSent = false
+	t.lookSent = false
+}
+
+// ExpectedLanding reports the outstanding hop of ExpectLanding, if any.
+func (t *Tracker) ExpectedLanding() (from, to Coord, ok bool) {
+	if t.hop == nil {
+		return Coord{}, Coord{}, false
+	}
+	return t.hop.from, t.hop.to, true
 }
 
 // Anchor sets the tracker position explicitly (manual re-anchor / mud_anchor_here
@@ -379,6 +439,7 @@ func (t *Tracker) Anchor(c Coord) (Position, bool) {
 	t.briefGuess = false
 	t.liveExits = nil
 	t.departedOK = false
+	t.hop = nil
 	// Whatever was sent before "I am here" answered the position the player
 	// just corrected: a look sent then is not a look at the anchored cell.
 	t.commandSent = false
@@ -407,6 +468,8 @@ func (t *Tracker) Anchor(c Coord) (Position, bool) {
 // queue (the failed step). Position does not move. Returns true if a head was popped.
 func (t *Tracker) CancelHead() bool {
 	if len(t.pending) == 0 {
+		// A refusal of an outstanding hop (ExpectLanding): the player stayed.
+		t.hop = nil
 		return false
 	}
 	t.pending = t.pending[1:]
@@ -421,6 +484,8 @@ func (t *Tracker) Reconcile(ev RoomEvent) (pos Position, changed bool) {
 	before := t.snapshot()
 	wasGuess := t.briefGuess
 	t.reconcile(ev)
+	// Whatever the block said, it answered the outstanding hop.
+	t.hop = nil
 	t.holdBriefGuess(ev, wasGuess)
 	after := t.snapshot()
 	return t.pos, before != after
@@ -613,7 +678,7 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	// exit-only variant must stop here at yellow: allowing neighbor/global lookup
 	// to continue could jump to a distant text twin whose fingerprint happens to
 	// contain the newly observed exits.
-	if t.pos.Valid && t.pos.Confidence == Green && len(t.pending) == 0 {
+	if t.pos.Valid && t.pos.Confidence == Green && len(t.pending) == 0 && t.hop == nil {
 		if current := t.idx.Room(t.pos.Coord); current != nil {
 			if added, removed, exitOnly := current.ExitOnlyVariant(ev); exitOnly {
 				if _, _, mutable := current.MutableExitVariant(ev); mutable {
@@ -655,6 +720,31 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 				t.pending = t.pending[1:]
 				return
 			}
+		}
+	}
+
+	// 1b) An outstanding mapper-owned hop (ExpectLanding) is step 1 for a move
+	//    the FIFO cannot carry: its landing is known exactly, so its block is
+	//    checked against that cell before any search could find a twin of it
+	//    next door. The same evidence step 1 and step 5 accept for a queued
+	//    step: the cell's own fingerprint (🟢), an exit-only variant on exits
+	//    the player marked mutable (🟢), or the same name with the exits
+	//    diverged (🟡, map may be outdated). A block that is none of these is
+	//    decided by the searches below, as if no hop were outstanding: the
+	//    passage may not lead where the map says.
+	if t.hop != nil && t.pos.Valid && len(t.pending) == 0 && t.pos.Coord == t.hop.from && matchFP != "" &&
+		(except == nil || *except != t.hop.to) {
+		room := t.idx.Room(t.hop.to)
+		settled := false
+		if room != nil && matchesFingerprint(room, matchFP) {
+			t.pos = Position{Valid: true, Coord: room.Coord, Confidence: Green, EventDescribesCell: true}
+			settled = true
+		} else {
+			settled = t.assumeDiverged(room, t.hop.dir, ev, brief, evExits)
+		}
+		if settled {
+			t.departed, t.departedOK = t.hop.from, !t.commandSent
+			return
 		}
 	}
 
@@ -795,39 +885,9 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 		}
 		assumedRoom := t.idx.Room(assumed)
 
-		if assumedRoom != nil {
-			variant := assumedRoom.MutableExitVariant
-			if brief {
-				variant = assumedRoom.briefMutableExitVariant
-			}
-			if added, removed, ok := variant(ev); ok {
-				t.pos = Position{Valid: true, Coord: assumed, Confidence: Green,
-					ExitsAddedLive: added, ExitsRemovedMap: removed, EventDescribesCell: true}
-				t.pending = t.pending[1:]
-				return
-			}
-		}
-
-		hintAgrees := assumedRoom != nil && ev.Hint != "" &&
-			mapimport.NormText(assumedRoom.Hint) == mapimport.NormText(ev.Hint)
-
-		if hintAgrees {
-			// (a) exits diverged, hint matches -> 🟡 assumed cell + diff.
-			added, removed := exitDiff(assumedRoom.EDirs, evExits)
-			reason := "assumed " + coordStr(assumed) + " by " + dir + " (exits diverged — map may be outdated)"
-			if d := formatExitDiff(added, removed); d != "" {
-				reason += "; exits " + d
-			}
-			t.pos = Position{
-				Valid:           true,
-				Coord:           assumed,
-				Confidence:      Yellow,
-				Reason:          reason,
-				ExitsAddedLive:  added,
-				ExitsRemovedMap: removed,
-				// The hint matched the assumed cell, so the event describes it.
-				EventDescribesCell: true,
-			}
+		// (a) exits diverged, hint matches -> 🟡 assumed cell + diff (🟢 when
+		//     every changed exit is marked mutable).
+		if t.assumeDiverged(assumedRoom, dir, ev, brief, evExits) {
 			t.pending = t.pending[1:]
 			return
 		}
@@ -987,6 +1047,55 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	t.pending = t.pending[:0]
 }
 
+// assumeDiverged settles a block on the cell a step was predicted to enter
+// when the block is not that cell's fingerprint (reconcile steps 5a and 1b):
+//
+//   - an exit-only variant whose every changed exit the player marked mutable
+//     is the cell, 🟢;
+//   - the same name with the exits diverged is the cell on an outdated map, 🟡
+//     with the diff (+live/-map). Accepting the outdated map stays a conscious
+//     act (a re-anchor, or an edit that brings the cell up to date).
+//
+// dir names the step in the reason; "" for a hop that is no direction. It
+// reports false, leaving the position alone, when the block is neither.
+func (t *Tracker) assumeDiverged(room *IndexRoom, dir string, ev RoomEvent, brief bool, evExits []string) bool {
+	if room == nil {
+		return false
+	}
+	variant := room.MutableExitVariant
+	if brief {
+		variant = room.briefMutableExitVariant
+	}
+	if added, removed, ok := variant(ev); ok {
+		t.pos = Position{Valid: true, Coord: room.Coord, Confidence: Green,
+			ExitsAddedLive: added, ExitsRemovedMap: removed, EventDescribesCell: true}
+		return true
+	}
+	if ev.Hint == "" || mapimport.NormText(room.Hint) != mapimport.NormText(ev.Hint) {
+		return false
+	}
+	added, removed := exitDiff(room.EDirs, evExits)
+	reason := "assumed " + coordStr(room.Coord)
+	if dir != "" {
+		reason += " by " + dir
+	}
+	reason += " (exits diverged — map may be outdated)"
+	if d := formatExitDiff(added, removed); d != "" {
+		reason += "; exits " + d
+	}
+	t.pos = Position{
+		Valid:           true,
+		Coord:           room.Coord,
+		Confidence:      Yellow,
+		Reason:          reason,
+		ExitsAddedLive:  added,
+		ExitsRemovedMap: removed,
+		// The hint matched the assumed cell, so the event describes it.
+		EventDescribesCell: true,
+	}
+	return true
+}
+
 // The reasons a brief block that settles nothing leaves (reconcile step 6),
 // exported for the web layer's localization.
 const (
@@ -996,7 +1105,8 @@ const (
 
 // lookInPlace reports whether this block can be a look at the cell we hold: it
 // answers a command the player sent after the last queued move and within
-// lookReplyWindow, no move is queued, the position rests on a
+// lookReplyWindow, no move is queued and no hop is outstanding (ExpectLanding:
+// the hop's block comes first), the position rests on a
 // block or an anchor that describes the cell, and the block carries an identity
 // at all.
 //
@@ -1005,7 +1115,7 @@ const (
 // for display only). TestTrackerLookInPlaceNeverRevivesALostPosition pins that
 // invariant on the real loss paths.
 func (t *Tracker) lookInPlace(matchFP string) bool {
-	return t.answering && t.pos.Valid && len(t.pending) == 0 &&
+	return t.answering && t.pos.Valid && len(t.pending) == 0 && t.hop == nil &&
 		t.pos.EventDescribesCell && matchFP != ""
 }
 

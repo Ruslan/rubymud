@@ -1,0 +1,137 @@
+package mapper
+
+import (
+	"testing"
+
+	"rubymud/go/internal/storage"
+)
+
+// A map-walk hop across a seam or a portal is not a grid step, so it is not in
+// the FIFO; ExpectLanding tells the tracker where it lands. These tests pin how
+// the block after it is read.
+
+// hopCoastIndex is an invented coast: (0,0) leaves by a seam to zone Хруп,
+// whose landing (5,5) has the same name and exits as the grid neighbour (1,0)
+// south of the seam's origin, and differs from it only by its description.
+func hopCoastIndex(seam string) *Index {
+	rooms := []storage.Room{
+		mkRoom("Кромь", 0, 0, 0, 1, "Кромка Шурши", "Мокрый песок у самой воды.", "N S", 0),
+		mkRoom("Кромь", 1, 0, 0, 2, "Над ямой Хрупы", "Мелкая вода над песчаной ямой.", "N E S", 0),
+		mkRoom("Хруп", 5, 5, 0, 3, "Над ямой Хрупы", "Тёмная вода над глубокой ямой.", "N E S", 0),
+		mkRoom("Хруп", 6, 5, 0, 4, "Плёс Хрупы", "Тихая заводь среди камней.", "N", 0),
+	}
+	return BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, []storage.LegacySeamDraft{seamDraft(rooms[0], seam)}))
+}
+
+var (
+	hopOrigin  = Coord{"Кромь", 0, 0, 0}
+	hopTwin    = Coord{"Кромь", 1, 0, 0}
+	hopLanding = Coord{"Хруп", 5, 5, 0}
+)
+
+func TestTrackerHopLandingSettlesABriefTwinOfAGridNeighbour(t *testing.T) {
+	// Without the hop, the brief block fits the seam landing and the cell
+	// south of the origin alike: the tracker must not guess.
+	tr := NewTracker(hopCoastIndex("Хруп|лезть на скалу|3"))
+	tr.Anchor(hopOrigin)
+	pos, _ := tr.Reconcile(briefEv("Над ямой Хрупы", "N E S"))
+	if pos.Confidence != Yellow || pos.Coord != hopOrigin || pos.EventDescribesCell {
+		t.Fatalf("hop-less brief twin = %+v, want the ambiguous yellow at the origin", pos)
+	}
+
+	tr.Anchor(hopOrigin)
+	tr.ExpectLanding(hopOrigin, hopLanding, "")
+	pos, _ = tr.Reconcile(briefEv("Над ямой Хрупы", "N E S"))
+	wantAt(t, "hop into the brief twin", pos, Green, hopLanding)
+	if !pos.EventDescribesCell {
+		t.Fatalf("hop landing does not describe the cell: %+v", pos)
+	}
+	if _, _, ok := tr.ExpectedLanding(); ok {
+		t.Fatal("the hop outlived the block that answered it")
+	}
+	// The next step goes on from the landing.
+	walkBrief(t, tr, "S", "Плёс Хрупы", "N", Coord{"Хруп", 6, 5, 0})
+}
+
+func TestTrackerHopIsOneShotAndOnlyFromItsOrigin(t *testing.T) {
+	tr := NewTracker(hopCoastIndex("Хруп|лезть на скалу|3"))
+
+	// A block that is not the landing (another name) consumes the hop and is
+	// decided as if none were outstanding: here the unique full block of the
+	// origin, reprinted after a passage that did not take the player.
+	tr.Anchor(hopOrigin)
+	tr.ExpectLanding(hopOrigin, hopLanding, "")
+	pos, _ := tr.Reconcile(RoomEvent{Hint: "Кромка Шурши", Desc: "Мокрый песок у самой воды.", Exits: "N S"})
+	wantAt(t, "a block that is the origin", pos, Green, hopOrigin)
+	if _, _, ok := tr.ExpectedLanding(); ok {
+		t.Fatal("a block that did not land the hop left it outstanding")
+	}
+
+	// A hop recorded from another cell than the position says nothing.
+	tr.Anchor(hopOrigin)
+	tr.ExpectLanding(hopTwin, hopLanding, "")
+	pos, _ = tr.Reconcile(briefEv("Над ямой Хрупы", "N E S"))
+	if pos.Confidence != Yellow || pos.Coord != hopOrigin {
+		t.Fatalf("hop from elsewhere = %+v, want the ambiguous yellow at the origin", pos)
+	}
+}
+
+func TestTrackerHopIsDroppedByEverythingThatMovesThePositionByFiat(t *testing.T) {
+	idx := hopCoastIndex("Хруп|лезть на скалу|3")
+	for name, drop := range map[string]func(*Tracker){
+		"anchor":      func(tr *Tracker) { tr.Anchor(hopOrigin) },
+		"invalidate":  func(tr *Tracker) { tr.Invalidate("lost") },
+		"new index":   func(tr *Tracker) { tr.SetIndex(idx) },
+		"queued move": func(tr *Tracker) { tr.PushMove("S") },
+		"refusal":     func(tr *Tracker) { tr.CancelHead() },
+	} {
+		tr := NewTracker(idx)
+		tr.Anchor(hopOrigin)
+		tr.ExpectLanding(hopOrigin, hopLanding, "")
+		drop(tr)
+		if _, _, ok := tr.ExpectedLanding(); ok {
+			t.Fatalf("%s kept the outstanding hop", name)
+		}
+	}
+
+	// A rebuilt index keeps it while its landing exists.
+	tr := NewTracker(idx)
+	tr.Anchor(hopOrigin)
+	tr.ExpectLanding(hopOrigin, hopLanding, "")
+	tr.SetIndexPreservingPosition(hopCoastIndex("Хруп|лезть на скалу|3"))
+	if from, to, ok := tr.ExpectedLanding(); !ok || from != hopOrigin || to != hopLanding {
+		t.Fatalf("rebuilt index dropped the hop: from=%v to=%v ok=%v", from, to, ok)
+	}
+}
+
+// A command sent before the hop was answered before the hop's block, so that
+// block is no look at the cell the hop left, even when it reads the same.
+func TestTrackerHopBlockIsNeverALookInPlace(t *testing.T) {
+	rooms := []storage.Room{
+		mkRoom("Кромь", 0, 0, 0, 1, "Над ямой Хрупы", "Мелкая вода над песчаной ямой.", "N E S", 0),
+		mkRoom("Хруп", 5, 5, 0, 3, "Над ямой Хрупы", "Мелкая вода над песчаной ямой.", "N E S", 0),
+	}
+	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, []storage.LegacySeamDraft{seamDraft(rooms[0], "Хруп|лезть на скалу|3")}))
+	tr := NewTracker(idx)
+	tr.Anchor(hopOrigin)
+	tr.NoteLook()
+	tr.ExpectLanding(hopOrigin, hopLanding, "")
+	pos, _ := tr.Reconcile(RoomEvent{Hint: "Над ямой Хрупы", Desc: "Мелкая вода над песчаной ямой.", Exits: "N E S"})
+	wantAt(t, "a hop into a word-for-word copy of its origin", pos, Green, hopLanding)
+}
+
+// A hop's landing that shows an exit the map lacks is the step-5a case: the
+// same name, the exits diverged, 🟡 at the landing with the diff.
+func TestTrackerHopLandingWithAnExtraExitIsAssumedYellow(t *testing.T) {
+	tr := NewTracker(hopCoastIndex("Хруп|на север|3"))
+	tr.Anchor(hopOrigin)
+	tr.ExpectLanding(hopOrigin, hopLanding, "N")
+	pos, _ := tr.Reconcile(briefEv("Над ямой Хрупы", "N E S U"))
+	wantAt(t, "hop landing with +U", pos, Yellow, hopLanding)
+	if !pos.EventDescribesCell || len(pos.ExitsAddedLive) != 1 || pos.ExitsAddedLive[0] != "U" {
+		t.Fatalf("hop landing with +U = %+v, want the cell described with only U added", pos)
+	}
+	if want := "assumed (5,5,0) by N (exits diverged — map may be outdated); exits +U"; pos.Reason != want {
+		t.Fatalf("reason = %q, want %q", pos.Reason, want)
+	}
+}

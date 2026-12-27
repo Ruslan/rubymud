@@ -689,7 +689,13 @@ func (s *Session) dispatchMapWalk(id uint64) (MapWalkState, bool) {
 		s.broadcastMsg(mapRecordingMsg(recordingState))
 		return st, failed
 	}
-	if !step.Seam {
+	if step.Seam {
+		// A seam or portal hop is not a grid step: the FIFO holds directions and
+		// re-predicts them against the graph, and a portal's command is often no
+		// direction at all. The tracker is told the hop's exact landing instead,
+		// so a brief block there is not mistaken for a twin next door.
+		s.mapTracker.ExpectLanding(s.mapTracker.Position().Coord, step.To, strings.ToUpper(step.Dir))
+	} else {
 		s.mapTracker.PushMove(strings.ToUpper(step.Dir))
 	}
 	if len(moveCommands) > 0 {

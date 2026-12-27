@@ -209,6 +209,13 @@ func TestMapWalkParseableSeamDoesNotPushGridFIFO(t *testing.T) {
 	if pending != 0 {
 		t.Fatalf("parseable seam fabricated %d grid FIFO entries", pending)
 	}
+	// The hop's exact landing is what the tracker is told instead.
+	s.mapMu.Lock()
+	hopFrom, hopTo, ok := s.mapTracker.ExpectedLanding()
+	s.mapMu.Unlock()
+	if !ok || hopFrom != from || hopTo != to {
+		t.Fatalf("seam hop landing = (%v, %v, %v), want %v -> %v", hopFrom, hopTo, ok, from, to)
+	}
 }
 
 func TestMapWalkRawSeamScriptIsOneConfirmationPacedHop(t *testing.T) {
