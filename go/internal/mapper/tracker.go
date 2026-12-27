@@ -263,9 +263,13 @@ func (t *Tracker) SetIndex(idx *Index) {
 // EXISTS in the new index, restores the position + confidence + pending queue
 // verbatim. It falls to 🔴 (SetIndex semantics) only when there is no valid
 // position to preserve or the current cell no longer exists in the new index
-// (e.g. it was deleted by the write). This is the topology-write refresh path:
-// adding an exit to the CURRENT room must NOT lose position (same footgun class
-// as the annotation-DT reset — a naive SetIndex would flush pending + go red).
+// (e.g. it was deleted by the write). The confidence changes in one case only:
+// a 🟡 that stood for exits the map had wrong turns 🟢 when the edit made the
+// cell what the block on screen shows (confirmEditedCell). An outstanding hop
+// (ExpectLanding) is kept while its landing exists. This is the topology-write
+// refresh path: adding an exit to the CURRENT room must NOT lose position (same
+// footgun class as the annotation-DT reset — a naive SetIndex would flush
+// pending + go red).
 //
 // A nil new index degrades to SetIndex(nil) (no set — nothing to preserve into).
 func (t *Tracker) SetIndexPreservingPosition(idx *Index) {
@@ -294,6 +298,26 @@ func (t *Tracker) SetIndexPreservingPosition(idx *Index) {
 	// The write may have recorded (or removed) the very exit we were showing as
 	// new: compare the same live block against the rebuilt cell.
 	t.pos.ExitsNewLive = t.newLiveExits()
+	t.confirmEditedCell()
+}
+
+// confirmEditedCell turns a 🟡 that stood only for "the map's exits for this
+// cell are outdated" into 🟢 once an edit has brought the cell up to date: the
+// block the position rests on (lastFP) is now the rebuilt cell's own
+// fingerprint, which is the evidence a step into it would have confirmed. A
+// guess a brief block made with no movement context (briefGuess) stays a guess:
+// it never rested on exits alone.
+func (t *Tracker) confirmEditedCell() {
+	if !t.pos.Valid || t.pos.Confidence != Yellow || !t.pos.EventDescribesCell || t.briefGuess ||
+		len(t.pos.ExitsAddedLive)+len(t.pos.ExitsRemovedMap) == 0 || t.lastFP == "" {
+		return
+	}
+	room := t.idx.Room(t.pos.Coord)
+	if room == nil || !matchesFingerprint(room, t.lastFP) {
+		return
+	}
+	t.pos = Position{Valid: true, Coord: room.Coord, Confidence: Green, EventDescribesCell: true,
+		ExitsNewLive: t.newLiveExits()}
 }
 
 // RelocatePosition changes only the namespace of an exact logical cell. It is

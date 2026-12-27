@@ -183,3 +183,36 @@ func TestTrackerOnlyExitsAddedIsNotSetOnAStepFromABriefGuess(t *testing.T) {
 		t.Fatalf("a step from a brief guess carries OnlyExitsAdded: %+v", pos)
 	}
 }
+
+// An edit that brings the cell under a 🟡 "exits diverged" position up to date
+// confirms it: the block it rests on is now that cell's own.
+func TestTrackerEditThatRecordsTheGrownExitConfirmsTheCell(t *testing.T) {
+	before := []storage.Room{
+		mkRoom("Z", 0, 0, 0, 1, "Шуршащий двор", "Двор, усыпанный стружкой.", "S", 0),
+		mkRoom("Z", 1, 0, 0, 2, "Хрупкий мост", "Мост из тонких досок.", "N S", 0),
+	}
+	after := []storage.Room{
+		before[0],
+		mkRoom("Z", 1, 0, 0, 2, "Хрупкий мост", "Мост из тонких досок.", "N S U", 0),
+	}
+	tr := NewTracker(buildTestIndex(1, before))
+	tr.Anchor(Coord{"Z", 0, 0, 0})
+	tr.PushMove("S")
+	pos, _ := tr.Reconcile(briefEv("Хрупкий мост", "N S U"))
+	wantAt(t, "step into the grown room", pos, Yellow, Coord{"Z", 1, 0, 0})
+
+	tr.SetIndexPreservingPosition(buildTestIndex(1, after))
+	pos = tr.Position()
+	wantAt(t, "after the edit recorded U", pos, Green, Coord{"Z", 1, 0, 0})
+	if len(pos.ExitsAddedLive)+len(pos.ExitsRemovedMap) != 0 || pos.Reason != "" {
+		t.Fatalf("confirmed cell still carries the divergence: %+v", pos)
+	}
+
+	// An unrelated edit leaves a divergence that still stands alone.
+	tr = NewTracker(buildTestIndex(1, before))
+	tr.Anchor(Coord{"Z", 0, 0, 0})
+	tr.PushMove("S")
+	tr.Reconcile(briefEv("Хрупкий мост", "N S U"))
+	tr.SetIndexPreservingPosition(buildTestIndex(1, before))
+	wantAt(t, "after an edit elsewhere", tr.Position(), Yellow, Coord{"Z", 1, 0, 0})
+}

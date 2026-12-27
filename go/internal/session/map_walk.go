@@ -211,7 +211,6 @@ func (s *Session) planMapWalk(id uint64, to mapper.Coord) MapWalkState {
 		return s.finishMapWalkPlan(id, "session not connected — no game transport")
 	}
 	s.mapMu.Lock()
-	var res mapper.PathResult
 	if s.mapTracker == nil || s.mapTracker.Index() == nil {
 		s.mapMu.Unlock()
 		return s.finishMapWalkPlan(id, "no active map set for this session")
@@ -229,48 +228,10 @@ func (s *Session) planMapWalk(id uint64, to mapper.Coord) MapWalkState {
 		s.mapMu.Unlock()
 		return s.finishMapWalkPlan(id, "already here")
 	}
-	// A death-trap target is refused before planning, including an empty
-	// coordinate the player marked: FindPath's own DT check sees only rooms, and
-	// with no room there it would say "no route" instead of why. A conditional
-	// trap is judged with the variables now, and the route through one is
-	// checked again at every hop (walkHopDeadlyLocked).
-	vars := s.trapVars()
-	if s.mapTracker.Index().DeadlyAt(to, vars) {
-		s.mapMu.Unlock()
-		return s.finishMapWalkPlan(id, "target is a death trap")
-	}
-	res = s.mapTracker.Index().FindPathWith(pos.Coord, func(room *mapper.IndexRoom) bool { return room.Coord == to }, vars)
-	var conditions []string
-	for _, c := range res.ConditionalTraps() {
-		if cond, ok := s.mapTracker.Index().DTConditionAt(c); ok {
-			conditions = append(conditions, dtConditionText(cond))
-		}
-	}
+	steps, conditions, reason := s.planRouteLocked(pos.Coord, to)
 	s.mapMu.Unlock()
-	if !res.Reachable {
-		return s.finishMapWalkPlan(id, res.Reason)
-	}
-	for _, step := range res.Steps {
-		if strings.TrimSpace(step.Command) == "" {
-			return s.finishMapWalkPlan(id, "route contains an empty traversal command")
-		}
-		if step.Locked {
-			return s.finishMapWalkPlan(id, "route crosses a door marked locked; unlock it before auto-walk")
-		}
-		// A phrase is sent as a script while the tracker queues the edge's own
-		// direction. Edits refuse a phrase that is a step, but against the format
-		// the session had THEN; the format may have changed since, so the walk
-		// asks the current one.
-		if step.Phrase != "" {
-			if dir, move := s.moveDir(strings.TrimSpace(step.Phrase)); move {
-				return s.finishMapWalkPlan(id, "traversal phrase \""+step.Phrase+"\" is a movement command ("+dir+") in this room format; take the passage by its direction or change the phrase")
-			}
-		}
-		if step.OpenAction != "" {
-			if _, move := s.moveDir(strings.TrimSpace(step.OpenAction)); move {
-				return s.finishMapWalkPlan(id, "door-opening command is a bare movement direction")
-			}
-		}
+	if reason != "" {
+		return s.finishMapWalkPlan(id, reason)
 	}
 
 	s.mapWalkMu.Lock()
@@ -293,7 +254,7 @@ func (s *Session) planMapWalk(id uint64, to mapper.Coord) MapWalkState {
 		return st
 	}
 	s.mapWalk.planning = false
-	s.mapWalk.steps = append([]mapper.PathStep(nil), res.Steps...)
+	s.mapWalk.steps = steps
 	s.mapWalk.conditions = conditions
 	st := s.mapWalkStateLocked("")
 	s.mapWalkMu.Unlock()
@@ -307,6 +268,55 @@ func (s *Session) planMapWalk(id uint64, to mapper.Coord) MapWalkState {
 	}
 	latest, _ := s.MapWalkSnapshot()
 	return latest
+}
+
+// planRouteLocked plans a walk from one cell to another on the current index,
+// judging conditional death traps with the variables now, and refuses a route
+// a walk cannot send. reason is "" on success. Caller holds mapMu; the tracker
+// and its index exist.
+func (s *Session) planRouteLocked(from, to mapper.Coord) (steps []mapper.PathStep, conditions []string, reason string) {
+	idx := s.mapTracker.Index()
+	// A death-trap target is refused before planning, including an empty
+	// coordinate the player marked: FindPath's own DT check sees only rooms, and
+	// with no room there it would say "no route" instead of why. A conditional
+	// trap is judged with the variables now, and the route through one is
+	// checked again at every hop (walkHopDeadlyLocked).
+	vars := s.trapVars()
+	if idx.DeadlyAt(to, vars) {
+		return nil, nil, "target is a death trap"
+	}
+	res := idx.FindPathWith(from, func(room *mapper.IndexRoom) bool { return room.Coord == to }, vars)
+	if !res.Reachable {
+		return nil, nil, res.Reason
+	}
+	for _, c := range res.ConditionalTraps() {
+		if cond, ok := idx.DTConditionAt(c); ok {
+			conditions = append(conditions, dtConditionText(cond))
+		}
+	}
+	for _, step := range res.Steps {
+		if strings.TrimSpace(step.Command) == "" {
+			return nil, nil, "route contains an empty traversal command"
+		}
+		if step.Locked {
+			return nil, nil, "route crosses a door marked locked; unlock it before auto-walk"
+		}
+		// A phrase is sent as a script while the tracker queues the edge's own
+		// direction. Edits refuse a phrase that is a step, but against the format
+		// the session had THEN; the format may have changed since, so the walk
+		// asks the current one.
+		if step.Phrase != "" {
+			if dir, move := s.moveDir(strings.TrimSpace(step.Phrase)); move {
+				return nil, nil, "traversal phrase \"" + step.Phrase + "\" is a movement command (" + dir + ") in this room format; take the passage by its direction or change the phrase"
+			}
+		}
+		if step.OpenAction != "" {
+			if _, move := s.moveDir(strings.TrimSpace(step.OpenAction)); move {
+				return nil, nil, "door-opening command is a bare movement direction"
+			}
+		}
+	}
+	return append([]mapper.PathStep(nil), res.Steps...), conditions, ""
 }
 
 // finishMapWalkPlan removes a reservation that never produced a physical move.
@@ -432,6 +442,173 @@ func (s *Session) invalidateMapWalk(reason string) {
 		// manual pending moves retain the established topology-edit semantics.
 		s.broadcastMapPositionInvalidated(reason)
 		s.broadcastMapWalk(*st)
+	}
+}
+
+// mapWalkCarry is what carryMapWalkLocked decided about the active walk; it is
+// published once the map locks are released.
+type mapWalkCarry struct {
+	state       *MapWalkState // a walk state to broadcast
+	invalidated string        // the tracker was invalidated for this reason
+	dispatch    uint64        // a job whose next hop is due
+	// pausedRefresh: a paused walk stands; its state is re-sent.
+	pausedRefresh bool
+}
+
+// carryMapWalkLocked carries the active walk across a map edit that has just
+// been installed in the tracker (an index rebuilt preserving position, or a
+// death-trap mark set in place). An edit that leaves the walk's way intact must
+// not break it, so:
+//
+//   - a paused walk is left as it is: Resume replans from the position anyway;
+//   - an in-flight hop stands when the edited map still expects it where the
+//     walk does — the position was kept, and the queued direction (or the hop's
+//     exact landing, see mapper.Tracker.ExpectLanding) still predicts the
+//     hop's landing, which still exists. Then only the untravelled tail is
+//     replanned from that landing on the edited map. A tail that can no longer
+//     be planned stops the walk once the hop has drained (stopping, with the
+//     planner's reason), the position untouched;
+//   - between hops the tail is replanned from the position.
+//
+// What cannot be judged falls back to dropping the walk: a hop whose landing
+// the edited map no longer predicts (its old FIFO head would be reconciled
+// against a new edge), a position the edit reset, and a hop caught mid-write.
+// Those drop the tracker FIFO with it (Invalidate), as before; a walk still
+// planning or waiting on a door's delay has nothing in flight and is only
+// stopped.
+//
+// Caller holds mapWalkMu and then mapMu, after the edit is in the tracker. It
+// never builds the state of a paused walk here: mapWalkStateLocked takes mapMu
+// for that (mapWalkCanResumeLocked).
+func (s *Session) carryMapWalkLocked(reason string) mapWalkCarry {
+	job := s.mapWalk
+	if job == nil {
+		return mapWalkCarry{}
+	}
+	if job.paused {
+		// Its resume eligibility reads the tracker under mapMu, which the
+		// caller holds: it is refreshed after the locks.
+		return mapWalkCarry{pausedRefresh: true}
+	}
+	if job.dispatching {
+		return s.dropMapWalkLocked(job, reason, true)
+	}
+	if job.planning || job.opening {
+		return s.dropMapWalkLocked(job, reason, false)
+	}
+	tr := s.mapTracker
+	if tr == nil || tr.Index() == nil {
+		return s.dropMapWalkLocked(job, reason, job.inFlight)
+	}
+	pos := tr.Position()
+	if !pos.Valid || pos.Confidence == mapper.Red {
+		return s.dropMapWalkLocked(job, reason, job.inFlight)
+	}
+	from, keep := pos.Coord, job.current
+	if job.inFlight {
+		if !s.walkHopStandsLocked(job, pos) {
+			return s.dropMapWalkLocked(job, reason, true)
+		}
+		if job.stopping {
+			// It ends when the hop drains, as it would have.
+			st := s.mapWalkStateLocked("")
+			return mapWalkCarry{state: &st}
+		}
+		from, keep = job.expected, job.current+1
+	}
+	var steps []mapper.PathStep
+	var conditions []string
+	if from != job.target {
+		var why string
+		steps, conditions, why = s.planRouteLocked(from, job.target)
+		if why != "" {
+			// The edited map has no route a walk can take any more; why says
+			// what stands in the way ("target is a death trap", "no route …").
+			if !job.inFlight {
+				return s.dropMapWalkLocked(job, why, false)
+			}
+			job.stopping = true
+			job.stopReason = why
+			job.desired = nil
+			st := s.mapWalkStateLocked("")
+			return mapWalkCarry{state: &st}
+		}
+	}
+	job.steps = append(job.steps[:keep:keep], steps...)
+	job.conditions = conditions
+	if !job.inFlight && job.current >= len(job.steps) {
+		// Between hops on the target itself: the route is done.
+		if job.timer != nil {
+			job.timer.Stop()
+		}
+		s.mapWalk = nil
+		st := MapWalkState{JobID: job.id, Current: job.current, Total: len(job.steps), Reason: "completed"}
+		return mapWalkCarry{state: &st}
+	}
+	st := s.mapWalkStateLocked("")
+	carry := mapWalkCarry{state: &st}
+	if !job.inFlight {
+		carry.dispatch = job.id
+	}
+	return carry
+}
+
+// walkHopStandsLocked reports whether the walk's in-flight hop is still
+// expected where the walk expects it on the map now in the tracker. Caller
+// holds mapWalkMu and mapMu.
+func (s *Session) walkHopStandsLocked(job *mapWalkJob, pos mapper.Position) bool {
+	tr := s.mapTracker
+	if tr.Index().Room(job.expected) == nil {
+		return false
+	}
+	pending := tr.Pending()
+	if from, to, ok := tr.ExpectedLanding(); ok {
+		return len(pending) == 0 && from == pos.Coord && to == job.expected
+	}
+	switch len(pending) {
+	case 0:
+		// The hop's block has landed it; its confirmation is on the way.
+		return pos.Coord == job.expected && pos.EventDescribesCell
+	case 1:
+		landing, ok := tr.PredictReportedLanding(pos.Coord, pending[0])
+		return ok && landing == job.expected
+	}
+	return false
+}
+
+// dropMapWalkLocked ends the walk for an edit it cannot be carried across.
+// invalidate also drops the tracker's position and FIFO: a hop of the old
+// route may be on the wire. Caller holds mapWalkMu and mapMu.
+func (s *Session) dropMapWalkLocked(job *mapWalkJob, reason string, invalidate bool) mapWalkCarry {
+	if job.timer != nil {
+		job.timer.Stop()
+	}
+	s.mapWalk = nil
+	st := MapWalkState{JobID: job.id, Current: job.current, Total: len(job.steps), Reason: reason, State: "stopped"}
+	carry := mapWalkCarry{state: &st}
+	if invalidate && s.mapTracker != nil {
+		s.mapTracker.Invalidate(reason)
+		carry.invalidated = reason
+	}
+	return carry
+}
+
+// publishMapWalkCarry broadcasts what carryMapWalkLocked decided and sends a
+// hop that became due. Caller holds no map lock.
+func (s *Session) publishMapWalkCarry(c mapWalkCarry) {
+	if c.invalidated != "" {
+		if msg, ok := s.RoomPositionSnapshot(); ok {
+			s.broadcastMsg(msg)
+		}
+	}
+	if c.state != nil {
+		s.broadcastMapWalk(*c.state)
+	}
+	if c.pausedRefresh {
+		s.broadcastPausedMapWalkEligibility()
+	}
+	if c.dispatch != 0 {
+		s.dispatchMapWalk(c.dispatch)
 	}
 }
 

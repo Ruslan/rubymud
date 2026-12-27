@@ -39,6 +39,10 @@ func (s *Session) LoadActiveMapSet() {
 	s.mapAutorecordCommitMu.Lock()
 	defer s.mapAutorecordCommitMu.Unlock()
 	idx := s.buildActiveIndex()
+	if s.rebuildsActiveSet(idx) {
+		s.publishMapWalkCarry(s.installIndexPreservingPosition(idx))
+		return
+	}
 	// A route's PathSteps belong to the previous graph. Invalidate before the
 	// index swap, preventing a confirmation callback from dispatching its tail
 	// against the new active set.
@@ -89,6 +93,10 @@ func (s *Session) LoadActiveMapSetUnlocked() {
 	s.mapAutorecordCommitMu.Lock()
 	defer s.mapAutorecordCommitMu.Unlock()
 	idx := s.buildActiveIndex()
+	if s.rebuildsActiveSet(idx) {
+		s.publishMapWalkCarry(s.installIndexPreservingPosition(idx))
+		return
+	}
 	s.invalidateMapWalk("active map changed")
 	s.mapMu.Lock()
 	recordingWasActive := s.mapRecordingMode != "" && s.mapRecordingMode != MapRecordingOff
@@ -106,6 +114,19 @@ func (s *Session) LoadActiveMapSetUnlocked() {
 	if recordingWasActive {
 		s.broadcastMsg(mapRecordingMsg(state))
 	}
+}
+
+// rebuildsActiveSet reports whether idx is a rebuild of the very set the
+// tracker already holds (the active set chosen again). Its coordinates still
+// mean what they did, so the switch keeps the position and the walk the way a
+// topology refresh does, instead of resetting them as a new set must.
+func (s *Session) rebuildsActiveSet(idx *mapper.Index) bool {
+	if idx == nil {
+		return false
+	}
+	s.mapMu.Lock()
+	defer s.mapMu.Unlock()
+	return s.mapTracker != nil && s.mapTracker.Index() != nil && s.mapTracker.Index().MapSetID == idx.MapSetID
 }
 
 // syncFormatRulesLocked points the session and the freshly-installed index at the
@@ -1136,9 +1157,10 @@ func (s *Session) BroadcastMapPosition() {
 }
 
 // ApplyAnnotationDT updates ONE cell's effective is_dt in the live tracker index
-// in place (native is_dt || annoDT). It invalidates any route/FIFO first: a
-// physical hop planned before a death-trap edit must never reconcile through the
-// edited topology. Called by the MCP annotate write for dt-touching annotates
+// in place (native is_dt || annoDT). An active walk is judged against the new
+// marks in the same critical section (carryMapWalkLocked): its untravelled tail
+// is replanned, and it stops once its hop lands when the trap is that hop's
+// landing or its target. Called by the MCP annotate write for dt-touching annotates
 // only. Returns false when there is no tracker/index yet. Off the incoming-line
 // hot path.
 func (s *Session) ApplyAnnotationDT(zone string, x, y, l int, annoDT bool) bool {
@@ -1147,8 +1169,8 @@ func (s *Session) ApplyAnnotationDT(zone string, x, y, l int, annoDT bool) bool 
 
 // ApplyDTMark sets one cell's death-trap mark and its safety condition (nil:
 // none) in the live index in place, exactly as storage now holds them. Like
-// ApplyAnnotationDT it stops a walk and drops a held step judged against the
-// old marks.
+// ApplyAnnotationDT it carries a walk across the new marks and drops a held
+// step judged against the old ones.
 func (s *Session) ApplyDTMark(zone string, x, y, l int, annoDT bool, cond *mapper.DTCondition) bool {
 	return s.applyDTMark(mapper.Coord{Zone: zone, X: x, Y: y, L: l}, annoDT, cond, false)
 }
@@ -1159,27 +1181,32 @@ func (s *Session) ApplyDTMark(zone string, x, y, l int, annoDT bool, cond *mappe
 // as storage does. ApplyDTMark passes the stored state, which may be a
 // condition without a mark of its own (a native is_dt room).
 func (s *Session) applyDTMark(c mapper.Coord, annoDT bool, cond *mapper.DTCondition, keepCond bool) bool {
-	s.invalidateMapWalk("map topology changed")
 	// A held step was judged against the old marks.
 	s.clearHold(appi18n.MapperDTHoldReasonMark)
+	// The walk is judged against the new marks in the same critical section
+	// as the edit (carryMapWalkLocked): its tail is replanned around a new trap,
+	// and it stops when the trap is its target or the cell its hop lands on.
+	s.mapWalkMu.Lock()
 	s.mapMu.Lock()
-	defer s.mapMu.Unlock()
-	if s.mapTracker == nil {
-		return false
-	}
-	idx := s.mapTracker.Index()
-	if idx == nil {
-		return false
-	}
-	if keepCond {
-		if cur, ok := idx.StoredDTCondition(c); ok {
-			cond = &cur
+	applied := false
+	if s.mapTracker != nil {
+		if idx := s.mapTracker.Index(); idx != nil {
+			if keepCond {
+				if cur, ok := idx.StoredDTCondition(c); ok {
+					cond = &cur
+				}
+			}
+			s.logDTMarkLocked(idx.MapSetID, c, annoDT, cond)
+			idx.SetAnnotationDT(c, annoDT)
+			idx.SetDTCondition(c, cond)
+			applied = true
 		}
 	}
-	s.logDTMarkLocked(idx.MapSetID, c, annoDT, cond)
-	idx.SetAnnotationDT(c, annoDT)
-	idx.SetDTCondition(c, cond)
-	return true
+	carry := s.carryMapWalkLocked("map topology changed")
+	s.mapMu.Unlock()
+	s.mapWalkMu.Unlock()
+	s.publishMapWalkCarry(carry)
+	return applied
 }
 
 // ReloadActiveMapSet is the exported hook the web layer calls after changing the
@@ -1221,9 +1248,26 @@ func (s *Session) reloadPreservingPositionWithoutBroadcast() {
 
 func (s *Session) reloadPreservingPositionWithBroadcast(broadcast bool) {
 	idx := s.buildActiveIndex()
-	// Topology edits may remove or redirect any remaining edge in a route.
-	s.invalidateMapWalk("map topology changed")
+	carry := s.installIndexPreservingPosition(idx)
+	s.publishMapWalkCarry(carry)
+	if broadcast {
+		s.BroadcastMapPosition()
+	}
+	s.pokeHold()
+}
+
+// installIndexPreservingPosition swaps a rebuilt index of the active set into
+// the tracker, keeping the position where its cell still exists, and carries
+// an active walk across the edit (carryMapWalkLocked). Topology edits may
+// remove or redirect any remaining edge of a route, so the walk is judged
+// against the new graph in the same critical section as the swap: no hop of
+// the old route can be dispatched against the edited map in between. The
+// caller publishes the result once no lock is held.
+func (s *Session) installIndexPreservingPosition(idx *mapper.Index) mapWalkCarry {
+	s.mapWalkMu.Lock()
+	defer s.mapWalkMu.Unlock()
 	s.mapMu.Lock()
+	defer s.mapMu.Unlock()
 	if s.mapTracker == nil {
 		s.installIndexOverlaysLocked(idx)
 		s.mapTracker = mapper.NewTracker(idx)
@@ -1232,11 +1276,7 @@ func (s *Session) reloadPreservingPositionWithBroadcast(broadcast bool) {
 		s.mapTracker.SetIndexPreservingPosition(idx)
 	}
 	s.syncFormatRulesLocked()
-	s.mapMu.Unlock()
-	if broadcast {
-		s.BroadcastMapPosition()
-	}
-	s.pokeHold()
+	return s.carryMapWalkLocked("map topology changed")
 }
 
 // TopologyWriteResult reports the outcome of a WriteTopology / UndoTopology call.
