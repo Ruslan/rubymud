@@ -98,3 +98,72 @@ func TestMapWalkBriefSeamLandingTwinOfGridNeighbourIsConfirmed(t *testing.T) {
 		})
 	}
 }
+
+// lineWalkHarness is an invented straight line (0,0) -> (1,0) -> (2,0),
+// walked south, with proper exits on every cell.
+func lineWalkHarness(t *testing.T) (*Session, *recordingConn) {
+	t.Helper()
+	room := func(x, tag int, hint string, dirs ...string) storage.Room {
+		edirs, _ := json.Marshal(dirs)
+		return storage.Room{Zone: "Z", X: x, Tag: intPtr(tag), Hint: hint, Desc: hint + " без описания.",
+			Exits: strings.Join(dirs, " "), EDirs: string(edirs), Doors: "[]"}
+	}
+	rooms := []storage.Room{
+		room(0, 1, "Шуршащий двор", "S"),
+		room(1, 2, "Хрупкий мост", "N", "S"),
+		room(2, 3, "Пыльный тупик", "N"),
+	}
+	store := newTestStore(t)
+	conn := &recordingConn{}
+	s := &Session{sessionID: 1, store: store, conn: conn, vm: vm.New(store, 1), clients: map[int]clientSink{},
+		mapTracker: mapper.NewTracker(mapper.BuildIndexWithEdges(1, rooms, storage.DeriveEdges(1, rooms)))}
+	s.mapTracker.Anchor(mapper.Coord{Zone: "Z"})
+	return s, conn
+}
+
+// A walk step into the cell it was sent to, whose room now shows an exit the
+// map lacks (a passage grew): the name agrees, nothing the map records is
+// missing. The position stays yellow with the diff, as for a typed step, but
+// the walk goes on; the next step's block checks the cell again.
+func TestMapWalkStepIntoARoomThatGrewAnExitGoesOn(t *testing.T) {
+	s, conn := lineWalkHarness(t)
+	s.StartMapWalk(mapper.Coord{Zone: "Z", X: 2})
+	feedBriefRoom(s, "Хрупкий мост", "N S U")
+
+	s.mapMu.Lock()
+	pos := s.mapTracker.Position()
+	s.mapMu.Unlock()
+	if pos.Confidence != mapper.Yellow || pos.Coord != (mapper.Coord{Zone: "Z", X: 1}) || len(pos.ExitsAddedLive) != 1 {
+		t.Fatalf("step into the grown room = %+v, want yellow with +U", pos)
+	}
+	if got := conn.String(); got != "s\ns\n" {
+		t.Fatalf("writes = %q, want the walk to go on", got)
+	}
+	feedBriefRoom(s, "Пыльный тупик", "N")
+	if st, active := s.MapWalkSnapshot(); active {
+		t.Fatalf("walk did not complete: %+v", st)
+	}
+	s.mapMu.Lock()
+	pos = s.mapTracker.Position()
+	s.mapMu.Unlock()
+	if pos.Confidence != mapper.Green || pos.Coord != (mapper.Coord{Zone: "Z", X: 2}) {
+		t.Fatalf("final position = %+v, want green at the target", pos)
+	}
+}
+
+// Every other divergence still holds the walk: an exit the map records is
+// missing (the route may need it), or the name is all that agrees while an
+// exit is both gained and lost.
+func TestMapWalkStepWithAMissingExitStillWaits(t *testing.T) {
+	for _, exits := range []string{"N", "N U"} {
+		s, conn := lineWalkHarness(t)
+		s.StartMapWalk(mapper.Coord{Zone: "Z", X: 2})
+		feedBriefRoom(s, "Хрупкий мост", exits)
+		if got := conn.String(); got != "s\n" {
+			t.Fatalf("exits %q: writes = %q, want the walk to wait", exits, got)
+		}
+		if st, active := s.MapWalkSnapshot(); !active || st.State != "running" {
+			t.Fatalf("exits %q: walk = %+v active=%v, want it still waiting", exits, st, active)
+		}
+	}
+}

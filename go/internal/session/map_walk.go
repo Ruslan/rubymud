@@ -982,7 +982,11 @@ func (s *Session) terminalMapWalkStateLocked(job *mapWalkJob, state, reason stri
 }
 
 // ObserveMapWalkPosition is fed after every parsed room event. Only a green
-// reconciliation at the exact expected final coordinate advances the job.
+// reconciliation at the exact expected final coordinate advances the job — or a
+// yellow one there whose block names that cell and only shows exits the map
+// lacks (mapper.Position.OnlyExitsAdded): the room grew a passage, the hop
+// went where it was sent, and the next hop's block checks the cell again. A
+// manual step into it is just as yellow and does not stop the player either.
 func (s *Session) ObserveMapWalkPosition(pos mapper.Position) {
 	s.mapWalkMu.Lock()
 	if s.mapWalk == nil {
@@ -1000,7 +1004,8 @@ func (s *Session) ObserveMapWalkPosition(pos mapper.Position) {
 		return
 	}
 	job := s.mapWalk
-	if !pos.Valid || pos.Confidence != mapper.Green || !pos.EventDescribesCell || pos.Coord != job.expected {
+	landed := pos.Confidence == mapper.Green || pos.Confidence == mapper.Yellow && pos.OnlyExitsAdded
+	if !pos.Valid || !landed || !pos.EventDescribesCell || pos.Coord != job.expected {
 		// A random room event cannot drain an in-flight hop: only the exact
 		// expected landing, an explicit refusal, or timeout may release it. In
 		// particular, retain a queued replacement through stale old-room events.

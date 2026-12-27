@@ -315,6 +315,7 @@ func (t *Tracker) LocateVnum(ev *RoomEvent, room *IndexRoom, popMove bool) (pos 
 	if popMove && queued > 0 {
 		t.pending = t.pending[1:]
 	}
+	t.hop = nil // the server named the room the hop led to
 	t.briefGuess = false
 	t.pos = Position{Valid: true, Coord: room.Coord, Confidence: Green, EventDescribesCell: true}
 	if ev != nil {
@@ -351,7 +352,9 @@ func (t *Tracker) LoseVnum(vnum int64) (pos Position, changed bool) {
 	t.pos.Reason = fmt.Sprintf("the server's room %d is not on the map", vnum)
 	t.pos.EventDescribesCell = false
 	t.pos.ExitsAddedLive, t.pos.ExitsRemovedMap, t.pos.ExitsNewLive = nil, nil, nil
+	t.pos.OnlyExitsAdded = false
 	t.lastFP, t.liveExits, t.briefGuess = "", nil, false
+	t.hop = nil
 	return t.pos, before != t.snapshot()
 }
 

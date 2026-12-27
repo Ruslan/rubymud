@@ -92,6 +92,16 @@ type Position struct {
 	// False everywhere else: 2-ambiguous, 4 (hint-less), 5b (text veto), 6 (true
 	// loss), and with no index at all.
 	EventDescribesCell bool
+
+	// OnlyExitsAdded marks a 🟡 dead-reckoned step (5a, or a walk hop's 1b)
+	// whose block is the predicted cell by name — and by description, when the
+	// block has one — and differs from it only by exits the game prints and the
+	// map lacks (ExitsAddedLive set, ExitsRemovedMap empty): a room that grew a
+	// passage. The position stays 🟡, as for any step; a map walk alone accepts
+	// it as its hop's landing (session.ObserveMapWalkPosition), because the walk
+	// sent exactly that step and the next step's block checks the cell again.
+	// Like EventDescribesCell it is reporting only and absent from snapshot().
+	OnlyExitsAdded bool
 }
 
 // Tracker is the per-session backend position state machine. It is NOT safe for
@@ -507,6 +517,8 @@ func (t *Tracker) holdBriefGuess(ev RoomEvent, wasGuess bool) {
 		t.pos.Confidence = Yellow
 		t.pos.Reason = briefGuessReason(t.pos.Coord)
 	}
+	// A step from a guess proves no more than the guess did, grown exit or not.
+	t.pos.OnlyExitsAdded = false
 	t.briefGuess = true
 }
 
@@ -829,6 +841,7 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 			// previous event's flag must be cleared explicitly: a hint-less event
 			// describes no cell.
 			t.pos.EventDescribesCell = false
+			t.pos.OnlyExitsAdded = false
 			return
 		}
 		// No position and a pipe: stay yellow-unknown, do not go red.
@@ -1092,6 +1105,10 @@ func (t *Tracker) assumeDiverged(room *IndexRoom, dir string, ev RoomEvent, brie
 		ExitsRemovedMap: removed,
 		// The hint matched the assumed cell, so the event describes it.
 		EventDescribesCell: true,
+		// Only exits the map lacks, and the description (when the block has
+		// one) agrees: the room grew a passage. See Position.OnlyExitsAdded.
+		OnlyExitsAdded: len(added) > 0 && len(removed) == 0 &&
+			(brief || mapimport.NormText(room.Desc) == mapimport.NormText(ev.Desc)),
 	}
 	return true
 }

@@ -128,10 +128,58 @@ func TestTrackerHopLandingWithAnExtraExitIsAssumedYellow(t *testing.T) {
 	tr.ExpectLanding(hopOrigin, hopLanding, "N")
 	pos, _ := tr.Reconcile(briefEv("Над ямой Хрупы", "N E S U"))
 	wantAt(t, "hop landing with +U", pos, Yellow, hopLanding)
-	if !pos.EventDescribesCell || len(pos.ExitsAddedLive) != 1 || pos.ExitsAddedLive[0] != "U" {
+	if !pos.EventDescribesCell || !pos.OnlyExitsAdded || len(pos.ExitsAddedLive) != 1 || pos.ExitsAddedLive[0] != "U" {
 		t.Fatalf("hop landing with +U = %+v, want the cell described with only U added", pos)
 	}
 	if want := "assumed (5,5,0) by N (exits diverged — map may be outdated); exits +U"; pos.Reason != want {
 		t.Fatalf("reason = %q, want %q", pos.Reason, want)
+	}
+}
+
+// OnlyExitsAdded is what lets a walk go on from a 🟡 step; it must mean
+// exactly "the predicted cell, grown a passage".
+func TestTrackerOnlyExitsAddedMarksAGrownPassageOnly(t *testing.T) {
+	idx := buildTestIndex(1, []storage.Room{
+		mkRoom("Z", 0, 0, 0, 1, "Шуршащий двор", "Двор, усыпанный стружкой.", "S", 0),
+		mkRoom("Z", 1, 0, 0, 2, "Хрупкий мост", "Мост из тонких досок.", "N S", 0),
+	})
+	for _, tc := range []struct {
+		name string
+		ev   RoomEvent
+		want bool
+	}{
+		{"brief, an exit added", briefEv("Хрупкий мост", "N S U"), true},
+		{"full, an exit added", RoomEvent{Hint: "Хрупкий мост", Desc: "Мост из тонких досок.", Exits: "N S U"}, true},
+		{"brief, an exit removed", briefEv("Хрупкий мост", "N"), false},
+		{"brief, one added and one removed", briefEv("Хрупкий мост", "N U"), false},
+		{"full, an exit added but another description", RoomEvent{Hint: "Хрупкий мост", Desc: "Совсем другой мост.", Exits: "N S U"}, false},
+	} {
+		tr := NewTracker(idx)
+		tr.Anchor(Coord{"Z", 0, 0, 0})
+		tr.PushMove("S")
+		pos, _ := tr.Reconcile(tc.ev)
+		wantAt(t, tc.name, pos, Yellow, Coord{"Z", 1, 0, 0})
+		if pos.OnlyExitsAdded != tc.want {
+			t.Fatalf("%s: OnlyExitsAdded = %v, want %v (%+v)", tc.name, pos.OnlyExitsAdded, tc.want, pos)
+		}
+	}
+}
+
+// A position a brief block only guessed (no movement context) stays a guess
+// through the steps after it, so a step from it into a grown room does not
+// carry the mark a walk would go on from.
+func TestTrackerOnlyExitsAddedIsNotSetOnAStepFromABriefGuess(t *testing.T) {
+	idx := buildTestIndex(1, []storage.Room{
+		mkRoom("Z", 0, 0, 0, 1, "Шуршащий двор", "Двор, усыпанный стружкой.", "S", 0),
+		mkRoom("Z", 1, 0, 0, 2, "Хрупкий мост", "Мост из тонких досок.", "N S", 0),
+	})
+	tr := NewTracker(idx)
+	pos, _ := tr.Reconcile(briefEv("Шуршащий двор", "S"))
+	wantAt(t, "brief guess", pos, Yellow, Coord{"Z", 0, 0, 0})
+	tr.PushMove("S")
+	pos, _ = tr.Reconcile(briefEv("Хрупкий мост", "N S U"))
+	wantAt(t, "step from the guess into the grown room", pos, Yellow, Coord{"Z", 1, 0, 0})
+	if pos.OnlyExitsAdded {
+		t.Fatalf("a step from a brief guess carries OnlyExitsAdded: %+v", pos)
 	}
 }
