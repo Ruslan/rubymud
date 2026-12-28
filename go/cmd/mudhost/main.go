@@ -113,10 +113,18 @@ func main() {
 	var mcpToken optionalString
 	flag.Var(&mcpEnabled, "mcp", "Enable the MCP endpoint (default: MUDHOST_MCP_ENABLED or false)")
 	flag.Var(&mcpToken, "mcp-token", "Bearer token for MCP (default: MUDHOST_MCP_TOKEN; empty allows loopback-only MCP)")
+	pprofAddr := flag.String("pprof", "", "Serve net/http/pprof on this loopback host:port, e.g. 127.0.0.1:6060 (off by default)")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(versionLine())
 		return
+	}
+	if *pprofAddr != "" {
+		ln, err := startPprof(*pprofAddr)
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("pprof profiler on http://%s/debug/pprof/", ln.Addr())
 	}
 
 	mcpConfig, err := resolveMCPConfig(os.LookupEnv, mcpEnabled, mcpToken)

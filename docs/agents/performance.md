@@ -24,6 +24,11 @@ To avoid overwhelming the WebSocket and the browser's DOM during high-frequency 
 - `make bench`: Go benchmarks of the storage/mapper hot paths (append, command-hint anchor, restore, paging, log search, index rebuild, zone load, room search, route) on a generated database (`go/internal/perfgen`, invented text only). `PERF_LOG_LINES` sizes the log.
 - `make perf-map-render`: map canvas zone-switch and pan/zoom frame timings plus long tasks in headless Chromium, against a throwaway `bin/mudhost` serving a generated database (`scripts/perf/map_render`). `scripts/perf/map_render_bench.mjs <url>` can also be pointed at a stand on a database copy (never the live service).
 
+## Profiling
+- `mudhost --pprof 127.0.0.1:6060` serves `net/http/pprof` on its own listener (off by default). Only a loopback address is accepted (127.0.0.1, ::1 or localhost); `:6060`, `0.0.0.0` or a LAN address is refused at startup, since the pages have no authentication and goroutine stacks show command text.
+- CPU profile while reproducing a slow path: `go tool pprof -http :0 'http://127.0.0.1:6060/debug/pprof/profile?seconds=20'`; blocked goroutines: `curl 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=2'`; execution trace: `curl -o trace.out 'http://127.0.0.1:6060/debug/pprof/trace?seconds=5'` then `go tool trace trace.out`.
+- Profile a throwaway instance on a database copy (`docs/agents/testing.md`), not the live service.
+
 ## UI Performance
 - **DOM Pruning**: The UI maintains a maximum number of rendered lines (e.g., 5000). When this limit is reached, it prunes the oldest lines to keep the DOM light and responsive.
 - **Direct DOM Updates**: The main log renderer uses Vanilla TS and direct DOM manipulation instead of a reactive framework to ensure maximum speed.

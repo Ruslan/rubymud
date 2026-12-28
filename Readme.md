@@ -261,6 +261,8 @@ Run the Go server directly without `make`:
 cd go && go run ./cmd/mudhost --mud "rmud.org:4000" --listen ":8080" --db "../data/mudhost.db" --config-dir "../data/config"
 ```
 
+To profile a slow path, add `--pprof 127.0.0.1:6060`: it serves Go's `net/http/pprof` on that address (loopback only, off by default). See `docs/agents/performance.md`.
+
 ## Testing
 
 Run Go tests:
