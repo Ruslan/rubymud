@@ -62,6 +62,8 @@ type dtLineBatch struct {
 	trigger          bool
 	originalCommand  string
 	directManualMove bool
+	// lat times the line's way to the socket (nil for a trigger's line).
+	lat *commandLatency
 
 	mu           sync.Mutex
 	refused      int

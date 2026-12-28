@@ -10,6 +10,7 @@ To avoid overwhelming the WebSocket and the browser's DOM during high-frequency 
 - **Logic**: Located in `go/internal/session/session.go`.
 - **Thresholds**: Small groups of lines are collected over a very short window (milliseconds) and sent as a single `batch` message.
 - **Latency Tracking**: The system tracks "batch latency" to ensure that the batching itself doesn't introduce perceptible delay.
+- **Command latency**: a command line (typed, key, button, timer, Lua `send()`, MCP) whose way from arrival to the MUD socket takes 50 ms or more is logged as `[latency] command source=… writes=… total=… to_first_write=…` with the time of each stage: `vm` (aliases, Lua aliases), `local` (#exec/#webfetch/#lua), `echo`, `history`, `dt_guard`, `hint` (command-hint anchor and overlay), `mapper`, `io_wait` (the socket gate held by a map scan or route write) and `write` (`session/command_latency.go`). Received lines have `[latency] line`, the browser flush `[latency] ws_flush`.
 
 ## SQLite Write Path
 - `processLine` appends every game line in its own `BEGIN IMMEDIATE` transaction, and the commit finishes before the line is shown, so a crash of mudhost never loses a line already on screen. Keep it that way: no batching across lines.

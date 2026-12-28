@@ -206,20 +206,26 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 	}
 
 	originalCommand := strings.TrimSpace(command)
+	lat := newCommandLatency(source)
+	batch.lat = lat
+	defer lat.finish()
 
 	// Special case: empty enter from user input sends just a newline
 	if command == "" && source == "input" {
-		_, err := s.writeCommandPayloadFrom([]byte("\n"), true)
+		_, err := s.writeCommandPayloadTimed([]byte("\n"), true, lat)
 		return nil, err
 	}
 
 	directManualMove := false
 	if _, directManualMove = s.moveDir(originalCommand); source == "input" && originalCommand != "" && !directManualMove {
+		t0 := time.Now()
 		if err := s.store.AppendHistoryEntry(s.sessionID, "input", originalCommand); err != nil {
 			log.Printf("append history entry failed: %v", err)
 		}
+		lat.since(stageHistory, t0)
 	}
 
+	vmStart := time.Now()
 	if e := s.luaEngine(); e != nil {
 		// one typed line: the script alias calls it causes share a budget
 		e.BeginInput()
@@ -235,6 +241,7 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 	} else {
 		results = s.vm.ProcessInputDetailed(command)
 	}
+	lat.since(stageVM, vmStart)
 	shouldBroadcastVariables := hasVariableChange(results)
 	type echoMsg struct {
 		Text         string
@@ -255,9 +262,11 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 		case vm.ResultEcho:
 			echoMessages = append(echoMessages, echoMsg{Text: r.Text, TargetBuffer: r.TargetBuffer})
 		case vm.ResultExec, vm.ResultWebFetch, vm.ResultLua:
+			t0 := time.Now()
 			for _, line := range s.runLocalResult(r) {
 				echoMessages = append(echoMessages, echoMsg{Text: line, TargetBuffer: r.TargetBuffer})
 			}
+			lat.since(stageLocal, t0)
 		case vm.ResultMapAllowDT:
 			commands = append(commands, outgoing{text: r.Text, dtAllow: true})
 		default:
@@ -265,6 +274,7 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 		}
 	}
 
+	echoStart := time.Now()
 	for _, msg := range echoMessages {
 		buf := msg.TargetBuffer
 		if buf == "" {
@@ -279,6 +289,7 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 			log.Printf("failed to save echo: %v", err)
 		}
 	}
+	lat.since(stageEcho, echoStart)
 
 	for _, item := range commands {
 		if strings.TrimSpace(item.text) == "" && !item.dtAllow {
@@ -290,7 +301,9 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 	}
 
 	if shouldBroadcastVariables {
+		t0 := time.Now()
 		s.BroadcastVariables()
+		lat.since(stageEcho, t0)
 	}
 	return batch.sentSnapshot(), nil
 }
@@ -298,8 +311,11 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 // sendInputItem writes one command of an input (or scheduler, key, MCP) line.
 func (s *Session) sendInputItem(b *dtLineBatch, item outgoing) error {
 	cmd := strings.TrimSpace(item.text)
+	lat := b.lat
 
+	t0 := time.Now()
 	dir, manualMove, passage, proceed, err := s.guardMovement(b, item)
+	lat.since(stageGuard, t0)
 	if err != nil || !proceed {
 		return err
 	}
@@ -311,6 +327,7 @@ func (s *Session) sendInputItem(b *dtLineBatch, item outgoing) error {
 	}
 
 	log.Printf("sending command to MUD: %q (source=%s)", cmd, source)
+	t0 = time.Now()
 	if b.directManualMove {
 		if err := s.store.AppendHistoryEntry(s.sessionID, "input", b.originalCommand); err != nil {
 			log.Printf("append history entry failed: %v", err)
@@ -325,6 +342,8 @@ func (s *Session) sendInputItem(b *dtLineBatch, item outgoing) error {
 			log.Printf("append history entry failed: %v", err)
 		}
 	}
+	lat.since(stageHistory, t0)
+	t0 = time.Now()
 	var hintEntryID int64
 	var hintBuffer string
 	// Skip command_hint overlays for connect-sourced (session-init/auto-login)
@@ -346,6 +365,7 @@ func (s *Session) sendInputItem(b *dtLineBatch, item outgoing) error {
 			}
 		}
 	}
+	lat.since(stageHint, t0)
 	publishMCPHint := func() {
 		// Browser input has its origin-only optimistic trace. MCP has no
 		// browser origin, so persist and publish its canonical command to
@@ -353,6 +373,7 @@ func (s *Session) sendInputItem(b *dtLineBatch, item outgoing) error {
 		if !publishMCP || hintEntryID <= 0 {
 			return
 		}
+		defer lat.since(stageHint, time.Now())
 		anchor := storage.CommandHintAnchor{EntryID: hintEntryID, Buffer: hintBuffer}
 		written, err := s.store.AppendCommandHintAtAnchor(anchor, cmd)
 		if err != nil {
@@ -364,9 +385,13 @@ func (s *Session) sendInputItem(b *dtLineBatch, item outgoing) error {
 		}
 	}
 	if manualMove {
-		if err := s.commitManualMapMove(cmd, dir, source); err != nil {
+		t0 = time.Now()
+		err := s.commitManualMapMove(cmd, dir, source)
+		lat.since(stageMapper, t0)
+		if err != nil {
 			return err
 		}
+		lat.wrote()
 		b.noteSent(cmd)
 		publishMCPHint()
 		return nil
@@ -376,11 +401,13 @@ func (s *Session) sendInputItem(b *dtLineBatch, item outgoing) error {
 			s.testBeforePassageWrite()
 		}
 		payload := []byte(cmd + "\n")
-		n, err := s.writeCommandPayloadFrom(payload, kxwtTypedSource(source))
+		n, err := s.writeCommandPayloadTimed(payload, kxwtTypedSource(source), lat)
 		if err == nil && n != len(payload) {
 			err = io.ErrShortWrite
 		}
+		t0 = time.Now()
 		s.finishPassageMove(err == nil)
+		lat.since(stageGuard, t0)
 		if err != nil {
 			return err
 		}
@@ -391,10 +418,14 @@ func (s *Session) sendInputItem(b *dtLineBatch, item outgoing) error {
 		s.mu.Unlock()
 		return nil
 	}
-	if handled, err := s.writeManualMapScan(cmd); handled {
+	t0 = time.Now()
+	handled, err := s.writeManualMapScan(cmd)
+	lat.since(stageMapper, t0)
+	if handled {
 		if err != nil {
 			return err
 		}
+		lat.wrote()
 		b.noteSent(cmd)
 		publishMCPHint()
 		s.mu.Lock()
@@ -403,7 +434,7 @@ func (s *Session) sendInputItem(b *dtLineBatch, item outgoing) error {
 		return nil
 	}
 	payload := []byte(cmd + "\n")
-	n, err := s.writeCommandPayloadFrom(payload, kxwtTypedSource(source))
+	n, err := s.writeCommandPayloadTimed(payload, kxwtTypedSource(source), lat)
 	if err == nil && n != len(payload) {
 		err = io.ErrShortWrite
 	}
@@ -413,7 +444,9 @@ func (s *Session) sendInputItem(b *dtLineBatch, item outgoing) error {
 	// Mapper: detect a movement direction after a SUCCESSFUL write (after
 	// alias/VM expansion). Pushing before the write would leave an unsent
 	// direction in the FIFO on a mid-speedwalk write error.
+	t0 = time.Now()
 	s.observeOutgoingMove(cmd, source)
+	lat.since(stageMapper, t0)
 	b.noteSent(cmd)
 	publishMCPHint()
 	s.mu.Lock()
@@ -440,12 +473,26 @@ func (s *Session) writeCommandPayload(payload []byte) (int, error) {
 // is known: typed says the player sent it (kxwtTypedSource), which only the
 // kxwt passage rules read.
 func (s *Session) writeCommandPayloadFrom(payload []byte, typed bool) (int, error) {
+	return s.writeCommandPayloadTimed(payload, typed, nil)
+}
+
+// writeCommandPayloadTimed is writeCommandPayloadFrom that adds its stages to
+// a command line's latency (nil: untimed): the wait for the socket gate and
+// the scan cancel, the write, and the mapper's note.
+func (s *Session) writeCommandPayloadTimed(payload []byte, typed bool, lat *commandLatency) (int, error) {
+	t0 := time.Now()
 	s.mapWalkIOMu.Lock()
 	defer s.mapWalkIOMu.Unlock()
 	s.cancelMapScanForOutbound()
+	lat.since(stageIOWait, t0)
+	t0 = time.Now()
 	n, err := s.conn.Write(payload)
+	lat.since(stageWrite, t0)
 	if err == nil && n == len(payload) {
+		lat.wrote()
+		t0 = time.Now()
 		s.noteMapCommandSent(string(payload), typed)
+		lat.since(stageMapper, t0)
 	}
 	return n, err
 }
