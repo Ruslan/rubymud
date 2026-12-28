@@ -316,6 +316,7 @@ func (t *Tracker) LocateVnum(ev *RoomEvent, room *IndexRoom, popMove bool) (pos 
 		t.pending = t.pending[1:]
 	}
 	t.hop = nil // the server named the room the hop led to
+	t.lookAhead = false
 	t.briefGuess = false
 	t.pos = Position{Valid: true, Coord: room.Coord, Confidence: Green, EventDescribesCell: true}
 	if ev != nil {

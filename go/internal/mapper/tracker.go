@@ -213,6 +213,17 @@ type Tracker struct {
 	// hop's write until the next block, which it is consumed by.
 	hop *expectedHop
 
+	// lookAhead: a look was still outstanding (lookSent, within its window)
+	// when the oldest move now queued — or an outstanding hop — was sent, with
+	// nothing queued before it. Replies come in order, so the next block is
+	// that look's reply, not the move's: "см" then a walk step sent before the
+	// room came back. It is spent by the next block, whatever it is (see
+	// reconcile, "THE LOOK BEFORE THE MOVE"). lookAnswered marks the reconcile
+	// that read the block as that reply, so it consumes neither the move nor
+	// the hop.
+	lookAhead    bool
+	lookAnswered bool
+
 	// lookClears counts the queues a look cleared (reconcile step 5d).
 	lookClears uint64
 }
@@ -256,6 +267,7 @@ func (t *Tracker) SetIndex(idx *Index) {
 	t.liveExits = nil
 	t.departedOK = false
 	t.hop = nil
+	t.lookAhead = false
 }
 
 // SetIndexPreservingPosition swaps the index to a rebuilt one (a topology write
@@ -351,6 +363,7 @@ func (t *Tracker) Invalidate(reason string) {
 	t.liveExits = nil
 	t.departedOK = false
 	t.hop = nil
+	t.lookAhead = false
 }
 
 // NoteCommand records that the player sent a command that is not a queued move
@@ -409,12 +422,15 @@ func (t *Tracker) PushMove(dir string) {
 	if _, ok := dirDelta[dir]; !ok {
 		return
 	}
+	t.noteLookAhead()
 	t.pending = append(t.pending, dir)
 	t.pushedAt = t.clock()
 	t.hop = nil
 	// Replies come in order: whatever was sent before this move is answered
 	// before the move's own block, so it can no longer be what a later block
-	// answers. A look typed after the move ("e;см") is noted after this.
+	// answers — except the very next block, when a look was sent before the
+	// move and its room has not come back yet (lookAhead). A look typed after
+	// the move ("e;см") is noted after this.
 	t.commandSent = false
 	t.lookSent = false
 	if len(t.pending) > pendingCap {
@@ -451,9 +467,19 @@ type expectedHop struct {
 // Caller guarantees the FIFO is empty (a walk hop is only sent then); a move
 // pushed after it supersedes it.
 func (t *Tracker) ExpectLanding(from, to Coord, dir string) {
+	t.noteLookAhead()
 	t.hop = &expectedHop{from: from, to: to, dir: dir}
 	t.commandSent = false
 	t.lookSent = false
+}
+
+// noteLookAhead runs as a move or a hop is sent: a look still outstanding
+// then, with nothing queued before it, is answered by the next block (see
+// lookAhead).
+func (t *Tracker) noteLookAhead() {
+	if len(t.pending) == 0 && t.hop == nil && t.lookSent && t.clock().Sub(t.lookAt) <= lookAnswerWindow {
+		t.lookAhead = true
+	}
 }
 
 // ExpectedLanding reports the outstanding hop of ExpectLanding, if any.
@@ -476,6 +502,7 @@ func (t *Tracker) Anchor(c Coord) (Position, bool) {
 	t.liveExits = nil
 	t.departedOK = false
 	t.hop = nil
+	t.lookAhead = false
 	// Whatever was sent before "I am here" answered the position the player
 	// just corrected: a look sent then is not a look at the anchored cell.
 	t.commandSent = false
@@ -503,6 +530,8 @@ func (t *Tracker) Anchor(c Coord) (Position, bool) {
 // profile which lines are one — ProfileSpec.Refusals): pop only the head of the
 // queue (the failed step). Position does not move. Returns true if a head was popped.
 func (t *Tracker) CancelHead() bool {
+	// The refusal answers the head; a look sent before it was answered first.
+	t.lookAhead = false
 	if len(t.pending) == 0 {
 		// A refusal of an outstanding hop (ExpectLanding): the player stayed.
 		t.hop = nil
@@ -520,8 +549,12 @@ func (t *Tracker) Reconcile(ev RoomEvent) (pos Position, changed bool) {
 	before := t.snapshot()
 	wasGuess := t.briefGuess
 	t.reconcile(ev)
-	// Whatever the block said, it answered the outstanding hop.
-	t.hop = nil
+	// Whatever the block said, it answered the outstanding hop — unless it was
+	// the reply to a look sent before the hop.
+	if !t.lookAnswered {
+		t.hop = nil
+	}
+	t.lookAnswered = false
 	t.holdBriefGuess(ev, wasGuess)
 	after := t.snapshot()
 	return t.pos, before != after
@@ -611,6 +644,8 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	// (step 3). It lasts while the position stands still; see step 0.
 	briefGuess := t.briefGuess
 	t.briefGuess = false
+	lookAhead := t.lookAhead
+	t.lookAhead = false
 	evExits, _ := mapimport.NormExits(ev.Exits)
 	from, queued := t.pos.Coord, len(t.pending)
 	// A look is sure to be answered by a block, so it waits for one longer than
@@ -623,6 +658,31 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	// step's block answers that step: a command sent after the hop (a look)
 	// is still outstanding.
 	defer t.noteEvent(ev, matchFP, evExits, from, queued, t.hop != nil)
+
+	// THE LOOK BEFORE THE MOVE. A look was outstanding when the oldest queued
+	// move (or the walk's hop) was sent, so this first block after it is the
+	// look's reply, not the move's: the position stands and the move stays
+	// queued for the block after. Without this, "см" followed by a step sent
+	// before the room came back consumed the step with the look's reply — on a
+	// row of word-for-word identical cells that was a 🟢 one cell ahead, and
+	// the step's own block then put the position back where it came from.
+	//
+	// Only a block that can be that reply counts: a full one (a look prints
+	// the whole room, even in brief mode, while a step there prints a brief
+	// one) that is the cell we hold. Anything else is decided as before. The
+	// residual case is a look that produced no block at all (asleep, blind)
+	// followed by a step into a word-for-word copy of the current cell: that
+	// step's block is read as the look and the position stays one cell behind,
+	// the step still queued.
+	if lookAhead && (len(t.pending) > 0 || t.hop != nil) && t.pos.Valid && t.pos.Confidence != Red &&
+		!brief && matchFP != "" {
+		current := t.idx.Room(t.pos.Coord)
+		if (current != nil && matchesFingerprint(current, matchFP)) || (t.pos.EventDescribesCell && matchFP == t.lastFP) {
+			t.briefGuess = briefGuess
+			t.lookAnswered = true
+			return
+		}
+	}
 
 	// sameBlock: this block may be a look that reprints the block which put us
 	// on the current cell. If a step put us here and nothing but that step was

@@ -104,9 +104,10 @@ func TestTrackerHopIsDroppedByEverythingThatMovesThePositionByFiat(t *testing.T)
 	}
 }
 
-// A command sent before the hop was answered before the hop's block, so that
-// block is no look at the cell the hop left, even when it reads the same.
-func TestTrackerHopBlockIsNeverALookInPlace(t *testing.T) {
+// A look sent before the hop is answered first: its reply (the origin
+// reprinted) leaves the position and the hop alone, and the hop's own block —
+// a word-for-word copy of the origin — then lands it.
+func TestTrackerLookSentBeforeAHopIsAnsweredFirst(t *testing.T) {
 	rooms := []storage.Room{
 		mkRoom("Кромь", 0, 0, 0, 1, "Над ямой Хрупы", "Мелкая вода над песчаной ямой.", "N E S", 0),
 		mkRoom("Хруп", 5, 5, 0, 3, "Над ямой Хрупы", "Мелкая вода над песчаной ямой.", "N E S", 0),
@@ -116,8 +117,14 @@ func TestTrackerHopBlockIsNeverALookInPlace(t *testing.T) {
 	tr.Anchor(hopOrigin)
 	tr.NoteLook()
 	tr.ExpectLanding(hopOrigin, hopLanding, "")
-	pos, _ := tr.Reconcile(RoomEvent{Hint: "Над ямой Хрупы", Desc: "Мелкая вода над песчаной ямой.", Exits: "N E S"})
-	wantAt(t, "a hop into a word-for-word copy of its origin", pos, Green, hopLanding)
+	ev := RoomEvent{Hint: "Над ямой Хрупы", Desc: "Мелкая вода над песчаной ямой.", Exits: "N E S"}
+	pos, _ := tr.Reconcile(ev)
+	wantAt(t, "the look's reply", pos, Green, hopOrigin)
+	if _, _, ok := tr.ExpectedLanding(); !ok {
+		t.Fatal("the look's reply consumed the hop")
+	}
+	pos, _ = tr.Reconcile(ev)
+	wantAt(t, "the hop's block, a copy of its origin", pos, Green, hopLanding)
 }
 
 // A hop's landing that shows an exit the map lacks is the step-5a case: the

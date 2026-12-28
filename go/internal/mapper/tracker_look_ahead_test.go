@@ -1,0 +1,76 @@
+package mapper
+
+import (
+	"testing"
+
+	"rubymud/go/internal/storage"
+)
+
+// A look whose room has not come back yet when a step is sent ("см", then a
+// walk's step a moment later): replies come in order, so the next block is the
+// look's, and the step's comes after it.
+
+// pierRowIndex is an invented pier: (0,0) a corner, then (1,0) and (2,0) word
+// for word the same room, then (3,0) the pier's end.
+func pierRowIndex() *Index {
+	return buildTestIndex(1, []storage.Room{
+		mkRoom("П", 0, 0, 0, 1, "Шаткий настил", "Доски скрипят над водой.", "S W", 0),
+		mkRoom("П", 1, 0, 0, 2, "Длинный настил", "Мокрые доски уходят вдаль.", "N S", 0),
+		mkRoom("П", 2, 0, 0, 3, "Длинный настил", "Мокрые доски уходят вдаль.", "N S", 0),
+		mkRoom("П", 3, 0, 0, 4, "Конец настила", "Дальше только вода.", "N W", 0),
+	})
+}
+
+func TestTrackerLookSentBeforeAStepIsNotTakenForTheStep(t *testing.T) {
+	first, second := Coord{"П", 1, 0, 0}, Coord{"П", 2, 0, 0}
+	look := RoomEvent{Hint: "Длинный настил", Desc: "Мокрые доски уходят вдаль.", Exits: "N S"}
+
+	// Brief mode: the look prints the full room, the step a brief one.
+	tr := NewTracker(pierRowIndex())
+	tr.Anchor(first)
+	tr.NoteLook()
+	tr.PushMove("S")
+	pos, _ := tr.Reconcile(look)
+	wantAt(t, "the look's reply", pos, Green, first)
+	if tr.PendingCount() != 1 {
+		t.Fatalf("the look's reply consumed the step: pending=%d", tr.PendingCount())
+	}
+	pos, _ = tr.Reconcile(briefEv("Длинный настил", "N S"))
+	wantAt(t, "the step's brief block", pos, Green, second)
+
+	// Full mode: both replies are full and identical; order alone decides.
+	tr = NewTracker(pierRowIndex())
+	tr.Anchor(first)
+	tr.NoteLook()
+	tr.PushMove("S")
+	pos, _ = tr.Reconcile(look)
+	wantAt(t, "full mode: the look's reply", pos, Green, first)
+	pos, _ = tr.Reconcile(look)
+	wantAt(t, "full mode: the step's block", pos, Green, second)
+}
+
+// A look answered before the step was sent leaves nothing outstanding: the
+// next block is the step's.
+func TestTrackerLookAnsweredBeforeTheStepDoesNotHoldIt(t *testing.T) {
+	tr := NewTracker(pierRowIndex())
+	tr.Anchor(Coord{"П", 1, 0, 0})
+	tr.NoteLook()
+	tr.Reconcile(RoomEvent{Hint: "Длинный настил", Desc: "Мокрые доски уходят вдаль.", Exits: "N S"})
+	tr.PushMove("S")
+	pos, _ := tr.Reconcile(briefEv("Длинный настил", "N S"))
+	wantAt(t, "the step", pos, Green, Coord{"П", 2, 0, 0})
+}
+
+// A block that cannot be the look's reply (another room) is decided as
+// before: the step's own block, the look having printed nothing.
+func TestTrackerLookAheadIgnoresABlockOfAnotherRoom(t *testing.T) {
+	tr := NewTracker(pierRowIndex())
+	tr.Anchor(Coord{"П", 2, 0, 0})
+	tr.NoteLook()
+	tr.PushMove("S")
+	pos, _ := tr.Reconcile(briefEv("Конец настила", "N W"))
+	wantAt(t, "the step's block", pos, Green, Coord{"П", 3, 0, 0})
+	if tr.PendingCount() != 0 {
+		t.Fatalf("pending = %d", tr.PendingCount())
+	}
+}
