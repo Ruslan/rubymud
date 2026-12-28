@@ -222,6 +222,7 @@ type Tracker struct {
 	// that read the block as that reply, so it consumes neither the move nor
 	// the hop.
 	lookAhead    bool
+	lookAheadAt  time.Time // when that look was sent: it expires like any look
 	lookAnswered bool
 
 	// lookClears counts the queues a look cleared (reconcile step 5d).
@@ -478,7 +479,7 @@ func (t *Tracker) ExpectLanding(from, to Coord, dir string) {
 // lookAhead).
 func (t *Tracker) noteLookAhead() {
 	if len(t.pending) == 0 && t.hop == nil && t.lookSent && t.clock().Sub(t.lookAt) <= lookAnswerWindow {
-		t.lookAhead = true
+		t.lookAhead, t.lookAheadAt = true, t.lookAt
 	}
 }
 
@@ -533,6 +534,13 @@ func (t *Tracker) CancelHead() bool {
 	// The refusal answers the head; a look sent before it was answered first.
 	t.lookAhead = false
 	if len(t.pending) == 0 {
+		if t.hop == nil {
+			// Nothing queued: the refusal answers the command outstanding —
+			// a look the server refused ("not while asleep") printed no room,
+			// and must not stay outstanding to claim the next block.
+			t.commandSent = false
+			t.lookSent = false
+		}
 		// A refusal of an outstanding hop (ExpectLanding): the player stayed.
 		t.hop = nil
 		return false
@@ -669,13 +677,16 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	//
 	// Only a block that can be that reply counts: a full one (a look prints
 	// the whole room, even in brief mode, while a step there prints a brief
-	// one) that is the cell we hold. Anything else is decided as before. The
-	// residual case is a look that produced no block at all (asleep, blind)
-	// followed by a step into a word-for-word copy of the current cell: that
-	// step's block is read as the look and the position stays one cell behind,
-	// the step still queued.
-	if lookAhead && (len(t.pending) > 0 || t.hop != nil) && t.pos.Valid && t.pos.Confidence != Red &&
-		!brief && matchFP != "" {
+	// one) that is the cell we hold, arriving within the look's own
+	// lookAnswerWindow. Anything else is decided as before. A look the server
+	// answers with a refusal line (asleep: no room) is spent by that line
+	// (CancelHead), so it never gets here. The residual case is a look that
+	// produced neither a block nor a line the format knows as a refusal,
+	// followed within the window by a step into a word-for-word copy of the
+	// current cell in full mode: that step's block is read as the look and the
+	// position stays one cell behind, the step still queued.
+	if lookAhead && now.Sub(t.lookAheadAt) <= lookAnswerWindow && (len(t.pending) > 0 || t.hop != nil) &&
+		t.pos.Valid && t.pos.Confidence != Red && !brief && matchFP != "" {
 		current := t.idx.Room(t.pos.Coord)
 		if (current != nil && matchesFingerprint(current, matchFP)) || (t.pos.EventDescribesCell && matchFP == t.lastFP) {
 			t.briefGuess = briefGuess

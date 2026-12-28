@@ -66,3 +66,25 @@ func TestMapWalkStepSentBeforeALooksReplyIsNotConfirmedByIt(t *testing.T) {
 		t.Fatalf("walk did not complete on the step's block: %+v", st)
 	}
 }
+
+// Full mode, a walk along identical cells after a look the server refused
+// (asleep: a refusal line, no room). The refusal answered the look, so the
+// step's own block lands the walk's hop instead of being read as the look.
+func TestMapWalkStepAfterARefusedLookLandsOnItsBlock(t *testing.T) {
+	const desc = "Мокрые доски настила уходят вдаль над водой."
+	rooms := append(pierRowRooms()[:2], editRoom(2, 0, 3, "Длинный настил", "N", "S"), editRoom(3, 0, 4, "Конец настила", "N"))
+	rooms[2].Desc = desc
+	s, conn := storedMapSession(t, rooms)
+	s.LoadMapperProfile()
+	s.noteMapCommandSent("см", true)
+	s.observeIncomingLine("Сделать это во сне, что ли?", "Сделать это во сне, что ли?")
+	s.noteMapCommandSent("вста", true)
+	if st := s.StartMapWalk(mapper.Coord{Zone: "Z", X: 2}); !st.Active {
+		t.Fatalf("walk start = %+v", st)
+	}
+	feedFullRoom(s, "Длинный настил", desc, "N S")
+	if got := conn.String(); got != "s\ns\n" {
+		pos, pending := trackerState(s)
+		t.Fatalf("writes = %q (pos=%+v pending=%d), want the step's block to land the hop", got, pos, pending)
+	}
+}

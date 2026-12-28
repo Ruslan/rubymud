@@ -2,6 +2,7 @@ package mapper
 
 import (
 	"testing"
+	"time"
 
 	"rubymud/go/internal/storage"
 )
@@ -72,5 +73,62 @@ func TestTrackerLookAheadIgnoresABlockOfAnotherRoom(t *testing.T) {
 	wantAt(t, "the step's block", pos, Green, Coord{"П", 3, 0, 0})
 	if tr.PendingCount() != 0 {
 		t.Fatalf("pending = %d", tr.PendingCount())
+	}
+}
+
+// pierClock is pierRowIndex with a controlled clock.
+func pierClock() (*Tracker, *time.Time) {
+	now := time.Unix(5000, 0)
+	tr := NewTracker(pierRowIndex())
+	tr.SetClock(func() time.Time { return now })
+	return tr, &now
+}
+
+// A look the server answers with a refusal line (asleep: no room is printed)
+// is answered by that line. It must not stay outstanding and claim the next
+// step's block — in full mode a word-for-word copy of the cell, which would
+// leave the position green one cell behind.
+func TestTrackerLookRefusedWithoutARoomDoesNotClaimTheNextStep(t *testing.T) {
+	tr, now := pierClock()
+	tr.Anchor(Coord{"П", 1, 0, 0})
+	tr.NoteLook()
+	tr.CancelHead() // the refusal line, nothing queued
+	*now = now.Add(2 * time.Second)
+	tr.NoteCommand() // waking up, standing
+	tr.PushMove("S")
+	pos, _ := tr.Reconcile(RoomEvent{Hint: "Длинный настил", Desc: "Мокрые доски уходят вдаль.", Exits: "N S"})
+	wantAt(t, "the step's full block", pos, Green, Coord{"П", 2, 0, 0})
+	if tr.PendingCount() != 0 {
+		t.Fatalf("the step is still queued: %d", tr.PendingCount())
+	}
+}
+
+// A look that went unanswered expires like any look: a block long after it
+// is no longer its reply, so a stale step queued behind it is cleared by a
+// fresh look the usual way (reconcile step 5d) instead of staying queued.
+func TestTrackerLookAheadExpiresWithItsLook(t *testing.T) {
+	tr, now := pierClock()
+	tr.Anchor(Coord{"П", 2, 0, 0})
+	tr.NoteLook() // printed nothing
+	*now = now.Add(time.Second)
+	tr.PushMove("S") // refused in words the format does not know
+	*now = now.Add(time.Minute)
+	tr.NoteLook()
+	pos, _ := tr.Reconcile(RoomEvent{Hint: "Длинный настил", Desc: "Мокрые доски уходят вдаль.", Exits: "N S"})
+	wantAt(t, "a fresh look a minute later", pos, Green, Coord{"П", 2, 0, 0})
+	if tr.PendingCount() != 0 {
+		t.Fatalf("the stale step is still queued: %d", tr.PendingCount())
+	}
+	// A look answered late but within its window still holds the step.
+	tr, now = pierClock()
+	tr.Anchor(Coord{"П", 2, 0, 0})
+	tr.NoteLook()
+	*now = now.Add(time.Second)
+	tr.PushMove("S")
+	*now = now.Add(8 * time.Second)
+	pos, _ = tr.Reconcile(RoomEvent{Hint: "Длинный настил", Desc: "Мокрые доски уходят вдаль.", Exits: "N S"})
+	wantAt(t, "a late look reply", pos, Green, Coord{"П", 2, 0, 0})
+	if tr.PendingCount() != 1 {
+		t.Fatalf("a look answered within its window lost the step: pending=%d", tr.PendingCount())
 	}
 }

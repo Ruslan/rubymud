@@ -189,6 +189,7 @@ func (s *Session) startMapWalkRequest(to mapper.Coord, request uint64) (state Ma
 		copy := to
 		s.mapWalk.stopping = true
 		s.mapWalk.stopReason = "replacement waiting for in-flight confirmation"
+		s.mapWalk.endReason = "" // a later stop is its own, not the edit's
 		s.mapWalk.desired = &copy
 		s.mapWalk.desiredRequest = request
 		if !s.mapWalk.inFlight && !s.mapWalk.dispatching && !s.mapWalk.planning {
@@ -382,6 +383,7 @@ func (s *Session) CancelMapWalk(reason string) (state MapWalkState) {
 	job := s.mapWalk
 	job.stopping = true
 	job.stopReason = reason
+	job.endReason = "" // a later stop is its own, not the edit's
 	job.desired = nil
 	if !job.inFlight && !job.dispatching {
 		if job.timer != nil {
@@ -598,26 +600,29 @@ func mapWalkLanded(pos mapper.Position, expected mapper.Coord) bool {
 }
 
 // confirmCarriedHop confirms hop of walk id from the position now, if that hop
-// is still the one in flight (see confirmIfLandedLocked).
+// is still the one in flight (see confirmIfLandedLocked). The position is read
+// inside the walk's own critical section (observeMapWalk), so a room block
+// reconciled after the edit is what it judges, never a stale snapshot.
 func (s *Session) confirmCarriedHop(id, hop uint64) {
-	s.mapWalkMu.Lock()
-	current := s.mapWalk != nil && s.mapWalk.id == id && s.mapWalk.hop == hop && s.mapWalk.inFlight
-	s.mapWalkMu.Unlock()
-	if !current {
-		return
-	}
+	s.observeMapWalk(mapper.Position{}, &carriedHop{id: id, hop: hop})
+}
+
+// carriedHop names the in-flight hop a carried confirmation is for.
+type carriedHop struct{ id, hop uint64 }
+
+// carriedLandingLocked reads the tracker for a carried confirmation: the
+// position, provided nothing of the hop is still queued. Caller holds
+// mapWalkMu; it takes mapMu (the established order).
+func (s *Session) carriedLandingLocked() (mapper.Position, bool) {
 	s.mapMu.Lock()
+	defer s.mapMu.Unlock()
 	if s.mapTracker == nil || s.mapTracker.PendingCount() != 0 {
-		s.mapMu.Unlock()
-		return
+		return mapper.Position{}, false
 	}
 	if _, _, outstanding := s.mapTracker.ExpectedLanding(); outstanding {
-		s.mapMu.Unlock()
-		return
+		return mapper.Position{}, false
 	}
-	pos := s.mapTracker.Position()
-	s.mapMu.Unlock()
-	s.ObserveMapWalkPosition(pos)
+	return s.mapTracker.Position(), true
 }
 
 // walkHopStandsLocked reports whether the walk's in-flight hop is still
@@ -730,6 +735,7 @@ func (s *Session) StopMapWalkForManualMove() bool {
 	}
 	s.mapWalk.stopping = true
 	s.mapWalk.stopReason = "manual movement requested; waiting for route hop"
+	s.mapWalk.endReason = "" // a later stop is its own, not the edit's
 	s.mapWalk.desired = nil
 	if !s.mapWalk.inFlight && !s.mapWalk.dispatching {
 		job := s.mapWalk
@@ -1246,10 +1252,29 @@ func (s *Session) terminalMapWalkStateLocked(job *mapWalkJob, state, reason stri
 // went where it was sent, and the next hop's block checks the cell again. A
 // manual step into it is just as yellow and does not stop the player either.
 func (s *Session) ObserveMapWalkPosition(pos mapper.Position) {
+	s.observeMapWalk(pos, nil)
+}
+
+// observeMapWalk is ObserveMapWalkPosition; carried, when set, is a
+// confirmation carried across a map edit (confirmCarriedHop): it acts only on
+// that very hop, with the position read under the walk's lock.
+func (s *Session) observeMapWalk(pos mapper.Position, carried *carriedHop) {
 	s.mapWalkMu.Lock()
 	if s.mapWalk == nil {
 		s.mapWalkMu.Unlock()
 		return
+	}
+	if carried != nil {
+		job := s.mapWalk
+		if job.id != carried.id || job.hop != carried.hop || !job.inFlight {
+			s.mapWalkMu.Unlock()
+			return
+		}
+		var ok bool
+		if pos, ok = s.carriedLandingLocked(); !ok {
+			s.mapWalkMu.Unlock()
+			return
+		}
 	}
 	if s.mapWalk.paused && !s.mapWalk.inFlight {
 		st := s.mapWalkStateLocked("")

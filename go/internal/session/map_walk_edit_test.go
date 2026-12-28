@@ -500,3 +500,53 @@ func TestMapWalkEditWhilePlanningStopsWithoutTouchingThePosition(t *testing.T) {
 		t.Fatalf("position after the edit = %+v", pos)
 	}
 }
+
+// A carried confirmation judges the position as it is when it runs: if a room
+// block has moved the player off the landing since the edit, it does nothing.
+func TestMapWalkCarriedConfirmationReadsThePositionUnderTheWalkLock(t *testing.T) {
+	s, conn := editWalkHarness(t, lineRooms(), mapper.Coord{Zone: "Z", X: 2})
+	s.mapWalkMu.Lock()
+	id, hop := s.mapWalk.id, s.mapWalk.hop
+	s.mapWalkMu.Unlock()
+
+	s.mapMu.Lock()
+	s.mapTracker.Anchor(mapper.Coord{Zone: "Z"}) // not the landing: the FIFO went, the player stands at the start
+	s.mapMu.Unlock()
+	s.confirmCarriedHop(id, hop)
+	if got := conn.String(); got != "s\n" {
+		t.Fatalf("a carried confirmation off the landing sent %q", got)
+	}
+
+	s.mapMu.Lock()
+	s.mapTracker.Anchor(mapper.Coord{Zone: "Z", X: 1})
+	s.mapMu.Unlock()
+	s.confirmCarriedHop(id, hop+1) // another hop's confirmation
+	if got := conn.String(); got != "s\n" {
+		t.Fatalf("a confirmation for another hop sent %q", got)
+	}
+	s.confirmCarriedHop(id, hop)
+	if got := conn.String(); got != "s\ns\n" {
+		t.Fatalf("a carried confirmation on the landing sent %q, want the next hop", got)
+	}
+}
+
+// After an edit stopped the walk for lack of a route, the player's own cancel
+// is what the walk reports, not the edit's reason.
+func TestMapWalkCancelAfterAnEditReportsTheCancel(t *testing.T) {
+	s, _ := editWalkHarness(t, lineRooms(), mapper.Coord{Zone: "Z", X: 2})
+	mustWrite(t, s, storage.TopologyOp{Kind: storage.TopoDeleteRoom, Zone: "Z", X: 2})
+	if st := s.CancelMapWalk("cancelled by user"); st.Reason != "cancelled by user" {
+		t.Fatalf("cancel = %+v", st)
+	}
+	var last string
+	s.AttachClient("reasons", func(msg ServerMsg) error {
+		if msg.Type == "map_walk" && !msg.WalkActive {
+			last = msg.WalkReason
+		}
+		return nil
+	})
+	feedBriefRoom(s, "Хрупкий мост", "N S")
+	if last == "" || strings.HasPrefix(last, "no route") {
+		t.Fatalf("final walk reason = %q, want the cancel's own outcome", last)
+	}
+}
