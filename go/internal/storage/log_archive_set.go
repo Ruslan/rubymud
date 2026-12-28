@@ -88,7 +88,25 @@ type logSource struct {
 // step, LogContext: up to 100 ms). A query with an id bound of its own folds
 // the floor into it with lowerIDBound instead, so its range starts above the
 // floor and archived rows still waiting for deletion are never walked.
+//
+// A query that reads its rows in id order or in no order, and has no other
+// bound on id, wants the floor as that range: it uses mainRangeFilter.
 func (src logSource) mainFilter(alias string) (string, []any) {
+	return src.mainCondition(alias, false)
+}
+
+// mainRangeFilter is mainFilter with the floor as a plain `id > ?`, a rowid
+// range on the session_id index (or the session_window_id index under a
+// buffer). For the search scans and the export, which read every line above
+// the floor anyway: under `+id` they read the whole session index, archived
+// rows still waiting for deletion included, and dropped them (search 0.4 s
+// -> 1.7 s, the per-buffer export's commands 2 ms -> 54 ms on a real-size
+// copy).
+func (src logSource) mainRangeFilter(alias string) (string, []any) {
+	return src.mainCondition(alias, true)
+}
+
+func (src logSource) mainCondition(alias string, asRange bool) (string, []any) {
 	if src.archive != nil {
 		return "", nil
 	}
@@ -97,6 +115,9 @@ func (src logSource) mainFilter(alias string) (string, []any) {
 		id, created = alias+".id", alias+".created_at"
 	}
 	if src.floor > 0 {
+		if asRange {
+			return id + " > ?", []any{src.floor}
+		}
 		return "+" + id + " > ?", []any{src.floor}
 	}
 	if len(src.hidden) == 0 {

@@ -740,7 +740,7 @@ func buildExportUnion(opts ExportStreamOptions) (string, []any) {
 		outputSQL += " AND created_at <= ?"
 		args = append(args, opts.To)
 	}
-	if cond, condArgs := opts.source.mainFilter(""); cond != "" {
+	if cond, condArgs := opts.source.mainRangeFilter(""); cond != "" {
 		outputSQL += " AND " + cond
 		args = append(args, condArgs...)
 	}
@@ -773,7 +773,7 @@ func buildExportUnion(opts ExportStreamOptions) (string, []any) {
 		cmdSQL += " AND o.created_at <= ?"
 		args = append(args, opts.To)
 	}
-	if cond, condArgs := opts.source.mainFilter("le"); cond != "" {
+	if cond, condArgs := opts.source.mainRangeFilter("le"); cond != "" {
 		cmdSQL += " AND " + cond
 		args = append(args, condArgs...)
 	}
@@ -1133,7 +1133,7 @@ func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contex
 	if beforeID > 0 {
 		db = db.Where("id < ?", beforeID)
 	}
-	if cond, args := src.mainFilter(""); cond != "" {
+	if cond, args := src.mainRangeFilter(""); cond != "" {
 		db = db.Where(cond, args...)
 	}
 	// Limit results per page to 50 matches to avoid overwhelming the UI
@@ -1150,7 +1150,7 @@ func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contex
 		commandScopeArgs = append(commandScopeArgs, buffer)
 	}
 	commandScopeSQL += " AND " + visibleLogEntrySQL
-	if cond, args := src.mainFilter(""); cond != "" {
+	if cond, args := src.mainRangeFilter(""); cond != "" {
 		commandScopeSQL += " AND " + cond
 		commandScopeArgs = append(commandScopeArgs, args...)
 	}

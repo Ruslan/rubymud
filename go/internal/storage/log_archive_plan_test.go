@@ -150,3 +150,43 @@ func TestIDBoundedReadsFoldTheFloorIntoTheirLowerBound(t *testing.T) {
 		}
 	}
 }
+
+// The other direction: the search scans and the export read every line
+// above the floor in id order or in no order, so the floor must stay a rowid
+// range they can start from. Under `+id` they read the whole session index,
+// archived rows still waiting for deletion included (search 0.4 s -> 1.7 s,
+// the per-buffer export's commands 2 ms -> 54 ms on a real-size copy).
+func TestSearchAndExportRangeOnTheFloor(t *testing.T) {
+	st, sessionID, src, capture := floorSource(t, 10)
+
+	if _, err := searchLogsIn(src, sessionID, "", "*quiet test line 3[0-9]*", 0, 0); err != nil {
+		t.Fatalf("searchLogsIn: %v", err)
+	}
+	var textQ, cmdQ string
+	for _, q := range capture.queries {
+		switch {
+		case strings.Contains(q, "plain_text GLOB"):
+			textQ = q
+		case strings.Contains(q, "payload_json GLOB"):
+			cmdQ = q
+		}
+	}
+	if textQ == "" || cmdQ == "" {
+		t.Fatalf("search queries not captured: %q", capture.queries)
+	}
+	if plan := explainPlan(t, st.db, textQ); !strings.Contains(plan, "log_entries_session_id_idx (session_id=? AND rowid>?)") {
+		t.Errorf("search scan must range on the floor; plan:\n%s\nquery: %s", plan, textQ)
+	}
+	if plan := explainPlan(t, st.db, cmdQ); !strings.Contains(plan, "log_entries_session_id_idx (session_id=? AND rowid>?)") {
+		t.Errorf("search command scope must range on the floor; plan:\n%s\nquery: %s", plan, cmdQ)
+	}
+
+	buffered, args := buildExportUnion(ExportStreamOptions{SessionID: sessionID, Buffer: "chat", IncludeCommands: true, source: src})
+	if plan := explainPlan(t, st.db, buffered, args...); strings.Count(plan, "log_entries_session_window_id_idx (session_id=? AND window_name=? AND id>?)") != 2 {
+		t.Errorf("per-buffer export: both branches must range on (session, buffer, id > floor); plan:\n%s", plan)
+	}
+	whole, args := buildExportUnion(ExportStreamOptions{SessionID: sessionID, source: src})
+	if plan := explainPlan(t, st.db, whole, args...); !strings.Contains(plan, "rowid>?") {
+		t.Errorf("export must range on the floor; plan:\n%s", plan)
+	}
+}
