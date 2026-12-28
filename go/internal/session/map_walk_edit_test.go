@@ -3,7 +3,9 @@ package session
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/storage"
@@ -26,6 +28,16 @@ func editRoom(x, y, tag int, hint string, dirs ...string) storage.Room {
 // leaving rooms[0].
 func editWalkHarness(t *testing.T, rooms []storage.Room, target mapper.Coord, seams ...string) (*Session, *recordingConn) {
 	t.Helper()
+	s, conn := storedMapSession(t, rooms, seams...)
+	if st := s.StartMapWalk(target); !st.Active {
+		t.Fatalf("walk did not start: %+v", st)
+	}
+	return s, conn
+}
+
+// storedMapSession is editWalkHarness without the walk.
+func storedMapSession(t *testing.T, rooms []storage.Room, seams ...string) (*Session, *recordingConn) {
+	t.Helper()
 	s, _, _, _, _ := profileHarness(t)
 	conn := &recordingConn{}
 	s.conn = conn
@@ -44,9 +56,6 @@ func editWalkHarness(t *testing.T, rooms []storage.Room, target mapper.Coord, se
 	s.LoadActiveMapSet()
 	if ok, exact := s.AnchorMapPosition(mapper.Coord{Zone: rooms[0].Zone, X: rooms[0].X, Y: rooms[0].Y, L: rooms[0].L}); !ok || !exact {
 		t.Fatalf("AnchorMapPosition = (%v, %v)", ok, exact)
-	}
-	if st := s.StartMapWalk(target); !st.Active {
-		t.Fatalf("walk did not start: %+v", st)
 	}
 	return s, conn
 }
@@ -288,5 +297,206 @@ func TestMapWalkSeamHopSurvivesAnEdit(t *testing.T) {
 	feedBriefRoom(s, "Над ямой Хрупы", "N E S")
 	if got := conn.String(); got != "лезть на скалу\ns\n" {
 		t.Fatalf("writes after the seam landing = %q, want the next hop", got)
+	}
+}
+
+// waitWrites waits for the transport to have received exactly want: a hop an
+// edit makes due is sent from a goroutine.
+func waitWrites(t *testing.T, conn interface{ String() string }, want string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for conn.String() != want && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := conn.String(); got != want {
+		t.Fatalf("writes = %q, want %q", got, want)
+	}
+}
+
+// The hop's block came and stayed yellow (the map lacked the room's exits as
+// the game prints them); the agent fixes the map. No block is coming any more,
+// so the edit itself confirms the landing and the walk goes on, instead of
+// waiting for the hop's timeout and losing the now-green position.
+func TestMapWalkEditThatConfirmsTheLandingSendsTheNextHop(t *testing.T) {
+	s, conn := editWalkHarness(t, lineRooms(), mapper.Coord{Zone: "Z", X: 2})
+	feedBriefRoom(s, "Хрупкий мост", "N")
+	if pos, _ := trackerState(s); pos.Confidence != mapper.Yellow {
+		t.Fatalf("landing with a missing exit = %+v, want yellow", pos)
+	}
+	if got := conn.String(); got != "s\n" {
+		t.Fatalf("a missing exit let the walk on: %q", got)
+	}
+	exits := "N"
+	mustWrite(t, s, storage.TopologyOp{Kind: storage.TopoUpsertRoom, Zone: "Z", X: 1, Fields: storage.RoomFields{Exits: &exits}})
+	if pos, _ := trackerState(s); pos.Confidence != mapper.Green || pos.Coord != (mapper.Coord{Zone: "Z", X: 1}) {
+		t.Fatalf("after the fix = %+v, want green on the landing", pos)
+	}
+	// The target still prints its way back north, so the route goes on.
+	waitWrites(t, conn, "s\ns\n")
+}
+
+// A walk stopped by an edit that left it no route reports why when its hop
+// lands, not a bare "stopped".
+func TestMapWalkStoppedByAnEditReportsWhy(t *testing.T) {
+	s, _ := editWalkHarness(t, lineRooms(), mapper.Coord{Zone: "Z", X: 2})
+	var mu sync.Mutex
+	var reasons []string
+	s.AttachClient("reasons", func(msg ServerMsg) error {
+		if msg.Type == "map_walk" && !msg.WalkActive {
+			mu.Lock()
+			reasons = append(reasons, msg.WalkReason)
+			mu.Unlock()
+		}
+		return nil
+	})
+	mustWrite(t, s, storage.TopologyOp{Kind: storage.TopoDeleteRoom, Zone: "Z", X: 2})
+	feedBriefRoom(s, "Хрупкий мост", "N S")
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reasons) == 0 || reasons[len(reasons)-1] == "stopped" || reasons[len(reasons)-1] == "" {
+		t.Fatalf("final walk reasons = %q, want the planner's reason", reasons)
+	}
+}
+
+// Two rooms in a row that grew an exit: the first step left a green cell and
+// goes on, the second leaves a yellow one and waits.
+func TestMapWalkGrownExitsDoNotChain(t *testing.T) {
+	rooms := []storage.Room{
+		editRoom(0, 0, 1, "Шуршащий лес", "S"),
+		editRoom(1, 0, 2, "Шуршащий лес", "N", "S"),
+		editRoom(2, 0, 3, "Шуршащий лес", "N", "S"),
+		editRoom(3, 0, 4, "Тихая опушка", "N"),
+	}
+	s, conn := editWalkHarness(t, rooms, mapper.Coord{Zone: "Z", X: 3})
+	feedBriefRoom(s, "Шуршащий лес", "N S E")
+	if got := conn.String(); got != "s\ns\n" {
+		t.Fatalf("writes after the first grown room = %q", got)
+	}
+	feedBriefRoom(s, "Шуршащий лес", "N S W")
+	if got := conn.String(); got != "s\ns\n" {
+		t.Fatalf("a second grown room in a row let the walk on: %q", got)
+	}
+}
+
+// A hop an edit makes due is never written under the edit's lifecycle locks:
+// Close takes mapReconcileMu before closing the transport, so a write stuck
+// behind it would keep Close from interrupting it.
+func TestMapWalkHopDueAfterAnEditDoesNotHoldLifecycleLocksAcrossTheWrite(t *testing.T) {
+	s, _ := editWalkHarness(t, lineRooms(), mapper.Coord{Zone: "Z", X: 2})
+	// The first hop has landed and its confirmation released the walk; the
+	// next hop is not sent yet (the window an edit can fall into).
+	s.mapMu.Lock()
+	s.mapTracker.Anchor(mapper.Coord{Zone: "Z", X: 1})
+	s.mapMu.Unlock()
+	s.mapWalkMu.Lock()
+	job := s.mapWalk
+	if job.timer != nil {
+		job.timer.Stop()
+	}
+	job.inFlight = false
+	job.current = 1
+	s.mapWalkMu.Unlock()
+
+	conn := &closeWakeConn{entered: make(chan struct{}), wake: make(chan struct{})}
+	s.conn = conn
+	go s.ReloadActiveMapSet() // choosing the same set again: a rebuild under mapReconcileMu
+	select {
+	case <-conn.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the edit did not send the due hop")
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- s.Close() }()
+	select {
+	case <-closed:
+	case <-time.After(500 * time.Millisecond):
+		close(conn.wake)
+		<-closed
+		t.Fatal("Close blocked behind a hop write made under an edit's lifecycle lock")
+	}
+}
+
+// An edit that sends the queued direction somewhere else (here a portal on
+// the same face, which the tracker predicts first) leaves the in-flight hop's
+// FIFO head meaning a different cell: the walk and the FIFO go.
+func TestMapWalkEditRedirectingTheQueuedDirectionDropsTheWalkAndFIFO(t *testing.T) {
+	s, conn := editWalkHarness(t, lineRooms(), mapper.Coord{Zone: "Z", X: 2})
+	mustWrite(t, s, storage.TopologyOp{Kind: storage.TopoCreatePortal, Zone: "Z",
+		Portal: &storage.PortalTarget{Zone: "Z", X: 2}, PortalCommand: "на юг"})
+	if _, active := s.MapWalkSnapshot(); active {
+		t.Fatal("walk survived an edit that redirected its queued direction")
+	}
+	pos, pending := trackerState(s)
+	if pos.Valid || pending != 0 {
+		t.Fatalf("tracker = %+v pending=%d, want the position and FIFO dropped", pos, pending)
+	}
+	confirmWalkAt(s, mapper.Coord{Zone: "Z", X: 1})
+	if got := conn.String(); got != "s\n" {
+		t.Fatalf("a dropped walk sent a tail: %q", got)
+	}
+}
+
+// An edit that catches a hop between its claim and its write cannot know what
+// reaches the wire: the walk and the FIFO go, and nothing is written.
+func TestMapWalkEditDuringAHopWriteDropsTheWalkAndFIFO(t *testing.T) {
+	s, conn := mapWalkHarness(t)
+	s.mapWalkBeforeDispatchWrite = func() {
+		s.mapWalkBeforeDispatchWrite = nil
+		s.ApplyDTMark("Z", 9, 9, 0, true, nil)
+	}
+	s.StartMapWalk(mapper.Coord{Zone: "Z", X: 2})
+	if _, active := s.MapWalkSnapshot(); active {
+		t.Fatal("walk survived an edit during its hop's dispatch")
+	}
+	pos, pending := trackerState(s)
+	if pos.Valid || pending != 0 {
+		t.Fatalf("tracker = %+v pending=%d, want the position and FIFO dropped", pos, pending)
+	}
+	if got := conn.String(); got != "" {
+		t.Fatalf("a hop caught by an edit was written: %q", got)
+	}
+}
+
+// A walk waiting on a door's opening delay has nothing in flight: an edit
+// stops it, sends no movement afterwards and leaves the position alone.
+func TestMapWalkEditDuringTheDoorDelayStopsWithoutTouchingThePosition(t *testing.T) {
+	s, conn := delayedDoorMapWalkHarness(t, 40)
+	if st := s.StartMapWalk(mapper.Coord{Zone: "Z", L: -1}); st.State != "waiting_open" {
+		t.Fatalf("start = %+v, want waiting_open", st)
+	}
+	s.ApplyDTMark("Z", 9, 9, 0, true, nil)
+	if _, active := s.MapWalkSnapshot(); active {
+		t.Fatal("walk survived an edit during its door delay")
+	}
+	time.Sleep(80 * time.Millisecond)
+	if got := conn.String(); got != "повернуть рычаг\n" {
+		t.Fatalf("movement sent after the walk was stopped: %q", got)
+	}
+	if pos, _ := trackerState(s); !pos.Valid || pos.Confidence != mapper.Green {
+		t.Fatalf("position after the edit = %+v", pos)
+	}
+}
+
+// A walk still planning is stopped by an edit, the position untouched; the
+// planner then finds its job gone and sends nothing.
+func TestMapWalkEditWhilePlanningStopsWithoutTouchingThePosition(t *testing.T) {
+	s, conn := mapWalkHarness(t)
+	s.mapWalkMu.Lock()
+	s.nextWalk++
+	id := s.nextWalk
+	s.mapWalk = &mapWalkJob{id: id, planning: true, target: mapper.Coord{Zone: "Z", X: 2}}
+	s.mapWalkMu.Unlock()
+	s.ApplyDTMark("Z", 9, 9, 0, true, nil)
+	if _, active := s.MapWalkSnapshot(); active {
+		t.Fatal("planning walk survived an edit")
+	}
+	if st := s.planMapWalk(id, mapper.Coord{Zone: "Z", X: 2}); st.Active {
+		t.Fatalf("planner went on after its job was stopped: %+v", st)
+	}
+	if got := conn.String(); got != "" {
+		t.Fatalf("writes = %q", got)
+	}
+	if pos, _ := trackerState(s); !pos.Valid || pos.Confidence != mapper.Green {
+		t.Fatalf("position after the edit = %+v", pos)
 	}
 }

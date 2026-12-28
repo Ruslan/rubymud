@@ -41,6 +41,7 @@ func (s *Session) LoadActiveMapSet() {
 	idx := s.buildActiveIndex()
 	if s.rebuildsActiveSet(idx) {
 		s.publishMapWalkCarry(s.installIndexPreservingPosition(idx))
+		s.pokeHold()
 		return
 	}
 	// A route's PathSteps belong to the previous graph. Invalidate before the
@@ -95,6 +96,7 @@ func (s *Session) LoadActiveMapSetUnlocked() {
 	idx := s.buildActiveIndex()
 	if s.rebuildsActiveSet(idx) {
 		s.publishMapWalkCarry(s.installIndexPreservingPosition(idx))
+		s.pokeHold()
 		return
 	}
 	s.invalidateMapWalk("active map changed")

@@ -331,7 +331,7 @@ func (t *Tracker) LocateVnum(ev *RoomEvent, room *IndexRoom, popMove bool) (pos 
 		if !popMove {
 			queued = 0
 		}
-		t.noteEvent(*ev, matchFP, evExits, from, queued)
+		t.noteEvent(*ev, matchFP, evExits, from, queued, false)
 	} else {
 		t.lastFP, t.liveExits = "", nil
 		t.pos.ExitsNewLive = nil

@@ -216,3 +216,63 @@ func TestTrackerEditThatRecordsTheGrownExitConfirmsTheCell(t *testing.T) {
 	tr.SetIndexPreservingPosition(buildTestIndex(1, before))
 	wantAt(t, "after an edit elsewhere", tr.Position(), Yellow, Coord{"Z", 1, 0, 0})
 }
+
+// A look typed while a hop is on the wire is answered after the hop's block,
+// exactly as after a queued step: its reply (the landing reprinted) is a look,
+// not a move into the landing's word-for-word twin next door.
+func TestTrackerLookTypedDuringAHopIsALook(t *testing.T) {
+	rooms := []storage.Room{
+		mkRoom("Кромь", 0, 0, 0, 1, "Кромка Шурши", "Мокрый песок у самой воды.", "N S", 0),
+		mkRoom("Хруп", 5, 5, 0, 3, "Пустая ниша", "Голые стены из шуршанника.", "N S", 0),
+		mkRoom("Хруп", 6, 5, 0, 4, "Пустая ниша", "Голые стены из шуршанника.", "N S", 0),
+	}
+	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, []storage.LegacySeamDraft{seamDraft(rooms[0], "Хруп|лезть на скалу|3")}))
+	tr := NewTracker(idx)
+	tr.Anchor(hopOrigin)
+	tr.ExpectLanding(hopOrigin, hopLanding, "")
+	tr.NoteLook()
+	ev := RoomEvent{Hint: "Пустая ниша", Desc: "Голые стены из шуршанника.", Exits: "N S"}
+	pos, _ := tr.Reconcile(ev)
+	wantAt(t, "hop block", pos, Green, hopLanding)
+	pos, _ = tr.Reconcile(ev)
+	wantAt(t, "the look's reply", pos, Green, hopLanding)
+}
+
+// The same name with the exits diverged settles a hop on its landing only
+// when no cell next door is the block exactly; one that is wins, as it did
+// before the hop was known.
+func TestTrackerHopLandingByNameDoesNotOutweighAnExactNeighbour(t *testing.T) {
+	rooms := []storage.Room{
+		mkRoom("Кромь", 0, 0, 0, 1, "Кромка Шурши", "Мокрый песок у самой воды.", "N S", 0),
+		mkRoom("Кромь", 1, 0, 0, 2, "Над ямой Хрупы", "Мелкая вода над песчаной ямой.", "N E S U", 0),
+		mkRoom("Хруп", 5, 5, 0, 3, "Над ямой Хрупы", "Тёмная вода над глубокой ямой.", "N E S", 0),
+	}
+	idx := BuildIndexWithEdges(1, rooms, deriveFixtureEdges(1, rooms, []storage.LegacySeamDraft{seamDraft(rooms[0], "Хруп|лезть на скалу|3")}))
+	tr := NewTracker(idx)
+	tr.Anchor(hopOrigin)
+	tr.ExpectLanding(hopOrigin, hopLanding, "")
+	pos, _ := tr.Reconcile(briefEv("Над ямой Хрупы", "N E S U"))
+	wantAt(t, "a block that is the neighbour exactly", pos, Green, hopTwin)
+}
+
+// OnlyExitsAdded never chains: the step after a grown room starts from a 🟡.
+func TestTrackerOnlyExitsAddedOnlyFromAGreenCell(t *testing.T) {
+	idx := buildTestIndex(1, []storage.Room{
+		mkRoom("Z", 0, 0, 0, 1, "Шуршащий лес", "Лес.", "S", 0),
+		mkRoom("Z", 1, 0, 0, 2, "Шуршащий лес", "Лес.", "N S", 0),
+		mkRoom("Z", 2, 0, 0, 3, "Шуршащий лес", "Лес.", "N S", 0),
+	})
+	tr := NewTracker(idx)
+	tr.Anchor(Coord{"Z", 0, 0, 0})
+	tr.PushMove("S")
+	pos, _ := tr.Reconcile(briefEv("Шуршащий лес", "N S E"))
+	if pos.Confidence != Yellow || !pos.OnlyExitsAdded {
+		t.Fatalf("first grown room = %+v, want yellow with OnlyExitsAdded", pos)
+	}
+	tr.PushMove("S")
+	pos, _ = tr.Reconcile(briefEv("Шуршащий лес", "N S W"))
+	wantAt(t, "second grown room", pos, Yellow, Coord{"Z", 2, 0, 0})
+	if pos.OnlyExitsAdded {
+		t.Fatalf("a step from a yellow cell carries OnlyExitsAdded: %+v", pos)
+	}
+}

@@ -94,12 +94,14 @@ type Position struct {
 	EventDescribesCell bool
 
 	// OnlyExitsAdded marks a 🟡 dead-reckoned step (5a, or a walk hop's 1b)
-	// whose block is the predicted cell by name — and by description, when the
-	// block has one — and differs from it only by exits the game prints and the
-	// map lacks (ExitsAddedLive set, ExitsRemovedMap empty): a room that grew a
-	// passage. The position stays 🟡, as for any step; a map walk alone accepts
-	// it as its hop's landing (session.ObserveMapWalkPosition), because the walk
-	// sent exactly that step and the next step's block checks the cell again.
+	// from a 🟢 cell whose block is the predicted cell by name — and by
+	// description, when the block has one — and differs from it only by exits
+	// the game prints and the map lacks (ExitsAddedLive set, ExitsRemovedMap
+	// empty): a room that grew a passage. A step from a 🟡 never carries it,
+	// so it cannot chain. The position stays 🟡, as for any step; a map walk
+	// alone accepts it as its hop's landing (session.ObserveMapWalkPosition),
+	// because the walk sent exactly that step and the next step's block checks
+	// the cell again.
 	// Like EventDescribesCell it is reporting only and absent from snapshot().
 	OnlyExitsAdded bool
 }
@@ -617,7 +619,10 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	now := t.clock()
 	t.answeringLook = t.lookSent && now.Sub(t.lookAt) <= lookAnswerWindow
 	t.answering = t.answeringLook || (t.commandSent && now.Sub(t.commandAt) <= lookReplyWindow)
-	defer t.noteEvent(ev, matchFP, evExits, from, queued)
+	// A block that answers an outstanding hop answers it the way a queued
+	// step's block answers that step: a command sent after the hop (a look)
+	// is still outstanding.
+	defer t.noteEvent(ev, matchFP, evExits, from, queued, t.hop != nil)
 
 	// sameBlock: this block may be a look that reprints the block which put us
 	// on the current cell. If a step put us here and nothing but that step was
@@ -765,7 +770,8 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 	//    next door. The same evidence step 1 and step 5 accept for a queued
 	//    step: the cell's own fingerprint (🟢), an exit-only variant on exits
 	//    the player marked mutable (🟢), or the same name with the exits
-	//    diverged (🟡, map may be outdated). A block that is none of these is
+	//    diverged (🟡, map may be outdated) — the last only when no neighbour
+	//    or seam target is the block exactly. A block that is none of these is
 	//    decided by the searches below, as if no hop were outstanding: the
 	//    passage may not lead where the map says.
 	if t.hop != nil && t.pos.Valid && len(t.pending) == 0 && t.pos.Coord == t.hop.from && matchFP != "" &&
@@ -775,7 +781,10 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 		if room != nil && matchesFingerprint(room, matchFP) {
 			t.pos = Position{Valid: true, Coord: room.Coord, Confidence: Green, EventDescribesCell: true}
 			settled = true
-		} else {
+		} else if nb, ambiguous := t.neighborMatch(t.pos.Coord, matchFP, true, except); nb == nil && !ambiguous {
+			// The landing by name alone only when no cell next door is this
+			// block exactly: a seam or portal command is the player's word for
+			// where it leads, and an exact block elsewhere outweighs it.
 			settled = t.assumeDiverged(room, t.hop.dir, ev, brief, evExits)
 		}
 		if settled {
@@ -1099,6 +1108,9 @@ func (t *Tracker) assumeDiverged(room *IndexRoom, dir string, ev RoomEvent, brie
 	if room == nil {
 		return false
 	}
+	// The step left a confirmed cell: a step from an unconfirmed 🟡 (an
+	// ambiguous match, a guess, an earlier grown room) is no better than it.
+	fromGreen := t.pos.Confidence == Green
 	variant := room.MutableExitVariant
 	if brief {
 		variant = room.briefMutableExitVariant
@@ -1131,7 +1143,7 @@ func (t *Tracker) assumeDiverged(room *IndexRoom, dir string, ev RoomEvent, brie
 		EventDescribesCell: true,
 		// Only exits the map lacks, and the description (when the block has
 		// one) agrees: the room grew a passage. See Position.OnlyExitsAdded.
-		OnlyExitsAdded: len(added) > 0 && len(removed) == 0 &&
+		OnlyExitsAdded: fromGreen && len(added) > 0 && len(removed) == 0 &&
 			(brief || mapimport.NormText(room.Desc) == mapimport.NormText(ev.Desc)),
 	}
 	return true
@@ -1165,7 +1177,9 @@ func (t *Tracker) lookInPlace(matchFP string) bool {
 // lookInPlace — can later stand for "the same block again"), which cell a
 // consumed step left, and whether the outstanding command has been answered: a
 // block that arrived with nothing queued answers it; one consumed as a queued
-// step does not, so "e;см" still reads the second block as a look.
+// step does not, so "e;см" still reads the second block as a look. hop: the
+// block answered an outstanding hop (ExpectLanding), which counts as a queued
+// step here.
 //
 // A step's departure is recorded only when no command was sent after its push
 // (commandSent is spent by PushMove, so it is set here exactly when one was):
@@ -1177,7 +1191,7 @@ func (t *Tracker) lookInPlace(matchFP string) bool {
 // rests on, and a position reached without a step rests on a MAPPED cell whose
 // own fingerprint is that block — step 0 settles that look before the departure
 // is ever read.
-func (t *Tracker) noteEvent(ev RoomEvent, matchFP string, evExits []string, from Coord, queued int) {
+func (t *Tracker) noteEvent(ev RoomEvent, matchFP string, evExits []string, from Coord, queued int, hop bool) {
 	if t.pos.Valid && t.pos.EventDescribesCell {
 		t.lastFP = matchFP
 		// The new-exit diff needs more than "describes the cell": step 5a holds
@@ -1203,7 +1217,7 @@ func (t *Tracker) noteEvent(ev RoomEvent, matchFP string, evExits []string, from
 			t.departed, t.departedOK = from, true
 		}
 	}
-	if queued == 0 {
+	if queued == 0 && !hop {
 		t.commandSent = false
 		t.lookSent = false
 	}

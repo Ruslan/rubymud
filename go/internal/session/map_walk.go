@@ -56,6 +56,18 @@ type mapWalkJob struct {
 	// conditions are the safety conditions of the conditional death traps the
 	// route goes through ("fly = 1"), for the player's status line.
 	conditions []string
+	// endReason is why a walk stopping behind its in-flight hop ends, when a
+	// map edit left it no route (carryMapWalkLocked); "" reports "stopped".
+	endReason string
+}
+
+// stoppedReason is the reason a walk that drained its last hop while stopping
+// reports.
+func (job *mapWalkJob) stoppedReason() string {
+	if job.endReason != "" {
+		return job.endReason
+	}
+	return "stopped"
 }
 
 // MapWalkState is the REST-facing progress snapshot for the single active walk.
@@ -453,6 +465,10 @@ type mapWalkCarry struct {
 	dispatch    uint64        // a job whose next hop is due
 	// pausedRefresh: a paused walk stands; its state is re-sent.
 	pausedRefresh bool
+	// confirm: the edit made the in-flight hop's landing what the walk
+	// waits for, and no block is coming to say so (confirmCarriedHop).
+	confirm         bool
+	confirmJob, hop uint64
 }
 
 // carryMapWalkLocked carries the active walk across a map edit that has just
@@ -512,7 +528,7 @@ func (s *Session) carryMapWalkLocked(reason string) mapWalkCarry {
 		if job.stopping {
 			// It ends when the hop drains, as it would have.
 			st := s.mapWalkStateLocked("")
-			return mapWalkCarry{state: &st}
+			return s.confirmIfLandedLocked(job, pos, mapWalkCarry{state: &st})
 		}
 		from, keep = job.expected, job.current+1
 	}
@@ -529,9 +545,10 @@ func (s *Session) carryMapWalkLocked(reason string) mapWalkCarry {
 			}
 			job.stopping = true
 			job.stopReason = why
+			job.endReason = why
 			job.desired = nil
 			st := s.mapWalkStateLocked("")
-			return mapWalkCarry{state: &st}
+			return s.confirmIfLandedLocked(job, pos, mapWalkCarry{state: &st})
 		}
 	}
 	job.steps = append(job.steps[:keep:keep], steps...)
@@ -549,8 +566,58 @@ func (s *Session) carryMapWalkLocked(reason string) mapWalkCarry {
 	carry := mapWalkCarry{state: &st}
 	if !job.inFlight {
 		carry.dispatch = job.id
+		return carry
+	}
+	return s.confirmIfLandedLocked(job, pos, carry)
+}
+
+// confirmIfLandedLocked asks for the in-flight hop to be confirmed when the
+// position already is its landing the way ObserveMapWalkPosition accepts one,
+// with nothing of the hop left queued. That is the case of an edit that made
+// the cell what the hop's block showed (mapper.Tracker confirmEditedCell
+// turned a 🟡 "exits diverged" 🟢): the block has come and gone, and without
+// this the walk would wait for its timeout and lose the position. Caller
+// holds mapWalkMu and mapMu.
+func (s *Session) confirmIfLandedLocked(job *mapWalkJob, pos mapper.Position, carry mapWalkCarry) mapWalkCarry {
+	tr := s.mapTracker
+	if _, _, hop := tr.ExpectedLanding(); hop || tr.PendingCount() != 0 {
+		return carry
+	}
+	if mapWalkLanded(pos, job.expected) {
+		carry.confirm, carry.confirmJob, carry.hop = true, job.id, job.hop
 	}
 	return carry
+}
+
+// mapWalkLanded reports whether pos is the landing a walk hop waits for at
+// expected: green there, or yellow on a room that only grew an exit
+// (mapper.Position.OnlyExitsAdded), and the room block describes the cell.
+func mapWalkLanded(pos mapper.Position, expected mapper.Coord) bool {
+	landed := pos.Confidence == mapper.Green || pos.Confidence == mapper.Yellow && pos.OnlyExitsAdded
+	return pos.Valid && landed && pos.EventDescribesCell && pos.Coord == expected
+}
+
+// confirmCarriedHop confirms hop of walk id from the position now, if that hop
+// is still the one in flight (see confirmIfLandedLocked).
+func (s *Session) confirmCarriedHop(id, hop uint64) {
+	s.mapWalkMu.Lock()
+	current := s.mapWalk != nil && s.mapWalk.id == id && s.mapWalk.hop == hop && s.mapWalk.inFlight
+	s.mapWalkMu.Unlock()
+	if !current {
+		return
+	}
+	s.mapMu.Lock()
+	if s.mapTracker == nil || s.mapTracker.PendingCount() != 0 {
+		s.mapMu.Unlock()
+		return
+	}
+	if _, _, outstanding := s.mapTracker.ExpectedLanding(); outstanding {
+		s.mapMu.Unlock()
+		return
+	}
+	pos := s.mapTracker.Position()
+	s.mapMu.Unlock()
+	s.ObserveMapWalkPosition(pos)
 }
 
 // walkHopStandsLocked reports whether the walk's in-flight hop is still
@@ -593,8 +660,13 @@ func (s *Session) dropMapWalkLocked(job *mapWalkJob, reason string, invalidate b
 	return carry
 }
 
-// publishMapWalkCarry broadcasts what carryMapWalkLocked decided and sends a
-// hop that became due. Caller holds no map lock.
+// publishMapWalkCarry broadcasts what carryMapWalkLocked decided. A hop that
+// became due, or a landing to confirm (which sends the next hop), goes from a
+// goroutine: the edit's caller may still hold lifecycle locks
+// (mapReconcileMu, a topology lock) that Close takes before it closes the
+// transport, and a hop write must never sit behind them. Both are fenced by
+// the job's id and hop generation, so a late one changes nothing. Caller
+// holds no map lock.
 func (s *Session) publishMapWalkCarry(c mapWalkCarry) {
 	if c.invalidated != "" {
 		if msg, ok := s.RoomPositionSnapshot(); ok {
@@ -608,7 +680,16 @@ func (s *Session) publishMapWalkCarry(c mapWalkCarry) {
 		s.broadcastPausedMapWalkEligibility()
 	}
 	if c.dispatch != 0 {
-		s.dispatchMapWalk(c.dispatch)
+		go func(id uint64) {
+			defer s.recoverGoroutine("map walk after a map edit")
+			s.dispatchMapWalk(id)
+		}(c.dispatch)
+	}
+	if c.confirm {
+		go func(id, hop uint64) {
+			defer s.recoverGoroutine("map walk after a map edit")
+			s.confirmCarriedHop(id, hop)
+		}(c.confirmJob, c.hop)
 	}
 }
 
@@ -1181,8 +1262,7 @@ func (s *Session) ObserveMapWalkPosition(pos mapper.Position) {
 		return
 	}
 	job := s.mapWalk
-	landed := pos.Confidence == mapper.Green || pos.Confidence == mapper.Yellow && pos.OnlyExitsAdded
-	if !pos.Valid || !landed || !pos.EventDescribesCell || pos.Coord != job.expected {
+	if !mapWalkLanded(pos, job.expected) {
 		// A random room event cannot drain an in-flight hop: only the exact
 		// expected landing, an explicit refusal, or timeout may release it. In
 		// particular, retain a queued replacement through stale old-room events.
@@ -1197,7 +1277,7 @@ func (s *Session) ObserveMapWalkPosition(pos mapper.Position) {
 	if job.stopping {
 		desired := job.desired
 		desiredRequest := job.desiredRequest
-		st := MapWalkState{JobID: job.id, Current: job.current, Total: len(job.steps), Reason: "stopped", State: "stopped"}
+		st := MapWalkState{JobID: job.id, Current: job.current, Total: len(job.steps), Reason: job.stoppedReason(), State: "stopped"}
 		s.mapWalk = nil
 		s.mapWalkMu.Unlock()
 		s.broadcastMapWalk(st)
@@ -1249,7 +1329,7 @@ func (s *Session) expireMapWalk(id, hop uint64) {
 			positionMsg = s.roomPositionMsgLocked()
 		}
 		s.mapMu.Unlock()
-		st := MapWalkState{JobID: job.id, Current: job.current, Total: len(job.steps), Reason: "stopped", State: "stopped"}
+		st := MapWalkState{JobID: job.id, Current: job.current, Total: len(job.steps), Reason: job.stoppedReason(), State: "stopped"}
 		s.mapWalkMu.Unlock()
 		if positionMsg.Type != "" {
 			s.broadcastMsg(positionMsg)
@@ -1322,7 +1402,7 @@ func (s *Session) ObserveMapWalkRefusal() {
 		job.timer.Stop()
 	}
 	if job.stopping && job.desired == nil {
-		st := MapWalkState{JobID: job.id, Current: job.current, Total: len(job.steps), Reason: "stopped", State: "stopped"}
+		st := MapWalkState{JobID: job.id, Current: job.current, Total: len(job.steps), Reason: job.stoppedReason(), State: "stopped"}
 		s.mapWalk = nil
 		s.mapWalkMu.Unlock()
 		s.broadcastMapWalk(st)
