@@ -69,8 +69,7 @@ type logSource struct {
 	// hidden lists the active archives: a row inside one's id range and older
 	// than its window end is skipped, any other row is shown. When the ranges
 	// run gap-free from id 1 and no newer row sits inside a range
-	// (Store.logIDsReused), that is just id > floor, which keeps the id index
-	// bounded while archived rows wait for deletion; floor is then set and
+	// (Store.logIDsReused), that is just id > floor; floor is then set and
 	// hidden is nil.
 	floor  int64
 	hidden []committedArchive
@@ -79,6 +78,16 @@ type logSource struct {
 // mainFilter is the condition that skips archived rows of the main database
 // (empty for an archive or before the first rotation). alias qualifies the
 // columns when the query names its table.
+//
+// The floor is written `+id > ?` so that it never takes part in index
+// selection. As a plain `id > ?` it is a rowid range the planner likes: a
+// query ordered by time then ranged the session_id index over every line
+// since the rotation and sorted them (a date-unbounded page or mud_lua_test
+// replay: about 400 ms on 311k lines), and next to another lower bound on id
+// SQLite ranged on the floor and filtered the other one (a search context
+// step, LogContext: up to 100 ms). A query with an id bound of its own folds
+// the floor into it with lowerIDBound instead, so its range starts above the
+// floor and archived rows still waiting for deletion are never walked.
 func (src logSource) mainFilter(alias string) (string, []any) {
 	if src.archive != nil {
 		return "", nil
@@ -88,7 +97,7 @@ func (src logSource) mainFilter(alias string) (string, []any) {
 		id, created = alias+".id", alias+".created_at"
 	}
 	if src.floor > 0 {
-		return id + " > ?", []any{src.floor}
+		return "+" + id + " > ?", []any{src.floor}
 	}
 	if len(src.hidden) == 0 {
 		return "", nil
@@ -105,6 +114,17 @@ func (src logSource) mainFilter(alias string) (string, []any) {
 	}
 	b.WriteString(")")
 	return b.String(), args
+}
+
+// lowerIDBound is after (0: none) raised to the main database's floor, so
+// the floor is part of the query's own id range: "id > lowerIDBound(after)".
+// It is after itself for an archive, before the first rotation, and while
+// the archived rows are not a plain id prefix (hidden).
+func (src logSource) lowerIDBound(after int64) int64 {
+	if src.archive != nil {
+		return after
+	}
+	return max(after, src.floor)
 }
 
 // mainLogSource is the main database seen through the committed state.

@@ -156,8 +156,10 @@ func visibleIDRangeIn(src logSource, sessionID int64, buffer string, after, befo
 	if cond, args := src.mainFilter(""); cond != "" {
 		q = q.Where(cond, args...)
 	}
-	if after > 0 {
-		q = q.Where("id > ?", after)
+	// The floor joins after as one lower bound: with two, SQLite ranged on
+	// the floor and filtered after, walking every line between them.
+	if lower := src.lowerIDBound(after); lower > 0 {
+		q = q.Where("id > ?", lower)
 	}
 	if before > 0 {
 		q = q.Where("id < ?", before)
@@ -301,6 +303,30 @@ type MudLine struct {
 const mudReplaySQL = "source_type = 'mud' AND (source_id IS NULL OR source_id NOT LIKE 'copy:%') AND raw_text <> '' AND " +
 	"NOT EXISTS (SELECT 1 FROM log_overlays gag WHERE gag.log_entry_id = log_entries.id AND gag.overlay_type = 'gag' AND gag.source_type <> 'lua_script')"
 
+// mudLinesQuery selects src's server output lines between from and to and
+// with ids in [fromID, toID] (zero: unbounded), in time order.
+func mudLinesQuery(src logSource, sessionID int64, from, to SQLiteTime, fromID, toID int64) *gorm.DB {
+	q := src.db.Model(&LogRecord{}).Select("id, plain_text, created_at").
+		Where("session_id = ?", sessionID).Where(mudReplaySQL)
+	if !from.Time.IsZero() {
+		q = q.Where("created_at >= ?", from)
+	}
+	if !to.Time.IsZero() {
+		q = q.Where("created_at <= ?", to)
+	}
+	if fromID > 0 {
+		// The floor folded in: one lower bound on id (see mainFilter).
+		q = q.Where("id > ?", src.lowerIDBound(fromID-1))
+	}
+	if toID > 0 {
+		q = q.Where("id <= ?", toID)
+	}
+	if cond, args := src.mainFilter(""); cond != "" {
+		q = q.Where(cond, args...)
+	}
+	return q.Order("created_at ASC, id ASC")
+}
+
 // StreamMudLines calls fn for the server output lines between from and to
 // (inclusive, zero: unbounded) and with ids in [fromID, toID] (0: unbounded),
 // in time order, archives included, at most limit lines (0: no limit).
@@ -317,27 +343,11 @@ func (s *Store) StreamMudLines(sessionID int64, from, to SQLiteTime, fromID, toI
 		if limit > 0 && n >= limit {
 			return false, nil
 		}
-		q := src.db.Model(&LogRecord{}).Select("id, plain_text, created_at").
-			Where("session_id = ?", sessionID).Where(mudReplaySQL)
-		if !from.Time.IsZero() {
-			q = q.Where("created_at >= ?", from)
-		}
-		if !to.Time.IsZero() {
-			q = q.Where("created_at <= ?", to)
-		}
-		if fromID > 0 {
-			q = q.Where("id >= ?", fromID)
-		}
-		if toID > 0 {
-			q = q.Where("id <= ?", toID)
-		}
-		if cond, args := src.mainFilter(""); cond != "" {
-			q = q.Where(cond, args...)
-		}
+		q := mudLinesQuery(src, sessionID, from, to, fromID, toID)
 		if limit > 0 {
 			q = q.Limit(limit - n + 1)
 		}
-		rows, err := q.Order("created_at ASC, id ASC").Rows()
+		rows, err := q.Rows()
 		if err != nil {
 			return true, err
 		}

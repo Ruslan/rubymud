@@ -557,19 +557,25 @@ type CommandHintAnchor struct {
 // session whose newest line is that old has no anchor (no hint), the same
 // as a session with no output yet.
 //
-// Every typed or MCP command runs this before it is written to the MUD, so
-// it must stay a walk down log_entries_session_created_idx that stops at the
-// newest visible line. The floor is written `+id > ?`: as a plain `id > ?`
-// it let SQLite (which has no ANALYZE data here) pick the session_id index
-// for its rowid range and sort every line above the floor, all of a
+// Every command but a trigger's or a map walk's (typed, MCP, hotkey,
+// button, timer, Lua send) runs this before it is written to the MUD, so it
+// must stay a walk down log_entries_session_created_idx that stops at the
+// newest visible line. The floor is written `+id > ?` to keep it out of index
+// selection: as a plain `id > ?` it is a rowid range, for which SQLite picked
+// the session_id index and sorted every line above the floor, all of a
 // session's lines since the last rotation, on each command: about 600 ms
-// before each command reached the MUD on a 311k-line session.
+// before each command reached the MUD on a 311k-line session. ANALYZE data
+// does not change that choice.
 func (s *Store) LatestCommandHintAnchor(sessionID int64) (CommandHintAnchor, error) {
 	q := s.db.Where("session_id = ?", sessionID).Where(visibleLogEntrySQL)
 	if s.LogArchiveDir() != "" {
-		floor, _, err := logIDFloor(s.db)
+		floor, maxID, err := logIDFloor(s.db)
 		if err != nil {
 			return CommandHintAnchor{}, err
+		}
+		if floor > 0 && maxID <= floor {
+			// No line above the floor in any session: nothing to anchor.
+			return CommandHintAnchor{}, nil
 		}
 		if floor > 0 {
 			q = q.Where("+id > ?", floor)
@@ -1201,6 +1207,13 @@ func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contex
 		}
 		return scope, args
 	}
+	// Each walk step's id bound carries the floor as well (mainFilter keeps
+	// it out of index selection): the step then ranges between the floor and
+	// the walk's id. le_next has two lower bounds, folded into one max():
+	// with both, SQLite ranged on the floor and filtered on walk.id, walking
+	// every line since the rotation up to the match (7-39 ms per step on
+	// 311k lines).
+	floorID := src.lowerIDBound(0)
 	previousScope, previousArgs := aliasedVisibleScope("le_previous")
 	nextScope, nextArgs := aliasedVisibleScope("le_next")
 	priorScope, priorArgs := aliasedVisibleScope("le_prior")
@@ -1215,11 +1228,11 @@ func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contex
 			SELECT match_id,
 				CASE WHEN direction < 0 THEN (
 					SELECT le_previous.id FROM log_entries AS le_previous
-					WHERE ` + previousScope + ` AND le_previous.id < walk.id
+					WHERE ` + previousScope + ` AND le_previous.id < walk.id AND le_previous.id > ?
 					ORDER BY le_previous.id DESC LIMIT 1
 				) ELSE (
 					SELECT le_next.id FROM log_entries AS le_next
-					WHERE ` + nextScope + ` AND le_next.id > walk.id
+					WHERE ` + nextScope + ` AND le_next.id > max(walk.id, ?)
 					ORDER BY le_next.id ASC LIMIT 1
 				) END,
 				remaining - 1, direction
@@ -1230,15 +1243,18 @@ func searchLogsIn(src logSource, sessionID int64, buffer, pattern string, contex
 		)
 		SELECT log_entries.*,
 			(SELECT le_prior.id FROM log_entries AS le_prior
-			 WHERE ` + priorScope + ` AND le_prior.id < log_entries.id
+			 WHERE ` + priorScope + ` AND le_prior.id < log_entries.id AND le_prior.id > ?
 			 ORDER BY le_prior.id DESC LIMIT 1) AS previous_visible_id
 		FROM log_entries
 		JOIN context_ids ON context_ids.id = log_entries.id
 		ORDER BY log_entries.id ASC`
 	queryArgs := []any{matchingIDs, contextLines, contextLines}
 	queryArgs = append(queryArgs, previousArgs...)
+	queryArgs = append(queryArgs, floorID)
 	queryArgs = append(queryArgs, nextArgs...)
+	queryArgs = append(queryArgs, floorID)
 	queryArgs = append(queryArgs, priorArgs...)
+	queryArgs = append(queryArgs, floorID)
 	var records []contextualLogRecord
 	if err := src.db.Raw(contextSQL, queryArgs...).Scan(&records).Error; err != nil {
 		return searchSourcePage{}, err
