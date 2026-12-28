@@ -58,6 +58,12 @@ func (s *Server) hostGuardMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// LoopbackHostName is loopbackHostName for the other loopback-only listeners
+// of the process (mudhost --pprof), which apply the same DNS rebinding rule.
+func LoopbackHostName(hostHeader, port string) bool {
+	return loopbackHostName(hostHeader, port)
+}
+
 // loopbackHostName reports whether a Host header names this loopback
 // listener: a loopback IP literal or localhost, on exactly port. A Host
 // without a port means the scheme default, 80.

@@ -9,6 +9,8 @@ import (
 	"net/http/pprof"
 	"strconv"
 	"time"
+
+	"rubymud/go/internal/web"
 )
 
 // checkPprofAddr accepts only a loopback host:port for the --pprof listener:
@@ -34,16 +36,35 @@ func checkPprofAddr(addr string) error {
 }
 
 // pprofHandler serves the net/http/pprof pages on their usual /debug/pprof/
-// paths, on a mux of its own: nothing is registered on http.DefaultServeMux
-// and nothing of it reaches the game's web server.
-func pprofHandler() http.Handler {
+// paths, on a mux of its own, to requests whose Host names this loopback
+// listener on port (anything else gets 421, as the game's web server does:
+// a DNS-rebinding page could otherwise read goroutine stacks, which hold
+// command text). /debug/pprof/cmdline is left out: it would show an
+// --mcp-token given on the command line.
+//
+// Importing net/http/pprof also registers these pages on
+// http.DefaultServeMux (its init does). No server of this process serves
+// DefaultServeMux: the game's web server has its own router
+// (TestGameServerDoesNotServeDefaultServeMux in internal/web).
+func pprofHandler(port string) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/debug/pprof/", pprof.Index)
-	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+	mux.HandleFunc("/debug/pprof/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/debug/pprof/cmdline" {
+			http.NotFound(w, r)
+			return
+		}
+		pprof.Index(w, r)
+	})
 	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
 	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !web.LoopbackHostName(r.Host, port) {
+			http.Error(w, "Misdirected Request: the profiler answers only to 127.0.0.1, localhost or [::1] on port "+port, http.StatusMisdirectedRequest)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 // startPprof listens on addr (checked by checkPprofAddr, and the bound
@@ -61,7 +82,8 @@ func startPprof(addr string) (net.Listener, error) {
 		_ = ln.Close()
 		return nil, fmt.Errorf("--pprof %q: bound to %s, which is not a loopback address", addr, ln.Addr())
 	}
-	srv := &http.Server{Handler: pprofHandler(), ReadHeaderTimeout: 10 * time.Second}
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	srv := &http.Server{Handler: pprofHandler(port), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
 			log.Printf("pprof server stopped: %v", err)
