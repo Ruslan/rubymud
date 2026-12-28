@@ -2,6 +2,7 @@ package storage
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -88,5 +89,71 @@ func TestLogQueriesUseTheRetainedIndexes(t *testing.T) {
 		if !strings.Contains(got, c.want) {
 			t.Errorf("%s: plan does not use %s:\n%s", c.name, c.want, got)
 		}
+	}
+}
+
+// Every typed and MCP command looks up its command-hint anchor before it is
+// written to the MUD. After a log rotation the lookup also excludes archived
+// ids; written as a plain `id > floor` that range made SQLite pick the
+// session_id index and sort every line of the session since the rotation,
+// about 600 ms per command on a 311k-line session. The lookup must walk the
+// (session_id, created_at) index from the newest line and stop at the first
+// visible one, with no sort.
+func TestCommandHintAnchorAfterARotationNeedsNoSort(t *testing.T) {
+	st, _, sessionID := openFileStore(t)
+	var newest int64
+	for i := 0; i < 50; i++ {
+		id, err := st.AppendLogEntryWithOverlays(sessionID, "main", "a line", "a line", nil)
+		if err != nil {
+			t.Fatalf("append: %v", err)
+		}
+		if i == 9 {
+			// As a committed rotation leaves it: ids up to here are archived.
+			if err := st.SetSetting(logArchiveBoundaryKey, strconv.FormatInt(id, 10)); err != nil {
+				t.Fatalf("set boundary: %v", err)
+			}
+		}
+		newest = id
+	}
+
+	capture := &queryCaptureLogger{Interface: logger.Default.LogMode(logger.Silent)}
+	captured := &Store{db: st.db.Session(&gorm.Session{Logger: capture}), dbPath: st.dbPath}
+	anchor, err := captured.LatestCommandHintAnchor(sessionID)
+	if err != nil {
+		t.Fatalf("LatestCommandHintAnchor: %v", err)
+	}
+	if anchor.EntryID != newest {
+		t.Fatalf("anchor = %d, want the newest line %d", anchor.EntryID, newest)
+	}
+	var query string
+	for _, q := range capture.queries {
+		if strings.Contains(q, "ORDER BY created_at DESC") {
+			query = q
+		}
+	}
+	if query == "" {
+		t.Fatalf("anchor query not captured: %q", capture.queries)
+	}
+	if !strings.Contains(query, "id >") {
+		t.Fatalf("anchor query does not exclude archived ids: %s", query)
+	}
+
+	rows, err := st.db.Raw("EXPLAIN QUERY PLAN " + query).Rows()
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatalf("scan plan: %v", err)
+		}
+		lines = append(lines, detail)
+	}
+	plan := strings.Join(lines, "\n")
+	if strings.Contains(plan, "TEMP B-TREE") || !strings.Contains(plan, "log_entries_session_created_idx") {
+		t.Fatalf("anchor lookup must walk log_entries_session_created_idx without a sort; plan:\n%s\nquery: %s", plan, query)
 	}
 }

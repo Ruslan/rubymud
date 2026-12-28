@@ -556,6 +556,14 @@ type CommandHintAnchor struct {
 // a hint added to it after its archive was written would go with it. A
 // session whose newest line is that old has no anchor (no hint), the same
 // as a session with no output yet.
+//
+// Every typed or MCP command runs this before it is written to the MUD, so
+// it must stay a walk down log_entries_session_created_idx that stops at the
+// newest visible line. The floor is written `+id > ?`: as a plain `id > ?`
+// it let SQLite (which has no ANALYZE data here) pick the session_id index
+// for its rowid range and sort every line above the floor, all of a
+// session's lines since the last rotation, on each command: about 600 ms
+// before each command reached the MUD on a 311k-line session.
 func (s *Store) LatestCommandHintAnchor(sessionID int64) (CommandHintAnchor, error) {
 	q := s.db.Where("session_id = ?", sessionID).Where(visibleLogEntrySQL)
 	if s.LogArchiveDir() != "" {
@@ -564,7 +572,7 @@ func (s *Store) LatestCommandHintAnchor(sessionID int64) (CommandHintAnchor, err
 			return CommandHintAnchor{}, err
 		}
 		if floor > 0 {
-			q = q.Where("id > ?", floor)
+			q = q.Where("+id > ?", floor)
 		}
 	}
 	var lastEntry LogRecord

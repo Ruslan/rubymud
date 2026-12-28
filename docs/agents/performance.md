@@ -17,10 +17,11 @@ To avoid overwhelming the WebSocket and the browser's DOM during high-frequency 
 - Per-connection PRAGMAs (`synchronous=NORMAL`, `foreign_keys=ON`, the `wal_autocheckpoint` fallback) are driver `_pragma` DSN parameters (`storage.withConnectionPragmas`), because `database/sql` opens extra connections whenever callers overlap. A `db.Exec("PRAGMA ...")` reaches one connection only.
 - A disk-backed `Store` checkpoints the WAL from its own goroutine once a second (`PRAGMA wal_checkpoint(PASSIVE)`); commits only checkpoint past 10000 WAL pages. The checkpoint's fsync used to stall the game line that crossed 1000 pages. Moving it changes no durability guarantee; a checkpoint with frames to copy syncs the WAL, which keeps the power-loss window above short.
 - There is no `ANALYZE` data, so the planner guesses. Check hot queries with `EXPLAIN QUERY PLAN` on a large copy; a unary `+column` keeps a weak predicate out of index selection (see `displayOverlaysSQL`).
+- Every typed and MCP command looks up its command-hint anchor (`LatestCommandHintAnchor`) before it is written to the MUD, so that lookup is on the command latency path. After a log rotation it excludes archived ids with `+id > floor`: as a plain `id > floor` the planner sorted every line of the session since the rotation, about 600 ms per command on a 311k-line session (`TestCommandHintAnchorAfterARotationNeedsNoSort`, `BenchmarkCommandHintAnchorAfterRotation`).
 - The tracker index is rebuilt from SQLite after every topology write. Room fingerprints are memoized across rebuilds (`mapper.fingerprintMemo`); the remaining cost is reading the rooms and edges.
 
 ## Benchmarks
-- `make bench`: Go benchmarks of the storage/mapper hot paths (append, restore, paging, log search, index rebuild, zone load, room search, route) on a generated database (`go/internal/perfgen`, invented text only). `PERF_LOG_LINES` sizes the log.
+- `make bench`: Go benchmarks of the storage/mapper hot paths (append, command-hint anchor, restore, paging, log search, index rebuild, zone load, room search, route) on a generated database (`go/internal/perfgen`, invented text only). `PERF_LOG_LINES` sizes the log.
 - `make perf-map-render`: map canvas zone-switch and pan/zoom frame timings plus long tasks in headless Chromium, against a throwaway `bin/mudhost` serving a generated database (`scripts/perf/map_render`). `scripts/perf/map_render_bench.mjs <url>` can also be pointed at a stand on a database copy (never the live service).
 
 ## UI Performance

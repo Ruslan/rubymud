@@ -104,6 +104,35 @@ func BenchmarkAppendLogLineWithReaders(b *testing.B) {
 	wg.Wait()
 }
 
+// The command-hint anchor every typed and MCP command looks up before it is
+// written to the MUD, once a log rotation has archived the oldest lines (an
+// archive boundary below every generated line: all of them are the session's
+// lines since that rotation). The anchor must be a walk to the newest line,
+// whatever the log's size: a sort of every line since the rotation took
+// about 600 ms per command on a 311k-line session.
+func BenchmarkCommandHintAnchorAfterRotation(b *testing.B) {
+	db := shared(b)
+	const boundaryKey = "logs.archive.boundary_id"
+	old, err := db.Store.GetSetting(boundaryKey)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if err := db.Store.SetSetting(boundaryKey, "1"); err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = db.Store.SetSetting(boundaryKey, old) })
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		anchor, err := db.Store.LatestCommandHintAnchor(db.SessionID)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if anchor.EntryID == 0 {
+			b.Fatal("no anchor")
+		}
+	}
+}
+
 // Page open / reconnect: the newest 500 visible lines of every buffer.
 func BenchmarkRestoreRecentLogsPerBuffer(b *testing.B) {
 	db := shared(b)
