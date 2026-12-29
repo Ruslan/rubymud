@@ -12,7 +12,8 @@ import (
 // battle log or a bookmark), with or without a room, for the map pane's
 // markers, hover tip and the cell menu's bookmark star. Like death-traps it is
 // addressed by the set the pane shows. Notes and battle logs are only flagged:
-// their text is read per cell (map-cell-knowledge) when the popup opens.
+// their text is read per cell (map-cell-knowledge) when the popup opens, and
+// the query tests them in SQL without reading them.
 //
 //	[{x,y,l, hazard, strategy, note:bool, battle_log:bool, favorite, label}]
 func (s *Server) listMapZoneKnowledge(w http.ResponseWriter, r *http.Request) {
@@ -26,7 +27,7 @@ func (s *Server) listMapZoneKnowledge(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing zone", http.StatusBadRequest)
 		return
 	}
-	rows, err := s.store.ListRoomAnnotations(id, zone)
+	rows, err := s.store.ListZoneKnowledgeMarks(id, zone)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -42,15 +43,12 @@ func (s *Server) listMapZoneKnowledge(w http.ResponseWriter, r *http.Request) {
 		Favorite  bool   `json:"favorite"`
 		Label     string `json:"label"`
 	}
-	out := make([]cell, 0)
+	out := make([]cell, 0, len(rows))
 	for _, row := range rows {
-		if !row.HasKnowledge() {
-			continue
-		}
 		out = append(out, cell{
 			X: row.X, Y: row.Y, L: row.L,
 			Hazard: row.Hazard, Strategy: row.Strategy,
-			Note: row.Note != "", BattleLog: row.BattleLog != "",
+			Note: row.HasNote, BattleLog: row.HasBattleLog,
 			Favorite: row.Favorite, Label: row.FavoriteLabel,
 		})
 	}

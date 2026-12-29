@@ -153,6 +153,20 @@ type knowledgeWrite struct {
 	Favorite      *bool   `json:"favorite"`
 	FavoriteLabel *string `json:"favorite_label"`
 	FavoriteOrder *int    `json:"favorite_order"`
+	// MapSetID, when given, is the set the editor shows: a write is refused
+	// (409) when the session's active set is another one, so text typed for
+	// one set never lands in the next.
+	MapSetID *int64 `json:"map_set_id"`
+}
+
+// refuseOtherSet answers 409 when a write names a map set that is not the
+// session's active one. It reports whether it did.
+func refuseOtherSet(w http.ResponseWriter, locale appi18n.Locale, expected *int64, active int64) bool {
+	if expected == nil || *expected == active {
+		return false
+	}
+	writeMapperTextError(w, http.StatusConflict, locale, appi18n.MapperKnowledgeSetChanged, map[string]any{"active": active, "expected": *expected})
+	return true
 }
 
 // validate checks a knowledge write and returns its fields, or the detail of
@@ -213,7 +227,7 @@ func (s *Server) writeKnowledge(w http.ResponseWriter, locale appi18n.Locale, se
 
 // patchMapCellKnowledge handles PATCH map-cell-knowledge with body
 // {zone,x,y,l, hazard?, strategy?, note?, battle_log?, author?, favorite?,
-// favorite_label?, favorite_order?}: the partial-update contract of
+// favorite_label?, favorite_order?, map_set_id?}: the partial-update contract of
 // mud_room_annotate — an omitted field is unchanged, an empty string clears it.
 // A label or order alone makes the cell a bookmark; favorite:false removes it
 // with its label and order. dt and the safety condition are refused here
@@ -228,6 +242,9 @@ func (s *Server) patchMapCellKnowledge(w http.ResponseWriter, r *http.Request) {
 	if !decodeKnowledgeBody(w, r, &body, locale) {
 		return
 	}
+	if refuseOtherSet(w, locale, body.MapSetID, setID) {
+		return
+	}
 	f, detail := body.validate()
 	if detail != "" {
 		writeMapperTextError(w, http.StatusBadRequest, locale, appi18n.MapperInvalidBody, map[string]any{"detail": detail})
@@ -237,7 +254,7 @@ func (s *Server) patchMapCellKnowledge(w http.ResponseWriter, r *http.Request) {
 }
 
 // setMapBookmark handles POST map-bookmark with body
-// {zone,x,y,l, favorite: bool, label?, order?}: favorite:true sets (or
+// {zone,x,y,l, favorite: bool, label?, order?, map_set_id?}: favorite:true sets (or
 // updates) the bookmark, with its label (” shows the room's name) and order;
 // favorite:false removes it.
 func (s *Server) setMapBookmark(w http.ResponseWriter, r *http.Request) {
@@ -254,8 +271,12 @@ func (s *Server) setMapBookmark(w http.ResponseWriter, r *http.Request) {
 		Favorite *bool   `json:"favorite"`
 		Label    *string `json:"label"`
 		Order    *int    `json:"order"`
+		MapSetID *int64  `json:"map_set_id"`
 	}
 	if !decodeKnowledgeBody(w, r, &body, locale) {
+		return
+	}
+	if refuseOtherSet(w, locale, body.MapSetID, setID) {
 		return
 	}
 	if body.Favorite == nil {

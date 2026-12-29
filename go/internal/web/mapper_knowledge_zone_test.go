@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -72,5 +73,38 @@ func TestMapZoneKnowledgeListsAnnotatedCellsOfOneZone(t *testing.T) {
 	}
 	if status, _ := get(""); status != http.StatusBadRequest {
 		t.Fatalf("missing zone = %d", status)
+	}
+}
+
+// A write that names the set the editor shows is refused with 409 when the
+// session's active set is another one (a map-set switch while the popup was
+// open): nothing is written, and the error says so. The right set, or no
+// set named, writes as before.
+func TestKnowledgeWritesRefuseAnotherMapSet(t *testing.T) {
+	s, _, sid, setID := knowledgeSetup(t)
+	ts := httptest.NewServer(s.httpServer.Handler)
+	defer ts.Close()
+	other := setID + 1000
+	for _, c := range []struct{ path, method, body string }{
+		{"map-cell-knowledge", http.MethodPatch, fmt.Sprintf(`{"zone":"Тракт","x":1,"y":0,"l":0,"note":"не туда","map_set_id":%d}`, other)},
+		{"map-bookmark", http.MethodPost, fmt.Sprintf(`{"zone":"Тракт","x":1,"y":0,"l":0,"favorite":true,"map_set_id":%d}`, other)},
+	} {
+		status, _, raw := knowledgeRequest(t, ts, s.apiToken, c.method, sid, c.path, c.body)
+		if status != http.StatusConflict || !strings.Contains(raw, "active map set changed") || !strings.Contains(raw, "nothing was saved") {
+			t.Fatalf("%s other set = %d %s, want 409", c.path, status, raw)
+		}
+	}
+	if got, _, _ := s.store.GetRoomAnnotation(setID, "Тракт", 1, 0, 0); got.Note != "" || got.Favorite {
+		t.Fatalf("a refused write landed: %+v", got)
+	}
+	status, out, raw := knowledgeRequest(t, ts, s.apiToken, http.MethodPatch, sid, "map-cell-knowledge",
+		fmt.Sprintf(`{"zone":"Тракт","x":1,"y":0,"l":0,"note":"туда","map_set_id":%d}`, setID))
+	if status != http.StatusOK || out["note"] != "туда" {
+		t.Fatalf("same set = %d %s", status, raw)
+	}
+	status, out, raw = knowledgeRequest(t, ts, s.apiToken, http.MethodPost, sid, "map-bookmark",
+		fmt.Sprintf(`{"zone":"Тракт","x":1,"y":0,"l":0,"favorite":true,"map_set_id":%d}`, setID))
+	if status != http.StatusOK || out["favorite"] != true {
+		t.Fatalf("bookmark same set = %d %s", status, raw)
 	}
 }
