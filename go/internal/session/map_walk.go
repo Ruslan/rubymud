@@ -151,6 +151,9 @@ type MapWalkState struct {
 	// Ahead is the hazard cell a paused walk stopped before (resume walks
 	// through it).
 	Ahead *MapWalkAhead `json:"ahead,omitempty"`
+	// Request is the walk request this state answers (StartMapWalkWith,
+	// ResumeMapWalk); 0 for any other snapshot. Not sent to clients.
+	Request uint64 `json:"-"`
 }
 
 func (s *Session) mapWalkStateLocked(reason string) MapWalkState {
@@ -231,6 +234,7 @@ func (s *Session) StartMapWalkWith(to mapper.Coord, opts MapWalkOptions) (state 
 	s.mapWalkMu.Unlock()
 	state = s.startMapWalkRequest(to, request)
 	state.Epoch = s.walkEpoch()
+	state.Request = request
 	return state
 }
 
@@ -509,7 +513,9 @@ func (s *Session) ResumeMapWalk() (state MapWalkState) {
 	job := &mapWalkJob{id: s.nextWalk, request: s.nextWalkRequest, planning: true, resuming: true, target: target, stopBeforeHazard: opts.StopBeforeHazard, passedHazards: passed}
 	s.mapWalk = job
 	s.mapWalkMu.Unlock()
-	return s.planMapWalk(job.id, target)
+	st := s.planMapWalk(job.id, target)
+	st.Request = job.request
+	return st
 }
 
 // invalidateMapWalk drops a route immediately when the transport or map graph is
@@ -1159,22 +1165,47 @@ func (s *Session) walkHopHazard(job *mapWalkJob, step mapper.PathStep) (*MapWalk
 	return ahead, true
 }
 
+// MapWalkWarningsState says what MapWalkRouteWarnings could report.
+type MapWalkWarningsState int
+
+const (
+	// MapWalkWarningsNone: no route to report (no walk, a walk being stopped,
+	// one still planning, or not the request asked about).
+	MapWalkWarningsNone MapWalkWarningsState = iota
+	// MapWalkWarningsReady: the warnings are the live route's.
+	MapWalkWarningsReady
+	// MapWalkWarningsPending: a replacement waits for the in-flight hop of
+	// the old route; its route is planned (and its warnings known) after.
+	MapWalkWarningsPending
+)
+
 // MapWalkRouteWarnings lists the hazards and strategies on the untravelled
-// part of the active walk's route (step numbers count from the route's start),
-// for the agent that started it. nil without a walk or warnings.
-func (s *Session) MapWalkRouteWarnings() []mapper.RouteWarning {
+// part of the live walk's route (step numbers count from the route's start),
+// for the agent that started it. request != 0 asks about that request's
+// route only: a live job made by another request, or one with a replacement
+// waiting behind its in-flight hop, is not its route.
+func (s *Session) MapWalkRouteWarnings(request uint64) ([]mapper.RouteWarning, MapWalkWarningsState) {
 	s.mapWalkMu.Lock()
 	defer s.mapWalkMu.Unlock()
 	job := s.mapWalk
-	if job == nil || job.current >= len(job.steps) {
-		return nil
+	if job == nil {
+		return nil, MapWalkWarningsNone
+	}
+	if job.desired != nil {
+		return nil, MapWalkWarningsPending
+	}
+	if job.stopping || job.planning || (request != 0 && job.request != request) {
+		return nil, MapWalkWarningsNone
+	}
+	if job.current >= len(job.steps) {
+		return nil, MapWalkWarningsReady
 	}
 	s.mapMu.Lock()
 	defer s.mapMu.Unlock()
 	if s.mapTracker == nil {
-		return nil
+		return nil, MapWalkWarningsNone
 	}
-	return s.mapTracker.Index().RouteWarnings(job.steps[job.current:], job.current+1)
+	return s.mapTracker.Index().RouteWarnings(job.steps[job.current:], job.current+1), MapWalkWarningsReady
 }
 
 // resumeMapWalkAfterOpen continues one route hop after its directed opening

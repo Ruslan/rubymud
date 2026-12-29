@@ -69,9 +69,23 @@ func (s *Server) mcpMapWalkStart(sid int64, to mcpCoordArg, opts session.MapWalk
 	// hazard, as stop_before_hazard asked.
 	out := formatMCPMapWalkState(st)
 	if st.Active {
-		out += formatRouteWarnings(sess.MapWalkRouteWarnings())
+		out += walkWarningsText(sess, st.Request)
 	}
 	return out, mapWalkPausedInError(st) || (!st.Active && st.Reason != "already here")
+}
+
+// walkWarningsText is the warnings block of a walk answer: the live route's,
+// or a note when a replacement is still waiting for the old route's
+// in-flight hop (its route, and so its warnings, are not planned yet).
+func walkWarningsText(sess *session.Session, request uint64) string {
+	warnings, state := sess.MapWalkRouteWarnings(request)
+	switch state {
+	case session.MapWalkWarningsReady:
+		return formatRouteWarnings(warnings)
+	case session.MapWalkWarningsPending:
+		return "Warnings on route: not known yet — the new route is planned once the old route's in-flight hop is confirmed; mud_map_walk_status shows them then.\n"
+	}
+	return ""
 }
 
 func (s *Server) mcpMapWalkStatus(sid int64) (string, bool) {
@@ -79,8 +93,12 @@ func (s *Server) mcpMapWalkStatus(sid int64) (string, bool) {
 	if !ok {
 		return fmt.Sprintf("Session %d not connected — no live tracker.", sid), true
 	}
-	st, _ := sess.MapWalkSnapshot()
-	return formatMCPMapWalkState(st), false
+	st, active := sess.MapWalkSnapshot()
+	out := formatMCPMapWalkState(st)
+	if active {
+		out += walkWarningsText(sess, 0)
+	}
+	return out, false
 }
 
 func (s *Server) mcpMapWalkStop(sid int64) (string, bool) {
@@ -105,7 +123,11 @@ func (s *Server) mcpMapWalkResume(sid int64) (string, bool) {
 	// A replan may leave the job paused (pending/lost tracker) or complete it
 	// immediately if a fresh anchor is already the target; only the latter is a
 	// successful terminal no-op. A pause before another hazard is no error.
-	return formatMCPMapWalkState(st), mapWalkPausedInError(st) || (!st.Active && st.Reason != "completed")
+	out := formatMCPMapWalkState(st)
+	if st.Active {
+		out += walkWarningsText(sess, 0)
+	}
+	return out, mapWalkPausedInError(st) || (!st.Active && st.Reason != "completed")
 }
 
 // confidenceGlyph renders a confidence enum for text output.

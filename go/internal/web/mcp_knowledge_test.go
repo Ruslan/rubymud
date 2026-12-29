@@ -418,3 +418,27 @@ func TestMapWalkHazardPauseReasonIsLocalized(t *testing.T) {
 		t.Fatalf("localized = %+v", st)
 	}
 }
+
+// A walk that replaces one with a hop in flight waits for that hop: its start
+// answer must not show the old route's warnings; status shows the new
+// route's once it is planned.
+func TestMCPMapWalkReplacementDoesNotShowTheOldRoutesWarnings(t *testing.T) {
+	s, sess, sid, _ := knowledgeSetup(t)
+	setMcpUnexportedField(t, sess, "conn", &mockConn{})
+	res := callTool(t, s, "mud_map_walk", fmt.Sprintf(`{"session_id":%d,"to":{"zone":"Тракт","x":1,"y":0,"l":0}}`, sid))
+	if text := toolText(t, res); !strings.Contains(text, "тролль требует пошлину") {
+		t.Fatalf("first walk:\n%s", text)
+	}
+	// The first hop (to Улица) is in flight; replace the walk with one back
+	// to Площадь, whose route has no warnings.
+	res = callTool(t, s, "mud_map_walk", fmt.Sprintf(`{"session_id":%d,"to":{"zone":"Деревня","x":0,"y":0,"l":0}}`, sid))
+	text := toolText(t, res)
+	if strings.Contains(text, "тролль") || !strings.Contains(text, "Warnings on route: not known yet") {
+		t.Fatalf("replacement start shows the old route's warnings:\n%s", text)
+	}
+	confirmMCPWalkAt(t, sess, mapper.Coord{Zone: "Деревня", X: 1})
+	res = callTool(t, s, "mud_map_walk_status", fmt.Sprintf(`{"session_id":%d}`, sid))
+	if text := toolText(t, res); !strings.Contains(text, "state: running") || !strings.Contains(text, "Warnings on route: none.") || strings.Contains(text, "тролль") {
+		t.Fatalf("status after the replacement is planned:\n%s", text)
+	}
+}

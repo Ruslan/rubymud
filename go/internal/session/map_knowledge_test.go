@@ -122,8 +122,8 @@ func TestMapWalkWithoutStopGoesThroughHazardsAndReportsWarnings(t *testing.T) {
 	if !st.Active || st.State != "running" || h.conn.String() != "s\n" {
 		t.Fatalf("start = %+v writes %q", st, h.conn.String())
 	}
-	w := h.s.MapWalkRouteWarnings()
-	if len(w) != 2 || w[0].Step != 1 || w[0].Hazard != "тролль" || w[1].Step != 3 || w[1].Strategy != "сорвать яблоко" || w[1].Hint != "Сад" {
+	w, ready := h.s.MapWalkRouteWarnings(st.Request)
+	if ready != MapWalkWarningsReady || len(w) != 2 || w[0].Step != 1 || w[0].Hazard != "тролль" || w[1].Step != 3 || w[1].Strategy != "сорвать яблоко" || w[1].Hint != "Сад" {
 		t.Fatalf("warnings = %+v", w)
 	}
 	confirmWalkAt(h.s, zc(2))
