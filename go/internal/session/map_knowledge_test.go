@@ -230,3 +230,81 @@ func TestGotoConsoleCommandRussian(t *testing.T) {
 		t.Fatalf("ru usage: %q", h.logLines(t, "#goto"))
 	}
 }
+
+// gotoOrderHarness: the corridor anchored on the bridge, a bookmark one step
+// south.
+func gotoOrderHarness(t *testing.T) dtGuardHarness {
+	t.Helper()
+	h := newDTGuardHarnessWithRooms(t, knowledgeCorridorRooms())
+	if err := h.store.SetSetting("language", "en"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.UpsertRoomAnnotation(h.setID, "Z", 3, 0, 0, storage.AnnotationFields{FavoriteLabel: kStr("Гостиница")}); err != nil {
+		t.Fatal(err)
+	}
+	h.anchor(2, 0)
+	return h
+}
+
+// #goto keeps its place in the line: the commands before it are written
+// first, the walk starts at its turn, and the ones after follow — from the
+// input line, an alias and a trigger alike.
+func TestGotoKeepsItsPlaceInTheLine(t *testing.T) {
+	t.Run("before", func(t *testing.T) {
+		h := gotoOrderHarness(t)
+		h.send(t, "stand;#goto Гостиница", "input")
+		if got := h.conn.String(); got != "stand\ns\n" {
+			t.Fatalf("writes = %q, want stand before the walk's hop", got)
+		}
+	})
+	t.Run("after", func(t *testing.T) {
+		h := gotoOrderHarness(t)
+		h.send(t, "#goto Гостиница;look", "input")
+		if got := h.conn.String(); got != "s\nlook\n" {
+			t.Fatalf("writes = %q, want the hop before look", got)
+		}
+	})
+	t.Run("step before", func(t *testing.T) {
+		// The line's own step goes first; the walk then sees the step pending
+		// and says so instead of claiming to walk and being stopped by it.
+		h := gotoOrderHarness(t)
+		h.send(t, "n;#goto Гостиница", "input")
+		if got := h.conn.String(); got != "n\n" {
+			t.Fatalf("writes = %q, want only the line's step", got)
+		}
+		if _, active := h.s.MapWalkSnapshot(); active {
+			t.Fatal("a walk started behind an unconfirmed step")
+		}
+		if got := h.logLines(t, "#goto: walking to"); len(got) != 0 {
+			t.Fatalf("claimed to walk: %q", got)
+		}
+		if got := h.logLines(t, "#goto: cannot walk to \"Гостиница\""); len(got) != 1 {
+			t.Fatalf("refusal: %q", h.logLines(t, "#goto"))
+		}
+	})
+	t.Run("alias", func(t *testing.T) {
+		h := gotoOrderHarness(t)
+		h.send(t, "#alias {ночлег} {stand;#goto Гостиница}", "input")
+		h.conn.Reset()
+		h.send(t, "ночлег", "input")
+		if got := h.conn.String(); got != "stand\ns\n" {
+			t.Fatalf("alias writes = %q", got)
+		}
+	})
+	t.Run("trigger", func(t *testing.T) {
+		h := gotoOrderHarness(t)
+		h.send(t, "#action {^Петух поёт$} {stand;#goto Гостиница;look}", "input")
+		h.conn.Reset()
+		h.s.processLine("Петух поёт")
+		// stand goes before the walk. A walk started while a MUD line is read
+		// sends its first hop at the end of that line (line_gate.go: the
+		// line's triggers are in before a hop is judged), so the trigger's
+		// own look is written before that hop.
+		if got := h.conn.String(); got != "stand\nlook\ns\n" {
+			t.Fatalf("trigger writes = %q", got)
+		}
+		if _, active := h.s.MapWalkSnapshot(); !active {
+			t.Fatal("the trigger's #goto started no walk")
+		}
+	})
+}

@@ -43,12 +43,20 @@ func (s *Session) dispatchOutgoing(b *dtLineBatch, item outgoing, resuming bool)
 	if !resuming && s.queueBehindHold(b, item) {
 		return nil
 	}
-	if item.dtAllow && b.isMovesDropped() {
+	if (item.dtAllow || item.gotoQuery) && b.isMovesDropped() {
 		b.discard(1)
 		return nil
 	}
 	if item.dtAllow {
 		s.runDTAllowResult(item.text, b.source, b.publishMCP)
+		return nil
+	}
+	if item.gotoQuery {
+		// In the line's order: the commands before it are written, the walk
+		// starts now, the ones after it follow.
+		for _, line := range s.runGoto(item.text) {
+			s.BroadcastResult(vm.Result{Text: line, Kind: vm.ResultEcho, TargetBuffer: "main"})
+		}
 		return nil
 	}
 	if b.trigger {
@@ -261,7 +269,7 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 		switch r.Kind {
 		case vm.ResultEcho:
 			echoMessages = append(echoMessages, echoMsg{Text: r.Text, TargetBuffer: r.TargetBuffer})
-		case vm.ResultExec, vm.ResultWebFetch, vm.ResultLua, vm.ResultMapGoto:
+		case vm.ResultExec, vm.ResultWebFetch, vm.ResultLua:
 			t0 := time.Now()
 			for _, line := range s.runLocalResult(r) {
 				echoMessages = append(echoMessages, echoMsg{Text: line, TargetBuffer: r.TargetBuffer})
@@ -269,6 +277,8 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 			lat.since(stageLocal, t0)
 		case vm.ResultMapAllowDT:
 			commands = append(commands, outgoing{text: r.Text, dtAllow: true})
+		case vm.ResultMapGoto:
+			commands = append(commands, outgoing{text: r.Text, gotoQuery: true})
 		default:
 			commands = append(commands, outgoing{text: r.Text})
 		}
@@ -292,7 +302,7 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 	lat.since(stageEcho, echoStart)
 
 	for _, item := range commands {
-		if strings.TrimSpace(item.text) == "" && !item.dtAllow {
+		if strings.TrimSpace(item.text) == "" && !item.dtAllow && !item.gotoQuery {
 			continue
 		}
 		if err := s.dispatchOutgoing(batch, item, false); err != nil {
