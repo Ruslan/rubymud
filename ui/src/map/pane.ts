@@ -1729,9 +1729,17 @@ export class MapPaneController {
     sourceEmpties: boolean,
   ): Promise<void> {
     if (mapSetID == null) return;
+    const forkedFrom = this.mapSetID;
     this.mapSetID = mapSetID; // COW reply is authoritative before any zone fetch.
-    // The write forked the set: an open Knowledge dialog follows its cell.
-    if (this.knowledgeDialog.openRoom()) this.knowledgeDialog.rebindMapSet(mapSetID);
+    // The write forked the shown set. A Knowledge dialog bound to that set
+    // follows its cell into the copy; one bound elsewhere (text kept from an
+    // earlier set, stale or still being checked) is not this fork's to move —
+    // followKnowledgeDialog decides it like any other set change.
+    const open = this.knowledgeDialog.openRoom();
+    if (open && mapSetID !== forkedFrom) {
+      if (open.mapSetID === forkedFrom && !this.knowledgeDialog.notesHeld()) this.knowledgeDialog.rebindMapSet(mapSetID);
+      else this.followKnowledgeDialog(mapSetID);
+    }
     this.zoneCache.clear();
     const destination = sourceEmpties && this.currentZone === source ? target : this.currentZone;
     await this.loadMapSet({
@@ -3292,8 +3300,10 @@ export class MapPaneController {
   private closeRouteCard(returnFocus = true): void {
     if (!this.routeCard) return;
     this.routeCardRequest.begin();
-    // Give the focus back only when it was in the card: a card closed by a
-    // zone switch or a started walk leaves the focus where the player put it.
+    // Give the focus back only when it was in the card (×, Esc, «Go»): a
+    // card that closes while the player works elsewhere leaves the focus
+    // there. Closes the player did not ask for (a language switch, a map-set
+    // change, the map view cleared, dispose) pass returnFocus=false.
     const active = document.activeElement;
     const hadFocus = active === null || active === document.body || this.routeCard.element.contains(active);
     this.routeCard.element.remove();

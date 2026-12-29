@@ -234,6 +234,9 @@ export class CellNotesPanel {
 
   isStale(): boolean { return this.setState === "stale"; }
 
+  /** Not bound to its set: stale, or suspended while a set change is checked. */
+  isHeld(): boolean { return this.setState !== "bound"; }
+
   // The session's active set is changing: hold loads and saves until the pane
   // says whether the new set is a fork of this one.
   suspend(): void {

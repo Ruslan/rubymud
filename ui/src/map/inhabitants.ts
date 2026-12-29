@@ -427,6 +427,11 @@ export class RoomKnowledgeDialog {
     return this.room;
   }
 
+  /** Whether the notes are not bound to their set (stale, or being checked). */
+  notesHeld(): boolean {
+    return this.notes?.isHeld() ?? false;
+  }
+
   // The pane's active map set is changing away from the open cell's set. The
   // notes hold their text and neither load nor save until the pane knows
   // whether the new set is a copy-on-write fork of this one.

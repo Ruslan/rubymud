@@ -630,6 +630,51 @@ describe("map pane room knowledge", () => {
     await vi.waitFor(() => expect(dialog()!.textContent).toContain("Saved."));
   });
 
+  // The pane's own zone operation forks the shown set: a dialog bound to
+  // that set follows the copy; text already held from an earlier set does not
+  // become saveable because some later set was forked.
+  it("rebinds on its own copy-on-write fork only a dialog bound to the forked set", async () => {
+    const refreshAfterZoneOperation = (id: number) =>
+      (pane as unknown as { refreshAfterZoneOperation(id: number, s: string, t: string, e: boolean): Promise<void> })
+        .refreshAfterZoneOperation(id, ZONE, ZONE, false);
+    await ready();
+    await openKnowledge(well());
+    type("note", "черновик для набора A");
+    // A → C: a real switch, the text is held.
+    serverSet = 3;
+    paneSet = 3;
+    mapSets = [{ id: 1, forked_from_id: null }, { id: 3, forked_from_id: null }];
+    await pane.reload();
+    await vi.waitFor(() => expect(dialog()?.textContent).toContain("The active map set changed"));
+    // A zone operation forks C into D.
+    serverSet = 4;
+    paneSet = 4;
+    mapSets = [...mapSets, { id: 4, forked_from_id: 3 }];
+    await refreshAfterZoneOperation(4);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(dialog()?.textContent).toContain("The active map set changed");
+    expect(field("note").value).toBe("черновик для набора A");
+    expect(saveButton().disabled).toBe(true);
+    field("note").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(patches()).toHaveLength(0);
+  });
+
+  it("follows its own copy-on-write fork with a dialog bound to the forked set", async () => {
+    await ready();
+    await openKnowledge(well());
+    type("note", "черновик до правки зоны");
+    serverSet = 2;
+    mapSets = [{ id: 1, forked_from_id: null }, { id: 2, forked_from_id: 1 }];
+    await (pane as unknown as { refreshAfterZoneOperation(id: number, s: string, t: string, e: boolean): Promise<void> })
+      .refreshAfterZoneOperation(2, ZONE, ZONE, false);
+    paneSet = 2;
+    await vi.waitFor(() => expect(saveButton().disabled).toBe(false));
+    saveButton().click();
+    await vi.waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0]!.body).toMatchObject({ map_set_id: 2, note: "черновик до правки зоны" });
+  });
+
   // The server switched sets before the pane heard of it: the save names the
   // set it was typed for, the server refuses (409), and the text stays.
   it("shows a 409 for a save into a set that is no longer active, and keeps the text", async () => {
