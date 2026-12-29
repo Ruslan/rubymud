@@ -92,7 +92,7 @@ func (s *Server) mcpInhabitants(sid int64, room *mcpRequiredCoord, zone, query s
 			}
 			if row.Strategy != "" {
 				// A stored note, like a room's: one bounded line, controls escaped.
-			line += fmt.Sprintf(` strategy="%s"`, notePreview(row.Strategy))
+				line += fmt.Sprintf(` strategy="%s"`, notePreview(row.Strategy))
 			}
 			sb.WriteString(line + "\n")
 		}
