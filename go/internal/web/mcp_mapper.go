@@ -91,6 +91,8 @@ func walkWarningsText(sess *session.Session, request uint64) string {
 		return formatRouteWarnings(warnings)
 	case session.MapWalkWarningsPending:
 		return "Warnings on route: not known yet — the new route is planned once the old route's in-flight hop is confirmed; mud_map_walk_status shows them then.\n"
+	case session.MapWalkWarningsReplaced:
+		return "Warnings on route: not reported — this walk was replaced by a newer route request; mud_map_walk_status shows the live route.\n"
 	}
 	return ""
 }
@@ -276,7 +278,7 @@ func (s *Server) mcpLookMap(sid int64) (string, bool) {
 				}
 				sb.WriteString(fmt.Sprintf("  %s [%s]", row.Name, flags))
 				if row.Strategy != "" {
-					sb.WriteString(" strategy=" + row.Strategy)
+					sb.WriteString(" strategy=" + notePreview(row.Strategy))
 				}
 				sb.WriteByte('\n')
 			}

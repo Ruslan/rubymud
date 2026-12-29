@@ -366,3 +366,152 @@ func TestPausedHazardFollowsKnowledgeChanges(t *testing.T) {
 		t.Fatalf("resume = %+v writes %q", st, h.conn.String())
 	}
 }
+
+// A walk paused before a hazard and then paused again for another reason (a
+// manual move whose outcome is unknown) keeps that reason: a later edit of the
+// hazard cell's knowledge must not write the hazard reason back over it.
+func TestHazardEditKeepsAnotherPauseReason(t *testing.T) {
+	h := newDTGuardHarnessWithRooms(t, knowledgeCorridorRooms())
+	h.annotate(t, 2, 0, storage.AnnotationFields{Hazard: kStr("тролль")})
+	h.anchor(1, 0)
+	h.s.StartMapWalkWith(zc(4), MapWalkOptions{StopBeforeHazard: true})
+	if st, _ := h.s.MapWalkSnapshot(); st.State != "paused" || st.Ahead == nil {
+		t.Fatalf("pause = %+v", st)
+	}
+	const manual = "manual movement command outcome unknown — re-anchor before continuing"
+	h.s.conn = &partialWriteConn{n: 1}
+	if err := h.s.commitManualMapMove("south", "S", "input"); err == nil {
+		t.Fatal("short manual write accepted")
+	}
+	st, active := h.s.MapWalkSnapshot()
+	if !active || st.State != "paused" || st.Reason != manual || st.Ahead != nil {
+		t.Fatalf("after the unknown manual move = %+v ahead %+v", st, st.Ahead)
+	}
+	h.annotate(t, 2, 0, storage.AnnotationFields{Hazard: kStr("два тролля")})
+	h.annotate(t, 2, 0, storage.AnnotationFields{Hazard: kStr("")})
+	st, _ = h.s.MapWalkSnapshot()
+	if st.Reason != manual || st.Ahead != nil {
+		t.Fatalf("a knowledge edit rewrote the pause: %+v ahead %+v", st, st.Ahead)
+	}
+}
+
+// A hazard cleared during the pause and written again to the same cell during
+// that pause is shown again (the pause is before it once more), and Continue
+// walks through what the pause shows. While cleared, the cell is not among
+// the cells the walk passes with the player's consent.
+func TestClearedHazardWrittenAgainDuringPauseIsShownAgain(t *testing.T) {
+	h := newDTGuardHarnessWithRooms(t, knowledgeCorridorRooms())
+	h.annotate(t, 2, 0, storage.AnnotationFields{Hazard: kStr("тролль")})
+	h.anchor(1, 0)
+	h.s.StartMapWalkWith(zc(4), MapWalkOptions{StopBeforeHazard: true})
+	passed := func() bool {
+		h.s.mapWalkMu.Lock()
+		defer h.s.mapWalkMu.Unlock()
+		return h.s.mapWalk != nil && h.s.mapWalk.passedHazards[zc(2)]
+	}
+	if !passed() {
+		t.Fatal("the paused-before cell is not passed")
+	}
+	h.annotate(t, 2, 0, storage.AnnotationFields{Hazard: kStr("")})
+	st, _ := h.s.MapWalkSnapshot()
+	if st.Ahead != nil || st.Reason != mapWalkHazardClearedReason || passed() {
+		t.Fatalf("after clearing = %+v passed=%v", st, passed())
+	}
+	h.annotate(t, 2, 0, storage.AnnotationFields{Hazard: kStr("тролль вернулся"), Strategy: kStr("ждать ночи")})
+	st, active := h.s.MapWalkSnapshot()
+	if !active || st.State != "paused" || st.Ahead == nil || st.Ahead.X != 2 || st.Ahead.Hazard != "тролль вернулся" ||
+		st.Ahead.Strategy != "ждать ночи" || st.Ahead.Hint != "Мост" || st.Ahead.Step != 1 {
+		t.Fatalf("after writing it again = %+v ahead %+v", st, st.Ahead)
+	}
+	if place, ok := MapWalkHazardFromReason(st.Reason); !ok || !strings.Contains(place, "Мост") || !passed() {
+		t.Fatalf("reason = %q passed=%v", st.Reason, passed())
+	}
+	st = h.s.ResumeMapWalk()
+	if st.State != "running" || h.conn.String() != "s\n" {
+		t.Fatalf("resume = %+v writes %q", st, h.conn.String())
+	}
+}
+
+// A walk replaced while its hop is in flight waits behind that hop. Asked
+// about the waiting replacement (or about whatever is live), the warnings are
+// pending; asked about the replaced request — or an older one — the caller is
+// told its route was replaced, not that warnings are coming.
+func TestMapWalkRouteWarningsTellASupersededCallerItsRouteWasReplaced(t *testing.T) {
+	h := newDTGuardHarnessWithRooms(t, knowledgeCorridorRooms())
+	h.annotate(t, 2, 0, storage.AnnotationFields{Hazard: kStr("тролль")})
+	h.anchor(0, 0)
+	first := h.s.StartMapWalkWith(zc(4), MapWalkOptions{})
+	if !first.Active || h.conn.String() != "s\n" {
+		t.Fatalf("first = %+v writes %q", first, h.conn.String())
+	}
+	if w, state := h.s.MapWalkRouteWarnings(first.Request); state != MapWalkWarningsReady || len(w) != 1 {
+		t.Fatalf("first route warnings = %v %v", w, state)
+	}
+	second := h.s.StartMapWalkWith(zc(3), MapWalkOptions{})
+	third := h.s.StartMapWalkWith(zc(2), MapWalkOptions{})
+	if third.Request == second.Request || second.Request == first.Request {
+		t.Fatalf("requests %d %d %d", first.Request, second.Request, third.Request)
+	}
+	for _, c := range []struct {
+		request uint64
+		want    MapWalkWarningsState
+	}{
+		{third.Request, MapWalkWarningsPending},
+		{0, MapWalkWarningsPending},
+		{second.Request, MapWalkWarningsReplaced},
+		{first.Request, MapWalkWarningsReplaced},
+	} {
+		if _, state := h.s.MapWalkRouteWarnings(c.request); state != c.want {
+			t.Fatalf("request %d: state %v, want %v", c.request, state, c.want)
+		}
+	}
+	// Once the old hop lands, the replacement is the live route; the replaced
+	// requests stay replaced.
+	confirmWalkAt(h.s, zc(1))
+	if _, state := h.s.MapWalkRouteWarnings(third.Request); state != MapWalkWarningsReady {
+		t.Fatalf("live replacement state = %v", state)
+	}
+	if _, state := h.s.MapWalkRouteWarnings(first.Request); state != MapWalkWarningsReplaced {
+		t.Fatalf("first after the hop = %v", state)
+	}
+}
+
+// #goto is a movement item of its line: after a refused step it is dropped
+// with the line's other steps — no walk from where the player did not go.
+func TestGotoAfterARefusedStepIsDropped(t *testing.T) {
+	h := gotoOrderHarness(t)
+	h.markDT(t, 1, 0, true)
+	h.send(t, "n;#goto Гостиница;look", "input")
+	if got := h.conn.String(); got != "look\n" {
+		t.Fatalf("writes = %q, want only the line's non-movement command", got)
+	}
+	if _, active := h.s.MapWalkSnapshot(); active {
+		t.Fatal("#goto walked after the line's refused step")
+	}
+	if got := h.logLines(t, "#goto:"); len(got) != 0 {
+		t.Fatalf("#goto ran: %q", got)
+	}
+}
+
+// A #goto's own output goes to its result's buffer, main when it names none.
+func TestGotoOutputGoesToItsResultsBuffer(t *testing.T) {
+	h := gotoOrderHarness(t)
+	for _, c := range []struct{ echo, want string }{{"chat", "chat"}, {"", "main"}} {
+		if err := h.s.dispatchOutgoing(newTriggerBatch(), outgoing{text: "замок", gotoQuery: true, echoBuffer: c.echo}, false); err != nil {
+			t.Fatal(err)
+		}
+		logs, err := h.store.RecentLogs(h.s.sessionID, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, e := range logs {
+			if strings.Contains(e.PlainText, `no bookmark matches "замок"`) && e.Buffer == c.want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("echo buffer %q: no #goto line in %q", c.echo, c.want)
+		}
+	}
+}

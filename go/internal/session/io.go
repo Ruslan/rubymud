@@ -240,7 +240,7 @@ func (s *Session) processLine(line string) {
 	// a step (dispatchOutgoing), instead of running as the VM yields it.
 	triggerLocal := func(res vm.Result) {
 		if res.Kind == vm.ResultMapGoto {
-			if err := s.dispatchOutgoing(batch, outgoing{text: res.Text, gotoQuery: true, entryID: id, buffer: routing.TargetBuffer}, false); err != nil {
+			if err := s.dispatchOutgoing(batch, outgoing{text: res.Text, gotoQuery: true, echoBuffer: res.TargetBuffer, entryID: id, buffer: routing.TargetBuffer}, false); err != nil {
 				log.Printf("trigger #goto error: %v", err)
 			}
 			return

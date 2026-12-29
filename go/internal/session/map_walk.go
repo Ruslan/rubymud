@@ -64,8 +64,12 @@ type mapWalkJob struct {
 	// stopped before: a resume walks through them and stops only at another.
 	stopBeforeHazard bool
 	passedHazards    map[mapper.Coord]bool
-	// ahead is what the walk paused before, while it is paused there.
-	ahead *MapWalkAhead
+	// ahead is what the walk paused before, while it is paused there: the
+	// cells of hazardPause that still have a hazard. hazardPause is the whole
+	// pause (every cell it stopped before), kept while the walk stays paused
+	// there, so a hazard cleared and written again is shown again.
+	ahead       *MapWalkAhead
+	hazardPause *MapWalkAhead
 }
 
 // MapWalkOptions are a walk request's choices.
@@ -103,36 +107,76 @@ type MapWalkAhead struct {
 // paused before has been cleared.
 const mapWalkHazardClearedReason = "paused before a hazard that has since been cleared; continue the route"
 
+// isHazardPauseReason reports whether a pause reason is still the pause
+// before a hazard (or its "since cleared" form).
+func isHazardPauseReason(reason string) bool {
+	return strings.HasPrefix(reason, mapWalkHazardPrefix) || reason == mapWalkHazardClearedReason
+}
+
+// repauseLocked gives a paused walk another reason (an unknown manual move
+// outcome, …). That reason now describes the pause: the hazard notice goes, and
+// a later knowledge edit cannot write the hazard reason back over it. The
+// cells already shown stay passed: the player saw them before this pause.
+// Caller holds mapWalkMu.
+func (job *mapWalkJob) repauseLocked(reason string) {
+	job.pauseReason = reason
+	job.ahead = nil
+	job.hazardPause = nil
+}
+
 // refreshAhead brings the pause before a hazard up to date with a knowledge
-// change of cell c: its text changes, or, its hazard cleared, the cell leaves
-// the pause (and with the last one the pause says the hazard is gone). It
-// reports whether the pause changed. Caller holds mapWalkMu.
+// change of cell c, one of the cells the walk paused before: its text changes;
+// its hazard cleared, the cell leaves the pause (with the last one the pause
+// says the hazard is gone); written again during the same pause, it is shown
+// again. A resume walks through the cells the pause shows (passedHazards) — a
+// cleared one is not among them, so a hazard written there after the resume
+// stops the walk again. It reports whether the pause changed. A walk paused
+// again for another reason keeps that reason; only its hazard notice goes.
+// Caller holds mapWalkMu.
 func (job *mapWalkJob) refreshAhead(c mapper.Coord, k mapper.CellKnowledge) bool {
-	if job.ahead == nil {
+	pause := job.hazardPause
+	if pause == nil {
 		return false
 	}
+	if !isHazardPauseReason(job.pauseReason) {
+		changed := job.ahead != nil
+		job.ahead = nil
+		job.hazardPause = nil
+		return changed
+	}
+	cells := pause.cells()
 	found := false
-	var kept []MapWalkAheadCell
-	for _, cell := range job.ahead.cells() {
-		if (mapper.Coord{Zone: cell.Zone, X: cell.X, Y: cell.Y, L: cell.L}) == c {
+	for i := range cells {
+		if (mapper.Coord{Zone: cells[i].Zone, X: cells[i].X, Y: cells[i].Y, L: cells[i].L}) == c {
 			found = true
-			if k.Hazard == "" {
-				continue
-			}
-			cell.Hazard, cell.Strategy, cell.Author = k.Hazard, k.Strategy, k.Author
+			cells[i].Hazard, cells[i].Strategy, cells[i].Author = k.Hazard, k.Strategy, k.Author
 		}
-		kept = append(kept, cell)
 	}
 	if !found {
 		return false
 	}
-	if len(kept) == 0 {
+	job.hazardPause = &MapWalkAhead{MapWalkAheadCell: cells[0], Step: pause.Step, Also: append([]MapWalkAheadCell(nil), cells[1:]...)}
+	if k.Hazard == "" {
+		delete(job.passedHazards, c)
+	} else {
+		if job.passedHazards == nil {
+			job.passedHazards = make(map[mapper.Coord]bool)
+		}
+		job.passedHazards[c] = true
+	}
+	var shown []MapWalkAheadCell
+	for _, cell := range cells {
+		if cell.Hazard != "" {
+			shown = append(shown, cell)
+		}
+	}
+	if len(shown) == 0 {
 		job.ahead = nil
 		job.pauseReason = mapWalkHazardClearedReason
 		return true
 	}
-	job.ahead = &MapWalkAhead{MapWalkAheadCell: kept[0], Step: job.ahead.Step, Also: kept[1:]}
-	job.pauseReason = mapWalkHazardPrefix + hazardPlace(kept[0])
+	job.ahead = &MapWalkAhead{MapWalkAheadCell: shown[0], Step: pause.Step, Also: shown[1:]}
+	job.pauseReason = mapWalkHazardPrefix + hazardPlace(shown[0])
 	return true
 }
 
@@ -169,6 +213,7 @@ func (s *Session) applyRequestOptsLocked(job *mapWalkJob) {
 	job.stopBeforeHazard = s.nextWalkOpts.StopBeforeHazard
 	job.passedHazards = nil
 	job.ahead = nil
+	job.hazardPause = nil
 }
 
 // stoppedReason is the reason a walk that drained its last hop while stopping
@@ -928,6 +973,9 @@ func (s *Session) dispatchMapWalk(id uint64) (MapWalkState, bool) {
 			job.paused = true
 			job.pauseReason = mapWalkHazardPrefix + hazardPlace(ahead.MapWalkAheadCell)
 			job.ahead = ahead
+			full := *ahead
+			full.Also = append([]MapWalkAheadCell(nil), ahead.Also...)
+			job.hazardPause = &full
 			st := s.mapWalkStateLocked("")
 			s.mapWalkMu.Unlock()
 			s.broadcastMapWalk(st)
@@ -1235,14 +1283,20 @@ const (
 	MapWalkWarningsReady
 	// MapWalkWarningsPending: a replacement waits for the in-flight hop of
 	// the old route; its route is planned (and its warnings known) after.
+	// Only the replacement's own request (or a caller asking about whatever
+	// is live, request 0) is told so.
 	MapWalkWarningsPending
+	// MapWalkWarningsReplaced: the request asked about is no longer the
+	// session's walk — a newer request replaced it (live or waiting).
+	MapWalkWarningsReplaced
 )
 
 // MapWalkRouteWarnings lists the hazards and strategies on the untravelled
 // part of the live walk's route (step numbers count from the route's start),
 // for the agent that started it. request != 0 asks about that request's
-// route only: a live job made by another request, or one with a replacement
-// waiting behind its in-flight hop, is not its route.
+// route only: a live job made by another request, or one with another
+// request's replacement waiting behind its in-flight hop, is not its route —
+// that caller is told its route was replaced.
 func (s *Session) MapWalkRouteWarnings(request uint64) ([]mapper.RouteWarning, MapWalkWarningsState) {
 	s.mapWalkMu.Lock()
 	defer s.mapWalkMu.Unlock()
@@ -1251,9 +1305,15 @@ func (s *Session) MapWalkRouteWarnings(request uint64) ([]mapper.RouteWarning, M
 		return nil, MapWalkWarningsNone
 	}
 	if job.desired != nil {
-		return nil, MapWalkWarningsPending
+		if request == 0 || job.desiredRequest == request {
+			return nil, MapWalkWarningsPending
+		}
+		return nil, MapWalkWarningsReplaced
 	}
-	if job.stopping || job.planning || (request != 0 && job.request != request) {
+	if request != 0 && job.request != request {
+		return nil, MapWalkWarningsReplaced
+	}
+	if job.stopping || job.planning {
 		return nil, MapWalkWarningsNone
 	}
 	if job.current >= len(job.steps) {

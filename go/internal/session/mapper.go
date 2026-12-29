@@ -1244,7 +1244,7 @@ func (s *Session) ApplyKnowledge(zone string, x, y, l int, k mapper.CellKnowledg
 	}
 	s.mapMu.Unlock()
 	var st *MapWalkState
-	if applied && s.mapWalk != nil && s.mapWalk.paused && s.mapWalk.ahead != nil && s.mapWalk.refreshAhead(c, k) {
+	if applied && s.mapWalk != nil && s.mapWalk.paused && s.mapWalk.hazardPause != nil && s.mapWalk.refreshAhead(c, k) {
 		next := s.mapWalkStateLocked("")
 		st = &next
 	}

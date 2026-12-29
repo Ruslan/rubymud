@@ -91,7 +91,8 @@ func (s *Server) mcpInhabitants(sid int64, room *mcpRequiredCoord, zone, query s
 				line += fmt.Sprintf(" look_target=%q", row.LookTarget)
 			}
 			if row.Strategy != "" {
-				line += fmt.Sprintf(" strategy=%q", row.Strategy)
+				// A stored note, like a room's: one bounded line, controls escaped.
+			line += fmt.Sprintf(` strategy="%s"`, notePreview(row.Strategy))
 			}
 			sb.WriteString(line + "\n")
 		}
@@ -119,7 +120,8 @@ func (s *Server) mcpInhabitants(sid int64, room *mcpRequiredCoord, zone, query s
 			line += fmt.Sprintf(" look_target=%q", row.LookTarget)
 		}
 		if row.Strategy != "" {
-			line += fmt.Sprintf(" strategy=%q", row.Strategy)
+			// A stored note, like a room's: one bounded line, controls escaped.
+			line += fmt.Sprintf(` strategy="%s"`, notePreview(row.Strategy))
 		}
 		sb.WriteString(line + "\n")
 	}
@@ -150,7 +152,7 @@ func (s *Server) mcpInhabitant(sid, inhabitantID int64) (string, bool) {
 	}
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Inhabitant: id=%d map_set=%d name=%q kind=%s\n", row.ID, mapSetID, row.Name, row.Kind))
-	sb.WriteString(fmt.Sprintf("look_target: %s\nlook_text: %s\nnote: %s\nstrategy: %s\n", row.LookTarget, row.LookText, row.Note, row.Strategy))
+	sb.WriteString(fmt.Sprintf("look_target: %s\nlook_text: %s\nnote: %s\nstrategy: %s\n", row.LookTarget, row.LookText, noteText(row.Note), noteText(row.Strategy)))
 	sb.WriteString(fmt.Sprintf("placements: %d\n", len(placements)))
 	for _, placement := range placements {
 		sb.WriteString(fmt.Sprintf("  zone=%q x=%d y=%d l=%d resident=%t", placement.Zone, placement.X, placement.Y, placement.L, placement.Resident))

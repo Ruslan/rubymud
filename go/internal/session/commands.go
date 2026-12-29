@@ -47,6 +47,13 @@ func (s *Session) dispatchOutgoing(b *dtLineBatch, item outgoing, resuming bool)
 		b.discard(1)
 		return nil
 	}
+	// #goto is a movement item: after a refused step of its line it is
+	// dropped like the line's other steps (and counted in that notice), so a
+	// walk never starts from where the refused step did not take the player.
+	if item.gotoQuery && b.stopsMoves() {
+		b.drop(1)
+		return nil
+	}
 	if item.dtAllow {
 		s.runDTAllowResult(item.text, b.source, b.publishMCP)
 		return nil
@@ -54,8 +61,12 @@ func (s *Session) dispatchOutgoing(b *dtLineBatch, item outgoing, resuming bool)
 	if item.gotoQuery {
 		// In the line's order: the commands before it are written, the walk
 		// starts now, the ones after it follow.
+		buf := item.echoBuffer
+		if buf == "" {
+			buf = "main"
+		}
 		for _, line := range s.runGoto(item.text) {
-			s.BroadcastResult(vm.Result{Text: line, Kind: vm.ResultEcho, TargetBuffer: "main"})
+			s.BroadcastResult(vm.Result{Text: line, Kind: vm.ResultEcho, TargetBuffer: buf})
 		}
 		return nil
 	}
@@ -278,7 +289,7 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 		case vm.ResultMapAllowDT:
 			commands = append(commands, outgoing{text: r.Text, dtAllow: true})
 		case vm.ResultMapGoto:
-			commands = append(commands, outgoing{text: r.Text, gotoQuery: true})
+			commands = append(commands, outgoing{text: r.Text, gotoQuery: true, echoBuffer: r.TargetBuffer})
 		default:
 			commands = append(commands, outgoing{text: r.Text})
 		}
@@ -711,7 +722,7 @@ func (s *Session) commitManualMapMove(cmd, dir, source string) error {
 	var paused *MapWalkState
 	if s.mapWalk != nil && s.mapWalk.paused {
 		if err != nil && n > 0 {
-			s.mapWalk.pauseReason = "manual movement command outcome unknown — re-anchor before continuing"
+			s.mapWalk.repauseLocked("manual movement command outcome unknown — re-anchor before continuing")
 		}
 		st := s.mapWalkStateLocked("")
 		paused = &st

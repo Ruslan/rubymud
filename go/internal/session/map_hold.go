@@ -50,8 +50,11 @@ type outgoing struct {
 	// gotoQuery: text is a #goto bookmark query. It starts a map walk when its
 	// turn in the line comes, after the commands before it are written.
 	gotoQuery bool
-	entryID   int64
-	buffer    string
+	// echoBuffer is where a #goto's own output goes: its result's
+	// TargetBuffer ("" is main).
+	echoBuffer string
+	entryID    int64
+	buffer     string
 }
 
 // dtLineBatch is one input line's (or one incoming line's trigger actions')
