@@ -69,6 +69,10 @@ describe("map room inhabitants knowledge dialog", () => {
     fetchMock.mockImplementation((rawURL: string, init?: RequestInit) => {
       const url = decodeURIComponent(rawURL);
       if (url.includes("map-live-room")) return Promise.resolve(response({ seen: false }));
+      // The Knowledge dialog's notes tab (room knowledge of the cell).
+      if (url.includes("/api/sessions/7/map-cell-knowledge?")) {
+        return Promise.resolve(response({ ok: true, zone: "Город", x: 3, y: 4, l: 0, exists: false, room_exists: true, hazard: "", strategy: "", note: "", battle_log: "", author: "", updated_at: null }));
+      }
       if (url.endsWith("/api/map-sets/5/zones")) return Promise.resolve(response([{ zone: "Город", room_count: 1 }]));
       if (url.includes("/api/rooms?map_set=5&zone=Город")) return Promise.resolve(response(zoneRooms));
       if (url.includes("/api/map-sets/5/inhabitants") && (!init?.method || init.method === "GET")) {
@@ -164,10 +168,16 @@ describe("map room inhabitants knowledge dialog", () => {
 
     const dialog = pane.root.querySelector<HTMLElement>(".map-knowledge-dialog")!;
     expect(dialog.getAttribute("aria-label")).toBe("Knowledge");
-    const tab = dialog.querySelector<HTMLElement>('[role="tab"]')!;
-    const panel = dialog.querySelector<HTMLElement>('[role="tabpanel"]')!;
-    expect(tab.textContent).toBe("Inhabitants");
-    expect(tab.getAttribute("aria-controls")).toBe(panel.id);
+    // Notes come first; the inhabitants are the second tab.
+    const tabs = [...dialog.querySelectorAll<HTMLElement>('[role="tab"]')];
+    expect(tabs.map((t) => t.textContent)).toEqual(["Notes", "Inhabitants"]);
+    const tab = tabs[1]!;
+    const panel = dialog.querySelector<HTMLElement>(`#${tab.getAttribute("aria-controls")}`)!;
+    expect(panel.getAttribute("role")).toBe("tabpanel");
+    expect(panel.hidden).toBe(true);
+    tab.click();
+    expect(panel.hidden).toBe(false);
+    expect(tab.getAttribute("aria-selected")).toBe("true");
     await vi.waitFor(() => expect(dialog.textContent).toContain("Кузнец"));
     expect(dialog.textContent).toContain("Крыса");
     expect(dialog.textContent).toContain("Description");

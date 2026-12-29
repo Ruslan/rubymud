@@ -3,13 +3,15 @@ import { resolve } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-const files = ['pane.ts', 'cellMenu.ts', 'edgeEditor.ts', 'zoneCrud.ts', '../render.ts'] as const;
+const files = ['pane.ts', 'cellMenu.ts', 'edgeEditor.ts', 'zoneCrud.ts', 'knowledge.ts', 'routeCard.ts', 'bookmarks.ts', '../render.ts'] as const;
 const parserAllowlist: Readonly<Record<string, readonly string[]>> = {
   'cellMenu.ts': [
     '/[а-яёa-z0-9]+/g', 'в', 'вв', 'вн', 'вверх', 'вниз', 'восток',
     'з', 'запад', 'с', 'север', 'ю', 'юг',
   ],
   'edgeEditor.ts': ['вверх', 'вниз', 'восток', 'запад', 'север', 'юг', 'северо-восток', 'северо-запад', 'юго-восток', 'юго-запад'],
+  // The bookmark search folds ё to е, as the server's search does.
+  'knowledge.ts': ['/ё/g', 'е'],
 };
 // render.ts's terminal-shell controls now go through ui/src/uiI18n.ts, so no
 // file keeps an English literal at a UI sink.

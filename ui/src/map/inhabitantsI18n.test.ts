@@ -55,8 +55,8 @@ describe('Knowledge inhabitants i18n', () => {
     ]);
   });
 
-  it('routes English authored inhabitants UI sinks through the catalog', () => {
-    const path = resolve(process.cwd(), 'src/map/inhabitants.ts');
+  it.each(['inhabitants.ts', 'knowledgeNotes.ts'])('routes English authored Knowledge UI sinks of %s through the catalog', (file) => {
+    const path = resolve(process.cwd(), 'src/map', file);
     const source = readFileSync(path, 'utf8');
     const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
     const result: string[] = [];

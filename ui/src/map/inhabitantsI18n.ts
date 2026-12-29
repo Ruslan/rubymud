@@ -19,6 +19,13 @@ const en = {
   noReusable: 'No reusable inhabitants found.', catalogTruncated: 'Showing the first 50 matches; refine the search.', catalogFailed: 'Failed to search catalog: {error}',
   placeHeading: 'Place {name}', back: 'Back', placing: 'Placing…', placeFailed: 'Failed to place: {error}', saving: 'Saving…', saveFailed: 'Failed to save: {error}',
   removeConfirm: 'Remove "{name}" from this room?', deleting: 'Deleting…', deleteFailed: 'Failed to delete: {error}',
+  notesTab: 'Notes', cellFallback: 'Cell', hazard: 'Hazard', hazardPlaceholder: 'A short warning: what is dangerous here',
+  strategyField: 'Strategy: what to do in this room', noteField: 'Note: anything else, e.g. what is sold here', battleLog: 'Battle log',
+  notesLoading: 'Loading notes…', notesLoadFailed: 'Failed to load notes: {error}', notesSaved: 'Saved.', notesSaveTitle: 'Save the changed fields (Ctrl+Enter)',
+  notesNothing: 'Nothing is recorded for this cell yet.', notesUpdated: 'Last changed {when}', notesUpdatedBy: 'Last changed {when} by {author}',
+  notesCellOnly: 'No room is recorded at this cell; the notes belong to the coordinate.',
+  notesUnsaved: 'The notes have unsaved changes.', notesSaveClose: 'Save and close', notesDiscard: 'Discard changes', notesKeepEditing: 'Keep editing',
+  notesChangedElsewhere: 'Changed elsewhere while you were editing: {fields}. Saving replaces it with your text.',
 } as const;
 
 export type InhabitantsMessageKey = keyof typeof en;
@@ -35,6 +42,13 @@ const ru = {
   noReusable: 'Подходящие обитатели не найдены.', catalogTruncated: 'Показаны первые 50 совпадений; уточните поиск.', catalogFailed: 'Не удалось выполнить поиск по каталогу: {error}',
   placeHeading: 'Разместить: {name}', back: 'Назад', placing: 'Размещение…', placeFailed: 'Не удалось разместить: {error}', saving: 'Сохранение…', saveFailed: 'Не удалось сохранить: {error}',
   removeConfirm: 'Убрать «{name}» из этой комнаты?', deleting: 'Удаление…', deleteFailed: 'Не удалось удалить: {error}',
+  notesTab: 'Заметки', cellFallback: 'Клетка', hazard: 'Опасность', hazardPlaceholder: 'Коротко: чем здесь опасно',
+  strategyField: 'Стратегия: что делать в этой комнате', noteField: 'Заметка: всё прочее, например что здесь продают', battleLog: 'Журнал боёв',
+  notesLoading: 'Загрузка заметок…', notesLoadFailed: 'Не удалось загрузить заметки: {error}', notesSaved: 'Сохранено.', notesSaveTitle: 'Сохранить изменённые поля (Ctrl+Enter)',
+  notesNothing: 'Для этой клетки пока ничего не записано.', notesUpdated: 'Изменено {when}', notesUpdatedBy: 'Изменено {when}, автор: {author}',
+  notesCellOnly: 'На этой клетке нет записанной комнаты; заметки хранятся по координате.',
+  notesUnsaved: 'В заметках есть несохранённые изменения.', notesSaveClose: 'Сохранить и закрыть', notesDiscard: 'Не сохранять', notesKeepEditing: 'Продолжить правку',
+  notesChangedElsewhere: 'Пока вы правили, это изменили в другом месте: {fields}. Сохранение заменит это вашим текстом.',
 } as const satisfies Catalog;
 
 const catalogs: Readonly<Record<Locale, Catalog>> = { en, ru };

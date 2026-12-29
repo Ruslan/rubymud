@@ -1586,6 +1586,8 @@ async function openCurrentRoomKnowledge(page: Page, roomName: string) {
   const dialog = page.getByRole("dialog", { name: "Knowledge" });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText(roomName);
+  // The dialog opens on the room's notes; the inhabitants are the next tab.
+  await dialog.getByRole("tab", { name: "Inhabitants" }).click();
   return dialog;
 }
 

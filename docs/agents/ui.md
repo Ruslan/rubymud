@@ -268,6 +268,44 @@ Catalog-to-placement transitions abort any in-flight room refresh and keep its
 generation stale, preserving the unsaved placement form. Back completes a
 pending refresh; automatic catalog closure restores focus to `Place existing`.
 
+The dialog opens on a **Notes** tab (`ui/src/map/knowledgeNotes.ts`), before
+Inhabitants: the coordinate's hazard, strategy, note and battle log over
+`GET`/`PATCH /api/sessions/{id}/map-cell-knowledge` (the session's active set).
+Save is explicit (button or Ctrl+Enter) and sends only the changed fields; an
+emptied field is sent as `""` and clears. A save keeps the dialog open; a close
+the player asks for (Close, Esc, a click outside) with unsaved notes shows a
+guard (save and close / discard / keep editing) instead, and a zone switch of
+the view (`closeForView`) keeps a dialog with unsaved notes. On an empty
+coordinate the menu offers «Knowledge…» where it already offers the death-trap
+mark (next to the player, a marked cell, a cell with knowledge) and the dialog
+has the Notes tab only; a room that disappears under unsaved notes drops the
+Inhabitants tab instead of closing. `annotations_changed` carries the cell:
+an open Notes tab of that cell refetches, untouched fields take the new text,
+edited ones stay and the tab says which ones changed elsewhere.
+
+Map markers, the hover tip's knowledge rows and the cell menu's bookmark star
+read one light per-zone list, `GET /api/map-sets/{id}/knowledge?zone=`
+(`[{x,y,l,hazard,strategy,note:bool,battle_log:bool,favorite,label}]`, like
+`/death-traps`; notes and battle logs are flags only). The renderer keeps them
+by logical key (`setKnowledge`) and walks only those cells per paint: a hazard
+triangle or an info dot in the top-left corner and a star top-right; the paint
+record lists them (`zone:x,y,l:hazard|info|bookmark`). The bookmark list (★ on
+the bar, `ui/src/map/bookmarks.ts`) fetches `GET map-bookmarks` once per
+opening and on `annotations_changed`, and filters locally (every word in name,
+room name or zone, a number also matches the floor; ё = е). A pick shows the
+room (zone, floor, centred, a dashed ring) and opens its **route card**
+(`ui/src/map/routeCard.ts`, also «Route card…» in every route section of the
+cell menu): `POST map-path`'s steps, zones, portals, doors, opening delays and
+warnings with step numbers; a refusal (death-trap target, `no_room`, no route,
+no position, already here) disables «Go» with the reason. «Go» is the normal
+`POST map-walk`, with `stop_before_hazard` from the card's checkbox (checked by
+default when the route has a hazard). The card refetches when the player's cell
+or confidence changes and on `annotations_changed`. A walk paused before a
+hazard (`ahead` in REST, `walk_ahead` on `map_walk` and the attach restore)
+shows `.map-pane__walk-ahead` in the bottom dock: the cell, its hazard, the
+strategy, and the walk's own Continue and Stop. There is no "avoid hazards"
+routing by the player's decision.
+
 Cross-zone room search matches NFC/case-folded `hint + desc` on the server and
 returns at most the requested bound. Results show logical coordinates and a
 bounded visual excerpt of the raw persisted description so same-named rooms

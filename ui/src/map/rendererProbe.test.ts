@@ -43,6 +43,7 @@ describe("paint record", () => {
       walls: ["Test Hamlet:0,0,0:E", "Test Hamlet:0,1,0:N", "Test Hamlet:0,1,0:W"],
       overlaps: [],
       deathTraps: [],
+      knowledge: [],
     });
   });
 

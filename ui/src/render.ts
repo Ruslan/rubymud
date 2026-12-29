@@ -2393,8 +2393,8 @@ export function createRenderer({
 
   // A death-trap mark (or another annotation) changed on a cell: map panes on
   // that set refresh the zone's marks.
-  function handleAnnotationsChanged(mapSetID: number, zone: string) {
-    mapControllers.forEach((c) => c.onAnnotationsChanged(mapSetID, zone));
+  function handleAnnotationsChanged(mapSetID: number, zone: string, cell?: { x: number; y: number; l: number }) {
+    mapControllers.forEach((c) => c.onAnnotationsChanged(mapSetID, zone, cell));
   }
 
   function handleDoorOpenTemplate(tmpl: string) {

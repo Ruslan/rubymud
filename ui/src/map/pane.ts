@@ -51,6 +51,21 @@ import { MapRenderer, dtConditionHolds, type DTCondition } from "./renderer";
 import { LatestRequest } from "./latestRequest";
 import { canonicalExits, sameRoomText } from "./exitsNotation";
 import { RoomKnowledgeDialog, type KnowledgeRoom } from "./inhabitants";
+import type { CellKnowledge } from "./knowledgeNotes";
+import {
+  cellKey,
+  hasNotes,
+  parseBookmarks,
+  parseWalkAhead,
+  parseZoneKnowledge,
+  routeCardModel,
+  type BookmarkEntry,
+  type MapWalkAhead,
+  type RouteCardResponse,
+  type ZoneKnowledgeEntry,
+} from "./knowledge";
+import { BookmarkList } from "./bookmarks";
+import { RouteCard, tipKnowledgeRows, walkAheadLines, type RouteTarget } from "./routeCard";
 import {
   canonicalZoneName,
   canonicalCoords,
@@ -223,6 +238,10 @@ export interface MapWalkState {
   // The conditions of the conditional death traps a starting walk goes
   // through ("fly = 1").
   conditions?: string[];
+  // The walk pauses before a hazard cell; `ahead` is the cell it paused
+  // before (REST `ahead`, WebSocket `walk_ahead`).
+  stop_before_hazard?: boolean;
+  ahead?: MapWalkAhead;
 }
 
 // One death-trap entry of /api/map-sets/{id}/death-traps: dt is the mark; a
@@ -233,6 +252,15 @@ export type DeathTrapEntry = ZoneCoord & { dt: boolean; condition?: DTCondition 
 // "fly = 1".
 export function dtConditionText(cond: DTCondition): string {
   return `${cond.var} = ${cond.value}`;
+}
+
+// A REST walk state (start, resume, cancel) with its `ahead` cell checked.
+export function normalizeWalkState(raw: unknown): MapWalkState {
+  const state = { ...(raw as MapWalkState) };
+  const ahead = parseWalkAhead((raw as { ahead?: unknown } | null)?.ahead);
+  if (ahead) state.ahead = ahead;
+  else delete state.ahead;
+  return state;
 }
 
 // Message for a failed (non-2xx) response. Recording refusals for a bad body,
@@ -426,13 +454,34 @@ export class MapPaneController {
   private zoneOperationBusy = false;
   private keyboardListeners = new AbortController();
   private knowledgeDialog: RoomKnowledgeDialog;
+  // Room knowledge per zone of the current set (hazard, strategy, note and
+  // battle-log flags, bookmark), from /api/map-sets/{id}/knowledge: the map's
+  // markers, the hover tip and the cell menu's bookmark star.
+  private knowledgeCache = new Map<string, ZoneKnowledgeEntry[]>();
+  private zoneKnowledge = new Map<string, ZoneKnowledgeEntry>();
+  private readonly knowledgeRequest = new LatestRequest();
+  private stage: HTMLElement;
+  private bookmarksButton: HTMLButtonElement;
+  private bookmarksPopover: HTMLElement | null = null;
+  private bookmarkList: BookmarkList | null = null;
+  private bookmarksListeners = new AbortController();
+  private routeCard: RouteCard | null = null;
+  private readonly routeCardRequest = new LatestRequest();
+  private routeCardPositionKey = "";
+  private walkAheadBox: HTMLElement;
+  private walkAheadText: HTMLElement;
+  private walkAheadResume: HTMLButtonElement;
+  private walkAheadStop: HTMLButtonElement;
   private i18n: MapperI18n;
 
   constructor(private config: MapPaneConfig) {
     this.i18n = createMapperI18n(config.locale);
     this.root = document.createElement("div");
     this.root.className = "map-pane";
-    this.knowledgeDialog = new RoomKnowledgeDialog(this.root, this.i18n.locale);
+    this.knowledgeDialog = new RoomKnowledgeDialog(this.root, this.i18n.locale, {
+      sessionID: config.sessionID,
+      onSaved: (room, data) => this.applyCellKnowledge(room.mapSetID, room.zone, data),
+    });
 
     // --- control bar -------------------------------------------------------
     const bar = document.createElement("div");
@@ -458,6 +507,11 @@ export class MapPaneController {
     this.searchInput.className = "map-pane__search";
     this.searchInput.placeholder = this.i18n.t('findRoom');
     this.searchInput.addEventListener("input", () => void this.onSearch());
+
+    this.bookmarksButton = this.iconButton("★", this.i18n.t('bookmarks'));
+    this.bookmarksButton.classList.add("map-pane__bookmarks");
+    this.bookmarksButton.addEventListener("click", () => this.toggleBookmarksPopover());
+    bar.appendChild(this.bookmarksButton);
 
     this.managerButton = this.iconButton("⌗", this.i18n.t('zoneManager'));
     this.managerButton.addEventListener("click", () => this.toggleManagerPopover());
@@ -582,6 +636,7 @@ export class MapPaneController {
     // --- canvas + overlays -------------------------------------------------
     const stage = document.createElement("div");
     stage.className = "map-pane__stage";
+    this.stage = stage;
     const canvas = document.createElement("canvas");
     canvas.className = "map-pane__canvas";
     stage.appendChild(canvas);
@@ -614,6 +669,28 @@ export class MapPaneController {
     // stay clickable whatever status is shown.
     this.bottomDock = document.createElement("div");
     this.bottomDock.className = "map-pane__dock";
+    // A walk paused before a hazard: what is ahead and how to go on.
+    this.walkAheadBox = document.createElement("div");
+    this.walkAheadBox.className = "map-pane__walk-ahead";
+    this.walkAheadBox.setAttribute("role", "alert");
+    this.walkAheadBox.hidden = true;
+    this.walkAheadText = document.createElement("div");
+    this.walkAheadText.className = "map-pane__walk-ahead-text";
+    const aheadActions = document.createElement("div");
+    aheadActions.className = "map-pane__walk-ahead-actions";
+    this.walkAheadResume = document.createElement("button");
+    this.walkAheadResume.type = "button";
+    this.walkAheadResume.className = "map-pane__walk-ahead-resume";
+    this.walkAheadResume.textContent = this.i18n.t('continue');
+    this.walkAheadResume.addEventListener("click", () => void this.resumeMapWalk());
+    this.walkAheadStop = document.createElement("button");
+    this.walkAheadStop.type = "button";
+    this.walkAheadStop.className = "map-pane__walk-ahead-stop";
+    this.walkAheadStop.textContent = this.i18n.t('stop');
+    this.walkAheadStop.addEventListener("click", () => void this.cancelMapWalk());
+    aheadActions.append(this.walkAheadResume, this.walkAheadStop);
+    this.walkAheadBox.append(this.walkAheadText, aheadActions);
+    this.bottomDock.appendChild(this.walkAheadBox);
     this.bottomDock.appendChild(this.statusLine);
     stage.appendChild(this.bottomDock);
 
@@ -711,7 +788,7 @@ export class MapPaneController {
     // as the lost banner says). Elsewhere a click on empty map does nothing.
     this.renderer.onEmptyCellClick = (cell, clientX, clientY) => {
       const target = { z: this.currentZone, x: cell.x, y: cell.y, l: cell.l };
-      if (this.renderer.isDeathTrapMarked(cell) || isNeighbourOfPlayer(this.lastPosition, target)) {
+      if (this.renderer.isDeathTrapMarked(cell) || this.zoneKnowledge.has(cellKey(cell)) || isNeighbourOfPlayer(this.lastPosition, target)) {
         this.openCellMenu(target, null, clientX, clientY, { empty: true });
       } else if (this.currentZone && this.lostOffersShown()) {
         // Only the lost offer brings this cell a menu: nothing else is
@@ -743,6 +820,9 @@ export class MapPaneController {
       }
       if (event.key === "Escape" && this.managerPopover) {
         event.preventDefault(); this.closeManagerPopover(); return;
+      }
+      if (event.key === "Escape" && this.bookmarksPopover) {
+        event.preventDefault(); this.closeBookmarksPopover(); return;
       }
       if (event.key !== "Escape" || this.zoneDialog || !this.renderer.isSelectionMode()) return;
       event.preventDefault();
@@ -782,6 +862,8 @@ export class MapPaneController {
     this.closeCellMenu();
     this.closeSearchPopover(false);
     this.closeManagerPopover(false);
+    this.closeBookmarksPopover(false);
+    this.closeRouteCard();
     this.closeZoneDialog(false);
     this.closeReconciliationDialog(false);
     this.dismissStatus();
@@ -797,6 +879,10 @@ export class MapPaneController {
     this.searchInput.placeholder = next.t('findRoom');
     this.managerButton.title = next.t('zoneManager');
     this.managerButton.setAttribute('aria-label', next.t('zoneManager'));
+    this.bookmarksButton.title = next.t('bookmarks');
+    this.bookmarksButton.setAttribute('aria-label', next.t('bookmarks'));
+    this.walkAheadResume.textContent = next.t('continue');
+    this.walkAheadStop.textContent = next.t('stop');
     this.selectionToggle.title = next.t('selectRooms');
     this.selectionToggle.setAttribute('aria-label', next.t('selectRooms'));
     this.moveZoneButton.textContent = next.t('moveToZone');
@@ -840,6 +926,8 @@ export class MapPaneController {
     this.closeCellMenu();
     this.closeSearchPopover(false);
     this.closeManagerPopover(false);
+    this.closeBookmarksPopover(false);
+    this.closeRouteCard();
     this.closeZoneDialog(false);
     this.closeReconciliationDialog(false);
     this.knowledgeDialog.dispose();
@@ -864,6 +952,7 @@ export class MapPaneController {
     const preferredZone = preserveView ? this.currentZone : undefined;
     this.zoneCache.clear();
     this.deathTrapCache.clear();
+    this.knowledgeCache.clear();
     await this.loadMapSet({
       preferredZone,
       preserveView: preferredZone !== undefined,
@@ -944,7 +1033,10 @@ export class MapPaneController {
     this.closeCellMenu();
     this.closeSearchPopover(false);
     this.closeManagerPopover(false);
+    this.closeBookmarksPopover(false);
+    this.closeRouteCard();
     this.knowledgeDialog.close(false);
+    this.zoneKnowledge = new Map();
     this.renderer.clear();
     this.refreshNewExit();
   }
@@ -1002,6 +1094,9 @@ export class MapPaneController {
       this.closeManagerPopover(false);
       this.closeReconciliationDialog(false);
       this.knowledgeDialog.close(false);
+      this.closeBookmarksPopover(false);
+      this.closeRouteCard();
+      this.knowledgeCache.clear();
     }
     const preserveSelection = opts.preserveView === true &&
       opts.preferredZone === this.currentZone && id === this.mapSetID;
@@ -1123,7 +1218,7 @@ export class MapPaneController {
         this.closeZoneDialog();
         this.closeSearchPopover(false);
         this.closeManagerPopover(false);
-        this.knowledgeDialog.close(false);
+        this.knowledgeDialog.closeForView();
         this.clearZoneSelection();
       }
       const preserveTransform = !opts.resetView && zone === this.currentZone;
@@ -1137,6 +1232,8 @@ export class MapPaneController {
       else this.renderer.setZone(zone, rooms);
       this.showDeathTraps(this.deathTrapCache.get(zone) ?? []);
       void this.loadDeathTraps(zone, mapSetID);
+      this.showKnowledge(this.knowledgeCache.get(zone) ?? []);
+      void this.loadKnowledge(zone, mapSetID);
       this.buildFloorStack();
       // Re-place the marker if the player is in this zone.
       if (this.lastPosition?.valid && this.lastPosition.zone === zone) {
@@ -1636,6 +1733,7 @@ export class MapPaneController {
     this.positionRequest = controller;
     const epoch = this.positionEpoch;
     this.lastPosition = pos;
+    this.refreshRouteCardForPosition(pos);
     try {
       this.updateConfidence(pos);
       if (!pos.valid) {
@@ -1944,6 +2042,7 @@ export class MapPaneController {
   }
 
   private renderWalkControl(next: MapWalkState, useSnapshotReason = true): void {
+    this.renderWalkAhead(next);
     this.walkProgress.hidden = !next.active;
     this.walkStopButton.hidden = !next.active;
     this.walkResumeButton.hidden = !next.active || next.state !== "paused";
@@ -1970,6 +2069,33 @@ export class MapPaneController {
     this.walkProgress.title = label;
   }
 
+  // A walk paused before a hazard: the cell ahead, its hazard and the
+  // player's strategy there, with the walk's own Continue and Stop.
+  private renderWalkAhead(next: MapWalkState): void {
+    const ahead = next.active && next.state === "paused" ? next.ahead : undefined;
+    this.walkAheadBox.hidden = !ahead;
+    if (!ahead) {
+      this.walkAheadText.replaceChildren();
+      return;
+    }
+    const lines = walkAheadLines(ahead, next.total, this.i18n);
+    const row = (text: string, cls: string): HTMLElement => {
+      const div = document.createElement("div");
+      div.className = cls;
+      div.textContent = text;
+      return div;
+    };
+    this.walkAheadText.replaceChildren(
+      row(lines.title, "map-pane__walk-ahead-title"),
+      row(lines.place, "map-pane__walk-ahead-place"),
+      row(lines.hazard, "map-pane__walk-ahead-hazard"),
+      row(lines.strategy, "map-pane__walk-ahead-strategy"),
+      row(lines.hint, "map-pane__walk-ahead-hint"),
+    );
+    this.walkAheadResume.disabled = !next.can_resume;
+    this.walkAheadStop.disabled = next.state === "stopping";
+  }
+
   private async cancelMapWalk(): Promise<void> {
     if (this.config.sessionID == null || !this.walk.active) return;
     try {
@@ -1978,8 +2104,7 @@ export class MapPaneController {
         { method: "POST" },
       );
       if (!res.ok) throw new Error(await res.text());
-      const state: MapWalkState = await res.json();
-      this.onMapWalk(state);
+      this.onMapWalk(normalizeWalkState(await res.json()));
     } catch (err) {
       this.setStatus(
         this.i18n.t('stopFailed', { error: err instanceof Error ? err.message : String(err) }),
@@ -1995,7 +2120,7 @@ export class MapPaneController {
         { method: "POST" },
       );
       if (!res.ok) throw new Error(await res.text());
-      this.onMapWalk(await res.json() as MapWalkState);
+      this.onMapWalk(normalizeWalkState(await res.json()));
     } catch (err) {
       this.setStatus(this.i18n.t('continueFailed', { error: err instanceof Error ? err.message : String(err) }));
     }
@@ -2395,19 +2520,10 @@ export class MapPaneController {
       portal.classList.add("map-cell-menu__portal-add");
       portal.title = this.i18n.t('addPortalTitle');
       menu.appendChild(portal);
-      const knowledge = this.menuButton(this.i18n.t('knowledge'), () => {
-        if (this.mapSetID == null) return;
-        this.knowledgeDialog.open({
-          mapSetID: this.mapSetID,
-          zone: room.z,
-          x: room.x,
-          y: room.y,
-          l: room.l,
-          name: room.h,
-        }, this.managerButton);
-      });
+      const knowledge = this.menuButton(this.i18n.t('knowledge'), () => this.openKnowledge(cell, room));
       knowledge.classList.add("map-cell-menu__knowledge");
       menu.appendChild(knowledge);
+      this.appendBookmarkItems(menu, cell, room);
       this.appendRoomProperties(menu, room);
     }
 
@@ -2464,6 +2580,14 @@ export class MapPaneController {
     // Death-trap mark: on a room, on the candidate cell and on an empty cell.
     this.appendDeathTrapItem(menu, cell, room, dtMarked);
     this.appendDeathTrapConditionEditor(menu, cell, room, dtMarked);
+    // Room knowledge on an empty coordinate, where the death-trap mark is:
+    // the notes tab only (and a bookmark left by a deleted room, to remove).
+    if (emptyCell) {
+      const knowledge = this.menuButton(this.i18n.t('knowledge'), () => this.openKnowledge(cell, null));
+      knowledge.classList.add("map-cell-menu__knowledge");
+      menu.appendChild(knowledge);
+      this.appendBookmarkItems(menu, cell, null);
+    }
 
     // 3) "Идти сюда" — insert into chat OR send to server. A candidate cell has
     // no room in the map, so there is nothing to route to yet. A marked empty
@@ -2789,12 +2913,301 @@ export class MapPaneController {
     }
   }
 
-  // annotations_changed: a mark changed somewhere in this set.
-  onAnnotationsChanged(mapSetID: number, zone: string): void {
+  // annotations_changed: a mark or room knowledge changed somewhere in this
+  // set (this tab, another tab, or the agent through MCP). The zone's marks
+  // and knowledge refetch; an open notes tab of that cell, the bookmark list
+  // and the route card refresh in place.
+  onAnnotationsChanged(mapSetID: number, zone: string, cell?: { x: number; y: number; l: number }): void {
     if (mapSetID !== this.mapSetID) return;
-    if (zone) this.deathTrapCache.delete(zone);
-    else this.deathTrapCache.clear();
-    if (!zone || zone === this.currentZone) void this.loadDeathTraps(this.currentZone, this.mapSetID);
+    if (zone) {
+      this.deathTrapCache.delete(zone);
+      this.knowledgeCache.delete(zone);
+    } else {
+      this.deathTrapCache.clear();
+      this.knowledgeCache.clear();
+    }
+    if (!zone || zone === this.currentZone) {
+      void this.loadDeathTraps(this.currentZone, this.mapSetID);
+      void this.loadKnowledge(this.currentZone, this.mapSetID);
+    }
+    if (zone && cell) this.knowledgeDialog.notesChanged(mapSetID, zone, cell.x, cell.y, cell.l);
+    void this.bookmarkList?.refresh();
+    if (this.routeCard) void this.loadRouteCard(this.routeCard);
+  }
+
+  // --- room knowledge on the map -----------------------------------------
+
+  private showKnowledge(entries: ZoneKnowledgeEntry[]): void {
+    this.zoneKnowledge = new Map(entries.map((e) => [cellKey(e), e]));
+    this.renderer.setKnowledge(entries.map((e) => ({
+      x: e.x, y: e.y, l: e.l, hazard: e.hazard !== "", info: hasNotes(e) && e.hazard === "", favorite: e.favorite,
+    })));
+  }
+
+  private knowledgeAt(cell: { x: number; y: number; l: number }): ZoneKnowledgeEntry | undefined {
+    return this.zoneKnowledge.get(cellKey(cell));
+  }
+
+  // Fetch one zone's knowledge. Best-effort like the death-trap marks: the
+  // map works without it, it only loses the markers.
+  private async loadKnowledge(zone: string, mapSetID: number | null): Promise<void> {
+    if (mapSetID == null || zone === "") return;
+    const request = this.knowledgeRequest.begin();
+    try {
+      const res = await fetchWithToken(`/api/map-sets/${mapSetID}/knowledge?zone=${encodeURIComponent(zone)}`);
+      if (!res?.ok || !this.knowledgeRequest.isCurrent(request)) return;
+      const entries = parseZoneKnowledge(await res.json());
+      if (!this.knowledgeRequest.isCurrent(request) || this.disposed || mapSetID !== this.mapSetID) return;
+      this.knowledgeCache.set(zone, entries);
+      if (zone === this.currentZone) this.showKnowledge(entries);
+    } catch {
+      // keep the last known knowledge
+    }
+  }
+
+  // A knowledge or bookmark write this pane made: apply the stored cell at
+  // once (annotations_changed brings it to every other pane and tab).
+  private applyCellKnowledge(mapSetID: number, zone: string, data: CellKnowledge): void {
+    if (mapSetID !== this.mapSetID) return;
+    const list = (this.knowledgeCache.get(zone) ?? (zone === this.currentZone ? [...this.zoneKnowledge.values()] : []))
+      .filter((e) => !(e.x === data.x && e.y === data.y && e.l === data.l));
+    const entry: ZoneKnowledgeEntry = {
+      x: data.x, y: data.y, l: data.l,
+      hazard: data.hazard ?? "", strategy: data.strategy ?? "",
+      note: !!data.note, battle_log: !!data.battle_log,
+      favorite: data.favorite === true, label: data.favorite_label ?? "",
+    };
+    if (hasNotes(entry) || entry.favorite) list.push(entry);
+    this.knowledgeCache.set(zone, list);
+    if (zone === this.currentZone) this.showKnowledge(list);
+  }
+
+  // «Знания…»: the Knowledge dialog of a cell; an empty coordinate gets the
+  // notes tab only.
+  private openKnowledge(cell: { z: string; x: number; y: number; l: number }, room: SlimRoom | null): void {
+    if (this.mapSetID == null) return;
+    this.knowledgeDialog.open({
+      mapSetID: this.mapSetID, zone: cell.z, x: cell.x, y: cell.y, l: cell.l, name: room?.h ?? "",
+    }, this.managerButton, { notesOnly: room === null });
+  }
+
+  // --- bookmarks ---------------------------------------------------------
+
+  // The cell menu's star: add (the room's name is the bookmark's name until
+  // renamed), or, on a bookmark, rename and remove.
+  private appendBookmarkItems(menu: HTMLElement, cell: { z: string; x: number; y: number; l: number }, room: SlimRoom | null): void {
+    const entry = this.knowledgeAt(cell);
+    const roomName = room?.h || this.i18n.t('cell');
+    if (!entry?.favorite) {
+      if (!room) return;
+      const add = this.menuButton(this.i18n.t('bookmarkAdd'), () => void this.writeBookmark(cell, { favorite: true }, 'bookmarkAdded', roomName));
+      add.classList.add("map-cell-menu__bookmark-add");
+      add.title = this.i18n.t('bookmarkAddTitle');
+      if (this.config.sessionID == null) add.disabled = true;
+      menu.appendChild(add);
+      return;
+    }
+    const name = entry.label || roomName;
+    const details = document.createElement("details");
+    details.className = "map-cell-menu__bookmark";
+    const summary = document.createElement("summary");
+    summary.textContent = this.i18n.t('bookmarkSummary', { name });
+    details.appendChild(summary);
+    const label = document.createElement("label");
+    label.className = "map-cell-menu__bookmark-field";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "map-cell-menu__bookmark-label";
+    input.value = entry.label;
+    input.placeholder = roomName;
+    input.maxLength = 200;
+    input.autocomplete = "off";
+    label.append(this.i18n.t('bookmarkLabel'), input);
+    details.appendChild(label);
+    const rename = document.createElement("button");
+    rename.type = "button";
+    rename.className = "map-cell-menu__item map-cell-menu__bookmark-rename";
+    rename.textContent = this.i18n.t('bookmarkRename');
+    rename.disabled = this.config.sessionID == null;
+    const doRename = () => {
+      const next = input.value.trim();
+      this.closeCellMenu();
+      void this.writeBookmark(cell, { favorite: true, label: next }, 'bookmarkRenamed', next || roomName);
+    };
+    rename.addEventListener("click", doRename);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") { event.preventDefault(); doRename(); }
+    });
+    details.appendChild(rename);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "map-cell-menu__item map-cell-menu__bookmark-remove";
+    remove.textContent = this.i18n.t('bookmarkRemove');
+    remove.disabled = this.config.sessionID == null;
+    remove.addEventListener("click", () => {
+      this.closeCellMenu();
+      void this.writeBookmark(cell, { favorite: false }, 'bookmarkRemoved', name);
+    });
+    details.appendChild(remove);
+    menu.appendChild(details);
+  }
+
+  private async writeBookmark(
+    cell: { z: string; x: number; y: number; l: number },
+    body: { favorite: boolean; label?: string },
+    doneKey: 'bookmarkAdded' | 'bookmarkRemoved' | 'bookmarkRenamed',
+    name: string,
+  ): Promise<void> {
+    if (this.config.sessionID == null) return;
+    const mapSetID = this.mapSetID;
+    try {
+      const res = await fetchWithToken(`/api/sessions/${this.config.sessionID}/map-bookmark`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ zone: cell.z, x: cell.x, y: cell.y, l: cell.l, ...body }),
+      });
+      if (!res.ok) throw new Error(await failedResponseMessage(res));
+      const data = await res.json() as CellKnowledge & { ok?: boolean; map_set_id?: number };
+      if (mapSetID != null && data.map_set_id === mapSetID) this.applyCellKnowledge(mapSetID, cell.z, data);
+      this.setStatus(this.i18n.t(doneKey, { name }), { autoHide: true });
+      void this.bookmarkList?.refresh();
+    } catch (err) {
+      this.setStatus(this.i18n.t('bookmarkFailed', { error: err instanceof Error ? err.message : String(err) }), { sticky: true });
+    }
+  }
+
+  private toggleBookmarksPopover(): void {
+    if (this.bookmarksPopover) { this.closeBookmarksPopover(); return; }
+    this.closeSearchPopover(false);
+    this.closeManagerPopover(false);
+    this.bookmarksListeners.abort();
+    this.bookmarksListeners = new AbortController();
+    const popover = document.createElement("div");
+    popover.className = "map-pane__popover map-pane__bookmarks-popover";
+    popover.setAttribute("role", "dialog");
+    popover.setAttribute("aria-label", this.i18n.t('bookmarks'));
+    const list = new BookmarkList(this.i18n, {
+      load: () => this.fetchBookmarks(),
+      onPick: (entry) => void this.openBookmark(entry),
+    });
+    popover.appendChild(list.element);
+    this.root.appendChild(popover);
+    this.bookmarksPopover = popover;
+    this.bookmarkList = list;
+    this.bookmarksButton.setAttribute("aria-expanded", "true");
+    this.placePopover(popover, this.bookmarksButton);
+    queueMicrotask(() => { if (this.bookmarksPopover === popover) list.input.focus(); });
+    document.addEventListener("mousedown", (event) => {
+      if (!popover.contains(event.target as Node) && !this.bookmarksButton.contains(event.target as Node)) this.closeBookmarksPopover(false);
+    }, { signal: this.bookmarksListeners.signal });
+    void list.refresh();
+  }
+
+  private closeBookmarksPopover(returnFocus = true): void {
+    if (!this.bookmarksPopover) return;
+    this.bookmarkList?.dispose();
+    this.bookmarkList = null;
+    this.bookmarksPopover.remove();
+    this.bookmarksPopover = null;
+    this.bookmarksListeners.abort();
+    this.bookmarksButton.setAttribute("aria-expanded", "false");
+    if (returnFocus) this.bookmarksButton.focus();
+  }
+
+  private async fetchBookmarks(): Promise<BookmarkEntry[]> {
+    if (this.config.sessionID == null) return [];
+    const res = await fetchWithToken(`/api/sessions/${this.config.sessionID}/map-bookmarks`);
+    if (!res.ok) throw new Error(await failedResponseMessage(res));
+    return parseBookmarks(await res.json());
+  }
+
+  // A bookmark was picked: show its room (zone, floor, centred) and open its
+  // route card. Nothing is sent to the game.
+  private async openBookmark(entry: BookmarkEntry): Promise<void> {
+    this.closeBookmarksPopover(false);
+    await this.showCell({ zone: entry.zone, x: entry.x, y: entry.y, l: entry.l });
+    this.openRouteCard({ zone: entry.zone, x: entry.x, y: entry.y, l: entry.l, name: entry.name || entry.room_name || this.i18n.t('cell') });
+  }
+
+  // Show a cell: its zone, its floor, centred on it, with a ring round it.
+  private async showCell(cell: { zone: string; x: number; y: number; l: number }): Promise<void> {
+    if (cell.zone !== this.currentZone) {
+      // Looking somewhere else: the followed player no longer takes the view.
+      this.pendingFollowZone = null;
+      const rooms = await this.showZone(cell.zone, { resetView: true }, this.nextLoadGeneration());
+      if (!rooms) return;
+    }
+    // centerOn switches to the cell's (display) floor.
+    this.renderer.centerOn(cell.x, cell.y, cell.l);
+    this.buildFloorStack();
+    this.renderer.setFocusCell({ zone: cell.zone, x: cell.x, y: cell.y, l: cell.l });
+  }
+
+  // --- route card --------------------------------------------------------
+
+  private openRouteCard(target: RouteTarget): void {
+    this.closeRouteCard();
+    const card = new RouteCard(this.i18n, target, {
+      onGo: (stop) => void this.goFromRouteCard(card, stop),
+      onRefresh: () => void this.loadRouteCard(card),
+      onClose: () => this.closeRouteCard(),
+      onShowCell: (cell) => void this.showCell(cell),
+    });
+    this.routeCard = card;
+    this.stage.appendChild(card.element);
+    this.renderer.setFocusCell({ zone: target.zone, x: target.x, y: target.y, l: target.l });
+    queueMicrotask(() => card.element.querySelector<HTMLButtonElement>(".map-route-card__close")?.focus());
+    void this.loadRouteCard(card);
+  }
+
+  private closeRouteCard(): void {
+    if (!this.routeCard) return;
+    this.routeCardRequest.begin();
+    this.routeCard.element.remove();
+    this.routeCard = null;
+    this.routeCardPositionKey = "";
+    this.renderer.setFocusCell(null);
+  }
+
+  private async loadRouteCard(card: RouteCard): Promise<void> {
+    if (this.config.sessionID == null) {
+      card.showError(this.i18n.t('noSessionRoute'));
+      return;
+    }
+    const request = this.routeCardRequest.begin();
+    const pos = this.lastPosition;
+    this.routeCardPositionKey = pos?.valid ? `${pos.zone}\0${cellKey(pos)}\0${pos.confidence}` : "";
+    if (!card.isReady()) card.showLoading();
+    try {
+      const t = card.target;
+      const res = await fetchWithToken(`/api/sessions/${this.config.sessionID}/map-path`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ to: { zone: t.zone, x: t.x, y: t.y, l: t.l } }),
+      });
+      if (!res.ok) throw new Error(await failedResponseMessage(res));
+      const data = await res.json() as RouteCardResponse;
+      if (!this.routeCardRequest.isCurrent(request) || this.routeCard !== card) return;
+      card.showModel(routeCardModel(data));
+    } catch (err) {
+      if (!this.routeCardRequest.isCurrent(request) || this.routeCard !== card) return;
+      card.showError(this.i18n.t('routeFailed', { error: err instanceof Error ? err.message : String(err) }));
+    }
+  }
+
+  // The player moved (or the tracker's confidence changed) while a route card
+  // is open: the route from here is a different one.
+  private refreshRouteCardForPosition(pos: PlayerPosition): void {
+    if (!this.routeCard) return;
+    const key = pos.valid ? `${pos.zone}\0${cellKey(pos)}\0${pos.confidence}` : "";
+    if (key === this.routeCardPositionKey) return;
+    void this.loadRouteCard(this.routeCard);
+  }
+
+  private async goFromRouteCard(card: RouteCard, stopBeforeHazard: boolean): Promise<void> {
+    const t = card.target;
+    const started = await this.routeToCell({ z: t.zone, x: t.x, y: t.y, l: t.l }, { h: t.name }, "send", { stopBeforeHazard });
+    if (started && this.routeCard === card) this.closeRouteCard();
   }
 
   // map_dt_allow from the server (any tab, the console, a reconnect).
@@ -3347,6 +3760,13 @@ export class MapPaneController {
     }
     menu.appendChild(insertBtn);
     menu.appendChild(sendBtn);
+    // The route card explains a refusal itself, so it is always offered.
+    const cardBtn = this.menuButton(this.i18n.t('routeCardItem'), () =>
+      this.openRouteCard({ zone: cell.z, x: cell.x, y: cell.y, l: cell.l, name: room.h || this.i18n.t('cell') }),
+    );
+    cardBtn.classList.add("map-cell-menu__route-card");
+    cardBtn.title = this.i18n.t('routeCardItemTitle');
+    menu.appendChild(cardBtn);
   }
 
   // --- edge editor (the popup on a cell boundary) ------------------------
@@ -4120,14 +4540,16 @@ export class MapPaneController {
 
   // Compute a client-side route for insertion, or start the server-owned paced
   // walk to `cell`. Soft edge cases are handled inline.
+  // Returns whether a walk started ("send").
   private async routeToCell(
     cell: { z: string; x: number; y: number; l: number },
     room: { h: string },
     action: "insert" | "send",
-  ): Promise<void> {
+    opts: { stopBeforeHazard?: boolean } = {},
+  ): Promise<boolean> {
     if (this.config.sessionID == null) {
       this.setStatus(this.i18n.t('noSessionRoute'));
-      return;
+      return false;
     }
     try {
       if (action === "send") {
@@ -4138,15 +4560,16 @@ export class MapPaneController {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               to: { zone: cell.z, x: cell.x, y: cell.y, l: cell.l },
+              ...(opts.stopBeforeHazard ? { stop_before_hazard: true } : {}),
             }),
           },
         );
         if (!res.ok) throw new Error(await res.text());
-        const state: MapWalkState = await res.json();
+        const state = normalizeWalkState(await res.json());
         this.onMapWalk(state);
         if (!state.active) {
           if (!state.reason) this.setStatus(this.i18n.t('routeStartFailed'));
-          return;
+          return false;
         }
         let status = this.i18n.t('routeToProgress', { room: room.h, current: state.current + 1, total: state.total });
         const note = state.conditions && state.conditions.length > 0
@@ -4163,12 +4586,12 @@ export class MapPaneController {
             const failed = !!ended.reason && ended.reason_code !== WALK_COMPLETED_CODE && ended.reason !== "completed";
             this.setStatus(failed ? `${ended.reason} · ${note}` : note);
           }
-          return;
+          return true;
         }
         this.setStatus(status);
         this.walkStatus = this.statusText.textContent ?? "";
         this.walkStatusNote = note;
-        return;
+        return true;
       }
       const res = await fetchWithToken(
         `/api/sessions/${this.config.sessionID}/map-path`,
@@ -4193,19 +4616,19 @@ export class MapPaneController {
           this.setStatus(this.i18n.t('noRouteColon', { room: room.h, reason }), {
             sticky: true,
           });
-          return;
+          return false;
         }
         if (data.trap_only) {
           this.setStatus(reason, { sticky: true });
-          return;
+          return false;
         }
         this.setStatus(this.i18n.t('noRouteDash', { room: room.h, reason }));
-        return;
+        return false;
       }
       const dirs = data.directions ?? [];
       if (data.here || dirs.length === 0) {
         this.setStatus(this.i18n.t('alreadyAt', { room: room.h }));
-        return;
+        return false;
       }
       const through = data.conditional_traps ?? [];
       const throughNote = through.length > 0
@@ -4214,7 +4637,7 @@ export class MapPaneController {
       if (action === "insert") {
         if ((data.delayed_openings ?? 0) > 0) {
           this.setStatus(this.i18n.t('routeDelayNeedsWalker', { milliseconds: data.open_delay_ms ?? 0 }), { sticky: true });
-          return;
+          return false;
         }
         const walk = dirs.join(";");
         if (this.config.setInputText) {
@@ -4234,13 +4657,14 @@ export class MapPaneController {
           status += throughNote;
           this.setStatus(status, { autoHide: !data.locked && !data.dt && throughNote === "" });
         }
-        return;
+        return false;
       }
     } catch (err) {
       this.setStatus(
         this.i18n.t('routeFailed', { error: err instanceof Error ? err.message : String(err) }),
       );
     }
+    return false;
   }
 
   // POST the yellow exit-diff to the map-cell-patch endpoint so the live-observed
@@ -4637,6 +5061,12 @@ export class MapPaneController {
         state: this.i18n.t(trap === "safe" ? 'tipDeathTrapSafeNow' : 'tipDeathTrapDeadlyNow'),
       });
       parts.push(`<div class="map-tip__row map-tip__dt map-tip__dt-cond${trap === "safe" ? " map-tip__dt-safe" : ""}">${esc(text)}</div>`);
+    }
+    const known = this.knowledgeAt(room);
+    if (known) {
+      for (const row of tipKnowledgeRows(known, room.h, this.i18n)) {
+        parts.push(`<div class="map-tip__row ${row.cls}">${esc(row.text)}</div>`);
+      }
     }
     if (room.se.length > 0)
       parts.push(

@@ -67,6 +67,26 @@ const en = {
   dtCondFailed: 'Could not change the safety condition: {error}',
   tipDeathTrapCond: '⚠ death trap unless {condition} · {state}', tipDeathTrapSafeNow: 'safe now', tipDeathTrapDeadlyNow: 'deadly now',
   routeThroughConditional: '⚠ goes through a conditional death trap ({conditions}): safe only while that holds',
+  // Room knowledge on the map, bookmarks, the route card and the walk paused before a hazard.
+  bookmarks: 'Bookmarks', bookmarksSearch: 'Search: name, zone, floor', bookmarksLoading: 'Loading bookmarks…',
+  bookmarksEmpty: "No bookmarks in this map set yet. Add one from a room's cell menu (☆).", bookmarksNoMatch: 'No bookmark matches "{query}".',
+  bookmarksTruncated: 'Showing the first {count}; refine the search.', bookmarksFailed: 'Could not load bookmarks: {error}',
+  bookmarkPlace: '{zone} · floor {level}', bookmarkNoRoom: 'no room (deleted)', bookmarkDeathTrap: 'death trap', bookmarkHazard: '⚠ hazard',
+  bookmarkAdd: '☆ Add bookmark', bookmarkAddTitle: 'Add this room to the bookmarks of the map set; the room name is its name until you rename it',
+  bookmarkSummary: '★ Bookmark: {name}', bookmarkLabel: 'Name', bookmarkRename: 'Save name', bookmarkRemove: 'Remove bookmark',
+  bookmarkAdded: 'Bookmark added: "{name}"', bookmarkRemoved: 'Bookmark removed: "{name}"', bookmarkRenamed: 'Bookmark renamed: "{name}"',
+  bookmarkFailed: 'Could not change the bookmark: {error}',
+  routeCardItem: 'Route card…', routeCardItemTitle: 'Show the route from your position: steps, zones, doors and the warnings on the way', routeCardTitle: 'Route to "{room}"', routeCardPlace: '{zone} ({x},{y},{l})',
+  routeCardLoading: 'Planning the route…', routeCardZones: 'Zones: {zones}', routeCardDelays: 'Opening delays: {count}, {seconds} s in total',
+  routeCardWarnings: 'On the route', routeCardNoWarnings: 'No hazard or strategy is recorded on the route.',
+  routeWarningStep: 'Step {step}', routeWarningPlace: '{room} · {zone}', routeWarningHazard: '⚠ {hazard}', routeWarningStrategy: 'Strategy: {strategy}',
+  routeStopBeforeHazard: 'Stop before a hazard cell', routeStopBeforeHazardTitle: 'The walk stops on the cell before the first cell with a hazard; Continue walks through it',
+  routeGo: 'Go', routeRefresh: 'Refresh', routeCardClose: 'Close route card', routeNoRoom: 'Nothing is recorded at this cell: a route ends in a room.',
+  routeGoDisabled: 'Cannot go: {reason}',
+  walkAheadTitle: 'Paused before a hazard — step {step} of {total}', walkAheadPlace: '{room} · {zone} ({x},{y},{l})', walkAheadHazard: '⚠ {hazard}',
+  walkAheadStrategy: 'Your strategy: {strategy}', walkAheadNoStrategy: 'No strategy is recorded for this cell.',
+  walkAheadHint: 'Continue walks through this cell; Stop ends the route here.',
+  tipHazard: '⚠ Hazard: {hazard}', tipStrategy: 'Strategy: {strategy}', tipNote: '📝 note', tipBattleLog: '⚔ battle log', tipBookmark: '★ {name}',
 } as const;
 
 export type MapperMessageKey = keyof typeof en;
@@ -105,12 +125,31 @@ const ru = {
   dtCondFailed: 'Не удалось изменить условие безопасности: {error}',
   tipDeathTrapCond: '⚠ смертельная ловушка, если не {condition} · {state}', tipDeathTrapSafeNow: 'сейчас безопасна', tipDeathTrapDeadlyNow: 'сейчас смертельна',
   routeThroughConditional: '⚠ путь идёт через условную ловушку ({conditions}): безопасно, только пока условие выполняется',
+  bookmarks: 'Закладки', bookmarksSearch: 'Поиск: имя, зона, этаж', bookmarksLoading: 'Загрузка закладок…',
+  bookmarksEmpty: 'В этом наборе карт ещё нет закладок. Добавьте её из меню комнаты (☆).', bookmarksNoMatch: 'Нет закладок по запросу «{query}».',
+  bookmarksTruncated: 'Показаны первые {count}; уточните поиск.', bookmarksFailed: 'Не удалось загрузить закладки: {error}',
+  bookmarkPlace: '{zone} · этаж {level}', bookmarkNoRoom: 'комнаты нет (удалена)', bookmarkDeathTrap: 'смертельная ловушка', bookmarkHazard: '⚠ опасность',
+  bookmarkAdd: '☆ В закладки', bookmarkAddTitle: 'Добавить комнату в закладки набора карт; пока вы её не переименуете, её имя — название комнаты',
+  bookmarkSummary: '★ Закладка: {name}', bookmarkLabel: 'Имя', bookmarkRename: 'Сохранить имя', bookmarkRemove: 'Убрать из закладок',
+  bookmarkAdded: 'Закладка добавлена: «{name}»', bookmarkRemoved: 'Закладка убрана: «{name}»', bookmarkRenamed: 'Закладка переименована: «{name}»',
+  bookmarkFailed: 'Не удалось изменить закладку: {error}',
+  routeCardItem: 'Карточка маршрута…', routeCardItemTitle: 'Показать маршрут от вашей позиции: шаги, зоны, двери и предупреждения по пути', routeCardTitle: 'Маршрут к «{room}»', routeCardPlace: '{zone} ({x},{y},{l})',
+  routeCardLoading: 'Прокладываю маршрут…', routeCardZones: 'Зоны: {zones}', routeCardDelays: 'Задержки открытия: {count}, всего {seconds} с',
+  routeCardWarnings: 'На маршруте', routeCardNoWarnings: 'На маршруте не записано ни опасностей, ни стратегий.',
+  routeWarningStep: 'Шаг {step}', routeWarningPlace: '{room} · {zone}', routeWarningHazard: '⚠ {hazard}', routeWarningStrategy: 'Стратегия: {strategy}',
+  routeStopBeforeHazard: 'Остановиться перед опасной клеткой', routeStopBeforeHazardTitle: 'Маршрут встанет на клетке перед первой клеткой с опасностью; «Продолжить» проведёт через неё',
+  routeGo: 'Идти', routeRefresh: 'Обновить', routeCardClose: 'Закрыть карточку маршрута', routeNoRoom: 'На этой клетке нет записанной комнаты: маршрут ведёт только в комнаты.',
+  routeGoDisabled: 'Идти нельзя: {reason}',
+  walkAheadTitle: 'Остановка перед опасной клеткой — шаг {step} из {total}', walkAheadPlace: '{room} · {zone} ({x},{y},{l})', walkAheadHazard: '⚠ {hazard}',
+  walkAheadStrategy: 'Ваша стратегия: {strategy}', walkAheadNoStrategy: 'Стратегия для этой клетки не записана.',
+  walkAheadHint: '«Продолжить» проведёт через эту клетку; «Стоп» закончит маршрут здесь.',
+  tipHazard: '⚠ Опасность: {hazard}', tipStrategy: 'Стратегия: {strategy}', tipNote: '📝 заметка', tipBattleLog: '⚔ журнал боёв', tipBookmark: '★ {name}',
 } as const satisfies Catalog;
 
 const catalogs: Readonly<Record<Locale, Catalog>> = { en, ru };
 
 const pluralEn = {
-  step: { one: 'step', few: 'steps', many: 'steps' }, door: { one: 'door is', few: 'doors are', many: 'doors are' },
+  step: { one: 'step', few: 'steps', many: 'steps' }, routeSteps: { one: '{count} step', few: '{count} steps', many: '{count} steps' }, routeDoors: { one: '{count} door', few: '{count} doors', many: '{count} doors' }, door: { one: 'door is', few: 'doors are', many: 'doors are' },
   unconfirmedMove: { one: '{count} unconfirmed move', few: '{count} unconfirmed moves', many: '{count} unconfirmed moves' },
   newExitOpened: { one: 'New exit opened: {directions}', few: 'New exits opened: {directions}', many: 'New exits opened: {directions}' },
   addNewExit: { one: 'Add exit to this cell: {directions}', few: 'Add exits to this cell: {directions}', many: 'Add exits to this cell: {directions}' },
@@ -123,7 +162,7 @@ export type MapperPluralKey = keyof typeof pluralEn;
 type Forms = Readonly<{ one: string; few: string; many: string }>;
 type PluralCatalog = Readonly<Record<MapperPluralKey, Forms>>;
 const pluralRu = {
-  step: { one: 'шаг', few: 'шага', many: 'шагов' }, door: { one: 'дверь', few: 'двери', many: 'дверей' },
+  step: { one: 'шаг', few: 'шага', many: 'шагов' }, routeSteps: { one: '{count} шаг', few: '{count} шага', many: '{count} шагов' }, routeDoors: { one: '{count} дверь', few: '{count} двери', many: '{count} дверей' }, door: { one: 'дверь', few: 'двери', many: 'дверей' },
   unconfirmedMove: { one: '{count} неподтверждённый шаг', few: '{count} неподтверждённых шага', many: '{count} неподтверждённых шагов' },
   newExitOpened: { one: 'Открылся новый выход: {directions}', few: 'Открылись новые выходы: {directions}', many: 'Открылись новые выходы: {directions}' },
   addNewExit: { one: 'Добавить выход в клетку: {directions}', few: 'Добавить выходы в клетку: {directions}', many: 'Добавить выходы в клетку: {directions}' },

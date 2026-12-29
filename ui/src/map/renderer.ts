@@ -102,7 +102,28 @@ export interface PaintRecord {
   // A conditional trap adds ":cond" while its condition fails and ":safe"
   // while it holds ("zone:x,y,l:room:safe").
   deathTraps: string[];
+  // Room-knowledge markers the last paint drew on the active floor, sorted:
+  // "zone:x,y,l:hazard" (a hazard), ":info" (strategy, note or battle log
+  // without a hazard), and ":bookmark" for a bookmark, one entry per mark.
+  knowledge: string[];
 }
+
+/** A cell's knowledge as the map marks it (see MapRenderer.setKnowledge). */
+export interface KnowledgeMark {
+  x: number;
+  y: number;
+  l: number;
+  hazard: boolean;
+  info: boolean;
+  favorite: boolean;
+}
+
+// Knowledge markers: small, in the cell's corners, so they never hide the
+// room's own colour (a death trap fills the whole square).
+const KNOWLEDGE_HAZARD = "#ffb02e";
+const KNOWLEDGE_INFO = "#7cc8ff";
+const KNOWLEDGE_STAR = "#ffd84a";
+const FOCUS_RING = "rgba(255,216,74,.9)";
 
 // The death-trap red. A marked room is filled with it (like a native is_dt
 // room); a marked EMPTY coordinate gets a dashed square of it with a cross.
@@ -280,7 +301,12 @@ export class MapRenderer {
   // fix for the "murk" band of stale pixels at the bottom of the map. Torn down
   // in destroy().
   private resizeObserver: ResizeObserver | null = null;
-  private record: PaintRecord = { walls: [], overlaps: [], deathTraps: [] };
+  private record: PaintRecord = { walls: [], overlaps: [], deathTraps: [], knowledge: [] };
+  // Cells with room knowledge, by logical "x,y,l" (map pane: /knowledge).
+  private knowledge = new Map<string, KnowledgeMark>();
+  // The cell a bookmark or route card points at: a ring round it, drawn only
+  // while its zone is shown.
+  private focusCell: (ZoneCoord & { zone: string }) | null = null;
   // Logical "x,y,l" keys of this zone's coordinates that carry a death-trap
   // annotation, with or without a room (map pane: /death-traps).
   private deathTraps = new Map<string, ZoneCoord>();
@@ -381,6 +407,8 @@ export class MapRenderer {
     this.rooms = [];
     this.coords.clear();
     this.deathTraps = new Map();
+    this.knowledge = new Map();
+    this.focusCell = null;
     this.bounds = { minx: 0, miny: 0, maxx: 0, maxy: 0 };
     this.levels = [];
     this.overlaps = [];
@@ -584,7 +612,31 @@ export class MapRenderer {
 
   // The last paint's record (see PaintRecord).
   paintRecord(): PaintRecord {
-    return { walls: [...this.record.walls], overlaps: [...this.record.overlaps], deathTraps: [...this.record.deathTraps] };
+    return {
+      walls: [...this.record.walls], overlaps: [...this.record.overlaps],
+      deathTraps: [...this.record.deathTraps], knowledge: [...this.record.knowledge],
+    };
+  }
+
+  // The zone's room knowledge (logical coordinates, with or without a room):
+  // a small hazard triangle or info dot in the top-left corner and a star in
+  // the top-right one. Only annotated cells are walked at paint time.
+  setKnowledge(marks: KnowledgeMark[]): void {
+    this.knowledge = new Map(marks.map((m) => [this.key(m), { ...m }]));
+    this.render();
+  }
+
+  knowledgeMark(cell: ZoneCoord): KnowledgeMark | undefined {
+    return this.knowledge.get(this.key(cell));
+  }
+
+  // Ring one cell of a zone (a picked bookmark, a route card's target); null
+  // clears it.
+  setFocusCell(cell: (ZoneCoord & { zone: string }) | null): void {
+    const same = cell && this.focusCell && cell.zone === this.focusCell.zone && this.key(cell) === this.key(this.focusCell);
+    if (same || (!cell && !this.focusCell)) return;
+    this.focusCell = cell ? { zone: cell.zone, x: cell.x, y: cell.y, l: cell.l } : null;
+    this.render();
   }
 
   // The zone's death-trap annotations (logical coordinates). A marked room is
@@ -638,11 +690,12 @@ export class MapRenderer {
   }
 
   private paint(): void {
-    this.record = { walls: [], overlaps: [], deathTraps: [] };
+    this.record = { walls: [], overlaps: [], deathTraps: [], knowledge: [] };
     this.paintLayers();
     this.record.walls.sort();
     this.record.overlaps.sort();
     this.record.deathTraps.sort();
+    this.record.knowledge.sort();
     // Opt-in readout for the live E2E: the page defines the object before the
     // app loads; production never does, so this is one property read.
     const probe = (globalThis as { __rubymudMapProbe?: unknown }).__rubymudMapProbe;
@@ -681,6 +734,8 @@ export class MapRenderer {
     this.paintEmptyDeathTraps(S, half, AL);
     if (this.rooms.length === 0) {
       // Nothing to draw for rooms — but the player marker still must paint.
+      this.paintKnowledge(S, half, AL, byLogical);
+      this.paintFocus(S, half, AL, byLogical);
       this.paintScannedFrontier(S, half, AL);
       this.paintMarker(S, half, AL);
       return;
@@ -891,6 +946,8 @@ export class MapRenderer {
     }
 
     this.paintOverlaps(S, half, AL);
+    this.paintKnowledge(S, half, AL, byLogical);
+    this.paintFocus(S, half, AL, byLogical);
     this.paintScannedFrontier(S, half, AL);
     this.paintNewExits(S, half, AL);
     this.paintMarker(S, half, AL);
@@ -1156,6 +1213,79 @@ export class MapRenderer {
     ctx.beginPath();
     ctx.arc(cx, cy, Math.max(2, 3 * S), 0, 7);
     ctx.fill();
+  }
+
+  // Screen centre and floor of a logical cell: its room's display position
+  // when it has one, else the coordinate itself.
+  private cellScreen(cell: ZoneCoord, byLogical: Map<string, SlimRoom>): { cx: number; cy: number; level: number } {
+    const room = byLogical.get(`${this.zoneName}\0${cell.x}\0${cell.y}\0${cell.l}`);
+    if (room) return { cx: this.sx(room), cy: this.sy(room), level: displayLevel(room) };
+    return { cx: cell.y * CELL * this.view.s + this.view.ox, cy: cell.x * CELL * this.view.s + this.view.oy, level: cell.l };
+  }
+
+  private paintKnowledge(S: number, half: number, AL: number, byLogical: Map<string, SlimRoom>): void {
+    if (this.knowledge.size === 0) return;
+    const ctx = this.ctx;
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    const size = Math.max(3, half * 0.55);
+    ctx.save();
+    ctx.setLineDash([]);
+    for (const [key, mark] of this.knowledge) {
+      const { cx, cy, level } = this.cellScreen(mark, byLogical);
+      if (level !== AL) continue;
+      if (cx < -CELL * S || cy < -CELL * S || cx > w + CELL * S || cy > h + CELL * S) continue;
+      if (mark.hazard || mark.info) {
+        const kind = mark.hazard ? "hazard" : "info";
+        this.record.knowledge.push(`${this.zoneName}:${key}:${kind}`);
+        const x0 = cx - half, y0 = cy - half;
+        ctx.lineWidth = Math.max(1, 1 * S);
+        ctx.strokeStyle = COL.ground;
+        if (mark.hazard) {
+          ctx.fillStyle = KNOWLEDGE_HAZARD;
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x0 + size * 1.25, y0);
+          ctx.lineTo(x0, y0 + size * 1.25);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = KNOWLEDGE_INFO;
+          ctx.beginPath();
+          ctx.arc(x0 + size * 0.45, y0 + size * 0.45, size * 0.4, 0, 7);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      if (mark.favorite) {
+        this.record.knowledge.push(`${this.zoneName}:${key}:bookmark`);
+        ctx.fillStyle = KNOWLEDGE_STAR;
+        if (half >= 5) {
+          ctx.font = `${Math.round(size * 1.5)}px sans-serif`;
+          ctx.textAlign = "right";
+          ctx.textBaseline = "top";
+          ctx.fillText("★", cx + half + 1, cy - half - 1);
+        } else {
+          ctx.fillRect(cx + half - 2, cy - half, 2, 2);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  private paintFocus(S: number, half: number, AL: number, byLogical: Map<string, SlimRoom>): void {
+    const focus = this.focusCell;
+    if (!focus || focus.zone !== this.zoneName) return;
+    const { cx, cy, level } = this.cellScreen(focus, byLogical);
+    if (level !== AL) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.lineWidth = Math.max(1.5, 2 * S);
+    ctx.strokeStyle = FOCUS_RING;
+    ctx.setLineDash([Math.max(3, 4 * S), Math.max(2, 3 * S)]);
+    this.roundRect(cx - half - 4 * S, cy - half - 4 * S, (half + 4 * S) * 2, (half + 4 * S) * 2, 4 * S);
+    ctx.stroke();
+    ctx.restore();
   }
 
   // A room is drawn as a death trap when the map data says so (`s`, is_dt) or

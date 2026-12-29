@@ -915,7 +915,9 @@ function attachSocketHandlers(target: WebSocket) {
       renderer.handleDeathTrapAllow(message.map_dt_allow === true, message.map_dt_allow_seq, message.map_dt_allow_left_ms, message.map_dt_allow_epoch);
     }
     if (message.type === "annotations_changed" && message.map_set_id != null) {
-      renderer.handleAnnotationsChanged(message.map_set_id, message.zone ?? "");
+      renderer.handleAnnotationsChanged(message.map_set_id, message.zone ?? "", {
+        x: message.room_x ?? 0, y: message.room_y ?? 0, l: message.room_l ?? 0,
+      });
     }
 
     if (message.type === "map_walk") {

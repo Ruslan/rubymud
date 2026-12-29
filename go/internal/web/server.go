@@ -587,6 +587,7 @@ func newServer(listener WebListenerConfig, manager *session.Manager, store *stor
 			r.Get("/{id}/zones", s.listMapSetZones)
 			r.Get("/{id}/rooms/search", s.searchMapRooms)
 			r.Get("/{id}/death-traps", s.listMapDeathTraps)
+			r.Get("/{id}/knowledge", s.listMapZoneKnowledge)
 			r.Get("/{id}/inhabitants", s.listRoomInhabitants)
 			r.Get("/{id}/inhabitants/catalog", s.listInhabitantCatalog)
 			r.Post("/{id}/inhabitants", s.createRoomInhabitant)

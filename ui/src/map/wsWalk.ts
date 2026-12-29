@@ -1,4 +1,5 @@
 import type { MapWalkState } from "./pane";
+import { parseWalkAhead } from "./knowledge";
 
 // Shape of the map_walk fields carried on a ServerMsg (see go/internal/session/
 // types.go ServerMsg). All optional/omitempty on the wire.
@@ -13,6 +14,8 @@ export interface MapWalkMessage {
   walk_state?: string;
   walk_can_resume?: boolean;
   walk_revision?: number;
+  // The hazard cell a walk paused before (stop_before_hazard).
+  walk_ahead?: unknown;
 }
 
 // Pure mapper from a raw map_walk ServerMsg to the pane's MapWalkState. The
@@ -31,5 +34,7 @@ export function parseMapWalk(message: MapWalkMessage): MapWalkState {
   if (message.walk_job_id !== undefined) state.job_id = message.walk_job_id;
   if (message.walk_reason !== undefined) state.reason = message.walk_reason;
   if (message.walk_reason_code !== undefined) state.reason_code = message.walk_reason_code;
+  const ahead = parseWalkAhead(message.walk_ahead);
+  if (ahead) state.ahead = ahead;
   return state;
 }

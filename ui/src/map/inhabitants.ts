@@ -1,6 +1,7 @@
 import { fetchWithToken } from "../dom";
 import { supportedLocale, type MessageValues } from "../i18n";
 import { createInhabitantsI18n, type InhabitantsI18n, type InhabitantsMessageKey, type InhabitantsPluralKey } from "./inhabitantsI18n";
+import { CellNotesPanel, type CellKnowledge } from "./knowledgeNotes";
 
 export type InhabitantKind = "npc" | "monster" | "other";
 
@@ -56,6 +57,17 @@ const legacyRoomInhabitantCursorCode = 'legacy_room_inhabitant_cursor';
 let knowledgePanelSequence = 0;
 
 type RoomListLoadResult = 'loaded' | 'stale' | 'failed';
+
+/** The notes tab's link to the pane: the session it writes through and a hook after each save. */
+export interface KnowledgeNotesOptions {
+  sessionID: number | undefined;
+  onSaved?: (room: KnowledgeRoom, data: CellKnowledge) => void;
+}
+
+export interface KnowledgeOpenOptions {
+  // An empty coordinate (no room): only the notes tab, no inhabitants.
+  notesOnly?: boolean;
+}
 
 /** Whether a room is on the map: true/false when known, undefined when the map is not loaded. */
 export type KnowledgeRoomPresence = (room: KnowledgeRoom) => boolean | undefined;
@@ -136,8 +148,13 @@ export class RoomKnowledgeDialog {
   private pendingRoomCheck: KnowledgeRoomPresence | null = null;
   private returnFocus: HTMLElement | null = null;
   private i18n: InhabitantsI18n;
+  // The «Заметки» tab (hazard, strategy, note, battle log) and whether the
+  // inhabitants tab is shown (not on an empty coordinate).
+  private notes: CellNotesPanel | null = null;
+  private inhabitantsEnabled = true;
+  private tabs: Array<{ tab: HTMLButtonElement; panel: HTMLElement }> = [];
 
-  constructor(private readonly host: HTMLElement, locale?: unknown) {
+  constructor(private readonly host: HTMLElement, locale?: unknown, private readonly notesOptions?: KnowledgeNotesOptions) {
     this.i18n = createInhabitantsI18n(locale);
   }
 
@@ -149,6 +166,7 @@ export class RoomKnowledgeDialog {
     // Updating those nodes in place preserves unsaved controls, pending writes,
     // the current catalog query, and focus while avoiding mixed-language copy.
     this.translateMarked();
+    this.notes?.relabel();
     this.renderRoomDetails();
     return true;
   }
@@ -162,6 +180,7 @@ export class RoomKnowledgeDialog {
   }
 
   private resolveValues(element: HTMLElement, values: MessageValues): MessageValues {
+    if (element.dataset.i18nRoomFallback === 'cell') return { ...values, room: this.i18n.t('cellFallback') };
     return element.dataset.i18nRoomFallback === 'true'
       ? { ...values, room: this.i18n.t('roomFallback') }
       : values;
@@ -205,9 +224,10 @@ export class RoomKnowledgeDialog {
     return label;
   }
 
-  open(room: KnowledgeRoom, returnFocus?: HTMLElement): void {
+  open(room: KnowledgeRoom, returnFocus?: HTMLElement, opts: KnowledgeOpenOptions = {}): void {
     if (this.disposed) return;
     this.close(false);
+    this.inhabitantsEnabled = opts.notesOnly !== true;
     this.returnFocus = returnFocus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     this.room = room;
     const backdrop = document.createElement("div");
@@ -223,7 +243,7 @@ export class RoomKnowledgeDialog {
     this.copy(title, 'knowledge');
     const roomLine = document.createElement("div");
     roomLine.className = "map-knowledge-dialog__room";
-    if (!room.name) roomLine.dataset.i18nRoomFallback = 'true';
+    if (!room.name) roomLine.dataset.i18nRoomFallback = this.inhabitantsEnabled ? 'true' : 'cell';
     this.copy(roomLine, 'roomLine', { room: room.name, zone: room.zone, x: room.x, y: room.y, l: room.l });
     this.details = document.createElement("dl");
     this.details.className = "map-knowledge-dialog__details";
@@ -238,12 +258,30 @@ export class RoomKnowledgeDialog {
     const tabs = document.createElement("div");
     tabs.className = "map-knowledge-dialog__tabs";
     tabs.setAttribute("role", "tablist");
+    const notesTab = document.createElement("button");
+    notesTab.type = "button";
+    notesTab.className = "map-knowledge-dialog__tab-notes";
+    notesTab.setAttribute("role", "tab");
+    this.copy(notesTab, 'notesTab');
+    tabs.appendChild(notesTab);
     const inhabitantsTab = document.createElement("button");
     inhabitantsTab.type = "button";
+    inhabitantsTab.className = "map-knowledge-dialog__tab-inhabitants";
     inhabitantsTab.setAttribute("role", "tab");
-    inhabitantsTab.setAttribute("aria-selected", "true");
     this.copy(inhabitantsTab, 'inhabitants');
-    tabs.appendChild(inhabitantsTab);
+    if (this.inhabitantsEnabled) tabs.appendChild(inhabitantsTab);
+
+    this.notes = new CellNotesPanel(() => this.i18n, this.notesOptions?.sessionID, room, {
+      onSaved: (data) => this.notesOptions?.onSaved?.(room, data),
+      onClose: () => this.close(),
+      onRequestClose: () => this.requestClose(),
+    });
+    const notesPanel = document.createElement("div");
+    notesPanel.className = "map-knowledge-dialog__panel map-knowledge-dialog__notes";
+    notesPanel.setAttribute("role", "tabpanel");
+    notesPanel.id = `map-knowledge-notes-${++knowledgePanelSequence}`;
+    notesTab.setAttribute("aria-controls", notesPanel.id);
+    notesPanel.appendChild(this.notes.element);
 
     const panel = document.createElement("div");
     panel.className = "map-knowledge-dialog__panel";
@@ -289,28 +327,42 @@ export class RoomKnowledgeDialog {
     const close = document.createElement("button");
     close.type = "button";
     this.copy(close, 'close');
-    close.addEventListener("click", () => this.close());
+    close.addEventListener("click", () => this.requestClose());
     actions.append(this.addButton, this.placeExistingButton, this.retryButton, close);
     panel.append(this.message, this.list, pageNavigation, actions);
-    dialog.append(title, roomLine, this.details, tabs, panel);
+    dialog.append(title, roomLine, this.details, tabs, notesPanel);
+    if (this.inhabitantsEnabled) dialog.append(panel);
+    this.tabs = [{ tab: notesTab, panel: notesPanel }];
+    if (this.inhabitantsEnabled) this.tabs.push({ tab: inhabitantsTab, panel });
+    for (const { tab } of this.tabs) tab.addEventListener("click", () => this.selectTab(tab));
+    tabs.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+      const at = this.tabs.findIndex(({ tab }) => tab === document.activeElement);
+      if (at < 0) return;
+      event.preventDefault();
+      const next = this.tabs[(at + (event.key === "ArrowRight" ? 1 : this.tabs.length - 1)) % this.tabs.length]!;
+      this.selectTab(next.tab);
+      next.tab.focus();
+    });
+    this.selectTab(notesTab);
 
     backdrop.addEventListener("mousedown", (event) => {
-      if (event.target === backdrop) this.close();
+      if (event.target === backdrop) this.requestClose();
     });
     dialog.addEventListener("cancel", (event) => {
       event.preventDefault();
-      this.close();
+      this.requestClose();
     });
     dialog.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        this.close();
+        this.requestClose();
         return;
       }
       if (event.key !== "Tab") return;
       const focusable = [...dialog.querySelectorAll<HTMLElement>(
         "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])",
-      )];
+      )].filter((element) => !element.closest("[hidden]"));
       const first = focusable[0];
       const last = focusable.at(-1);
       if (!first || !last) return;
@@ -329,12 +381,80 @@ export class RoomKnowledgeDialog {
     if (typeof dialog.showModal === "function") {
       try { dialog.showModal(); } catch { /* positioned fallback */ }
     }
-    queueMicrotask(() => inhabitantsTab.focus());
-    void this.load();
+    queueMicrotask(() => notesTab.focus());
+    void this.notes.load();
+    // The room's description and exits come with the inhabitants list.
+    if (this.inhabitantsEnabled) void this.load();
+  }
+
+  private selectTab(selected: HTMLButtonElement): void {
+    for (const { tab, panel } of this.tabs) {
+      const on = tab === selected;
+      tab.setAttribute("aria-selected", on ? "true" : "false");
+      tab.tabIndex = on ? 0 : -1;
+      tab.classList.toggle("on", on);
+      panel.hidden = !on;
+    }
+  }
+
+  /** Opens the inhabitants tab of an open dialog. */
+  showInhabitants(): void {
+    const entry = this.tabs.find(({ tab }) => tab.classList.contains("map-knowledge-dialog__tab-inhabitants"));
+    if (entry) this.selectTab(entry.tab);
+  }
+
+  // A close the player asked for (Close, Esc, a click outside): with unsaved
+  // notes it shows the notes tab and asks first instead of losing them.
+  requestClose(): void {
+    if (this.notes?.isDirty()) {
+      const entry = this.tabs[0];
+      if (entry) this.selectTab(entry.tab);
+      this.notes.showCloseGuard();
+      return;
+    }
+    this.close();
+  }
+
+  // The pane's view moved away (another zone shown). Notes are addressed by
+  // coordinate, not by the view, so unsaved notes keep the dialog open.
+  closeForView(): void {
+    if (this.notes?.isDirty()) return;
+    this.close(false);
+  }
+
+  /** The open dialog's cell, if any. */
+  openRoom(): KnowledgeRoom | null {
+    return this.room;
+  }
+
+  // annotations_changed for a cell: the notes tab of that cell refetches
+  // (untouched fields take the new text, edited ones stay).
+  notesChanged(mapSetID: number, zone: string, x: number, y: number, l: number): void {
+    if (!sameRoom(this.room, mapSetID, zone, x, y, l)) return;
+    this.notes?.changed();
+  }
+
+  // The room went away under unsaved notes: keep the notes (they belong to
+  // the coordinate) and drop the inhabitants tab.
+  private toNotesOnly(): void {
+    this.loadRequest?.abort();
+    this.loadRequest = null;
+    this.clearCatalog();
+    this.inhabitantsEnabled = false;
+    const kept = this.tabs[0];
+    for (const entry of this.tabs.slice(1)) {
+      entry.tab.remove();
+      entry.panel.remove();
+    }
+    this.tabs = kept ? [kept] : [];
+    if (kept) this.selectTab(kept.tab);
   }
 
   close(_returnFocus = true): void {
     const returnFocus = this.returnFocus;
+    this.notes?.dispose();
+    this.notes = null;
+    this.tabs = [];
     this.loadRequest?.abort();
     this.loadRequest = null;
 	this.clearCatalog();
@@ -383,6 +503,7 @@ export class RoomKnowledgeDialog {
   }
 
   changed(mapSetID: number, zone: string, x: number, y: number, l: number): void {
+    if (!this.inhabitantsEnabled) return;
     if (!sameRoom(this.room, mapSetID, zone, x, y, l)) return;
     // Preserve unsaved edits when another UI/client changes the same room. The
     // latest server state is fetched as soon as this form is saved or cancelled.
@@ -395,6 +516,7 @@ export class RoomKnowledgeDialog {
   }
 
   changedMapSet(mapSetID: number): void {
+    if (!this.inhabitantsEnabled) return;
     if (!this.room || this.room.mapSetID !== mapSetID) return;
     if (this.form) {
       this.pendingRefresh = true;
@@ -410,14 +532,16 @@ export class RoomKnowledgeDialog {
   // existence check then runs on the reload that follows the write.
   topologyRefreshed(roomPresence: KnowledgeRoomPresence, settled: boolean): void {
     const room = this.room;
-    if (!room || !this.dialog) return;
+    if (!room || !this.dialog || !this.inhabitantsEnabled) return;
     this.pendingRoomCheck = roomPresence;
     if (this.writeRequest) {
       this.pendingRefresh = true;
       return;
     }
     if (settled && roomPresence(room) === false) {
-      this.close(false);
+      this.pendingRoomCheck = null;
+      if (this.notes?.isDirty()) this.toNotesOnly();
+      else this.close(false);
       return;
     }
     this.changedMapSet(room.mapSetID);
@@ -425,11 +549,12 @@ export class RoomKnowledgeDialog {
 
   private async load(reset = true, targetPage = 0, force = false): Promise<RoomListLoadResult> {
     const room = this.room;
-    if (!room || !this.dialog) return 'stale';
+    if (!room || !this.dialog || !this.inhabitantsEnabled) return 'stale';
     const roomCheck = this.pendingRoomCheck;
     this.pendingRoomCheck = null;
     if (roomCheck?.(room) === false) {
-      this.close(false);
+      if (this.notes?.isDirty()) this.toNotesOnly();
+      else this.close(false);
       return 'stale';
     }
     const page = reset ? 0 : targetPage;
