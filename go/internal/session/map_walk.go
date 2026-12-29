@@ -99,6 +99,43 @@ type MapWalkAhead struct {
 	Also []MapWalkAheadCell `json:"also,omitempty"`
 }
 
+// mapWalkHazardClearedReason is the pause reason once every hazard the walk
+// paused before has been cleared.
+const mapWalkHazardClearedReason = "paused before a hazard that has since been cleared; continue the route"
+
+// refreshAhead brings the pause before a hazard up to date with a knowledge
+// change of cell c: its text changes, or, its hazard cleared, the cell leaves
+// the pause (and with the last one the pause says the hazard is gone). It
+// reports whether the pause changed. Caller holds mapWalkMu.
+func (job *mapWalkJob) refreshAhead(c mapper.Coord, k mapper.CellKnowledge) bool {
+	if job.ahead == nil {
+		return false
+	}
+	found := false
+	var kept []MapWalkAheadCell
+	for _, cell := range job.ahead.cells() {
+		if (mapper.Coord{Zone: cell.Zone, X: cell.X, Y: cell.Y, L: cell.L}) == c {
+			found = true
+			if k.Hazard == "" {
+				continue
+			}
+			cell.Hazard, cell.Strategy, cell.Author = k.Hazard, k.Strategy, k.Author
+		}
+		kept = append(kept, cell)
+	}
+	if !found {
+		return false
+	}
+	if len(kept) == 0 {
+		job.ahead = nil
+		job.pauseReason = mapWalkHazardClearedReason
+		return true
+	}
+	job.ahead = &MapWalkAhead{MapWalkAheadCell: kept[0], Step: job.ahead.Step, Also: kept[1:]}
+	job.pauseReason = mapWalkHazardPrefix + hazardPlace(kept[0])
+	return true
+}
+
 // cells lists every hazard cell of the pause, first included.
 func (a *MapWalkAhead) cells() []MapWalkAheadCell {
 	return append([]MapWalkAheadCell{a.MapWalkAheadCell}, a.Also...)

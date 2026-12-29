@@ -335,3 +335,34 @@ func TestGotoListsOnlyExactMatchesWhenSeveral(t *testing.T) {
 		t.Fatalf("an ambiguous #goto walked: %q", h.conn.String())
 	}
 }
+
+// While a walk is paused before a hazard, a change of that cell's knowledge
+// updates what the pause says; clearing the hazard drops it, and the walk
+// stays paused for the player to continue.
+func TestPausedHazardFollowsKnowledgeChanges(t *testing.T) {
+	h := newDTGuardHarnessWithRooms(t, knowledgeCorridorRooms())
+	h.annotate(t, 2, 0, storage.AnnotationFields{Hazard: kStr("тролль")})
+	h.anchor(1, 0)
+	h.s.StartMapWalkWith(zc(4), MapWalkOptions{StopBeforeHazard: true})
+	st, _ := h.s.MapWalkSnapshot()
+	if st.State != "paused" || st.Ahead == nil || st.Ahead.Hazard != "тролль" {
+		t.Fatalf("pause = %+v", st)
+	}
+	h.annotate(t, 2, 0, storage.AnnotationFields{Hazard: kStr("два тролля"), Strategy: kStr("ждать ночи")})
+	st, _ = h.s.MapWalkSnapshot()
+	if st.Ahead == nil || st.Ahead.Hazard != "два тролля" || st.Ahead.Strategy != "ждать ночи" {
+		t.Fatalf("after the edit = %+v ahead %+v", st, st.Ahead)
+	}
+	h.annotate(t, 2, 0, storage.AnnotationFields{Hazard: kStr("")})
+	st, active := h.s.MapWalkSnapshot()
+	if !active || st.State != "paused" || st.Ahead != nil || st.Reason != mapWalkHazardClearedReason || !st.CanResume {
+		t.Fatalf("after clearing = %+v", st)
+	}
+	if key, _, _ := MapWalkReasonKey(st.Reason); key == "" || strings.Contains(string(key), "failed") {
+		t.Fatalf("cleared reason key = %q", key)
+	}
+	st = h.s.ResumeMapWalk()
+	if st.State != "running" || h.conn.String() != "s\n" {
+		t.Fatalf("resume = %+v writes %q", st, h.conn.String())
+	}
+}

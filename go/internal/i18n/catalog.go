@@ -203,6 +203,7 @@ const (
 	MapperWalkHazardPaused             Key = "mapper.walk.hazard_paused"
 	MapperWalkHazardAhead              Key = "mapper.walk.hazard_ahead"
 	MapperWalkHazardAheadStrategy      Key = "mapper.walk.hazard_ahead_strategy"
+	MapperWalkHazardCleared            Key = "mapper.walk.hazard_cleared"
 	MapperGotoUsage                    Key = "mapper.goto.usage"
 	MapperGotoNoMapSet                 Key = "mapper.goto.no_map_set"
 	MapperGotoNone                     Key = "mapper.goto.none"
@@ -420,7 +421,8 @@ var catalogs = map[Locale]map[Key]string{
 		MapperWalkDTConditionFailed:        "The safety condition {condition} no longer holds — route stopped before a death trap.",
 		MapperWalkHazardPaused:             "paused before a hazard: {place}",
 		MapperWalkHazardAhead:              "Route paused before a hazard: {place} — {hazard}. Continue the route to walk through it.",
-		MapperWalkHazardAheadStrategy:      "Route paused before a hazard: {place} — {hazard}. Your strategy there: {strategy}. Continue the route to walk through it.",
+		MapperWalkHazardAheadStrategy:      "Route paused before a hazard: {place} — {hazard}. Strategy note there: {strategy}. Continue the route to walk through it.",
+		MapperWalkHazardCleared:            "paused before a hazard that has since been cleared; continue the route",
 		MapperGotoUsage:                    "#goto: usage: #goto {bookmark name}",
 		MapperGotoNoMapSet:                 "#goto: no map set is active for this session.",
 		MapperGotoNone:                     "#goto: no bookmark matches \"{query}\".",
@@ -634,7 +636,8 @@ var catalogs = map[Locale]map[Key]string{
 		MapperWalkDTConditionFailed:        "Условие безопасности {condition} больше не выполняется — маршрут остановлен перед смертельной ловушкой.",
 		MapperWalkHazardPaused:             "остановка перед опасной клеткой: {place}",
 		MapperWalkHazardAhead:              "Маршрут остановлен перед опасной клеткой: {place} — {hazard}. Продолжите маршрут, чтобы пройти через неё.",
-		MapperWalkHazardAheadStrategy:      "Маршрут остановлен перед опасной клеткой: {place} — {hazard}. Ваша стратегия там: {strategy}. Продолжите маршрут, чтобы пройти через неё.",
+		MapperWalkHazardAheadStrategy:      "Маршрут остановлен перед опасной клеткой: {place} — {hazard}. Стратегия там: {strategy}. Продолжите маршрут, чтобы пройти через неё.",
+		MapperWalkHazardCleared:            "остановка перед опасной клеткой, опасность с неё уже снята; продолжите маршрут",
 		MapperGotoUsage:                    "#goto: использование: #goto {имя закладки}",
 		MapperGotoNoMapSet:                 "#goto: для этой сессии не выбран набор карт.",
 		MapperGotoNone:                     "#goto: нет закладки, подходящей под «{query}».",

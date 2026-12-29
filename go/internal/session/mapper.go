@@ -1226,22 +1226,33 @@ func (s *Session) applyDTMark(c mapper.Coord, annoDT bool, cond *mapper.DTCondit
 // Returns false when there is no tracker/index yet.
 func (s *Session) ApplyKnowledge(zone string, x, y, l int, k mapper.CellKnowledge) bool {
 	c := mapper.Coord{Zone: zone, X: x, Y: y, L: l}
+	// mapWalkMu before mapMu (the established order): a walk paused before
+	// this cell gets the new text in the same critical section.
+	s.mapWalkMu.Lock()
 	s.mapMu.Lock()
-	defer s.mapMu.Unlock()
-	if s.mapTracker == nil {
-		return false
+	applied := false
+	if s.mapTracker != nil {
+		if idx := s.mapTracker.Index(); idx != nil {
+			s.dtMarkSeq++
+			s.dtMarks = append(s.dtMarks, dtMarkEntry{seq: s.dtMarkSeq, setID: idx.MapSetID, cell: c, knowledge: true, know: k})
+			if len(s.dtMarks) > maxDTMarkLog {
+				s.dtMarks = append([]dtMarkEntry(nil), s.dtMarks[len(s.dtMarks)-maxDTMarkLog:]...)
+			}
+			idx.SetKnowledge(c, k)
+			applied = true
+		}
 	}
-	idx := s.mapTracker.Index()
-	if idx == nil {
-		return false
+	s.mapMu.Unlock()
+	var st *MapWalkState
+	if applied && s.mapWalk != nil && s.mapWalk.paused && s.mapWalk.ahead != nil && s.mapWalk.refreshAhead(c, k) {
+		next := s.mapWalkStateLocked("")
+		st = &next
 	}
-	s.dtMarkSeq++
-	s.dtMarks = append(s.dtMarks, dtMarkEntry{seq: s.dtMarkSeq, setID: idx.MapSetID, cell: c, knowledge: true, know: k})
-	if len(s.dtMarks) > maxDTMarkLog {
-		s.dtMarks = append([]dtMarkEntry(nil), s.dtMarks[len(s.dtMarks)-maxDTMarkLog:]...)
+	s.mapWalkMu.Unlock()
+	if st != nil {
+		s.broadcastMapWalk(*st)
 	}
-	idx.SetKnowledge(c, k)
-	return true
+	return applied
 }
 
 // ReloadActiveMapSet is the exported hook the web layer calls after changing the
