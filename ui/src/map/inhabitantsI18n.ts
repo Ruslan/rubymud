@@ -26,6 +26,8 @@ const en = {
   notesCellOnly: 'No room is recorded at this cell; the notes belong to the coordinate.',
   notesUnsaved: 'The notes have unsaved changes.', notesSaveClose: 'Save and close', notesDiscard: 'Discard changes', notesKeepEditing: 'Keep editing',
   notesChangedElsewhere: 'Changed elsewhere while you were editing: {fields}. Saving replaces it with your text.',
+  notesSetChanged: 'The active map set changed: this text was written for the previous set and is not saved to the new one. Copy it if you need it, then close.',
+  notesSetRefused: 'Not saved: {error}. Your text is kept; copy it if you need it.',
 } as const;
 
 export type InhabitantsMessageKey = keyof typeof en;
@@ -48,7 +50,9 @@ const ru = {
   notesNothing: 'Для этой клетки пока ничего не записано.', notesUpdated: 'Изменено {when}', notesUpdatedBy: 'Изменено {when}, автор: {author}',
   notesCellOnly: 'На этой клетке нет записанной комнаты; заметки хранятся по координате.',
   notesUnsaved: 'В заметках есть несохранённые изменения.', notesSaveClose: 'Сохранить и закрыть', notesDiscard: 'Не сохранять', notesKeepEditing: 'Продолжить правку',
-  notesChangedElsewhere: 'Пока вы правили, это изменили в другом месте: {fields}. Сохранение заменит это вашим текстом.',
+  notesChangedElsewhere: 'Пока вы правили, в другом месте изменили: {fields}. При сохранении там будет ваш текст.',
+  notesSetChanged: 'Активный набор карт сменился: этот текст писался для прежнего набора и в новый не сохраняется. Скопируйте его, если он нужен, и закройте окно.',
+  notesSetRefused: 'Не сохранено: {error}. Ваш текст остался в окне — скопируйте его, если он нужен.',
 } as const satisfies Catalog;
 
 const catalogs: Readonly<Record<Locale, Catalog>> = { en, ru };

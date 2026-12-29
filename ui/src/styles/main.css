@@ -1595,6 +1595,8 @@ body {
   align-items: flex-start;
   justify-content: flex-end;
   gap: 6px;
+  /* Never taller than the map: a long walk-ahead text scrolls inside its box. */
+  max-height: calc(100% - 16px);
   pointer-events: none;
 }
 .map-pane__dock > * {
@@ -3041,6 +3043,9 @@ body {
 .map-pane__walk-ahead {
   box-sizing: border-box;
   max-width: min(420px, 100%);
+  max-height: min(320px, 100%);
+  min-height: 0;
+  flex: 0 1 auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -3053,11 +3058,29 @@ body {
   line-height: 1.35;
 }
 .map-pane__walk-ahead[hidden] { display: none; }
+/* The text scrolls, the buttons below it stay in view. */
+.map-pane__walk-ahead-text {
+  min-height: 2.7em;
+  flex: 1 1 auto;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.map-pane__walk-ahead-cell + .map-pane__walk-ahead-cell { border-top: 1px solid rgba(176, 122, 34, .45); padding-top: 3px; margin-top: 2px; }
+.map-pane__walk-ahead-announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
 .map-pane__walk-ahead-title { color: #f0b64e; font-weight: 600; }
 .map-pane__walk-ahead-hazard { color: #ffb02e; overflow-wrap: anywhere; }
 .map-pane__walk-ahead-strategy { overflow-wrap: anywhere; white-space: pre-wrap; }
 .map-pane__walk-ahead-place, .map-pane__walk-ahead-hint { color: #9fc4ac; font-size: 11px; }
-.map-pane__walk-ahead-actions { display: flex; gap: 6px; }
+.map-pane__walk-ahead-actions { display: flex; flex: none; gap: 6px; }
 .map-pane__walk-ahead-actions button {
   min-height: 26px;
   padding: 3px 10px;

@@ -32,7 +32,8 @@ export interface BookmarkEntry {
 }
 
 /** The hazard cell a paused map walk stopped before (map_walk walk_ahead). */
-export interface MapWalkAhead {
+/** One hazard cell a paused walk stands before. */
+export interface MapWalkAheadCell {
   zone: string;
   x: number;
   y: number;
@@ -40,8 +41,20 @@ export interface MapWalkAhead {
   hint?: string;
   hazard: string;
   strategy?: string;
-  step: number;
+  // Who wrote the cell's knowledge (an agent, or "" for the player).
+  author?: string;
 }
+
+// What a walk paused before: the first hazard cell of the next hop (top
+// level, as the server sends it) and `also`, the other hazard cells of the
+// same hop — one pipe hop is one command, so all of them are passed at once.
+export interface MapWalkAhead extends MapWalkAheadCell {
+  step: number;
+  also?: MapWalkAheadCell[];
+}
+
+/** The pause reason once every hazard the walk paused before was cleared. */
+export const WALK_HAZARD_CLEARED_CODE = "mapper.walk.hazard_cleared";
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const int = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) ? v : null);
@@ -83,15 +96,33 @@ export function parseBookmarks(data: unknown): BookmarkEntry[] {
   return out;
 }
 
-export function parseWalkAhead(data: unknown): MapWalkAhead | undefined {
+function parseAheadCell(data: unknown): MapWalkAheadCell | undefined {
   if (!data || typeof data !== "object") return undefined;
   const o = data as Record<string, unknown>;
   const x = int(o.x), y = int(o.y), l = int(o.l);
   if (x === null || y === null || l === null || typeof o.zone !== "string") return undefined;
-  const ahead: MapWalkAhead = { zone: o.zone, x, y, l, hazard: str(o.hazard), step: int(o.step) ?? 0 };
-  if (typeof o.hint === "string" && o.hint) ahead.hint = o.hint;
-  if (typeof o.strategy === "string" && o.strategy) ahead.strategy = o.strategy;
+  const cell: MapWalkAheadCell = { zone: o.zone, x, y, l, hazard: str(o.hazard) };
+  if (typeof o.hint === "string" && o.hint) cell.hint = o.hint;
+  if (typeof o.strategy === "string" && o.strategy) cell.strategy = o.strategy;
+  if (typeof o.author === "string" && o.author) cell.author = o.author;
+  return cell;
+}
+
+export function parseWalkAhead(data: unknown): MapWalkAhead | undefined {
+  const first = parseAheadCell(data);
+  if (!first) return undefined;
+  const o = data as Record<string, unknown>;
+  const ahead: MapWalkAhead = { ...first, step: int(o.step) ?? 0 };
+  if (Array.isArray(o.also)) {
+    const also = o.also.map(parseAheadCell).filter((c): c is MapWalkAheadCell => c !== undefined);
+    if (also.length > 0) ahead.also = also;
+  }
   return ahead;
+}
+
+/** Every hazard cell of a pause, the first included. */
+export function aheadCells(ahead: MapWalkAhead): MapWalkAheadCell[] {
+  return [ahead, ...(ahead.also ?? [])];
 }
 
 export function cellKey(c: { x: number; y: number; l: number }): string {

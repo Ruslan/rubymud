@@ -427,6 +427,36 @@ export class RoomKnowledgeDialog {
     return this.room;
   }
 
+  // The pane's active map set is changing away from the open cell's set. The
+  // notes hold their text and neither load nor save until the pane knows
+  // whether the new set is a copy-on-write fork of this one.
+  suspendForMapSet(): void {
+    this.notes?.suspend();
+  }
+
+  // The new active set is a fork of the open cell's set (or the session came
+  // back to it): the dialog follows the cell into it, keeping unsaved text.
+  rebindMapSet(mapSetID: number): void {
+    if (!this.room) return;
+    const moved = this.room.mapSetID !== mapSetID;
+    this.room = { ...this.room, mapSetID };
+    this.notes?.rebindMapSet(mapSetID);
+    if (moved) this.changedMapSet(mapSetID);
+  }
+
+  // The session switched to an unrelated set: unsaved notes stay on screen,
+  // marked as not saveable there (the inhabitants tab, of the old set, goes);
+  // a dialog with nothing unsaved closes.
+  mapSetReplaced(): void {
+    if (!this.room) return;
+    if (this.notes?.isDirty()) {
+      this.notes.markStale();
+      if (this.inhabitantsEnabled) this.toNotesOnly();
+      return;
+    }
+    this.close(false);
+  }
+
   // annotations_changed for a cell: the notes tab of that cell refetches
   // (untouched fields take the new text, edited ones stay).
   notesChanged(mapSetID: number, zone: string, x: number, y: number, l: number): void {

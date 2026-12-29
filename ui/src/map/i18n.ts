@@ -69,7 +69,7 @@ const en = {
   routeThroughConditional: '⚠ goes through a conditional death trap ({conditions}): safe only while that holds',
   // Room knowledge on the map, bookmarks, the route card and the walk paused before a hazard.
   bookmarks: 'Bookmarks', bookmarksSearch: 'Search: name, zone, floor', bookmarksLoading: 'Loading bookmarks…',
-  bookmarksEmpty: "No bookmarks in this map set yet. Add one from a room's cell menu (☆).", bookmarksNoMatch: 'No bookmark matches "{query}".',
+  bookmarksEmpty: "No bookmarks yet. Add one from a room's cell menu (☆).", bookmarksNoMatch: 'No bookmark matches "{query}".',
   bookmarksTruncated: 'Showing the first {count}; refine the search.', bookmarksFailed: 'Could not load bookmarks: {error}',
   bookmarkPlace: '{zone} · floor {level}', bookmarkNoRoom: 'no room (deleted)', bookmarkDeathTrap: 'death trap', bookmarkHazard: '⚠ hazard',
   bookmarkAdd: '☆ Add bookmark', bookmarkAddTitle: 'Add this room to the bookmarks of the map set; the room name is its name until you rename it',
@@ -84,9 +84,13 @@ const en = {
   routeGo: 'Go', routeRefresh: 'Refresh', routeCardClose: 'Close route card', routeNoRoom: 'Nothing is recorded at this cell: a route ends in a room.',
   routeGoDisabled: 'Cannot go: {reason}',
   walkAheadTitle: 'Paused before a hazard — step {step} of {total}', walkAheadPlace: '{room} · {zone} ({x},{y},{l})', walkAheadHazard: '⚠ {hazard}',
-  walkAheadStrategy: 'Your strategy: {strategy}', walkAheadNoStrategy: 'No strategy is recorded for this cell.',
+  walkAheadStrategy: 'Strategy: {strategy}', walkAheadStrategyBy: 'Strategy ({author}): {strategy}',
+  walkAheadTitleMany: 'Paused before {count} hazard cells of one move — step {step} of {total}',
+  walkAheadHintMany: 'Continue walks through all of these cells in one move; Stop ends the route here.',
+  walkAheadClearedTitle: 'Paused before a hazard — step {step} of {total}',
+  walkAheadCleared: 'The hazard ahead has since been cleared. Continue the route, or stop it here.', walkAheadNoStrategy: 'No strategy is recorded for this cell.',
   walkAheadHint: 'Continue walks through this cell; Stop ends the route here.',
-  tipHazard: '⚠ Hazard: {hazard}', tipStrategy: 'Strategy: {strategy}', tipNote: '📝 note', tipBattleLog: '⚔ battle log', tipBookmark: '★ {name}',
+  tipHazard: '⚠ Hazard: {hazard}', tipStrategy: 'Strategy: {strategy}', tipNote: '📝 note', tipBattleLog: '⚔ battle log', tipBookmark: '★ {name}', tipEmptyCell: 'No room · ({x},{y},{l})',
 } as const;
 
 export type MapperMessageKey = keyof typeof en;
@@ -126,7 +130,7 @@ const ru = {
   tipDeathTrapCond: '⚠ смертельная ловушка, если не {condition} · {state}', tipDeathTrapSafeNow: 'сейчас безопасна', tipDeathTrapDeadlyNow: 'сейчас смертельна',
   routeThroughConditional: '⚠ путь идёт через условную ловушку ({conditions}): безопасно, только пока условие выполняется',
   bookmarks: 'Закладки', bookmarksSearch: 'Поиск: имя, зона, этаж', bookmarksLoading: 'Загрузка закладок…',
-  bookmarksEmpty: 'В этом наборе карт ещё нет закладок. Добавьте её из меню комнаты (☆).', bookmarksNoMatch: 'Нет закладок по запросу «{query}».',
+  bookmarksEmpty: 'Пока нет закладок. Добавьте закладку из меню комнаты (☆).', bookmarksNoMatch: 'Нет закладок по запросу «{query}».',
   bookmarksTruncated: 'Показаны первые {count}; уточните поиск.', bookmarksFailed: 'Не удалось загрузить закладки: {error}',
   bookmarkPlace: '{zone} · этаж {level}', bookmarkNoRoom: 'комнаты нет (удалена)', bookmarkDeathTrap: 'смертельная ловушка', bookmarkHazard: '⚠ опасность',
   bookmarkAdd: '☆ В закладки', bookmarkAddTitle: 'Добавить комнату в закладки набора карт; пока вы её не переименуете, её имя — название комнаты',
@@ -141,9 +145,13 @@ const ru = {
   routeGo: 'Идти', routeRefresh: 'Обновить', routeCardClose: 'Закрыть карточку маршрута', routeNoRoom: 'На этой клетке нет записанной комнаты: маршрут ведёт только в комнаты.',
   routeGoDisabled: 'Идти нельзя: {reason}',
   walkAheadTitle: 'Остановка перед опасной клеткой — шаг {step} из {total}', walkAheadPlace: '{room} · {zone} ({x},{y},{l})', walkAheadHazard: '⚠ {hazard}',
-  walkAheadStrategy: 'Ваша стратегия: {strategy}', walkAheadNoStrategy: 'Стратегия для этой клетки не записана.',
+  walkAheadStrategy: 'Стратегия: {strategy}', walkAheadStrategyBy: 'Стратегия (автор: {author}): {strategy}',
+  walkAheadTitleMany: 'Остановка перед опасными клетками ({count} за один ход) — шаг {step} из {total}',
+  walkAheadHintMany: '«Продолжить» проведёт через все эти клетки одним ходом; «Стоп» закончит маршрут здесь.',
+  walkAheadClearedTitle: 'Остановка перед опасной клеткой — шаг {step} из {total}',
+  walkAheadCleared: 'Опасность впереди уже сняли. Продолжите маршрут или остановите его здесь.', walkAheadNoStrategy: 'Стратегия для этой клетки не записана.',
   walkAheadHint: '«Продолжить» проведёт через эту клетку; «Стоп» закончит маршрут здесь.',
-  tipHazard: '⚠ Опасность: {hazard}', tipStrategy: 'Стратегия: {strategy}', tipNote: '📝 заметка', tipBattleLog: '⚔ журнал боёв', tipBookmark: '★ {name}',
+  tipHazard: '⚠ Опасность: {hazard}', tipStrategy: 'Стратегия: {strategy}', tipNote: '📝 заметка', tipBattleLog: '⚔ журнал боёв', tipBookmark: '★ {name}', tipEmptyCell: 'Без комнаты · ({x},{y},{l})',
 } as const satisfies Catalog;
 
 const catalogs: Readonly<Record<Locale, Catalog>> = { en, ru };

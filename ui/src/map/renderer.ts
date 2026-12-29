@@ -340,6 +340,9 @@ export class MapRenderer {
     clientX: number,
     clientY: number,
   ) => void;
+  // The pointer rests on an empty coordinate that carries knowledge (a marker
+  // without a room). Without a handler, or off such a cell, onRoomHover(null).
+  onKnowledgeCellHover?: (cell: ZoneCoord, clientX: number, clientY: number) => void;
   onSelectionChange?: SelectionChange;
   onLevelChange?: (level: number) => void;
 
@@ -1792,6 +1795,13 @@ export class MapRenderer {
         const px = e.clientX - rect.left;
         const py = e.clientY - rect.top;
         const r = this.roomAt(px, py);
+        if (!r && this.onKnowledgeCellHover && this.knowledge.size > 0) {
+          const empty = this.emptyCellAt(px, py);
+          if (empty && this.knowledge.has(this.key(empty))) {
+            this.onKnowledgeCellHover(empty, e.clientX, e.clientY);
+            return;
+          }
+        }
         this.onRoomHover?.(r, e.clientX, e.clientY);
       },
       { signal },

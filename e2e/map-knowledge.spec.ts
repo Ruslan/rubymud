@@ -125,7 +125,7 @@ test("knowledge, a bookmark and its route card: the walk stops before the hazard
   await expect(ahead).toBeVisible();
   await expect(ahead).toContainText("Paused before a hazard — step 2 of 2");
   await expect(ahead).toContainText(`⚠ ${HAZARD}`);
-  await expect(ahead).toContainText(`Your strategy: ${STRATEGY}`);
+  await expect(ahead).toContainText(`Strategy: ${STRATEGY}`);
   await expect.poll(() => liveRoom(page, headers)).toBe("Loop Room 2");
   expect(movesSince(movesBefore)).toEqual(["1->2"]);
   await saveShot(page, "walk-paused-before-hazard.png");
@@ -143,6 +143,25 @@ test("knowledge, a bookmark and its route card: the walk stops before the hazard
   // it without a reload.
   await mcpTool("mud_room_annotate", { session_id: session, zone, x: room5.x, y: room5.y, l: room5.l, note: "A test lantern hangs here", author: "e2e agent" });
   await expect.poll(async () => (await mapProbe(page)).knowledge ?? []).toContain(`${zone}:${room5.x},${room5.y},${room5.l}:info`);
+
+  // 6b. The agent rewrites Loop Room 3's strategy, long, while the walk waits:
+  // the pause follows it with the agent as the author, and on a short window
+  // the text scrolls inside the box while Continue and Stop stay in view.
+  const longStrategy = Array.from({ length: 40 }, (_, i) => `Test step ${i + 1}: keep to the left wall and count the arches.`).join(" ");
+  await mcpTool("mud_room_annotate", { session_id: session, zone, x: room3.x, y: room3.y, l: room3.l, strategy: longStrategy, author: "e2e agent" });
+  await expect(ahead).toContainText("Strategy (e2e agent): Test step 1:");
+  await page.setViewportSize({ width: 1000, height: 420 });
+  const aheadText = ahead.locator(".map-pane__walk-ahead-text");
+  await expect.poll(() => aheadText.evaluate((el) => el.scrollHeight > el.clientHeight + 4)).toBe(true);
+  const stage = await page.locator(".map-pane__stage").boundingBox();
+  for (const name of ["Continue", "Stop"]) {
+    const box = await ahead.getByRole("button", { name, exact: true }).boundingBox();
+    expect(box && stage, `${name} has a box`).toBeTruthy();
+    expect(box!.y).toBeGreaterThanOrEqual(stage!.y);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(Math.min(stage!.y + stage!.height, 420) + 0.5);
+  }
+  await saveShot(page, "walk-paused-long-strategy-short-window.png");
+  await page.setViewportSize({ width: 1440, height: 1000 });
 
   // 7. Continue walks into Loop Room 3.
   const resume = ahead.getByRole("button", { name: "Continue" });

@@ -53,6 +53,7 @@ import { canonicalExits, sameRoomText } from "./exitsNotation";
 import { RoomKnowledgeDialog, type KnowledgeRoom } from "./inhabitants";
 import type { CellKnowledge } from "./knowledgeNotes";
 import {
+  aheadCells,
   cellKey,
   hasNotes,
   parseBookmarks,
@@ -63,6 +64,7 @@ import {
   type MapWalkAhead,
   type RouteCardResponse,
   type ZoneKnowledgeEntry,
+  WALK_HAZARD_CLEARED_CODE,
 } from "./knowledge";
 import { BookmarkList } from "./bookmarks";
 import { RouteCard, tipKnowledgeRows, walkAheadLines, type RouteTarget } from "./routeCard";
@@ -472,6 +474,15 @@ export class MapPaneController {
   private walkAheadText: HTMLElement;
   private walkAheadResume: HTMLButtonElement;
   private walkAheadStop: HTMLButtonElement;
+  private walkAheadAnnounce: HTMLElement;
+  private routeCardOpener: HTMLElement | null = null;
+  private annotationsPending: {
+    mapSetID: number; all: boolean; zones: Set<string>;
+    cells: Map<string, { zone: string; x: number; y: number; l: number }>; since: number;
+  } | null = null;
+  private annotationsTimer: number | null = null;
+  // The pause last announced (job, step, cells, cleared): one announcement per pause.
+  private walkAheadAnnounced = "";
   private i18n: MapperI18n;
 
   constructor(private config: MapPaneConfig) {
@@ -672,8 +683,13 @@ export class MapPaneController {
     // A walk paused before a hazard: what is ahead and how to go on.
     this.walkAheadBox = document.createElement("div");
     this.walkAheadBox.className = "map-pane__walk-ahead";
-    this.walkAheadBox.setAttribute("role", "alert");
+    // Not a live region itself: it re-renders on every map_walk message.
+    // The announcer below speaks once per pause.
+    this.walkAheadBox.setAttribute("role", "group");
     this.walkAheadBox.hidden = true;
+    this.walkAheadAnnounce = document.createElement("div");
+    this.walkAheadAnnounce.className = "map-pane__walk-ahead-announce";
+    this.walkAheadAnnounce.setAttribute("aria-live", "assertive");
     this.walkAheadText = document.createElement("div");
     this.walkAheadText.className = "map-pane__walk-ahead-text";
     const aheadActions = document.createElement("div");
@@ -691,6 +707,7 @@ export class MapPaneController {
     aheadActions.append(this.walkAheadResume, this.walkAheadStop);
     this.walkAheadBox.append(this.walkAheadText, aheadActions);
     this.bottomDock.appendChild(this.walkAheadBox);
+    stage.appendChild(this.walkAheadAnnounce);
     this.bottomDock.appendChild(this.statusLine);
     stage.appendChild(this.bottomDock);
 
@@ -807,6 +824,7 @@ export class MapPaneController {
         clientY,
       );
     this.renderer.onRoomHover = (room, cx, cy) => this.showTip(room, cx, cy);
+    this.renderer.onKnowledgeCellHover = (cell, cx, cy) => this.showCellTip(cell, cx, cy);
     this.renderer.onSelectionChange = (coords) => this.setSelection(coords);
     this.renderer.onLevelChange = () => {
       this.closeZoneDialog();
@@ -863,7 +881,7 @@ export class MapPaneController {
     this.closeSearchPopover(false);
     this.closeManagerPopover(false);
     this.closeBookmarksPopover(false);
-    this.closeRouteCard();
+    this.closeRouteCard(false);
     this.closeZoneDialog(false);
     this.closeReconciliationDialog(false);
     this.dismissStatus();
@@ -927,10 +945,13 @@ export class MapPaneController {
     this.closeSearchPopover(false);
     this.closeManagerPopover(false);
     this.closeBookmarksPopover(false);
-    this.closeRouteCard();
+    this.closeRouteCard(false);
     this.closeZoneDialog(false);
     this.closeReconciliationDialog(false);
     this.knowledgeDialog.dispose();
+    if (this.annotationsTimer != null) window.clearTimeout(this.annotationsTimer);
+    this.annotationsTimer = null;
+    this.annotationsPending = null;
     this.keyboardListeners.abort();
     this.renderer.destroy();
   }
@@ -969,6 +990,9 @@ export class MapPaneController {
     // coordinate-bound Knowledge dialog closes only when a settled refresh shows
     // its room gone; otherwise it defers so an unsaved form or save survives.
     this.knowledgeDialog.topologyRefreshed(this.knowledgeRoomPresence, settled);
+    // The route from here may run differently over the changed rooms (a new
+    // exit, a removed room, a door): an open route card asks again.
+    if (settled && this.routeCard) void this.loadRouteCard(this.routeCard);
   }
 
   // Whether the Knowledge dialog's room is on the map, judged from the zone cache
@@ -1034,8 +1058,8 @@ export class MapPaneController {
     this.closeSearchPopover(false);
     this.closeManagerPopover(false);
     this.closeBookmarksPopover(false);
-    this.closeRouteCard();
-    this.knowledgeDialog.close(false);
+    this.closeRouteCard(false);
+    this.knowledgeDialog.closeForView();
     this.zoneKnowledge = new Map();
     this.renderer.clear();
     this.refreshNewExit();
@@ -1093,9 +1117,9 @@ export class MapPaneController {
       this.closeSearchPopover(false);
       this.closeManagerPopover(false);
       this.closeReconciliationDialog(false);
-      this.knowledgeDialog.close(false);
+      this.followKnowledgeDialog(id);
       this.closeBookmarksPopover(false);
-      this.closeRouteCard();
+      this.closeRouteCard(false);
       this.knowledgeCache.clear();
     }
     const preserveSelection = opts.preserveView === true &&
@@ -1706,6 +1730,8 @@ export class MapPaneController {
   ): Promise<void> {
     if (mapSetID == null) return;
     this.mapSetID = mapSetID; // COW reply is authoritative before any zone fetch.
+    // The write forked the set: an open Knowledge dialog follows its cell.
+    if (this.knowledgeDialog.openRoom()) this.knowledgeDialog.rebindMapSet(mapSetID);
     this.zoneCache.clear();
     const destination = sourceEmpties && this.currentZone === source ? target : this.currentZone;
     await this.loadMapSet({
@@ -2071,27 +2097,58 @@ export class MapPaneController {
 
   // A walk paused before a hazard: the cell ahead, its hazard and the
   // player's strategy there, with the walk's own Continue and Stop.
+  // A walk paused before a hazard: every hazard cell of the next move, or —
+  // when they were cleared meanwhile (ahead gone, still paused) — that the way
+  // is clear, with Continue and Stop either way.
   private renderWalkAhead(next: MapWalkState): void {
-    const ahead = next.active && next.state === "paused" ? next.ahead : undefined;
-    this.walkAheadBox.hidden = !ahead;
-    if (!ahead) {
+    const paused = next.active && next.state === "paused";
+    const ahead = paused ? next.ahead : undefined;
+    const cleared = paused && !ahead && next.reason_code === WALK_HAZARD_CLEARED_CODE;
+    this.walkAheadBox.hidden = !ahead && !cleared;
+    this.walkAheadBox.classList.toggle("is-cleared", cleared);
+    if (!ahead && !cleared) {
       this.walkAheadText.replaceChildren();
+      this.walkAheadAnnounced = "";
+      this.walkAheadAnnounce.textContent = "";
       return;
     }
-    const lines = walkAheadLines(ahead, next.total, this.i18n);
+    const spoken: string[] = [];
     const row = (text: string, cls: string): HTMLElement => {
       const div = document.createElement("div");
       div.className = cls;
       div.textContent = text;
+      spoken.push(text);
       return div;
     };
-    this.walkAheadText.replaceChildren(
-      row(lines.title, "map-pane__walk-ahead-title"),
-      row(lines.place, "map-pane__walk-ahead-place"),
-      row(lines.hazard, "map-pane__walk-ahead-hazard"),
-      row(lines.strategy, "map-pane__walk-ahead-strategy"),
-      row(lines.hint, "map-pane__walk-ahead-hint"),
-    );
+    let key: string;
+    if (ahead) {
+      const lines = walkAheadLines(ahead, next.total, this.i18n);
+      this.walkAheadText.replaceChildren(
+        row(lines.title, "map-pane__walk-ahead-title"),
+        ...lines.cells.map((cell) => {
+          const box = document.createElement("div");
+          box.className = "map-pane__walk-ahead-cell";
+          box.append(
+            row(cell.place, "map-pane__walk-ahead-place"),
+            row(cell.hazard, "map-pane__walk-ahead-hazard"),
+            row(cell.strategy, "map-pane__walk-ahead-strategy"),
+          );
+          return box;
+        }),
+        row(lines.hint, "map-pane__walk-ahead-hint"),
+      );
+      key = `${next.job_id ?? ""}:${ahead.step}:${aheadCells(ahead).map((c) => `${c.zone}/${cellKey(c)}`).join(";")}`;
+    } else {
+      this.walkAheadText.replaceChildren(
+        row(this.i18n.t('walkAheadClearedTitle', { step: Math.min(next.current + 1, next.total), total: next.total }), "map-pane__walk-ahead-title"),
+        row(this.i18n.t('walkAheadCleared'), "map-pane__walk-ahead-hint"),
+      );
+      key = `${next.job_id ?? ""}:${next.current}:cleared`;
+    }
+    if (key !== this.walkAheadAnnounced) {
+      this.walkAheadAnnounced = key;
+      this.walkAheadAnnounce.textContent = spoken.join(" ");
+    }
     this.walkAheadResume.disabled = !next.can_resume;
     this.walkAheadStop.disabled = next.state === "stopping";
   }
@@ -2917,6 +2974,14 @@ export class MapPaneController {
   // set (this tab, another tab, or the agent through MCP). The zone's marks
   // and knowledge refetch; an open notes tab of that cell, the bookmark list
   // and the route card refresh in place.
+  // annotations_changed arrives once per written cell, so an agent annotating a
+  // zone sends dozens in a burst. Caches drop at once (a zone shown meanwhile
+  // fetches fresh); the refetches — the shown zone's marks, the open notes,
+  // the bookmark list, the route card — run once, ANNOTATIONS_DEBOUNCE_MS
+  // after the burst (at most ANNOTATIONS_MAX_WAIT_MS after its first event).
+  static readonly ANNOTATIONS_DEBOUNCE_MS = 200;
+  static readonly ANNOTATIONS_MAX_WAIT_MS = 1000;
+
   onAnnotationsChanged(mapSetID: number, zone: string, cell?: { x: number; y: number; l: number }): void {
     if (mapSetID !== this.mapSetID) return;
     if (zone) {
@@ -2926,11 +2991,30 @@ export class MapPaneController {
       this.deathTrapCache.clear();
       this.knowledgeCache.clear();
     }
-    if (!zone || zone === this.currentZone) {
+    let pending = this.annotationsPending;
+    if (!pending || pending.mapSetID !== mapSetID) {
+      pending = { mapSetID, all: false, zones: new Set(), cells: new Map(), since: Date.now() };
+      this.annotationsPending = pending;
+    }
+    if (zone) pending.zones.add(zone);
+    else pending.all = true;
+    if (zone && cell) pending.cells.set(`${zone}\0${cellKey(cell)}`, { zone, ...cell });
+    if (this.annotationsTimer != null) window.clearTimeout(this.annotationsTimer);
+    const waited = Date.now() - pending.since;
+    const delay = Math.max(0, Math.min(MapPaneController.ANNOTATIONS_DEBOUNCE_MS, MapPaneController.ANNOTATIONS_MAX_WAIT_MS - waited));
+    this.annotationsTimer = window.setTimeout(() => this.flushAnnotations(), delay);
+  }
+
+  private flushAnnotations(): void {
+    this.annotationsTimer = null;
+    const pending = this.annotationsPending;
+    this.annotationsPending = null;
+    if (!pending || this.disposed || pending.mapSetID !== this.mapSetID) return;
+    if (pending.all || pending.zones.has(this.currentZone)) {
       void this.loadDeathTraps(this.currentZone, this.mapSetID);
       void this.loadKnowledge(this.currentZone, this.mapSetID);
     }
-    if (zone && cell) this.knowledgeDialog.notesChanged(mapSetID, zone, cell.x, cell.y, cell.l);
+    for (const c of pending.cells.values()) this.knowledgeDialog.notesChanged(pending.mapSetID, c.zone, c.x, c.y, c.l);
     void this.bookmarkList?.refresh();
     if (this.routeCard) void this.loadRouteCard(this.routeCard);
   }
@@ -2980,6 +3064,46 @@ export class MapPaneController {
     if (hasNotes(entry) || entry.favorite) list.push(entry);
     this.knowledgeCache.set(zone, list);
     if (zone === this.currentZone) this.showKnowledge(list);
+  }
+
+  // The active set changes to `id` while the Knowledge dialog may be open on a
+  // cell of another set. Unsaved text must neither vanish nor land in the
+  // wrong set: the notes hold still while the pane asks the server whether
+  // `id` is a copy-on-write fork of the dialog's set — then the dialog
+  // follows its cell there; otherwise unsaved text stays, marked unsaveable,
+  // and a clean dialog closes. (The server also refuses, 409, a save whose
+  // map_set_id is not the session's active set.)
+  private followKnowledgeDialog(id: number | null): void {
+    const open = this.knowledgeDialog.openRoom();
+    if (!open) return;
+    const from = open.mapSetID;
+    if (id === from) {
+      this.knowledgeDialog.rebindMapSet(id);
+      return;
+    }
+    if (id == null) {
+      this.knowledgeDialog.mapSetReplaced();
+      return;
+    }
+    this.knowledgeDialog.suspendForMapSet();
+    void (async () => {
+      let fork = false;
+      try {
+        const res = await fetchWithToken("/api/map-sets");
+        if (res.ok) {
+          const sets: unknown = await res.json();
+          fork = Array.isArray(sets) && sets.some((set) =>
+            !!set && typeof set === "object" &&
+            (set as { id?: unknown }).id === id && (set as { forked_from_id?: unknown }).forked_from_id === from);
+        }
+      } catch {
+        // Unknown: treat as a switch; the text stays on screen either way.
+      }
+      const still = this.knowledgeDialog.openRoom();
+      if (this.disposed || !still || still.mapSetID !== from || this.mapSetID !== id) return;
+      if (fork) this.knowledgeDialog.rebindMapSet(id);
+      else this.knowledgeDialog.mapSetReplaced();
+    })();
   }
 
   // «Знания…»: the Knowledge dialog of a cell; an empty coordinate gets the
@@ -3064,7 +3188,8 @@ export class MapPaneController {
       const res = await fetchWithToken(`/api/sessions/${this.config.sessionID}/map-bookmark`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ zone: cell.z, x: cell.x, y: cell.y, l: cell.l, ...body }),
+        // The server refuses (409) when its active set is no longer the one shown.
+        body: JSON.stringify({ zone: cell.z, x: cell.x, y: cell.y, l: cell.l, ...body, ...(mapSetID != null ? { map_set_id: mapSetID } : {}) }),
       });
       if (!res.ok) throw new Error(await failedResponseMessage(res));
       const data = await res.json() as CellKnowledge & { ok?: boolean; map_set_id?: number };
@@ -3126,7 +3251,7 @@ export class MapPaneController {
   private async openBookmark(entry: BookmarkEntry): Promise<void> {
     this.closeBookmarksPopover(false);
     await this.showCell({ zone: entry.zone, x: entry.x, y: entry.y, l: entry.l });
-    this.openRouteCard({ zone: entry.zone, x: entry.x, y: entry.y, l: entry.l, name: entry.name || entry.room_name || this.i18n.t('cell') });
+    this.openRouteCard({ zone: entry.zone, x: entry.x, y: entry.y, l: entry.l, name: entry.name || entry.room_name || this.i18n.t('cell') }, this.bookmarksButton);
   }
 
   // Show a cell: its zone, its floor, centred on it, with a ring round it.
@@ -3145,8 +3270,12 @@ export class MapPaneController {
 
   // --- route card --------------------------------------------------------
 
-  private openRouteCard(target: RouteTarget): void {
-    this.closeRouteCard();
+  // opener takes the focus back when the card closes (the canvas cannot hold
+  // it: a card from the cell menu returns it to the map's manager button, as
+  // the Knowledge dialog does).
+  private openRouteCard(target: RouteTarget, opener: HTMLElement = this.managerButton): void {
+    this.closeRouteCard(false);
+    this.routeCardOpener = opener;
     const card = new RouteCard(this.i18n, target, {
       onGo: (stop) => void this.goFromRouteCard(card, stop),
       onRefresh: () => void this.loadRouteCard(card),
@@ -3160,10 +3289,17 @@ export class MapPaneController {
     void this.loadRouteCard(card);
   }
 
-  private closeRouteCard(): void {
+  private closeRouteCard(returnFocus = true): void {
     if (!this.routeCard) return;
     this.routeCardRequest.begin();
+    // Give the focus back only when it was in the card: a card closed by a
+    // zone switch or a started walk leaves the focus where the player put it.
+    const active = document.activeElement;
+    const hadFocus = active === null || active === document.body || this.routeCard.element.contains(active);
     this.routeCard.element.remove();
+    const opener = this.routeCardOpener;
+    this.routeCardOpener = null;
+    if (returnFocus && hadFocus && opener?.isConnected) opener.focus();
     this.routeCard = null;
     this.routeCardPositionKey = "";
     this.renderer.setFocusCell(null);
@@ -3205,8 +3341,17 @@ export class MapPaneController {
   }
 
   private async goFromRouteCard(card: RouteCard, stopBeforeHazard: boolean): Promise<void> {
+    // One start at a time: a second click while the first is in flight would
+    // start the walk twice.
+    if (card.isStarting()) return;
+    card.setStarting(true);
     const t = card.target;
-    const started = await this.routeToCell({ z: t.zone, x: t.x, y: t.y, l: t.l }, { h: t.name }, "send", { stopBeforeHazard });
+    let started = false;
+    try {
+      started = await this.routeToCell({ z: t.zone, x: t.x, y: t.y, l: t.l }, { h: t.name }, "send", { stopBeforeHazard });
+    } finally {
+      card.setStarting(false);
+    }
     if (started && this.routeCard === card) this.closeRouteCard();
   }
 
@@ -5076,6 +5221,25 @@ export class MapPaneController {
           action: this.i18n.plural('seamAction', room.se.length),
         }))}</div>`,
       );
+    this.tip.innerHTML = parts.join("");
+  }
+
+  // The tip of an empty coordinate with knowledge: its place and the short
+  // knowledge rows (the same as a room's).
+  private showCellTip(cell: { x: number; y: number; l: number }, clientX: number, clientY: number): void {
+    const known = this.knowledgeAt(cell);
+    if (!known) {
+      this.tip.style.opacity = "0";
+      return;
+    }
+    const rect = this.root.getBoundingClientRect();
+    this.tip.style.left = `${clientX - rect.left}px`;
+    this.tip.style.top = `${clientY - rect.top}px`;
+    this.tip.style.opacity = "1";
+    const parts = [`<div class="map-tip__name">${esc(this.i18n.t('tipEmptyCell', { x: cell.x, y: cell.y, l: cell.l }))}</div>`];
+    for (const row of tipKnowledgeRows(known, this.i18n.t('cell'), this.i18n)) {
+      parts.push(`<div class="map-tip__row ${row.cls}">${esc(row.text)}</div>`);
+    }
     this.tip.innerHTML = parts.join("");
   }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { createMapperI18n } from "./i18n";
-import { routeCardModel } from "./knowledge";
+import { parseWalkAhead, routeCardModel } from "./knowledge";
 import { RouteCard, tipKnowledgeRows, walkAheadLines } from "./routeCard";
 
 // Invented test location (see knowledge.test.ts).
@@ -61,6 +61,26 @@ describe("route card", () => {
     c.element.remove();
   });
 
+  // A walk start in flight: «Go» is off until it settles, and a refresh of the
+  // card meanwhile does not turn it back on.
+  it("keeps «Go» disabled while the start is in flight", () => {
+    const { c, handlers, go } = card();
+    c.showModel(routeCardModel(reachable));
+    c.setStarting(true);
+    expect(go.disabled).toBe(true);
+    expect(go.getAttribute("aria-busy")).toBe("true");
+    go.click();
+    c.showModel(routeCardModel(reachable));
+    expect(go.disabled).toBe(true);
+    go.click();
+    expect(handlers.onGo).not.toHaveBeenCalled();
+    c.setStarting(false);
+    expect(go.disabled).toBe(false);
+    go.click();
+    expect(handlers.onGo).toHaveBeenCalledTimes(1);
+    c.element.remove();
+  });
+
   it("says when nothing is recorded on the way and leaves the stop unchecked", () => {
     const { c, stop } = card();
     c.showModel(routeCardModel({ ...reachable, warnings: [] }));
@@ -110,14 +130,41 @@ describe("walk paused before a hazard and the hover tip", () => {
     const lines = walkAheadLines({ zone: "Лощина проб", x: 0, y: 1, l: 0, hint: "Колодец с синей крышкой", hazard: "слизни-тестировщики", strategy: "перейти колодец бегом", step: 2 }, 3, ru);
     expect(lines).toEqual({
       title: "Остановка перед опасной клеткой — шаг 2 из 3",
-      place: "Колодец с синей крышкой · Лощина проб (0,1,0)",
-      hazard: "⚠ слизни-тестировщики",
-      strategy: "Ваша стратегия: перейти колодец бегом",
+      cells: [{
+        place: "Колодец с синей крышкой · Лощина проб (0,1,0)",
+        hazard: "⚠ слизни-тестировщики",
+        strategy: "Стратегия: перейти колодец бегом",
+      }],
       hint: "«Продолжить» проведёт через эту клетку; «Стоп» закончит маршрут здесь.",
     });
     const en = createMapperI18n("en");
-    expect(walkAheadLines({ zone: "Лощина проб", x: 0, y: 1, l: 0, hazard: "слизни", step: 2 }, 3, en).strategy)
+    expect(walkAheadLines({ zone: "Лощина проб", x: 0, y: 1, l: 0, hazard: "слизни", step: 2 }, 3, en).cells[0]!.strategy)
       .toBe("No strategy is recorded for this cell.");
+  });
+
+  // One pipe hop crosses several hazard cells: the box lists them all, and a
+  // strategy an agent wrote names its author (the player's own has none).
+  it("lists every hazard cell of one hop, with the strategy's author", () => {
+    const en = createMapperI18n("en");
+    const ahead = parseWalkAhead({
+      zone: "Лощина проб", x: 0, y: 1, l: 0, hint: "Колодец с синей крышкой", hazard: "слизни", strategy: "бегом", author: "агент-проб", step: 2,
+      also: [
+        { zone: "Лощина проб", x: 0, y: 2, l: 0, hazard: "сквозняк", strategy: "держаться стены" },
+        { zone: 7 },
+        null,
+      ],
+    })!;
+    expect(ahead.also).toHaveLength(1);
+    const lines = walkAheadLines(ahead, 4, en);
+    expect(lines.title).toBe("Paused before 2 hazard cells of one move — step 2 of 4");
+    expect(lines.cells.map((c) => c.strategy)).toEqual([
+      "Strategy (агент-проб): бегом",
+      "Strategy: держаться стены",
+    ]);
+    expect(lines.cells[1]!.place).toBe("cell · Лощина проб (0,2,0)");
+    expect(lines.hint).toContain("all of these cells in one move");
+    const ru = createMapperI18n("ru");
+    expect(walkAheadLines(ahead, 4, ru).cells[0]!.strategy).toBe("Стратегия (автор: агент-проб): бегом");
   });
 
   it("gives the tip short rows: hazard, strategy, note flags, bookmark", () => {

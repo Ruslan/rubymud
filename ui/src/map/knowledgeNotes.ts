@@ -60,6 +60,16 @@ async function responseError(res: Response): Promise<string> {
   return text || `HTTP ${res.status}`;
 }
 
+// A textarea's value is in the browser's form: CR LF and lone CR become LF.
+// Server text is compared in that form, so an untouched field never looks
+// edited (and is never sent back) just because the agent wrote "\r\n".
+export function normalizeText(value: string): string {
+  return value.replace(/\r\n?/g, "\n");
+}
+
+// The hazard is short: one row, growing to a few when its text has lines.
+const HAZARD_MAX_ROWS = 4;
+
 export function formatUpdatedAt(value: string, locale: string): string {
   const at = new Date(value);
   if (Number.isNaN(at.getTime())) return value;
@@ -74,11 +84,19 @@ export function formatUpdatedAt(value: string, locale: string): string {
 // agent refreshes only the fields the player has not touched.
 export class CellNotesPanel {
   readonly element: HTMLElement;
-  private readonly controls = {} as Record<NotesField, HTMLInputElement | HTMLTextAreaElement>;
+  private readonly controls = {} as Record<NotesField, HTMLTextAreaElement>;
   private readonly labels = {} as Record<NotesField, HTMLLabelElement>;
   private base: Record<NotesField, string> = { hazard: "", strategy: "", note: "", battle_log: "" };
   private author = "";
   private loaded = false;
+  // The map set the text was typed for: a copy-on-write fork of it rebinds
+  // (rebindMapSet), a switch to another set makes the text stale — kept on
+  // screen, never saved or overwritten by the other set's cell.
+  private mapSetID: number;
+  // "pending": the session's set changed and the pane is checking whether
+  // the new one is a fork of this one (no load, no save meanwhile); "stale":
+  // it is not — the text stays on screen and is never saved.
+  private setState: "bound" | "pending" | "stale" = "bound";
   private readonly meta: HTMLElement;
   private readonly cellOnly: HTMLElement;
   private readonly message: HTMLElement;
@@ -95,6 +113,7 @@ export class CellNotesPanel {
     readonly cell: NotesCell,
     private readonly hooks: NotesHooks,
   ) {
+    this.mapSetID = cell.mapSetID;
     const form = document.createElement("form");
     form.className = "map-knowledge-notes";
     form.noValidate = true;
@@ -110,9 +129,11 @@ export class CellNotesPanel {
     this.copy(this.cellOnly, 'notesCellOnly');
     form.append(this.meta, this.cellOnly);
     for (const field of NOTES_FIELDS) {
-      const control = field === "hazard" ? document.createElement("input") : document.createElement("textarea");
-      if (control instanceof HTMLInputElement) {
-        control.type = "text";
+      // Every field is a textarea, the hazard a one-row one: an <input>
+      // would drop the line breaks of a hazard the agent wrote.
+      const control = document.createElement("textarea");
+      if (field === "hazard") {
+        control.rows = 1;
         control.dataset.i18nPlaceholder = 'hazardPlaceholder';
         control.placeholder = this.i18n().t('hazardPlaceholder');
       } else {
@@ -122,7 +143,10 @@ export class CellNotesPanel {
       control.className = `map-knowledge-notes__field map-knowledge-notes__${field}`;
       control.maxLength = NOTES_TEXT_LIMIT;
       control.disabled = true;
-      control.addEventListener("input", () => this.refreshDirty());
+      control.addEventListener("input", () => {
+        if (field === "hazard") this.fitHazard();
+        this.refreshDirty();
+      });
       control.addEventListener("keydown", (event: Event) => {
         const key = event as KeyboardEvent;
         if (key.key === "Enter" && (key.ctrlKey || key.metaKey)) {
@@ -200,6 +224,51 @@ export class CellNotesPanel {
     this.controls.hazard.placeholder = this.i18n().t('hazardPlaceholder');
   }
 
+  private fitHazard(): void {
+    const control = this.controls.hazard;
+    control.rows = Math.min(HAZARD_MAX_ROWS, control.value.split("\n").length);
+  }
+
+  /** The map set this text is bound to. */
+  boundMapSetID(): number { return this.mapSetID; }
+
+  isStale(): boolean { return this.setState === "stale"; }
+
+  // The session's active set is changing: hold loads and saves until the pane
+  // says whether the new set is a fork of this one.
+  suspend(): void {
+    if (this.setState !== "bound") return;
+    this.setState = "pending";
+    this.loadGeneration++;
+    this.loadRequest?.abort();
+    this.refreshDirty();
+  }
+
+  // The set was forked (copy-on-write), or the session came back to it: the
+  // same cells live on under `id`, so the text follows them, and a refetch
+  // merges what the fork holds (untouched fields only).
+  rebindMapSet(id: number): void {
+    const wasBound = this.setState === "bound" && this.mapSetID === id;
+    this.mapSetID = id;
+    this.setState = "bound";
+    const key = this.message.dataset.i18nKey;
+    if (key === 'notesSetChanged' || key === 'notesSetRefused') this.setMessageKey(null);
+    this.refreshDirty();
+    if (!wasBound) void this.load();
+  }
+
+  // The session switched to another map set while this text was open: keep it
+  // on screen (the player may copy it), but never load the other set's cell
+  // into it nor save it there.
+  markStale(): void {
+    if (this.setState === "stale") return;
+    this.setState = "stale";
+    this.loadGeneration++;
+    this.loadRequest?.abort();
+    this.setMessageKey('notesSetChanged', {}, true);
+    this.refreshDirty();
+  }
+
   dirtyFields(): NotesField[] {
     return NOTES_FIELDS.filter((f) => this.loaded && this.controls[f].value !== this.base[f]);
   }
@@ -235,7 +304,7 @@ export class CellNotesPanel {
   }
 
   async load(): Promise<void> {
-    if (this.disposed) return;
+    if (this.disposed || this.setState !== "bound") return;
     if (this.sessionID == null) {
       this.setMessageKey('notesLoadFailed', { error: "?" }, true);
       return;
@@ -251,6 +320,11 @@ export class CellNotesPanel {
       if (!res.ok) throw new Error(await responseError(res));
       const data = await res.json() as CellKnowledge;
       if (this.disposed || generation !== this.loadGeneration) return;
+      if (typeof data.map_set_id === "number" && data.map_set_id !== this.mapSetID) {
+        // The session's set changed under the request: not this text's cell.
+        this.markStale();
+        return;
+      }
       const elsewhere = this.applyServer(data, []);
       if (elsewhere.length > 0) {
         this.setMessageKey('notesChangedElsewhere', { fields: elsewhere.map((f) => this.i18n().t(LABELS[f])).join(", ") });
@@ -276,16 +350,24 @@ export class CellNotesPanel {
   private applyServer(data: CellKnowledge, sent: readonly NotesField[]): NotesField[] {
     const elsewhere: NotesField[] = [];
     for (const f of NOTES_FIELDS) {
-      const server = typeof data[f] === "string" ? data[f] as string : "";
+      const server = normalizeText(typeof data[f] === "string" ? data[f] as string : "");
       const control = this.controls[f];
       if (!sent.includes(f)) {
         const dirty = this.loaded && control.value !== this.base[f];
-        if (!dirty) control.value = server;
-        else if (server !== this.base[f] && server !== control.value) elsewhere.push(f);
+        if (!dirty) {
+          control.value = server;
+          // The base is what the control holds, in the browser's form.
+          this.base[f] = control.value;
+        } else {
+          if (server !== this.base[f] && server !== control.value) elsewhere.push(f);
+          this.base[f] = server;
+        }
+      } else {
+        this.base[f] = server;
       }
-      this.base[f] = server;
       control.disabled = false;
     }
+    this.fitHazard();
     this.loaded = true;
     this.author = data.author ?? "";
     this.renderMeta(data);
@@ -304,7 +386,7 @@ export class CellNotesPanel {
   private refreshDirty(): void {
     const dirty = new Set(this.dirtyFields());
     for (const f of NOTES_FIELDS) this.labels[f].classList.toggle("is-dirty", dirty.has(f));
-    this.saveButton.disabled = dirty.size === 0 || this.saveRequest !== null;
+    this.saveButton.disabled = dirty.size === 0 || this.saveRequest !== null || this.setState !== "bound";
     if (dirty.size === 0) this.guard.hidden = true;
   }
 
@@ -319,10 +401,21 @@ export class CellNotesPanel {
     if (this.saveRequest) return false;
     const fields = this.dirtyFields();
     if (fields.length === 0) return true;
-    const body: Record<string, unknown> = { zone: this.cell.zone, x: this.cell.x, y: this.cell.y, l: this.cell.l };
+    if (this.setState === "pending") return false;
+    if (this.setState === "stale") {
+      this.setMessageKey('notesSetChanged', {}, true);
+      return false;
+    }
+    const body: Record<string, unknown> = {
+      zone: this.cell.zone, x: this.cell.x, y: this.cell.y, l: this.cell.l,
+      // The server refuses (409) when its active set is no longer this one.
+      map_set_id: this.mapSetID,
+    };
     for (const f of fields) body[f] = this.controls[f].value;
-    // A note the agent wrote and the player now edits is no longer the agent's.
-    if (this.author) body.author = "";
+    // The author names who wrote the cell's text. Only a save that rewrites
+    // all of it (every field that has text) makes it the player's; editing
+    // the note under the agent's hazard leaves the agent the author.
+    if (this.author && NOTES_FIELDS.every((f) => this.base[f] === "" || fields.includes(f))) body.author = "";
     const controller = new AbortController();
     this.saveRequest = controller;
     this.refreshDirty();
@@ -334,6 +427,14 @@ export class CellNotesPanel {
         body: JSON.stringify(body),
         signal: controller.signal,
       });
+      if (res.status === 409) {
+        const reason = await responseError(res);
+        if (this.disposed) return false;
+        this.saveRequest = null;
+        this.markStale();
+        this.setMessageKey('notesSetRefused', { error: reason }, true);
+        return false;
+      }
       if (!res.ok) throw new Error(await responseError(res));
       const data = await res.json() as CellKnowledge;
       if (this.disposed) return false;

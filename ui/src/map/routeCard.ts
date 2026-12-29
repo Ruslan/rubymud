@@ -1,5 +1,5 @@
 import type { MapperI18n } from "./i18n";
-import { clipText, type MapWalkAhead, type RouteCardModel, type RouteWarning } from "./knowledge";
+import { aheadCells, clipText, type MapWalkAhead, type RouteCardModel, type RouteWarning } from "./knowledge";
 
 export interface RouteTarget {
   zone: string;
@@ -33,6 +33,8 @@ export class RouteCard {
   // a hazard) across refreshes of the same card.
   private stopTouched = false;
   private ready = false;
+  // A walk start is in flight: «Go» stays disabled until it settles.
+  private starting = false;
 
   constructor(private i18n: MapperI18n, readonly target: RouteTarget, private handlers: RouteCardHandlers) {
     const card = document.createElement("section");
@@ -83,7 +85,7 @@ export class RouteCard {
     this.goButton.textContent = i18n.t('routeGo');
     this.goButton.disabled = true;
     this.goButton.addEventListener("click", () => {
-      if (!this.ready || this.goButton.disabled) return;
+      if (!this.ready || this.starting || this.goButton.disabled) return;
       this.handlers.onGo(this.stopBox.checked);
     });
     const refresh = document.createElement("button");
@@ -173,8 +175,17 @@ export class RouteCard {
     this.setBlocked(null);
     if (!this.stopTouched) this.stopBox.checked = model.hazards > 0;
     this.ready = true;
-    this.goButton.disabled = false;
+    this.goButton.disabled = this.starting;
   }
+
+  /** The walk start this card asked for is in flight (true) or settled. */
+  setStarting(starting: boolean): void {
+    this.starting = starting;
+    this.goButton.disabled = starting || !this.ready;
+    this.goButton.setAttribute("aria-busy", starting ? "true" : "false");
+  }
+
+  isStarting(): boolean { return this.starting; }
 
   private warningItem(w: RouteWarning): HTMLLIElement {
     const li = document.createElement("li");
@@ -220,13 +231,25 @@ export class RouteCard {
 
 // The box a walk paused before a hazard shows: where, what, the player's
 // strategy there, and how to go on (the walk's own Continue / Stop).
-export function walkAheadLines(ahead: MapWalkAhead, total: number, i18n: MapperI18n): { title: string; place: string; hazard: string; strategy: string; hint: string } {
+export interface WalkAheadCellLines { place: string; hazard: string; strategy: string }
+
+// The pause box's text: a title, then every hazard cell of the hop (one pipe
+// hop may cross several), each with its place, hazard and strategy — the
+// strategy with its author when an agent wrote it — and how to go on.
+export function walkAheadLines(ahead: MapWalkAhead, total: number, i18n: MapperI18n): { title: string; cells: WalkAheadCellLines[]; hint: string } {
+  const cells = aheadCells(ahead);
   return {
-    title: i18n.t('walkAheadTitle', { step: ahead.step, total }),
-    place: i18n.t('walkAheadPlace', { room: ahead.hint || i18n.t('cell'), zone: ahead.zone, x: ahead.x, y: ahead.y, l: ahead.l }),
-    hazard: i18n.t('walkAheadHazard', { hazard: ahead.hazard }),
-    strategy: ahead.strategy ? i18n.t('walkAheadStrategy', { strategy: ahead.strategy }) : i18n.t('walkAheadNoStrategy'),
-    hint: i18n.t('walkAheadHint'),
+    title: i18n.t(cells.length > 1 ? 'walkAheadTitleMany' : 'walkAheadTitle', { step: ahead.step, total, count: cells.length }),
+    cells: cells.map((c) => ({
+      place: i18n.t('walkAheadPlace', { room: c.hint || i18n.t('cell'), zone: c.zone, x: c.x, y: c.y, l: c.l }),
+      hazard: i18n.t('walkAheadHazard', { hazard: c.hazard }),
+      strategy: !c.strategy
+        ? i18n.t('walkAheadNoStrategy')
+        : c.author
+          ? i18n.t('walkAheadStrategyBy', { strategy: c.strategy, author: c.author })
+          : i18n.t('walkAheadStrategy', { strategy: c.strategy }),
+    })),
+    hint: i18n.t(cells.length > 1 ? 'walkAheadHintMany' : 'walkAheadHint'),
   };
 }
 

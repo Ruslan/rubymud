@@ -180,7 +180,9 @@ describe("map pane death-trap marks", () => {
       }
       return Promise.resolve(jsonRes([]));
     });
+    // Two changes far enough apart to refetch twice (a burst refetches once).
     pane.onAnnotationsChanged(1, "Пустошь");
+    await vi.waitFor(() => expect(calls).toBe(1));
     pane.onAnnotationsChanged(1, "Пустошь");
     await vi.waitFor(() => expect(calls).toBe(2));
     await new Promise((r) => setTimeout(r, 0));

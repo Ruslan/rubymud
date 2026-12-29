@@ -271,8 +271,18 @@ pending refresh; automatic catalog closure restores focus to `Place existing`.
 The dialog opens on a **Notes** tab (`ui/src/map/knowledgeNotes.ts`), before
 Inhabitants: the coordinate's hazard, strategy, note and battle log over
 `GET`/`PATCH /api/sessions/{id}/map-cell-knowledge` (the session's active set).
-Save is explicit (button or Ctrl+Enter) and sends only the changed fields; an
-emptied field is sent as `""` and clears. A save keeps the dialog open; a close
+Save is explicit (button or Ctrl+Enter; every field is a textarea, the hazard a
+one-row one, so plain Enter is a line break) and sends only the changed fields;
+an emptied field is sent as `""` and clears. A field's base is the control's
+value after assignment (the browser's newline form, `normalizeText`), so agent
+text with `\r\n` never looks edited. `author: ""` goes only with a save that
+rewrites every field that has text. Every write sends `map_set_id`, the set the
+text was typed for; the server answers 409 (`mapper.knowledge.map_set_changed`)
+when the session's active set is another one, and the tab keeps the text. On an
+active-set change the pane suspends the notes, reads `/api/map-sets` and either
+rebinds the dialog to a copy-on-write fork of its set (`forked_from_id`) or —
+a real switch — keeps unsaved text marked unsaveable (`markStale`) and closes a
+clean dialog; the pane's own COW reply rebinds directly. A save keeps the dialog open; a close
 the player asks for (Close, Esc, a click outside) with unsaved notes shows a
 guard (save and close / discard / keep editing) instead, and a zone switch of
 the view (`closeForView`) keeps a dialog with unsaved notes. On an empty
@@ -281,12 +291,17 @@ mark (next to the player, a marked cell, a cell with knowledge) and the dialog
 has the Notes tab only; a room that disappears under unsaved notes drops the
 Inhabitants tab instead of closing. `annotations_changed` carries the cell:
 an open Notes tab of that cell refetches, untouched fields take the new text,
-edited ones stay and the tab says which ones changed elsewhere.
+edited ones stay and the tab says which ones changed elsewhere. The pane drops
+its caches at once but refetches (marks, the open notes, bookmark list, route
+card) once per burst: a trailing `ANNOTATIONS_DEBOUNCE_MS` (200 ms) debounce,
+capped at 1 s after the burst's first event.
 
 Map markers, the hover tip's knowledge rows and the cell menu's bookmark star
 read one light per-zone list, `GET /api/map-sets/{id}/knowledge?zone=`
 (`[{x,y,l,hazard,strategy,note:bool,battle_log:bool,favorite,label}]`, like
-`/death-traps`; notes and battle logs are flags only). The renderer keeps them
+`/death-traps`; notes and battle logs are flags only, computed in SQL). An
+empty coordinate with knowledge gets its own hover tip
+(`onKnowledgeCellHover`). The renderer keeps them
 by logical key (`setKnowledge`) and walks only those cells per paint: a hazard
 triangle or an info dot in the top-left corner and a star top-right; the paint
 record lists them (`zone:x,y,l:hazard|info|bookmark`). The bookmark list (★ on
@@ -300,10 +315,18 @@ warnings with step numbers; a refusal (death-trap target, `no_room`, no route,
 no position, already here) disables «Go» with the reason. «Go» is the normal
 `POST map-walk`, with `stop_before_hazard` from the card's checkbox (checked by
 default when the route has a hazard). The card refetches when the player's cell
-or confidence changes and on `annotations_changed`. A walk paused before a
-hazard (`ahead` in REST, `walk_ahead` on `map_walk` and the attach restore)
-shows `.map-pane__walk-ahead` in the bottom dock: the cell, its hazard, the
-strategy, and the walk's own Continue and Stop. There is no "avoid hazards"
+or confidence changes, on `annotations_changed` and after a settled
+`refreshRooms`; «Go» is disabled while its start is in flight, and closing the
+card returns the focus to its opener when the focus was in the card. A walk
+paused before a hazard (`ahead` in REST, `walk_ahead` on `map_walk` and the
+attach restore: the first hazard cell at the top level, the hop's other ones in
+`also`, each with an optional `author`) shows `.map-pane__walk-ahead` in the
+bottom dock: every cell with its hazard and strategy (with the author when an
+agent wrote it), and the walk's own Continue and Stop. A pause whose hazards
+were cleared since (`ahead` gone, `reason_code` `mapper.walk.hazard_cleared`)
+keeps the box with a "cleared, continue" line. The text scrolls inside the box
+(the dock is capped at the stage's height) and the buttons stay in view. The box
+is no live region; a separate assertive announcer speaks once per pause. There is no "avoid hazards"
 routing by the player's decision.
 
 Cross-zone room search matches NFC/case-folded `hint + desc` on the server and
