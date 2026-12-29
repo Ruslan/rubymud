@@ -128,6 +128,9 @@ test("knowledge, a bookmark and its route card: the walk stops before the hazard
   await expect(ahead).toContainText(`Strategy: ${STRATEGY}`);
   await expect.poll(() => liveRoom(page, headers)).toBe("Loop Room 2");
   expect(movesSince(movesBefore)).toEqual(["1->2"]);
+  // The status line follows the walk: one hop done of two, paused before
+  // the hazard that step 2 would enter.
+  await expect(page.locator(".map-pane__status-text")).toHaveText('Route to "Loop Room 3": 1/2, paused before a hazard (step 2)');
   await saveShot(page, "walk-paused-before-hazard.png");
 
   // 5. F5: the same pause, the same notice, the same marks.
@@ -160,6 +163,15 @@ test("knowledge, a bookmark and its route card: the walk stops before the hazard
     expect(box!.y).toBeGreaterThanOrEqual(stage!.y);
     expect(box!.y + box!.height).toBeLessThanOrEqual(Math.min(stage!.y + stage!.height, 420) + 0.5);
   }
+  // The toolbar's walk counter keeps its "N/M" whole on the narrow bar.
+  const counter = page.locator(".map-pane__walk-progress");
+  const count = counter.locator(".map-pane__walk-progress-count");
+  await expect(count).toHaveText("1/2");
+  const counterBox = await counter.boundingBox();
+  const countBox = await count.boundingBox();
+  expect(counterBox && countBox, "the counter has a box").toBeTruthy();
+  expect(countBox!.x).toBeGreaterThanOrEqual(counterBox!.x - 0.5);
+  expect(countBox!.x + countBox!.width).toBeLessThanOrEqual(Math.min(counterBox!.x + counterBox!.width, 1000) + 0.5);
   await saveShot(page, "walk-paused-long-strategy-short-window.png");
   await page.setViewportSize({ width: 1440, height: 1000 });
 
@@ -170,6 +182,19 @@ test("knowledge, a bookmark and its route card: the walk stops before the hazard
   await expect.poll(() => liveRoom(page, headers)).toBe("Loop Room 3");
   expect(movesSince(movesBefore)).toEqual(["1->2", "2->3"]);
   await expect(ahead).toBeHidden();
+
+  // 8. The agent writes a two-line hazard for Loop Room 5: the «Knowledge»
+  // popup shows both lines without a hand resize.
+  await mcpTool("mud_room_annotate", { session_id: session, zone, x: room5.x, y: room5.y, l: room5.l, hazard: "Test line one\nTest line two", author: "e2e agent" });
+  await expect.poll(async () => (await mapProbe(page)).knowledge ?? []).toContain(`${zone}:${room5.x},${room5.y},${room5.l}:hazard`);
+  await canvas.click({ position: await cellPoint(page, room5) });
+  await expect(menu).toBeVisible();
+  await menu.getByRole("button", { name: "Knowledge…" }).click();
+  const hazardField = page.locator('.map-knowledge-notes [name="hazard"]');
+  await expect(hazardField).toHaveValue("Test line one\nTest line two");
+  await expect.poll(() => hazardField.evaluate((el) => (el as HTMLTextAreaElement).rows)).toBe(2);
+  expect(await hazardField.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+  await saveShot(page, "knowledge-two-line-hazard.png");
 });
 
 // A seeded room's cell. The seeder writes Go field names (Zone, X, Y, L).

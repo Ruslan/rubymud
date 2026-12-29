@@ -502,6 +502,24 @@ describe("map pane room knowledge", () => {
     expect(dialog()!.querySelectorAll(".map-knowledge-notes__label.is-dirty")).toHaveLength(0);
   });
 
+  // The hazard is one row for one line and grows with its text — on opening,
+  // on a live change from the agent and while typing — up to four rows.
+  it("sizes the hazard to its lines on open, on a live change and while typing", async () => {
+    setCell(ZONE, 0, 1, 0, { hazard: "слизни\r\nна дне", author: "агент-проб" });
+    await ready();
+    await openKnowledge(well());
+    const hazard = () => field("hazard") as HTMLTextAreaElement;
+    expect(hazard().rows).toBe(2);
+    setCell(ZONE, 0, 1, 0, { hazard: "слизни\nна дне\nи на стенах" });
+    pane.onAnnotationsChanged(1, ZONE, { x: 0, y: 1, l: 0 });
+    await vi.waitFor(() => expect(hazard().value).toBe("слизни\nна дне\nи на стенах"));
+    expect(hazard().rows).toBe(3);
+    type("hazard", "1\n2\n3\n4\n5\n6");
+    expect(hazard().rows).toBe(4);
+    type("hazard", "одна строка");
+    expect(hazard().rows).toBe(1);
+  });
+
   // The author names who wrote the cell's text: it becomes the player's only
   // when the save rewrites all of it.
   it("clears the author only when the save rewrites every field that has text", async () => {

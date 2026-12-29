@@ -224,9 +224,22 @@ export class CellNotesPanel {
     this.controls.hazard.placeholder = this.i18n().t('hazardPlaceholder');
   }
 
-  private fitHazard(): void {
+  // The hazard sizes to its text: one row, up to HAZARD_MAX_ROWS for more
+  // lines (its own and soft-wrapped ones), then it scrolls. Run on load, on a
+  // live merge, while typing and when the tab is shown (a hidden tab has no
+  // layout; the line count stands in, as it does without one).
+  fitHazard(): void {
     const control = this.controls.hazard;
-    control.rows = Math.min(HAZARD_MAX_ROWS, control.value.split("\n").length);
+    const lines = control.value.split("\n").length;
+    control.rows = 1;
+    let rows = lines;
+    const style = control.isConnected ? getComputedStyle(control) : null;
+    const lineHeight = style ? parseFloat(style.lineHeight) : NaN;
+    if (style && control.clientHeight > 0 && Number.isFinite(lineHeight) && lineHeight > 0) {
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      rows = Math.max(lines, Math.round((control.scrollHeight - padding) / lineHeight));
+    }
+    control.rows = Math.max(1, Math.min(HAZARD_MAX_ROWS, rows));
   }
 
   /** The map set this text is bound to. */

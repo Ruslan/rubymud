@@ -395,6 +395,7 @@ export class RoomKnowledgeDialog {
       tab.classList.toggle("on", on);
       panel.hidden = !on;
     }
+    if (this.tabs[0]?.tab === selected) this.notes?.fitHazard();
   }
 
   /** Opens the inhabitants tab of an open dialog. */

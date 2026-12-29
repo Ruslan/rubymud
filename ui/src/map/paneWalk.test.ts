@@ -64,7 +64,10 @@ describe("map pane server walk", () => {
 
   // The "Route to …" line goes once the walk has arrived or stopped; the
   // toolbar progress is what shows a running walk.
-  it("clears its route status when the walk ends", async () => {
+  // The status line follows the walk the pane started, from its map_walk
+  // messages: the hop in flight, a pause before a hazard with the step that
+  // would enter it, and the arrival.
+  it("follows its walk's progress in the status line until it arrives", async () => {
     fetchMock.mockImplementation((url: string) => {
       if (url === "/api/sessions/7/map-walk") {
         return Promise.resolve(jsonRes({ active: true, epoch: 1, job_id: 9, current: 0, total: 3, state: "running" }));
@@ -74,10 +77,39 @@ describe("map pane server walk", () => {
     await internals.routeToCell(room, room, "send");
     const status = () => pane.root.querySelector(".map-pane__status-text")?.textContent ?? "";
     expect(status()).toBe('Route to "Target": 1/3');
-    pane.onMapWalk({ active: true, epoch: 1, job_id: 9, current: 2, total: 3, state: "running" });
-    expect(status()).toBe('Route to "Target": 1/3');
+    pane.onMapWalk({ active: true, epoch: 1, job_id: 9, current: 1, total: 3, state: "running", revision: 2 });
+    expect(status()).toBe('Route to "Target": 2/3');
+    pane.onMapWalk({
+      active: true, epoch: 1, job_id: 9, current: 1, total: 3, state: "paused", can_resume: true, revision: 3, stop_before_hazard: true,
+      ahead: { zone: "Z", x: 0, y: 2, l: 0, hazard: "тест-слизни", step: 2 },
+    });
+    expect(status()).toBe('Route to "Target": 1/3, paused before a hazard (step 2)');
+    pane.onMapWalk({ active: true, epoch: 1, job_id: 9, current: 2, total: 3, state: "running", revision: 4 });
+    expect(status()).toBe('Route to "Target": 3/3');
     pane.onMapWalk({ active: false, epoch: 1, job_id: 9, current: 3, total: 3, state: "stopped", reason: "completed", reason_code: "mapper.walk.completed" });
-    expect(status()).toBe("");
+    expect(status()).toBe('Arrived at "Target"');
+  });
+
+  it("names its walk's stop in the status line, and leaves another walk's progress alone", async () => {
+    fetchMock.mockImplementation((url: string) => {
+      if (url === "/api/sessions/7/map-walk") {
+        return Promise.resolve(jsonRes({ active: true, epoch: 1, job_id: 9, current: 0, total: 3, state: "running" }));
+      }
+      return Promise.resolve(jsonRes({ seen: false }));
+    });
+    await internals.routeToCell(room, room, "send");
+    const status = () => pane.root.querySelector(".map-pane__status-text")?.textContent ?? "";
+    pane.onMapWalk({ active: true, epoch: 1, job_id: 9, current: 1, total: 3, state: "stopping", revision: 2 });
+    expect(status()).toBe('Route to "Target": stopping at 1/3');
+    pane.onMapWalk({ active: false, epoch: 1, job_id: 9, current: 1, total: 3, state: "stopped", reason: "stopped" });
+    expect(status()).toBe('Route to "Target" ended: stopped');
+    // A walk this pane did not start (the agent's) moves only the counter.
+    pane.onMapWalk({ active: true, epoch: 1, job_id: 10, current: 0, total: 4, state: "running" });
+    expect(status()).toBe('Route to "Target" ended: stopped');
+    const progress = pane.root.querySelector<HTMLElement>(".map-pane__walk-progress")!;
+    expect(progress.textContent).toBe("Walk 1/4");
+    expect(progress.querySelector(".map-pane__walk-progress-count")?.textContent).toBe("1/4");
+    expect(progress.querySelector(".map-pane__walk-progress-word")?.textContent).toBe("Walk ");
   });
 
   // A walk that failed before its start reply keeps its reason; the

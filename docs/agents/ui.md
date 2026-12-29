@@ -314,7 +314,10 @@ cell menu): `POST map-path`'s steps, zones, portals, doors, opening delays and
 warnings with step numbers; a refusal (death-trap target, `no_room`, no route,
 no position, already here) disables «Go» with the reason. «Go» is the normal
 `POST map-walk`, with `stop_before_hazard` from the card's checkbox (checked by
-default when the route has a hazard). The card refetches when the player's cell
+default when the route has a hazard); the status line then follows that job's
+`map_walk` messages (`walkStatusLine`: hop N/M, a hazard pause with its step,
+stopping, arrival or the end reason), and the toolbar counter splits its label
+around the first `N/M` so only the words shrink on a narrow bar. The card refetches when the player's cell
 or confidence changes, on `annotations_changed` and after a settled
 `refreshRooms`; «Go» is disabled while its start is in flight, and closing the
 card returns the focus to its opener when the focus was in the card. A walk

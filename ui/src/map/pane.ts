@@ -362,6 +362,10 @@ export class MapPaneController {
   // ends, the progress goes and only that note stays.
   private walkStatus = "";
   private walkStatusNote = "";
+  // The walk this pane started (its target's name and job): the status line
+  // follows that walk's map_walk messages until it ends.
+  private walkStatusRoom = "";
+  private walkStatusJob = 0;
   private lostStateText: HTMLElement;
   private lostZoneInput: HTMLInputElement;
   private lostButton: HTMLButtonElement;
@@ -2070,9 +2074,47 @@ export class MapPaneController {
     this.walk = next;
     this.renderWalkControl(next);
     const completed = next.reason_code === WALK_COMPLETED_CODE || (next.reason_code === undefined && next.reason === "completed");
-    if (!next.active && next.reason && !completed) this.setStatus(next.reason);
-    else if (!next.active && this.walkStatus && this.statusText.textContent === this.walkStatus) this.setStatus(this.walkStatusNote);
-    if (!next.active) { this.walkStatus = ""; this.walkStatusNote = ""; }
+    // The status line is this walk's while it shows its progress (or nothing:
+    // a reload may have blanked it) and the message is the same job's.
+    const shown = this.statusText.textContent ?? "";
+    const ours = this.walkStatus !== "" && (shown === this.walkStatus || shown === "") &&
+      (jobID === 0 || this.walkStatusJob === 0 || jobID === this.walkStatusJob);
+    if (next.active) {
+      if (ours) {
+        this.setStatus(this.walkStatusLine(next));
+        this.walkStatus = this.statusText.textContent ?? "";
+      }
+      return;
+    }
+    const note = this.walkStatusNote ? ` · ${this.walkStatusNote}` : "";
+    if (next.reason && !completed) {
+      this.setStatus(ours ? this.i18n.t('routeToEnded', { room: this.walkStatusRoom, reason: next.reason }) + note : next.reason);
+    } else if (ours) {
+      this.setStatus(this.i18n.t('routeToArrived', { room: this.walkStatusRoom }) + note, { autoHide: true });
+    }
+    this.walkStatus = "";
+    this.walkStatusNote = "";
+    this.walkStatusRoom = "";
+    this.walkStatusJob = 0;
+  }
+
+  // The status line of the walk this pane started: where it is (the hop in
+  // flight of the total), a pause — before a hazard, with the step that would
+  // enter it — or a stop in progress, and the route's conditional-trap note.
+  private walkStatusLine(next: MapWalkState): string {
+    const room = this.walkStatusRoom;
+    const total = next.total;
+    let text: string;
+    if (next.state === "paused") {
+      text = next.ahead
+        ? this.i18n.t('routeToPausedHazard', { room, current: next.current, total, step: next.ahead.step })
+        : this.i18n.t('routeToPaused', { room, current: next.current, total });
+    } else if (next.state === "stopping") {
+      text = this.i18n.t('routeToStopping', { room, current: next.current, total });
+    } else {
+      text = this.i18n.t('routeToProgress', { room, current: total > 0 ? Math.min(next.current + 1, total) : 0, total });
+    }
+    return this.walkStatusNote ? `${text} · ${this.walkStatusNote}` : text;
   }
 
   private renderWalkControl(next: MapWalkState, useSnapshotReason = true): void {
@@ -2099,8 +2141,31 @@ export class MapPaneController {
         ? this.i18n.t('walkStopping', { current: next.current, total: next.total })
         : this.i18n.t('walkGeneric', { current: hop, total: next.total });
     }
-    this.walkProgress.textContent = label;
+    this.setWalkProgressLabel(label);
     this.walkProgress.title = label;
+  }
+
+  // The toolbar counter on a narrow bar: the words around the first "N/M"
+  // shrink (the reason first, then the word) and the count never does.
+  private setWalkProgressLabel(label: string): void {
+    const m = /\d+\/\d+/.exec(label);
+    if (!m) {
+      this.walkProgress.textContent = label;
+      return;
+    }
+    const part = (text: string, cls: string): HTMLElement => {
+      const span = document.createElement("span");
+      span.className = cls;
+      span.textContent = text;
+      return span;
+    };
+    const before = label.slice(0, m.index);
+    const after = label.slice(m.index + m[0].length);
+    this.walkProgress.replaceChildren(
+      ...(before ? [part(before, "map-pane__walk-progress-word")] : []),
+      part(m[0], "map-pane__walk-progress-count"),
+      ...(after ? [part(after, "map-pane__walk-progress-rest")] : []),
+    );
   }
 
   // A walk paused before a hazard: the cell ahead, its hazard and the
@@ -4726,11 +4791,9 @@ export class MapPaneController {
           if (!state.reason) this.setStatus(this.i18n.t('routeStartFailed'));
           return false;
         }
-        let status = this.i18n.t('routeToProgress', { room: room.h, current: state.current + 1, total: state.total });
         const note = state.conditions && state.conditions.length > 0
           ? this.i18n.t('routeThroughConditional', { conditions: state.conditions.join(", ") })
           : "";
-        if (note) status += ` · ${note}`;
         // A walk that already ended (its terminal state can overtake this
         // reply) leaves no progress line behind.
         if (!this.walk.active) {
@@ -4743,9 +4806,13 @@ export class MapPaneController {
           }
           return true;
         }
-        this.setStatus(status);
-        this.walkStatus = this.statusText.textContent ?? "";
+        // From here on map_walk messages of this job move the line on.
+        this.walkStatusRoom = room.h;
+        this.walkStatusJob = state.job_id ?? 0;
         this.walkStatusNote = note;
+        const latest = this.walk.job_id === state.job_id ? this.walk : state;
+        this.setStatus(this.walkStatusLine(latest));
+        this.walkStatus = this.statusText.textContent ?? "";
         return true;
       }
       const res = await fetchWithToken(
