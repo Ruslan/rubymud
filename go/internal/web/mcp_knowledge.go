@@ -159,6 +159,9 @@ func (s *Server) mcpPathToAnnotation(sess *session.Session, idx *mapper.Index, s
 		if res.TrapOnly {
 			sb.WriteString("The only known way goes through a DEATH TRAP — routes never enter one; explore another way.\n")
 		}
+		if res.VetoedOnly {
+			sb.WriteString("A route exists only through faces marked no_route via mud_room_mark_edge — the map is NOT disconnected; clear the mark if the passage is usable.\n")
+		}
 		return sb.String(), true
 	}
 	chosen := start

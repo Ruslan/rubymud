@@ -86,18 +86,31 @@ func MatchKnowledge(k RoomKnowledge, foldedQuery string) (KnowledgeMatch, bool) 
 // ListRoomKnowledge returns every annotation row of a set with the name of the
 // room at its coordinate, ordered by coordinate.
 func (s *Store) ListRoomKnowledge(mapSetID int64) ([]RoomKnowledge, error) {
+	return s.listRoomKnowledge(mapSetID, false)
+}
+
+// listRoomKnowledge is ListRoomKnowledge, or only the bookmarks, unordered,
+// when favorites is set (read through idx_room_annotations_favorite).
+func (s *Store) listRoomKnowledge(mapSetID int64, favorites bool) ([]RoomKnowledge, error) {
 	type row struct {
 		RoomAnnotation
 		RoomName *string `gorm:"column:room_name"`
 		RoomID   *int64  `gorm:"column:room_id"`
 	}
 	var rows []row
-	err := s.db.Table("room_annotations AS a").
+	q := s.db.Table("room_annotations AS a").
 		Select("a.*, r.hint AS room_name, r.id AS room_id").
 		Joins("LEFT JOIN rooms r ON r.map_set_id = a.map_set_id AND r.zone = a.zone AND r.x = a.x AND r.y = a.y AND r.l = a.l").
-		Where("a.map_set_id = ?", mapSetID).
-		Order("a.zone ASC, a.l ASC, a.x ASC, a.y ASC").
-		Scan(&rows).Error
+		Where("a.map_set_id = ?", mapSetID)
+	if favorites {
+		// No SQL order: the caller sorts bookmarks itself (SortBookmarks), and
+		// an ORDER BY by coordinate makes SQLite read the coordinate index
+		// instead of the partial bookmark index.
+		q = q.Where("a.favorite = 1")
+	} else {
+		q = q.Order("a.zone ASC, a.l ASC, a.x ASC, a.y ASC")
+	}
+	err := q.Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +157,7 @@ func (s *Store) SearchRoomKnowledge(mapSetID int64, query string) ([]KnowledgeHi
 // like the knowledge search). Order: favorite_order, then display name, then
 // coordinate — stable without any manual sorting.
 func (s *Store) ListBookmarks(mapSetID int64, query string) ([]RoomKnowledge, error) {
-	rows, err := s.ListRoomKnowledge(mapSetID)
+	rows, err := s.listRoomKnowledge(mapSetID, true)
 	if err != nil {
 		return nil, err
 	}

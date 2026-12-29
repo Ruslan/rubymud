@@ -543,3 +543,32 @@ func TestMCPMapWalkStopsOnceForAPipeHopThroughTwoHazards(t *testing.T) {
 		t.Fatalf("resume:\n%s\nwrites %q", text, conn.buf.String())
 	}
 }
+
+// Only unreachable matches because of a no_route mark: the answer says the map
+// is connected and the mark is what stands in the way.
+func TestMCPPathToAnnotationReportsVetoedOnly(t *testing.T) {
+	s, sess, sid, _ := knowledgeSetup(t)
+	res := callTool(t, s, "mud_room_set_seam_attrs", fmt.Sprintf(
+		`{"session_id":%d,"zone":"Деревня","x":2,"y":0,"l":0,"target_zone":"Тракт","target_tag":20,"command":"на восток","no_route":true}`, sid))
+	if res["isError"] == true {
+		t.Fatalf("set seam attrs: %q", toolText(t, res))
+	}
+	sess.AnchorMapPosition(mapper.Coord{Zone: "Деревня"})
+	res = callTool(t, s, "mud_path", fmt.Sprintf(`{"session_id":%d,"to_annotation":"светящиеся"}`, sid))
+	if text := toolText(t, res); res["isError"] != true || !strings.Contains(text, "only through faces marked no_route") {
+		t.Fatalf("vetoed only:\n%s", text)
+	}
+}
+
+// A bookmark name longer than its bound is cut with a note, like other fields.
+func TestMCPAnnotateFavoriteLabelTruncationIsNoted(t *testing.T) {
+	s, _, sid, setID := knowledgeSetup(t)
+	res := callTool(t, s, "mud_room_annotate", fmt.Sprintf(`{"session_id":%d,"zone":"Деревня","x":0,"y":0,"l":0,"favorite_label":%q}`, sid, strings.Repeat("ж", storage.FavoriteLabelCap+40)))
+	if text := toolText(t, res); res["isError"] == true || !strings.Contains(text, fmt.Sprintf("note: truncated to %d chars: favorite_label.", storage.FavoriteLabelCap)) {
+		t.Fatalf("annotate:\n%s", text)
+	}
+	got, _, _ := s.store.GetRoomAnnotation(setID, "Деревня", 0, 0, 0)
+	if n := len([]rune(got.FavoriteLabel)); n != storage.FavoriteLabelCap || !got.Favorite {
+		t.Fatalf("stored label %d runes, favorite %v", n, got.Favorite)
+	}
+}

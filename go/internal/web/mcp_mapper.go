@@ -846,6 +846,15 @@ func (s *Server) mcpRoomAnnotate(sid int64, c mcpCoordArg, f storage.AnnotationF
 			clipped = append(clipped, lbl)
 		}
 	}
+	// The bookmark name has its own, shorter bound.
+	var labelClipped bool
+	if f.FavoriteLabel != nil {
+		if r := []rune(strings.TrimSpace(*f.FavoriteLabel)); len(r) > storage.FavoriteLabelCap {
+			label := string(r[:storage.FavoriteLabelCap])
+			f.FavoriteLabel = &label
+			labelClipped = true
+		}
+	}
 
 	anno, err := s.store.UpsertRoomAnnotation(setID, c.Zone, c.X, c.Y, c.L, f)
 	if err != nil {
@@ -875,6 +884,9 @@ func (s *Server) mcpRoomAnnotate(sid int64, c mcpCoordArg, f storage.AnnotationF
 	}
 	if len(clipped) > 0 {
 		sb.WriteString(fmt.Sprintf("note: truncated to %d chars: %s.\n", annotationFieldCap, strings.Join(clipped, ", ")))
+	}
+	if labelClipped {
+		sb.WriteString(fmt.Sprintf("note: truncated to %d chars: favorite_label.\n", storage.FavoriteLabelCap))
 	}
 	sb.WriteString(formatAnnotation(anno, true))
 	return sb.String(), false

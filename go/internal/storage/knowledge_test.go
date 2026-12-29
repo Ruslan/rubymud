@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/glebarez/sqlite"
@@ -288,4 +289,25 @@ func TestKnowledgeFollowsZoneRenameAndSurvivesRoomDeleteUndo(t *testing.T) {
 		t.Fatalf("undo delete ok=%v err=%v", ok, err)
 	}
 	check("A", true)
+}
+
+// The bookmark list reads the partial bookmark index of migration 043.
+func TestListBookmarksUsesTheBookmarkIndex(t *testing.T) {
+	store := newMapperTestStore(t)
+	type planRow struct {
+		Detail string `gorm:"column:detail"`
+	}
+	var plan []planRow
+	err := store.db.Raw(`EXPLAIN QUERY PLAN SELECT a.*, r.hint AS room_name, r.id AS room_id FROM room_annotations AS a
+		LEFT JOIN rooms r ON r.map_set_id = a.map_set_id AND r.zone = a.zone AND r.x = a.x AND r.y = a.y AND r.l = a.l
+		WHERE a.map_set_id = ? AND a.favorite = 1`, 1).Scan(&plan).Error
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range plan {
+		if strings.Contains(p.Detail, "idx_room_annotations_favorite") {
+			return
+		}
+	}
+	t.Fatalf("plan = %+v, want idx_room_annotations_favorite", plan)
 }

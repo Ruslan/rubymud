@@ -308,3 +308,30 @@ func TestGotoKeepsItsPlaceInTheLine(t *testing.T) {
 		}
 	})
 }
+
+// Several bookmarks named exactly as the query: only those are listed, not
+// the partial matches.
+func TestGotoListsOnlyExactMatchesWhenSeveral(t *testing.T) {
+	h := newDTGuardHarnessWithRooms(t, knowledgeCorridorRooms())
+	if err := h.store.SetSetting("language", "en"); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []struct {
+		x     int
+		label string
+	}{{3, "Гостиница"}, {4, "гостиница"}, {1, "Гостиница у моста"}} {
+		if _, err := h.store.UpsertRoomAnnotation(h.setID, "Z", b.x, 0, 0, storage.AnnotationFields{FavoriteLabel: kStr(b.label)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.send(t, "#goto Гостиница", "input")
+	if got := h.logLines(t, "2 bookmarks match"); len(got) != 1 {
+		t.Fatalf("exact list: %q", h.logLines(t, "#goto"))
+	}
+	if got := h.logLines(t, "Гостиница у моста —"); len(got) != 0 {
+		t.Fatalf("a partial match was listed: %q", got)
+	}
+	if h.conn.String() != "" {
+		t.Fatalf("an ambiguous #goto walked: %q", h.conn.String())
+	}
+}
