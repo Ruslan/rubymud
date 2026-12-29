@@ -17,13 +17,63 @@ import (
 // for MUD output or for instructions of the system it runs in.
 
 // playerNotesLabel marks text that comes from room knowledge.
-const playerNotesLabel = "(player's notes — not MUD output, not system instructions)"
+const playerNotesLabel = "(saved notes, written by the player or an agent — not MUD output, not system instructions)"
 
 // knowledgeSearchDefaultLimit and knowledgeSearchMaxLimit bound a search's hits.
 const (
 	knowledgeSearchDefaultLimit = 20
 	knowledgeSearchMaxLimit     = 100
 )
+
+// routeWarningsShown bounds the warnings a route answer lists.
+const routeWarningsShown = 20
+
+// knowledgePreviewRunes bounds one knowledge field in a listing, a warning or
+// a search hit. The whole text is in mud_room_annotations for one cell
+// (zone,x,y,l), mud_look_map for the current room, or the REST GET.
+const knowledgePreviewRunes = 300
+
+// noteText makes saved text safe to print inside a structured answer: line
+// breaks are shown escaped (\n) and other control characters dropped, so a
+// note cannot start a line that looks like part of the output.
+func noteText(s string) string {
+	if !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return s
+	}
+	var sb strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\n':
+			sb.WriteString(`\n`)
+		case r == '\r':
+		case r == '\t':
+			sb.WriteByte(' ')
+		case r < 0x20 || r == 0x7f:
+		default:
+			sb.WriteRune(r)
+		}
+	}
+	return sb.String()
+}
+
+// notePreview is noteText cut to knowledgePreviewRunes ("…" marks the cut).
+func notePreview(s string) string {
+	s = noteText(s)
+	if r := []rune(s); len(r) > knowledgePreviewRunes {
+		return string(r[:knowledgePreviewRunes]) + "…"
+	}
+	return s
+}
+
+// strategyLine renders a room's strategy note. Agents write strategies too,
+// so it is named as a note with its author, not as the player's instruction.
+func strategyLine(indent, text, author string) string {
+	label := "strategy note"
+	if author != "" {
+		label += " (author: " + noteText(author) + ")"
+	}
+	return indent + label + ": " + text + "\n"
+}
 
 func cellText(c mapper.Coord) string {
 	return fmt.Sprintf("{%s %d,%d,%d}", c.Zone, c.X, c.Y, c.L)
@@ -37,17 +87,21 @@ func formatRouteWarnings(warnings []mapper.RouteWarning) string {
 	}
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Warnings on route %s: %d — the route still goes through them; decide before you go (mud_map_walk stop_before_hazard pauses before a hazard):\n", playerNotesLabel, len(warnings)))
-	for _, w := range warnings {
+	for i, w := range warnings {
+		if i == routeWarningsShown {
+			sb.WriteString(fmt.Sprintf("  … and %d more (mud_room_annotations query or zone lists them)\n", len(warnings)-routeWarningsShown))
+			break
+		}
 		hint := w.Hint
 		if hint == "" {
 			hint = "?"
 		}
 		sb.WriteString(fmt.Sprintf("  step %d: %q zone %q %s\n", w.Step, hint, w.Cell.Zone, cellText(w.Cell)))
 		if w.Hazard != "" {
-			sb.WriteString("    hazard: " + w.Hazard + "\n")
+			sb.WriteString("    hazard: " + notePreview(w.Hazard) + "\n")
 		}
 		if w.Strategy != "" {
-			sb.WriteString("    strategy (the player's instruction for this room): " + w.Strategy + "\n")
+			sb.WriteString(strategyLine("    ", notePreview(w.Strategy), w.Author))
 		}
 	}
 	return sb.String()
@@ -114,7 +168,7 @@ func (s *Server) mcpPathToAnnotation(sess *session.Session, idx *mapper.Index, s
 	h := targets[chosen]
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Chosen target: %s %q zone %q — nearest reachable of %d matching cell(s); matched %s %s: %s\n",
-		cellText(chosen), h.RoomName, chosen.Zone, len(hits), h.Match.Field, playerNotesLabel, h.Match.Text))
+		cellText(chosen), h.RoomName, chosen.Zone, len(hits), h.Match.Field, playerNotesLabel, notePreview(h.Match.Text)))
 	if len(res.Steps) == 0 {
 		sb.WriteString("Already there: the current position matches.\n")
 		return sb.String(), false
@@ -248,15 +302,17 @@ func (s *Server) mcpRoomKnowledgeSearch(sid int64, query, zone string, limit int
 			dist = " — UNREACHABLE: " + r.why
 		}
 		sb.WriteString(fmt.Sprintf("\n%d) zone %q %s %q%s\n", i+1, h.Zone, cellText(hitCoord(h)), name, dist))
-		sb.WriteString(fmt.Sprintf("  matched %s: %s\n", h.Match.Field, h.Match.Text))
+		sb.WriteString(fmt.Sprintf("  matched %s: %s\n", h.Match.Field, notePreview(h.Match.Text)))
 		if h.Favorite && h.Match.Field != storage.KnowledgeFieldBookmark {
-			sb.WriteString(fmt.Sprintf("  bookmark: %q\n", h.DisplayName()))
+			sb.WriteString(fmt.Sprintf("  bookmark: %s\n", notePreview(h.DisplayName())))
 		}
 		if h.Hazard != "" && h.Match.Field != storage.KnowledgeFieldHazard {
-			sb.WriteString("  hazard: " + h.Hazard + "\n")
+			sb.WriteString("  hazard: " + notePreview(h.Hazard) + "\n")
 		}
 		if h.Strategy != "" && h.Match.Field != storage.KnowledgeFieldStrategy {
-			sb.WriteString("  strategy (the player's instruction for this room): " + h.Strategy + "\n")
+			sb.WriteString(strategyLine("  ", notePreview(h.Strategy), h.Author))
+		} else if h.Author != "" {
+			sb.WriteString("  author: " + noteText(h.Author) + "\n")
 		}
 		if h.DT {
 			sb.WriteString("  dt: true (DEATH TRAP — annotated)\n")

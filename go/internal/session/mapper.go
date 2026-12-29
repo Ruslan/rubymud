@@ -256,7 +256,7 @@ func (s *Session) buildActiveIndexFromStorage() *mapper.Index {
 			if know == nil {
 				know = make(map[mapper.Coord]mapper.CellKnowledge)
 			}
-			know[c] = mapper.CellKnowledge{Hazard: a.Hazard, Strategy: a.Strategy}
+			know[c] = mapper.CellKnowledge{Hazard: a.Hazard, Strategy: a.Strategy, Author: a.Author}
 		}
 		if name, value, ok := a.DTCondition(); ok {
 			if conds == nil {

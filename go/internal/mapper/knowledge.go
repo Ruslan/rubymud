@@ -8,6 +8,9 @@ package mapper
 type CellKnowledge struct {
 	Hazard   string
 	Strategy string
+	// Author is who wrote the cell's annotation (the player or an agent),
+	// shown next to the strategy.
+	Author string
 }
 
 // Empty reports whether there is nothing to report.
@@ -58,6 +61,7 @@ type RouteWarning struct {
 	Hint     string // the room's name ("" without a room)
 	Hazard   string
 	Strategy string
+	Author   string
 }
 
 // stepCells lists the cells a hop enters: its pipe run, then its landing.
@@ -87,26 +91,34 @@ func (idx *Index) RouteWarnings(steps []PathStep, firstStep int) []RouteWarning 
 			if r := idx.byCoord[c]; r != nil {
 				hint = r.Hint
 			}
-			out = append(out, RouteWarning{Step: firstStep + i, Cell: c, Hint: hint, Hazard: k.Hazard, Strategy: k.Strategy})
+			out = append(out, RouteWarning{Step: firstStep + i, Cell: c, Hint: hint, Hazard: k.Hazard, Strategy: k.Strategy, Author: k.Author})
 		}
 	}
 	return out
 }
 
-// HopHazard returns the first cell of one hop (its pipe run, then its landing)
-// whose knowledge has a hazard, skipping the cells in passed. A strategy alone
-// is no hazard.
-func (idx *Index) HopHazard(st PathStep, passed map[Coord]bool) (Coord, CellKnowledge, bool) {
+// HazardCell is one cell with a hazard and its knowledge.
+type HazardCell struct {
+	Cell Coord
+	CellKnowledge
+}
+
+// HopHazards returns the cells of one hop (its pipe run, then its landing)
+// whose knowledge has a hazard, in walking order, skipping the cells in
+// passed. A strategy alone is no hazard. One hop is one command, so a walk
+// that stops before it stops before all of them at once.
+func (idx *Index) HopHazards(st PathStep, passed map[Coord]bool) []HazardCell {
 	if idx == nil || len(idx.knowledge) == 0 {
-		return Coord{}, CellKnowledge{}, false
+		return nil
 	}
+	var out []HazardCell
 	for _, c := range stepCells(st) {
 		if passed[c] {
 			continue
 		}
 		if k, ok := idx.knowledge[c]; ok && k.Hazard != "" {
-			return c, k, true
+			out = append(out, HazardCell{Cell: c, CellKnowledge: k})
 		}
 	}
-	return Coord{}, CellKnowledge{}, false
+	return out
 }

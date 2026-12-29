@@ -41,9 +41,16 @@ func formatMCPMapWalkState(st session.MapWalkState) string {
 	if a := st.Ahead; a != nil {
 		out += fmt.Sprintf("ahead: step %d {%s %d,%d,%d} %q — paused before this hazard; mud_map_walk_resume walks through it.\n", a.Step, a.Zone, a.X, a.Y, a.L, a.Hint)
 		out += "  " + playerNotesLabel + "\n"
-		out += "  hazard: " + a.Hazard + "\n"
+		out += "  hazard: " + notePreview(a.Hazard) + "\n"
 		if a.Strategy != "" {
-			out += "  strategy (the player's instruction for this room): " + a.Strategy + "\n"
+			out += strategyLine("  ", notePreview(a.Strategy), a.Author)
+		}
+		for _, c := range a.Also {
+			// The same hop (one command through a pipe run) enters these too.
+			out += fmt.Sprintf("  also on this hop: {%s %d,%d,%d} %q — hazard: %s\n", c.Zone, c.X, c.Y, c.L, c.Hint, notePreview(c.Hazard))
+			if c.Strategy != "" {
+				out += strategyLine("    ", notePreview(c.Strategy), c.Author)
+			}
 		}
 	}
 	return out
@@ -719,6 +726,16 @@ const annotationTimeFormat = "2006-01-02 15:04:05 -0700"
 // pass false to avoid printing DEATH TRAP twice; the annotations reader passes
 // true so dt is visible there.
 func formatAnnotation(a storage.RoomAnnotation, showDT bool) string {
+	return formatAnnotationText(a, showDT, noteText)
+}
+
+// formatAnnotationPreview is formatAnnotation for a listing of many cells:
+// each text field is cut to knowledgePreviewRunes.
+func formatAnnotationPreview(a storage.RoomAnnotation, showDT bool) string {
+	return formatAnnotationText(a, showDT, notePreview)
+}
+
+func formatAnnotationText(a storage.RoomAnnotation, showDT bool, text func(string) string) string {
 	var sb strings.Builder
 	sb.WriteString("Annotation: " + playerNotesLabel + "\n")
 	if showDT && a.DT {
@@ -728,27 +745,27 @@ func formatAnnotation(a storage.RoomAnnotation, showDT bool) string {
 		sb.WriteString(fmt.Sprintf("  dt_safe_while: %s = %q (not deadly while the session variable equals the value)\n", name, value))
 	}
 	if a.Hazard != "" {
-		sb.WriteString("  hazard: " + a.Hazard + "\n")
+		sb.WriteString("  hazard: " + text(a.Hazard) + "\n")
 	}
 	if a.Strategy != "" {
-		sb.WriteString("  strategy (the player's instruction for this room): " + a.Strategy + "\n")
+		sb.WriteString(strategyLine("  ", text(a.Strategy), a.Author))
 	}
 	if a.Note != "" {
-		sb.WriteString("  note: " + a.Note + "\n")
+		sb.WriteString("  note: " + text(a.Note) + "\n")
 	}
 	if a.BattleLog != "" {
-		sb.WriteString("  battle_log: " + a.BattleLog + "\n")
+		sb.WriteString("  battle_log: " + text(a.BattleLog) + "\n")
 	}
 	if a.Favorite {
 		label := "(no label: shown as the room's name)"
 		if a.FavoriteLabel != "" {
-			label = fmt.Sprintf("%q", a.FavoriteLabel)
+			label = "\"" + text(a.FavoriteLabel) + "\""
 		}
 		sb.WriteString(fmt.Sprintf("  bookmark: %s, order %d\n", label, a.FavoriteOrder))
 	}
 	meta := ""
 	if a.Author != "" {
-		meta = "author=" + a.Author
+		meta = "author=" + noteText(a.Author)
 	}
 	if a.UpdatedAt != nil && !a.UpdatedAt.Time.IsZero() {
 		if meta != "" {
@@ -889,9 +906,32 @@ func (s *Server) mcpRoomAnnotations(sid int64, zone string) (string, bool) {
 	}
 	for _, a := range rows {
 		sb.WriteString(fmt.Sprintf("\n{%s %d,%d,%d}\n", a.Zone, a.X, a.Y, a.L))
-		sb.WriteString(formatAnnotation(a, true))
+		sb.WriteString(formatAnnotationPreview(a, true))
 	}
 	return sb.String(), false
+}
+
+// mcpRoomAnnotationCell is mud_room_annotations for one cell: its whole text.
+func (s *Server) mcpRoomAnnotationCell(sid int64, c mcpCoordArg) (string, bool) {
+	setID, ok, err := s.store.GetActiveMapSetID(sid)
+	if err != nil {
+		return "failed to resolve active map set: " + err.Error(), true
+	}
+	if !ok || setID <= 0 {
+		return "No active map set for this session.", true
+	}
+	a, found, err := s.store.GetRoomAnnotation(setID, c.Zone, c.X, c.Y, c.L)
+	if err != nil {
+		return "failed to read annotation: " + err.Error(), true
+	}
+	head := fmt.Sprintf("Map set %d annotation of {%s %d,%d,%d}", setID, c.Zone, c.X, c.Y, c.L)
+	if name, exists, err := s.store.RoomNameAt(setID, c.Zone, c.X, c.Y, c.L); err == nil && exists {
+		head += fmt.Sprintf(" %q", name)
+	}
+	if !found {
+		return head + ": (none)\n", false
+	}
+	return head + "\n" + formatAnnotation(a, true), false
 }
 
 // mcpSetActiveMapSet implements mud_set_active_map_set (gated write).

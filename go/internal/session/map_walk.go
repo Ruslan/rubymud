@@ -77,8 +77,8 @@ type MapWalkOptions struct {
 	StopBeforeHazard bool
 }
 
-// MapWalkAhead is the hazard cell a walk paused before.
-type MapWalkAhead struct {
+// MapWalkAheadCell is one hazard cell ahead of a paused walk.
+type MapWalkAheadCell struct {
 	Zone     string `json:"zone"`
 	X        int    `json:"x"`
 	Y        int    `json:"y"`
@@ -86,8 +86,22 @@ type MapWalkAhead struct {
 	Hint     string `json:"hint,omitempty"`
 	Hazard   string `json:"hazard"`
 	Strategy string `json:"strategy,omitempty"`
-	// Step is the route hop (1-based) that would enter the cell.
-	Step int `json:"step"`
+	Author   string `json:"author,omitempty"`
+}
+
+// MapWalkAhead is what a walk paused before: the first hazard cell of the
+// next hop, and (Also) its other hazard cells — one hop is one command, so a
+// pipe run through two hazards is one stop, and resume walks through all.
+type MapWalkAhead struct {
+	MapWalkAheadCell
+	// Step is the route hop (1-based) that would enter the cells.
+	Step int                `json:"step"`
+	Also []MapWalkAheadCell `json:"also,omitempty"`
+}
+
+// cells lists every hazard cell of the pause, first included.
+func (a *MapWalkAhead) cells() []MapWalkAheadCell {
+	return append([]MapWalkAheadCell{a.MapWalkAheadCell}, a.Also...)
 }
 
 // mapWalkHazardPrefix starts the reason of a walk paused before a hazard; the
@@ -104,7 +118,7 @@ func MapWalkHazardFromReason(reason string) (string, bool) {
 }
 
 // hazardPlace renders a hazard cell for a walk reason: "Room {zone x,y,l}".
-func hazardPlace(a *MapWalkAhead) string {
+func hazardPlace(a MapWalkAheadCell) string {
 	place := fmt.Sprintf("{%s %d,%d,%d}", a.Zone, a.X, a.Y, a.L)
 	if a.Hint != "" {
 		place = a.Hint + " " + place
@@ -871,20 +885,25 @@ func (s *Session) dispatchMapWalk(id uint64) (MapWalkState, bool) {
 			if job.passedHazards == nil {
 				job.passedHazards = make(map[mapper.Coord]bool)
 			}
-			job.passedHazards[mapper.Coord{Zone: ahead.Zone, X: ahead.X, Y: ahead.Y, L: ahead.L}] = true
+			for _, c := range ahead.cells() {
+				job.passedHazards[mapper.Coord{Zone: c.Zone, X: c.X, Y: c.Y, L: c.L}] = true
+			}
 			job.paused = true
-			job.pauseReason = mapWalkHazardPrefix + hazardPlace(ahead)
+			job.pauseReason = mapWalkHazardPrefix + hazardPlace(ahead.MapWalkAheadCell)
 			job.ahead = ahead
 			st := s.mapWalkStateLocked("")
 			s.mapWalkMu.Unlock()
 			s.broadcastMapWalk(st)
-			values := map[string]string{"place": hazardPlace(ahead), "hazard": ahead.Hazard}
-			key := appi18n.MapperWalkHazardAhead
-			if ahead.Strategy != "" {
-				key = appi18n.MapperWalkHazardAheadStrategy
-				values["strategy"] = ahead.Strategy
+			locale := s.appLocale()
+			for _, c := range ahead.cells() {
+				values := map[string]string{"place": hazardPlace(c), "hazard": c.Hazard}
+				key := appi18n.MapperWalkHazardAhead
+				if c.Strategy != "" {
+					key = appi18n.MapperWalkHazardAheadStrategy
+					values["strategy"] = c.Strategy
+				}
+				s.appendLocalNotice(appi18n.Message(locale, key, values))
 			}
-			s.appendLocalNotice(appi18n.Message(s.appLocale(), key, values))
 			return st, false
 		}
 	}
@@ -1144,9 +1163,9 @@ func (s *Session) walkHopDeadly(step mapper.PathStep) (mapper.DTCondition, bool)
 	return mapper.DTCondition{}, false
 }
 
-// walkHopHazard returns the hazard cell the hop would enter first (its pipe
-// run, then its landing), unless the walk already stopped before it. Caller
-// holds mapWalkMu, not mapMu.
+// walkHopHazard returns the hazard cells the hop would enter (its pipe run,
+// then its landing) that the walk has not stopped before yet. Caller holds
+// mapWalkMu, not mapMu.
 func (s *Session) walkHopHazard(job *mapWalkJob, step mapper.PathStep) (*MapWalkAhead, bool) {
 	s.mapMu.Lock()
 	defer s.mapMu.Unlock()
@@ -1154,15 +1173,18 @@ func (s *Session) walkHopHazard(job *mapWalkJob, step mapper.PathStep) (*MapWalk
 		return nil, false
 	}
 	idx := s.mapTracker.Index()
-	c, k, ok := idx.HopHazard(step, job.passedHazards)
-	if !ok {
+	hazards := idx.HopHazards(step, job.passedHazards)
+	if len(hazards) == 0 {
 		return nil, false
 	}
-	ahead := &MapWalkAhead{Zone: c.Zone, X: c.X, Y: c.Y, L: c.L, Hazard: k.Hazard, Strategy: k.Strategy, Step: job.current + 1}
-	if r := idx.Room(c); r != nil {
-		ahead.Hint = r.Hint
+	cells := make([]MapWalkAheadCell, len(hazards))
+	for i, h := range hazards {
+		cells[i] = MapWalkAheadCell{Zone: h.Cell.Zone, X: h.Cell.X, Y: h.Cell.Y, L: h.Cell.L, Hazard: h.Hazard, Strategy: h.Strategy, Author: h.Author}
+		if r := idx.Room(h.Cell); r != nil {
+			cells[i].Hint = r.Hint
+		}
 	}
-	return ahead, true
+	return &MapWalkAhead{MapWalkAheadCell: cells[0], Step: job.current + 1, Also: cells[1:]}, true
 }
 
 // MapWalkWarningsState says what MapWalkRouteWarnings could report.
