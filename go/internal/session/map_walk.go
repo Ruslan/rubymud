@@ -59,6 +59,65 @@ type mapWalkJob struct {
 	// endReason is why a walk stopping behind its in-flight hop ends, when a
 	// map edit left it no route (carryMapWalkLocked); "" reports "stopped".
 	endReason string
+	// stopBeforeHazard pauses the walk on the cell before the first cell with
+	// a hazard (MapWalkOptions). passedHazards are the hazard cells it already
+	// stopped before: a resume walks through them and stops only at another.
+	stopBeforeHazard bool
+	passedHazards    map[mapper.Coord]bool
+	// ahead is what the walk paused before, while it is paused there.
+	ahead *MapWalkAhead
+}
+
+// MapWalkOptions are a walk request's choices.
+type MapWalkOptions struct {
+	// StopBeforeHazard pauses the walk on the cell right before the first route
+	// cell whose room knowledge has a hazard (a strategy alone does not stop
+	// it). Resume walks through that cell and stops before the next other one.
+	// The route itself never avoids a hazard.
+	StopBeforeHazard bool
+}
+
+// MapWalkAhead is the hazard cell a walk paused before.
+type MapWalkAhead struct {
+	Zone     string `json:"zone"`
+	X        int    `json:"x"`
+	Y        int    `json:"y"`
+	L        int    `json:"l"`
+	Hint     string `json:"hint,omitempty"`
+	Hazard   string `json:"hazard"`
+	Strategy string `json:"strategy,omitempty"`
+	// Step is the route hop (1-based) that would enter the cell.
+	Step int `json:"step"`
+}
+
+// mapWalkHazardPrefix starts the reason of a walk paused before a hazard; the
+// place follows it. The web layer localizes it by this prefix.
+const mapWalkHazardPrefix = "paused before a hazard: "
+
+// MapWalkHazardFromReason returns the place of a walk reason made for a pause
+// before a hazard.
+func MapWalkHazardFromReason(reason string) (string, bool) {
+	if !strings.HasPrefix(reason, mapWalkHazardPrefix) {
+		return "", false
+	}
+	return strings.TrimPrefix(reason, mapWalkHazardPrefix), true
+}
+
+// hazardPlace renders a hazard cell for a walk reason: "Room {zone x,y,l}".
+func hazardPlace(a *MapWalkAhead) string {
+	place := fmt.Sprintf("{%s %d,%d,%d}", a.Zone, a.X, a.Y, a.L)
+	if a.Hint != "" {
+		place = a.Hint + " " + place
+	}
+	return place
+}
+
+// applyRequestOptsLocked gives a job the options of the newest request (a
+// paused job retargeted to a deferred replacement). Caller holds mapWalkMu.
+func (s *Session) applyRequestOptsLocked(job *mapWalkJob) {
+	job.stopBeforeHazard = s.nextWalkOpts.StopBeforeHazard
+	job.passedHazards = nil
+	job.ahead = nil
 }
 
 // stoppedReason is the reason a walk that drained its last hop while stopping
@@ -87,6 +146,11 @@ type MapWalkState struct {
 	// Conditions: the safety conditions of the conditional death traps the
 	// route goes through; the walk checks each before stepping in.
 	Conditions []string `json:"conditions,omitempty"`
+	// StopBeforeHazard: the walk pauses before a cell with a hazard.
+	StopBeforeHazard bool `json:"stop_before_hazard,omitempty"`
+	// Ahead is the hazard cell a paused walk stopped before (resume walks
+	// through it).
+	Ahead *MapWalkAhead `json:"ahead,omitempty"`
 }
 
 func (s *Session) mapWalkStateLocked(reason string) MapWalkState {
@@ -107,7 +171,12 @@ func (s *Session) mapWalkStateLocked(reason string) MapWalkState {
 	} else {
 		reason = ""
 	}
-	return MapWalkState{Active: true, Epoch: s.walkEpoch(), JobID: s.mapWalk.id, Current: s.mapWalk.current, Total: len(s.mapWalk.steps), Reason: reason, State: state, CanResume: s.mapWalk.paused && !s.manualMoveReserved && s.mapWalkCanResumeLocked(), Revision: s.mapWalk.revision, Conditions: s.mapWalk.conditions}
+	st := MapWalkState{Active: true, Epoch: s.walkEpoch(), JobID: s.mapWalk.id, Current: s.mapWalk.current, Total: len(s.mapWalk.steps), Reason: reason, State: state, CanResume: s.mapWalk.paused && !s.manualMoveReserved && s.mapWalkCanResumeLocked(), Revision: s.mapWalk.revision, Conditions: s.mapWalk.conditions, StopBeforeHazard: s.mapWalk.stopBeforeHazard}
+	if s.mapWalk.paused && s.mapWalk.ahead != nil {
+		ahead := *s.mapWalk.ahead
+		st.Ahead = &ahead
+	}
+	return st
 }
 
 // stoppedMapWalkStateLocked keeps REST and WebSocket terminal responses on the
@@ -138,7 +207,7 @@ func (s *Session) mapWalkCanResumeLocked() bool {
 }
 
 func walkMsg(st MapWalkState) ServerMsg {
-	return ServerMsg{Type: "map_walk", WalkActive: st.Active, WalkEpoch: st.Epoch, WalkJobID: st.JobID, WalkCurrent: st.Current, WalkTotal: st.Total, WalkReason: st.Reason, WalkState: st.State, WalkCanResume: st.CanResume, WalkRevision: st.Revision}
+	return ServerMsg{Type: "map_walk", WalkActive: st.Active, WalkEpoch: st.Epoch, WalkJobID: st.JobID, WalkCurrent: st.Current, WalkTotal: st.Total, WalkReason: st.Reason, WalkState: st.State, WalkCanResume: st.CanResume, WalkRevision: st.Revision, WalkAhead: st.Ahead}
 }
 
 func (s *Session) broadcastMapWalk(st MapWalkState) {
@@ -150,9 +219,15 @@ func (s *Session) broadcastMapWalk(st MapWalkState) {
 // through the VM or command queue: aliases may rewrite a direction and queueing
 // the whole script would recreate the tail-after-refusal bug this job prevents.
 func (s *Session) StartMapWalk(to mapper.Coord) (state MapWalkState) {
+	return s.StartMapWalkWith(to, MapWalkOptions{})
+}
+
+// StartMapWalkWith is StartMapWalk with options (stop before a hazard).
+func (s *Session) StartMapWalkWith(to mapper.Coord, opts MapWalkOptions) (state MapWalkState) {
 	s.mapWalkMu.Lock()
 	s.nextWalkRequest++
 	request := s.nextWalkRequest
+	s.nextWalkOpts = opts
 	s.mapWalkMu.Unlock()
 	state = s.startMapWalkRequest(to, request)
 	state.Epoch = s.walkEpoch()
@@ -209,7 +284,7 @@ func (s *Session) startMapWalkRequest(to mapper.Coord, request uint64) (state Ma
 		return st
 	}
 	s.nextWalk++
-	job := &mapWalkJob{id: s.nextWalk, request: request, planning: true, target: to}
+	job := &mapWalkJob{id: s.nextWalk, request: request, planning: true, target: to, stopBeforeHazard: s.nextWalkOpts.StopBeforeHazard}
 	s.mapWalk = job
 	s.mapWalkMu.Unlock()
 	return s.planMapWalk(job.id, to)
@@ -424,9 +499,14 @@ func (s *Session) ResumeMapWalk() (state MapWalkState) {
 		return st
 	}
 	target := s.mapWalk.target
+	// A resume keeps the walk's choices and walks through the hazard it
+	// paused before (passedHazards), stopping before another one.
+	opts := MapWalkOptions{StopBeforeHazard: s.mapWalk.stopBeforeHazard}
+	passed := s.mapWalk.passedHazards
 	s.nextWalk++
 	s.nextWalkRequest++
-	job := &mapWalkJob{id: s.nextWalk, request: s.nextWalkRequest, planning: true, resuming: true, target: target}
+	s.nextWalkOpts = opts
+	job := &mapWalkJob{id: s.nextWalk, request: s.nextWalkRequest, planning: true, resuming: true, target: target, stopBeforeHazard: opts.StopBeforeHazard, passedHazards: passed}
 	s.mapWalk = job
 	s.mapWalkMu.Unlock()
 	return s.planMapWalk(job.id, target)
@@ -777,6 +857,31 @@ func (s *Session) dispatchMapWalk(id uint64) (MapWalkState, bool) {
 	job := s.mapWalk
 	step := job.steps[job.current]
 	openAlreadySent := job.openedCurrent
+	// Stop before a hazard: judged before anything of the hop runs (not even
+	// its door script), against the knowledge now. A door already opened for
+	// this hop was judged before it was opened.
+	if job.stopBeforeHazard && !openAlreadySent {
+		if ahead, stop := s.walkHopHazard(job, step); stop {
+			if job.passedHazards == nil {
+				job.passedHazards = make(map[mapper.Coord]bool)
+			}
+			job.passedHazards[mapper.Coord{Zone: ahead.Zone, X: ahead.X, Y: ahead.Y, L: ahead.L}] = true
+			job.paused = true
+			job.pauseReason = mapWalkHazardPrefix + hazardPlace(ahead)
+			job.ahead = ahead
+			st := s.mapWalkStateLocked("")
+			s.mapWalkMu.Unlock()
+			s.broadcastMapWalk(st)
+			values := map[string]string{"place": hazardPlace(ahead), "hazard": ahead.Hazard}
+			key := appi18n.MapperWalkHazardAhead
+			if ahead.Strategy != "" {
+				key = appi18n.MapperWalkHazardAheadStrategy
+				values["strategy"] = ahead.Strategy
+			}
+			s.appendLocalNotice(appi18n.Message(s.appLocale(), key, values))
+			return st, false
+		}
+	}
 	job.dispatching = true
 	s.mapWalkMu.Unlock()
 	if s.mapWalkBeforeDispatchWrite != nil {
@@ -1033,6 +1138,45 @@ func (s *Session) walkHopDeadly(step mapper.PathStep) (mapper.DTCondition, bool)
 	return mapper.DTCondition{}, false
 }
 
+// walkHopHazard returns the hazard cell the hop would enter first (its pipe
+// run, then its landing), unless the walk already stopped before it. Caller
+// holds mapWalkMu, not mapMu.
+func (s *Session) walkHopHazard(job *mapWalkJob, step mapper.PathStep) (*MapWalkAhead, bool) {
+	s.mapMu.Lock()
+	defer s.mapMu.Unlock()
+	if s.mapTracker == nil {
+		return nil, false
+	}
+	idx := s.mapTracker.Index()
+	c, k, ok := idx.HopHazard(step, job.passedHazards)
+	if !ok {
+		return nil, false
+	}
+	ahead := &MapWalkAhead{Zone: c.Zone, X: c.X, Y: c.Y, L: c.L, Hazard: k.Hazard, Strategy: k.Strategy, Step: job.current + 1}
+	if r := idx.Room(c); r != nil {
+		ahead.Hint = r.Hint
+	}
+	return ahead, true
+}
+
+// MapWalkRouteWarnings lists the hazards and strategies on the untravelled
+// part of the active walk's route (step numbers count from the route's start),
+// for the agent that started it. nil without a walk or warnings.
+func (s *Session) MapWalkRouteWarnings() []mapper.RouteWarning {
+	s.mapWalkMu.Lock()
+	defer s.mapWalkMu.Unlock()
+	job := s.mapWalk
+	if job == nil || job.current >= len(job.steps) {
+		return nil
+	}
+	s.mapMu.Lock()
+	defer s.mapMu.Unlock()
+	if s.mapTracker == nil {
+		return nil
+	}
+	return s.mapTracker.Index().RouteWarnings(job.steps[job.current:], job.current+1)
+}
+
 // resumeMapWalkAfterOpen continues one route hop after its directed opening
 // delay. The generation fence makes a cancelled/replaced job's timer a no-op.
 func (s *Session) resumeMapWalkAfterOpen(id, wait uint64) {
@@ -1213,6 +1357,7 @@ func (s *Session) finishMapWalkDispatch(id uint64, reason string, ambiguous bool
 			job.pauseReason = reason + "; command outcome unknown — re-anchor before continuing"
 			if desired != nil {
 				job.target = *desired
+				s.applyRequestOptsLocked(job)
 			}
 			job.desired = nil
 			st = s.mapWalkStateLocked("")
@@ -1372,6 +1517,7 @@ func (s *Session) expireMapWalk(id, hop uint64) {
 	job.pauseReason = "route confirmation timed out; re-anchor before continuing"
 	if job.desired != nil {
 		job.target = *job.desired
+		s.applyRequestOptsLocked(job)
 	}
 	job.desired = nil
 	if s.mapWalkBeforeTimeoutInvalidate != nil {
@@ -1440,6 +1586,7 @@ func (s *Session) ObserveMapWalkRefusal() {
 	job.pauseReason = "movement refused; resolve the obstacle and continue"
 	if job.desired != nil {
 		job.target = *job.desired
+		s.applyRequestOptsLocked(job)
 	}
 	job.desired = nil
 	st := s.mapWalkStateLocked("")

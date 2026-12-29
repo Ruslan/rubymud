@@ -402,6 +402,15 @@ func runMigrations(db *gorm.DB) error {
 				}
 				skipSQL = true
 			}
+			if file == "043_room_knowledge_bookmarks.sql" {
+				// Same reason as 042: the SQL file documents the shape;
+				// ensureRoomKnowledgeColumns applies it idempotently, and not at
+				// all on a probe that built no room_annotations table.
+				if err := ensureRoomKnowledgeColumns(tx); err != nil {
+					return err
+				}
+				skipSQL = true
+			}
 			if !skipSQL {
 				if err := tx.Exec(string(content)).Error; err != nil {
 					return err
@@ -518,6 +527,40 @@ func ensureRoomVnumColumns(tx *gorm.DB) error {
 		return tx.Exec(`DELETE FROM history_entries WHERE kind = 'connect'`).Error
 	}
 	return nil
+}
+
+// ensureRoomKnowledgeColumns applies migration 043: strategy and the bookmark
+// columns of room_annotations, and the partial index of bookmarks. Columns that
+// exist already are left alone; without the table there is nothing to do.
+func ensureRoomKnowledgeColumns(tx *gorm.DB) error {
+	var n int64
+	if err := tx.Raw(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='room_annotations'`).Scan(&n).Error; err != nil || n == 0 {
+		return err
+	}
+	type columnInfo struct {
+		Name string `gorm:"column:name"`
+	}
+	var columns []columnInfo
+	if err := tx.Raw(`PRAGMA table_info('room_annotations')`).Scan(&columns).Error; err != nil {
+		return err
+	}
+	present := make(map[string]bool, len(columns))
+	for _, c := range columns {
+		present[c.Name] = true
+	}
+	for _, col := range []struct{ name, ddl string }{
+		{"strategy", `ALTER TABLE room_annotations ADD COLUMN strategy TEXT NOT NULL DEFAULT ''`},
+		{"favorite", `ALTER TABLE room_annotations ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0`},
+		{"favorite_label", `ALTER TABLE room_annotations ADD COLUMN favorite_label TEXT NOT NULL DEFAULT ''`},
+		{"favorite_order", `ALTER TABLE room_annotations ADD COLUMN favorite_order INTEGER NOT NULL DEFAULT 0`},
+	} {
+		if !present[col.name] {
+			if err := tx.Exec(col.ddl).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Exec(`CREATE INDEX IF NOT EXISTS idx_room_annotations_favorite ON room_annotations (map_set_id) WHERE favorite = 1`).Error
 }
 
 func (s *Store) Close() error {

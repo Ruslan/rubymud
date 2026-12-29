@@ -742,6 +742,14 @@ func (s *Server) mapPath(w http.ResponseWriter, r *http.Request) {
 			// them again before each hop.
 			resp["conditional_traps"] = traps
 		}
+		if res.Reachable {
+			// The route card: hops, zones, portals and the warnings on the way.
+			routeDetailsJSON(resp, idx, pos.Coord, res)
+		} else if idx.Room(to) == nil {
+			// Nothing is recorded at the target (a bookmark on a deleted room
+			// waiting for undo, or a mark on an unknown cell): routes end in rooms.
+			resp["no_room"] = true
+		}
 	})
 	if !found {
 		writeJSON(w, addMapperReason(map[string]any{"reachable": false}, locale, appi18n.MapperNoActiveMapSet, nil))
@@ -767,6 +775,9 @@ func (s *Server) mapWalk(w http.ResponseWriter, r *http.Request) {
 			Y    int    `json:"y"`
 			L    int    `json:"l"`
 		} `json:"to"`
+		// StopBeforeHazard pauses on the cell before the first route cell with
+		// a hazard; resume walks through it.
+		StopBeforeHazard bool `json:"stop_before_hazard"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid body: "+err.Error(), http.StatusBadRequest)
@@ -783,7 +794,8 @@ func (s *Server) mapWalk(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, localizeMapWalkState(locale, session.MapWalkState{Reason: "session not connected — no live tracker", State: "stopped"}))
 		return
 	}
-	writeJSON(w, localizeMapWalkState(locale, sess.StartMapWalk(mapper.Coord{Zone: body.To.Zone, X: body.To.X, Y: body.To.Y, L: body.To.L})))
+	to := mapper.Coord{Zone: body.To.Zone, X: body.To.X, Y: body.To.Y, L: body.To.L}
+	writeJSON(w, localizeMapWalkState(locale, sess.StartMapWalkWith(to, session.MapWalkOptions{StopBeforeHazard: body.StopBeforeHazard})))
 }
 
 func (s *Server) cancelMapWalk(w http.ResponseWriter, r *http.Request) {

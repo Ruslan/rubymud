@@ -246,10 +246,17 @@ func (s *Session) buildActiveIndexFromStorage() *mapper.Index {
 	}
 	var dt []mapper.Coord
 	var conds map[mapper.Coord]mapper.DTCondition
+	var know map[mapper.Coord]mapper.CellKnowledge
 	for _, a := range annos {
 		c := mapper.Coord{Zone: a.Zone, X: a.X, Y: a.Y, L: a.L}
 		if a.DT {
 			dt = append(dt, c)
+		}
+		if a.Hazard != "" || a.Strategy != "" {
+			if know == nil {
+				know = make(map[mapper.Coord]mapper.CellKnowledge)
+			}
+			know[c] = mapper.CellKnowledge{Hazard: a.Hazard, Strategy: a.Strategy}
 		}
 		if name, value, ok := a.DTCondition(); ok {
 			if conds == nil {
@@ -260,6 +267,7 @@ func (s *Session) buildActiveIndexFromStorage() *mapper.Index {
 	}
 	idx.ApplyAnnotationDT(dt)
 	idx.ApplyDTConditions(conds)
+	idx.ApplyKnowledge(know)
 	return idx
 }
 
@@ -1211,6 +1219,31 @@ func (s *Session) applyDTMark(c mapper.Coord, annoDT bool, cond *mapper.DTCondit
 	return applied
 }
 
+// ApplyKnowledge sets one cell's hazard and strategy in the live index in
+// place, exactly as storage now holds them. Routes do not change (knowledge
+// only warns); an active walk reads it at its next hop (stop before a
+// hazard). Like a mark it is logged for replay onto an index being rebuilt.
+// Returns false when there is no tracker/index yet.
+func (s *Session) ApplyKnowledge(zone string, x, y, l int, k mapper.CellKnowledge) bool {
+	c := mapper.Coord{Zone: zone, X: x, Y: y, L: l}
+	s.mapMu.Lock()
+	defer s.mapMu.Unlock()
+	if s.mapTracker == nil {
+		return false
+	}
+	idx := s.mapTracker.Index()
+	if idx == nil {
+		return false
+	}
+	s.dtMarkSeq++
+	s.dtMarks = append(s.dtMarks, dtMarkEntry{seq: s.dtMarkSeq, setID: idx.MapSetID, cell: c, knowledge: true, know: k})
+	if len(s.dtMarks) > maxDTMarkLog {
+		s.dtMarks = append([]dtMarkEntry(nil), s.dtMarks[len(s.dtMarks)-maxDTMarkLog:]...)
+	}
+	idx.SetKnowledge(c, k)
+	return true
+}
+
 // ReloadActiveMapSet is the exported hook the web layer calls after changing the
 // active set or importing rooms into it, to keep the index in sync (AGENTS #2).
 func (s *Session) ReloadActiveMapSet() {
@@ -1699,13 +1732,17 @@ func (s *Session) broadcastMapSetChanged(mapSetID int64) {
 	s.BroadcastServerMsg(ServerMsg{Type: "map_sets_changed", MapSetID: mapSetID})
 }
 
-// dtMarkEntry is one death-trap mark applied to the live index of map set setID.
+// dtMarkEntry is one overlay change applied to the live index of map set
+// setID: a death-trap mark, or (knowledge set) the cell's hazard and strategy.
 type dtMarkEntry struct {
 	seq   uint64
 	setID int64
 	cell  mapper.Coord
 	dt    bool
 	cond  *mapper.DTCondition // the cell's safety condition after the mark; nil: none
+	// knowledge: this entry is a knowledge change (know), not a mark.
+	knowledge bool
+	know      mapper.CellKnowledge
 }
 
 // maxDTMarkLog bounds the replay log; a rebuild window never spans this many
@@ -1736,6 +1773,10 @@ func (s *Session) installIndexOverlaysLocked(idx *mapper.Index) {
 	}
 	for _, m := range s.dtMarks {
 		if m.seq > idx.DTMarkSeq && m.setID == idx.MapSetID && idx.HasZone(m.cell.Zone) {
+			if m.knowledge {
+				idx.SetKnowledge(m.cell, m.know)
+				continue
+			}
 			idx.SetAnnotationDT(m.cell, m.dt)
 			idx.SetDTCondition(m.cell, m.cond)
 		}

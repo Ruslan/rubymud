@@ -200,6 +200,17 @@ const (
 	MapperDTCondCleared                Key = "mapper.dt_cell.condition_cleared"
 	MapperDTCondNotTrap                Key = "mapper.dt_cell.condition_not_trap"
 	MapperWalkDTConditionFailed        Key = "mapper.walk.dt_condition_failed"
+	MapperWalkHazardPaused             Key = "mapper.walk.hazard_paused"
+	MapperWalkHazardAhead              Key = "mapper.walk.hazard_ahead"
+	MapperWalkHazardAheadStrategy      Key = "mapper.walk.hazard_ahead_strategy"
+	MapperGotoUsage                    Key = "mapper.goto.usage"
+	MapperGotoNoMapSet                 Key = "mapper.goto.no_map_set"
+	MapperGotoNone                     Key = "mapper.goto.none"
+	MapperGotoMany                     Key = "mapper.goto.many"
+	MapperGotoMore                     Key = "mapper.goto.more"
+	MapperGotoStarted                  Key = "mapper.goto.started"
+	MapperGotoFailed                   Key = "mapper.goto.failed"
+	MapperGotoNoRoom                   Key = "mapper.goto.no_room"
 
 	WebAuthDesktopLocalOnly Key = "web_auth.desktop_local_only"
 	DesktopWindowSettings   Key = "desktop.window.settings"
@@ -407,6 +418,17 @@ var catalogs = map[Locale]map[Key]string{
 		MapperDTCondCleared:                "safety condition removed: the death trap is always deadly",
 		MapperDTCondNotTrap:                "the cell is not a death trap: mark it before giving it a safety condition",
 		MapperWalkDTConditionFailed:        "The safety condition {condition} no longer holds — route stopped before a death trap.",
+		MapperWalkHazardPaused:             "paused before a hazard: {place}",
+		MapperWalkHazardAhead:              "Route paused before a hazard: {place} — {hazard}. Continue the route to walk through it.",
+		MapperWalkHazardAheadStrategy:      "Route paused before a hazard: {place} — {hazard}. Your strategy there: {strategy}. Continue the route to walk through it.",
+		MapperGotoUsage:                    "#goto: usage: #goto {bookmark name}",
+		MapperGotoNoMapSet:                 "#goto: no map set is active for this session.",
+		MapperGotoNone:                     "#goto: no bookmark matches \"{query}\".",
+		MapperGotoMany:                     "#goto: {count} bookmarks match \"{query}\" — type more of the name:",
+		MapperGotoMore:                     "  ... and {count} more",
+		MapperGotoStarted:                  "#goto: walking to \"{name}\" ({place}).",
+		MapperGotoFailed:                   "#goto: cannot walk to \"{name}\" ({place}): {reason}",
+		MapperGotoNoRoom:                   "no room is recorded at the bookmark's cell",
 		WebAuthDesktopLocalOnly:            "Web Access is not available here: the desktop app is local-only. Use the mudhost server build for network access.",
 		DesktopWindowSettings:              "RubyMUD Settings",
 		LocalExecDisabled:                  "#exec is disabled in Settings. Enable Allow #exec in Settings -> App Settings to use it.",
@@ -610,6 +632,17 @@ var catalogs = map[Locale]map[Key]string{
 		MapperDTCondCleared:                "условие безопасности снято: ловушка смертельна всегда",
 		MapperDTCondNotTrap:                "клетка не помечена как смертельная ловушка: сначала пометьте её, потом задайте условие",
 		MapperWalkDTConditionFailed:        "Условие безопасности {condition} больше не выполняется — маршрут остановлен перед смертельной ловушкой.",
+		MapperWalkHazardPaused:             "остановка перед опасной клеткой: {place}",
+		MapperWalkHazardAhead:              "Маршрут остановлен перед опасной клеткой: {place} — {hazard}. Продолжите маршрут, чтобы пройти через неё.",
+		MapperWalkHazardAheadStrategy:      "Маршрут остановлен перед опасной клеткой: {place} — {hazard}. Ваша стратегия там: {strategy}. Продолжите маршрут, чтобы пройти через неё.",
+		MapperGotoUsage:                    "#goto: использование: #goto {имя закладки}",
+		MapperGotoNoMapSet:                 "#goto: для этой сессии не выбран набор карт.",
+		MapperGotoNone:                     "#goto: нет закладки, подходящей под «{query}».",
+		MapperGotoMany:                     "#goto: под «{query}» подходит закладок: {count} — уточните имя:",
+		MapperGotoMore:                     "  ... и ещё {count}",
+		MapperGotoStarted:                  "#goto: идём к «{name}» ({place}).",
+		MapperGotoFailed:                   "#goto: не получается пойти к «{name}» ({place}): {reason}",
+		MapperGotoNoRoom:                   "в клетке закладки нет записанной комнаты",
 		WebAuthDesktopLocalOnly:            "Веб-доступ здесь недоступен: настольное приложение работает только локально. Для доступа по сети используйте серверную сборку mudhost.",
 		DesktopWindowSettings:              "Настройки RubyMUD",
 		LocalExecDisabled:                  "#exec выключен. Чтобы им пользоваться, включите «Разрешить #exec» в Настройках → «Приложение».",

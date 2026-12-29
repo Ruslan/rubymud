@@ -31,9 +31,24 @@ type RoomAnnotation struct {
 	// 040): the cell is not deadly while the session variable DTSafeVar equals
 	// DTSafeValue. Both nil means no condition. The condition may sit on a cell
 	// whose room is a native is_dt while DT itself is false.
-	DTSafeVar   *string     `gorm:"column:dt_safe_var" json:"dt_safe_var"`
-	DTSafeValue *string     `gorm:"column:dt_safe_value" json:"dt_safe_value"`
-	UpdatedAt   *SQLiteTime `gorm:"column:updated_at" json:"updated_at"`
+	DTSafeVar   *string `gorm:"column:dt_safe_var" json:"dt_safe_var"`
+	DTSafeValue *string `gorm:"column:dt_safe_value" json:"dt_safe_value"`
+	// Strategy is the player's explicit instruction "what to do in this room",
+	// for the player and for an agent (migration 043).
+	Strategy string `gorm:"column:strategy" json:"strategy"`
+	// Favorite makes the cell a bookmark of the map set; FavoriteLabel is its
+	// name ('' shows the room's name) and FavoriteOrder its manual place in the
+	// list (ascending, ties by name). A cell that is no bookmark keeps neither.
+	Favorite      bool        `gorm:"column:favorite" json:"favorite"`
+	FavoriteLabel string      `gorm:"column:favorite_label" json:"favorite_label"`
+	FavoriteOrder int         `gorm:"column:favorite_order" json:"favorite_order"`
+	UpdatedAt     *SQLiteTime `gorm:"column:updated_at" json:"updated_at"`
+}
+
+// HasKnowledge reports whether the row carries anything a search can find:
+// a text field or a bookmark. A row with only a death-trap mark has none.
+func (a RoomAnnotation) HasKnowledge() bool {
+	return a.Hazard != "" || a.Note != "" || a.BattleLog != "" || a.Strategy != "" || a.Favorite
 }
 
 // DTCondition returns the annotation's safety condition, if it has one.
@@ -85,9 +100,47 @@ type AnnotationFields struct {
 	Note      *string
 	BattleLog *string
 	Author    *string
+	Strategy  *string
+	// Favorite sets (true) or removes (false) the bookmark. Removing it clears
+	// FavoriteLabel and FavoriteOrder too. A non-empty FavoriteLabel or any
+	// FavoriteOrder given without Favorite on a cell that is no bookmark makes
+	// it one: a label is meaningless without the bookmark.
+	Favorite      *bool
+	FavoriteLabel *string
+	FavoriteOrder *int
 	// DTCond sets or clears the safety condition. Writing DT=false clears it as
 	// well: removing the mark removes its condition.
 	DTCond *DTConditionPatch
+}
+
+// FavoriteLabelCap bounds a bookmark name, in runes.
+const FavoriteLabelCap = 200
+
+// applyKnowledgeFields applies the strategy and bookmark fields of a partial
+// update to a row (existing or new).
+func applyKnowledgeFields(row *RoomAnnotation, f AnnotationFields) {
+	if f.Strategy != nil {
+		row.Strategy = *f.Strategy
+	}
+	if f.Favorite != nil {
+		row.Favorite = *f.Favorite
+	} else if !row.Favorite && ((f.FavoriteLabel != nil && strings.TrimSpace(*f.FavoriteLabel) != "") || f.FavoriteOrder != nil) {
+		row.Favorite = true
+	}
+	if f.FavoriteLabel != nil {
+		label := strings.TrimSpace(*f.FavoriteLabel)
+		if r := []rune(label); len(r) > FavoriteLabelCap {
+			label = string(r[:FavoriteLabelCap])
+		}
+		row.FavoriteLabel = label
+	}
+	if f.FavoriteOrder != nil {
+		row.FavoriteOrder = *f.FavoriteOrder
+	}
+	if !row.Favorite {
+		row.FavoriteLabel = ""
+		row.FavoriteOrder = 0
+	}
 }
 
 // DTConditionUsesVar reports whether a death-trap safety condition of the map
@@ -197,6 +250,7 @@ func (s *Store) UpsertRoomAnnotation(mapSetID int64, zone string, x, y, l int, f
 			if f.Author != nil {
 				existing.Author = *f.Author
 			}
+			applyKnowledgeFields(&existing, f)
 			applyDTCondition(&existing, wasTrap, f)
 			existing.UpdatedAt = nowSQLiteTimePtr()
 			if err := tx.Save(&existing).Error; err != nil {
@@ -228,6 +282,7 @@ func (s *Store) UpsertRoomAnnotation(mapSetID int64, zone string, x, y, l int, f
 			if f.Author != nil {
 				row.Author = *f.Author
 			}
+			applyKnowledgeFields(&row, f)
 			applyDTCondition(&row, false, f)
 			if err := tx.Create(&row).Error; err != nil {
 				return err

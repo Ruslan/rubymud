@@ -239,6 +239,8 @@ func (v *VM) dispatchCommand(input string, depth int, captures []string) []Resul
 		return v.cmdSend(rest, depth)
 	case "dtallow":
 		return cmdDTAllow(rest, depth)
+	case "goto":
+		return cmdGoto(rest, depth)
 	case "lua":
 		return cmdLua(rest, depth)
 	case "woutput":

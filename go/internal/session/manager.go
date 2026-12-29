@@ -207,8 +207,9 @@ func (m *Manager) RefreshSharedZoneMove(mapSetID, skipSessionID int64, move stor
 // effective is_dt, or the empty-coordinate death-trap set, and the trap's
 // safety condition) without losing its position, and each session's tabs get
 // annotations_changed for the cell. anno is the row as stored after the write;
-// marks=false means the write touched neither dt nor the condition: only the
-// notification goes out.
+// marks=false means the write touched neither dt nor the condition: the mark
+// is left alone. The cell's hazard and strategy are always applied (route
+// warnings, a walk's stop before a hazard).
 func (m *Manager) ApplyAnnotationDTShared(mapSetID int64, anno storage.RoomAnnotation, marks bool) {
 	zone, x, y, l := anno.Zone, anno.X, anno.Y, anno.L
 	var cond *mapper.DTCondition
@@ -237,6 +238,9 @@ func (m *Manager) ApplyAnnotationDTShared(mapSetID int64, anno storage.RoomAnnot
 		if marks {
 			item.s.ApplyDTMark(zone, x, y, l, anno.DT, cond)
 		}
+		// Hazard and strategy reach route warnings and the walk's stop before
+		// a hazard on every write; they never change a route.
+		item.s.ApplyKnowledge(zone, x, y, l, mapper.CellKnowledge{Hazard: anno.Hazard, Strategy: anno.Strategy})
 		item.s.BroadcastServerMsg(ServerMsg{
 			Type: "annotations_changed", MapSetID: mapSetID,
 			Zone: zone, RoomX: x, RoomY: y, RoomL: l,

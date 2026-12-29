@@ -163,6 +163,11 @@ type Index struct {
 	// time (DeadlyAt, FindPathWith), so a variable change never rebuilds the
 	// index. Mutated in place under mapMu (SetDTCondition).
 	dtCond map[Coord]DTCondition
+	// knowledge holds the hazard and strategy of the cells that have one
+	// (room_annotations), for route warnings and a walk's stop before a
+	// hazard. Keyed like dtAnno, with or without a room; never read by routing.
+	// Mutated in place under mapMu (SetKnowledge).
+	knowledge map[Coord]CellKnowledge
 }
 
 // DTCondition is a death trap's safety condition: the trap is not deadly while

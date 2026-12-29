@@ -501,7 +501,7 @@ func (s *Server) mcpListTools() any {
 			},
 			map[string]any{
 				"name":        "mud_look_map",
-				"description": "Describe the current room from the authoritative materialized topology: each shown outgoing grid edge and seam is separate, with source, passable state, resolution (mapped, vetoed, dangling, dead_target, or blocked), target coordinate when known, and non-default directed attrs. Also includes a brief bounded known-inhabitants summary with kind, resident status and strategy, but never detailed look_text. Seam lines retain exact occurrence order. Includes confidence. Alias: mud_room. An omitted session_id defaults to the first session.",
+				"description": "Describe the current room from the authoritative materialized topology: each shown outgoing grid edge and seam is separate, with source, passable state, resolution (mapped, vetoed, dangling, dead_target, or blocked), target coordinate when known, and non-default directed attrs. Also includes the cell's room knowledge (hazard, strategy, note, battle_log, bookmark — the player's notes, not MUD output) and a brief bounded known-inhabitants summary with kind, resident status and strategy, but never detailed look_text. Seam lines retain exact occurrence order. Includes confidence. Alias: mud_room. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
 					"type":       "object",
 					"properties": map[string]any{"session_id": sessionIDProp},
@@ -578,13 +578,14 @@ func (s *Server) mcpListTools() any {
 			},
 			map[string]any{
 				"name":        "mud_path",
-				"description": "Route from the current position (or a given 'from') to a target: to_zone (a lowest-cost room in a zone), to:{zone,x,y,l}, or to_hint (a lowest-cost room whose hint contains the text). Output is an ordered list of canonical English direction/seam commands, command count, total weight, seam-crossing flags, pipe-run cell annotations, and known death-trap/door warnings. A route with delayed opening actions marks the list diagnostic-only: start it with mud_map_walk so the server preserves pauses; do not flatten it into mud_send_command. Refuses with isError when position is lost (red) — re-anchor with mud_anchor_here first. An omitted session_id defaults to the first session.",
+				"description": "Route from the current position (or a given 'from') to a target: to_zone (a lowest-cost room in a zone), to:{zone,x,y,l}, to_hint (a lowest-cost room whose hint contains the text), or to_annotation (the nearest reachable cell, in any zone of the active map set, whose room knowledge or bookmark matches the text — the same match as mud_room_annotations query; the output names the chosen cell and what matched). Output is an ordered list of canonical English direction/seam commands, command count, total weight, seam-crossing flags, pipe-run cell annotations, known death-trap/door warnings, and a 'Warnings on route' section: every cell after the start (destination included) whose knowledge has a hazard or a strategy, with step number, room, zone, hazard and strategy — the player's own notes, reported like a navigator's road warnings; routes never detour around them. A route with delayed opening actions marks the list diagnostic-only: start it with mud_map_walk so the server preserves pauses; do not flatten it into mud_send_command. Refuses with isError when position is lost (red) — re-anchor with mud_anchor_here first. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"session_id": sessionIDProp,
-						"to_zone":    map[string]any{"type": "string", "description": "Target zone name (routes to a lowest-cost matching room)."},
-						"to_hint":    map[string]any{"type": "string", "description": "Target by room hint substring (routes to a lowest-cost match)."},
+						"session_id":    sessionIDProp,
+						"to_zone":       map[string]any{"type": "string", "description": "Target zone name (routes to a lowest-cost matching room)."},
+						"to_hint":       map[string]any{"type": "string", "description": "Target by room hint substring (routes to a lowest-cost match)."},
+						"to_annotation": map[string]any{"type": "string", "maxLength": 256, "description": "Target by room knowledge: routes to the nearest reachable cell of the active map set (any zone) whose bookmark label, room name, strategy, hazard, note or battle_log contains the text (case-insensitive, Cyrillic-aware)."},
 						"to": map[string]any{
 							"type":        "object",
 							"description": "Exact target cell {zone,x,y,l}.",
@@ -612,7 +613,7 @@ func (s *Server) mcpListTools() any {
 			},
 			map[string]any{
 				"name":        "mud_map_walk",
-				"description": "Start a server-owned, confirmation-paced map walk to one exact cell. The host plans and sends one hop at a time; do not use mud_send_command for route directions while it is active. Replaces an existing walk using the same in-flight-hop barrier as the map UI. Input requires to:{zone,x,y,l}; ambiguous hint/zone targets are intentionally not accepted. Soft failures return isError. An omitted session_id defaults to the first session.",
+				"description": "Start a server-owned, confirmation-paced map walk to one exact cell. The host plans and sends one hop at a time; do not use mud_send_command for route directions while it is active. Replaces an existing walk using the same in-flight-hop barrier as the map UI. Input requires to:{zone,x,y,l}; ambiguous hint/zone targets are intentionally not accepted (find the cell with mud_path to_annotation/to_hint first). The result lists the 'Warnings on route' (hazards and strategies the player noted on the untravelled route). stop_before_hazard:true pauses the walk on the cell right before the first route cell with a hazard (a strategy alone does not stop it) and the state names what is ahead; mud_map_walk_resume then walks THROUGH that cell and stops again only before a later, different hazard cell. Routes never avoid hazards; to stop anywhere else, walk to that cell with to:{...}. Soft failures return isError. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -628,13 +629,14 @@ func (s *Server) mcpListTools() any {
 							},
 							"required": []string{"zone", "x", "y", "l"},
 						},
+						"stop_before_hazard": map[string]any{"type": "boolean", "description": "Pause on the cell before the first route cell whose knowledge has a hazard; resume walks through it."},
 					},
 					"required": []string{"to"},
 				},
 			},
 			map[string]any{
 				"name":        "mud_map_walk_status",
-				"description": "Get the current server-owned map-walk snapshot: active, state, completed/total hops, reason, resume eligibility, transport epoch, job id, and revision. Epoch distinguishes snapshots across reconnects. Once Session no longer retains a job, status reports inactive/stopped with its high-water identity; transition-specific terminal detail is available on the transition response/event. A stopped route is a normal status result. An omitted session_id defaults to the first session.",
+				"description": "Get the current server-owned map-walk snapshot: active, state, completed/total hops, reason, resume eligibility, transport epoch, job id, and revision; a walk paused by stop_before_hazard also shows the hazard cell ahead. Epoch distinguishes snapshots across reconnects. Once Session no longer retains a job, status reports inactive/stopped with its high-water identity; transition-specific terminal detail is available on the transition response/event. A stopped route is a normal status result. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
 					"type":       "object",
 					"properties": map[string]any{"session_id": sessionIDProp},
@@ -673,32 +675,38 @@ func (s *Server) mcpListTools() any {
 			},
 			map[string]any{
 				"name":        "mud_room_annotate",
-				"description": "Annotate a room cell of the session's ACTIVE map set — a crowdsourced/LLM overlay stored separately from the map topology (works on frozen/imported sets; never forks). Keyed by the logical cell {zone,x,y,l}. Edit-in-place, partial update: only the fields you pass change; omitted fields are preserved. Fields: dt (dt:true marks the cell a DEATH TRAP — augments the map's is_dt so mud_path refuses routing INTO it and mud_look_map shows it DT), hazard, note, battle_log, author. To CLEAR a text field pass an empty string. An agent may only make a trap stricter: dt:false (removing a mark) and dt_safe_var/dt_safe_value (a trap's safety condition, set, changed or removed) are refused — only the player does that, from the map's cell menu; mud_room_annotations shows an existing condition as dt_safe_while. Soft-fails (isError) when the session has no active map set. An omitted session_id defaults to the first session.",
+				"description": "Annotate a room cell of the session's ACTIVE map set — a crowdsourced/LLM overlay stored separately from the map topology (works on frozen/imported sets; never forks). Keyed by the logical cell {zone,x,y,l}. Edit-in-place, partial update: only the fields you pass change; omitted fields are preserved. Fields: dt (dt:true marks the cell a DEATH TRAP — augments the map's is_dt so mud_path refuses routing INTO it and mud_look_map shows it DT), hazard (short warning; shown as a route warning, and stops a walk started with stop_before_hazard), strategy (the player's explicit instruction \"what to do in this room\"; a route warning too), note (free text; put things like 'sells glowing bracelets' here — mud_room_annotations query and mud_path to_annotation find it), battle_log, author, and the bookmark: favorite (true/false), favorite_label (its name; '' shows the room's name), favorite_order (list order, ascending). A label or order alone makes the cell a bookmark; favorite:false removes it with its label and order. To CLEAR a text field pass an empty string. An agent may only make a trap stricter: dt:false (removing a mark) and dt_safe_var/dt_safe_value (a trap's safety condition, set, changed or removed) are refused — only the player does that, from the map's cell menu; mud_room_annotations shows an existing condition as dt_safe_while. Soft-fails (isError) when the session has no active map set. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"session_id": sessionIDProp,
-						"zone":       map[string]any{"type": "string"},
-						"x":          map[string]any{"type": "integer"},
-						"y":          map[string]any{"type": "integer"},
-						"l":          map[string]any{"type": "integer"},
-						"dt":         map[string]any{"type": "boolean", "description": "true marks the cell a death trap (augments the map's is_dt for mud_path/mud_look_map). false is refused: only the player removes a mark."},
-						"hazard":     map[string]any{"type": "string", "description": "Short hazard note (e.g. 'aggressive mob', 'no-recall'). Pass '' to clear."},
-						"note":       map[string]any{"type": "string", "description": "Free-form note. Pass '' to clear."},
-						"battle_log": map[string]any{"type": "string", "description": "Battle/observation log for the cell. Pass '' to clear."},
-						"author":     map[string]any{"type": "string", "description": "Who wrote this annotation. Pass '' to clear."},
+						"session_id":     sessionIDProp,
+						"zone":           map[string]any{"type": "string"},
+						"x":              map[string]any{"type": "integer"},
+						"y":              map[string]any{"type": "integer"},
+						"l":              map[string]any{"type": "integer"},
+						"dt":             map[string]any{"type": "boolean", "description": "true marks the cell a death trap (augments the map's is_dt for mud_path/mud_look_map). false is refused: only the player removes a mark."},
+						"hazard":         map[string]any{"type": "string", "description": "Short hazard note (e.g. 'aggressive mob', 'no-recall'). Pass '' to clear."},
+						"note":           map[string]any{"type": "string", "description": "Free-form note. Pass '' to clear."},
+						"battle_log":     map[string]any{"type": "string", "description": "Battle/observation log for the cell. Pass '' to clear."},
+						"author":         map[string]any{"type": "string", "description": "Who wrote this annotation. Pass '' to clear."},
+						"strategy":       map[string]any{"type": "string", "description": "The player's explicit instruction: what to do in this room. Pass '' to clear."},
+						"favorite":       map[string]any{"type": "boolean", "description": "true makes the cell a bookmark of the map set; false removes the bookmark (and its label/order)."},
+						"favorite_label": map[string]any{"type": "string", "maxLength": 200, "description": "Bookmark name ('' shows the room's name). Setting one makes the cell a bookmark."},
+						"favorite_order": map[string]any{"type": "integer", "description": "Bookmark list order (ascending; default 0, ties sorted by name). Setting one makes the cell a bookmark."},
 					},
 					"required": []string{"zone", "x", "y", "l"},
 				},
 			},
 			map[string]any{
 				"name":        "mud_room_annotations",
-				"description": "List the crowdsourced/LLM annotations of the session's active map set (dt, the death trap's safety condition dt_safe_while, hazard/note/battle_log + author/updated_at per cell), optionally filtered to one zone. Read side of mud_room_annotate. An omitted session_id defaults to the first session.",
+				"description": "List the crowdsourced/LLM annotations of the session's active map set (dt, the death trap's safety condition dt_safe_while, hazard/strategy/note/battle_log, the bookmark, + author/updated_at per cell), optionally filtered to one zone. With query it SEARCHES the room knowledge of ALL zones of the active set (case-insensitive, Cyrillic-aware) over the bookmark label, room name, strategy, hazard, note and battle_log: each hit gives zone,x,y,l, room name, which field matched with its text and — when the position is known — the route distance in steps from the current position, nearest first (unreachable cells last, marked with why); at most limit hits, and it says how many more. Use it to find a far place the player described (\"where are glowing bracelets sold\"), then mud_path to_annotation or mud_map_walk to go. Read side of mud_room_annotate. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"session_id": sessionIDProp,
 						"zone":       map[string]any{"type": "string", "description": "Optional zone filter; omit for all zones in the active set."},
+						"query":      map[string]any{"type": "string", "maxLength": 256, "description": "Search text over the room knowledge of every zone (see the tool description)."},
+						"limit":      map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Most hits a query returns (default 20)."},
 					},
 				},
 			},
@@ -1528,11 +1536,12 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 
 	case "mud_path":
 		var args struct {
-			SessionID int64             `json:"session_id"`
-			ToZone    string            `json:"to_zone"`
-			ToHint    string            `json:"to_hint"`
-			To        *mcpRequiredCoord `json:"to"`
-			From      *mcpRequiredCoord `json:"from"`
+			SessionID    int64             `json:"session_id"`
+			ToZone       string            `json:"to_zone"`
+			ToHint       string            `json:"to_hint"`
+			ToAnnotation string            `json:"to_annotation"`
+			To           *mcpRequiredCoord `json:"to"`
+			From         *mcpRequiredCoord `json:"from"`
 		}
 		if err := json.Unmarshal(call.Arguments, &args); err != nil {
 			return nil, err
@@ -1561,16 +1570,18 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			from = &coord
 		}
 		content, isError = s.mcpPath(sid, mcpPathArgs{
-			ToZone: args.ToZone,
-			ToHint: args.ToHint,
-			To:     to,
-			From:   from,
+			ToZone:       args.ToZone,
+			ToHint:       args.ToHint,
+			ToAnnotation: args.ToAnnotation,
+			To:           to,
+			From:         from,
 		})
 
 	case "mud_map_walk":
 		var args struct {
-			SessionID int64             `json:"session_id"`
-			To        *mcpRequiredCoord `json:"to"`
+			SessionID        int64             `json:"session_id"`
+			To               *mcpRequiredCoord `json:"to"`
+			StopBeforeHazard bool              `json:"stop_before_hazard"`
 		}
 		if err := json.Unmarshal(call.Arguments, &args); err != nil {
 			return nil, err
@@ -1589,7 +1600,7 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			content, isError = "to:{zone,x,y,l} is required.", true
 			break
 		}
-		content, isError = s.mcpMapWalkStart(sid, to)
+		content, isError = s.mcpMapWalkStart(sid, to, session.MapWalkOptions{StopBeforeHazard: args.StopBeforeHazard})
 
 	case "mud_map_walk_status":
 		var args struct {
@@ -1669,6 +1680,10 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			Note        *string `json:"note"`
 			BattleLog   *string `json:"battle_log"`
 			Author      *string `json:"author"`
+			Strategy    *string `json:"strategy"`
+			Favorite    *bool   `json:"favorite"`
+			FavLabel    *string `json:"favorite_label"`
+			FavOrder    *int    `json:"favorite_order"`
 		}
 		if err := json.Unmarshal(call.Arguments, &args); err != nil {
 			return nil, err
@@ -1704,18 +1719,24 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 		content, isError = s.mcpRoomAnnotate(sid,
 			coord,
 			storage.AnnotationFields{
-				DT:        args.DT,
-				DTCond:    cond,
-				Hazard:    args.Hazard,
-				Note:      args.Note,
-				BattleLog: args.BattleLog,
-				Author:    args.Author,
+				DT:            args.DT,
+				DTCond:        cond,
+				Hazard:        args.Hazard,
+				Note:          args.Note,
+				BattleLog:     args.BattleLog,
+				Author:        args.Author,
+				Strategy:      args.Strategy,
+				Favorite:      args.Favorite,
+				FavoriteLabel: args.FavLabel,
+				FavoriteOrder: args.FavOrder,
 			})
 
 	case "mud_room_annotations":
 		var args struct {
 			SessionID int64  `json:"session_id"`
 			Zone      string `json:"zone"`
+			Query     string `json:"query"`
+			Limit     int    `json:"limit"`
 		}
 		if err := json.Unmarshal(call.Arguments, &args); err != nil {
 			return nil, err
@@ -1724,6 +1745,10 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 		if err != nil {
 			content = err.Error()
 			isError = true
+			break
+		}
+		if q := strings.TrimSpace(args.Query); q != "" {
+			content, isError = s.mcpRoomKnowledgeSearch(sid, q, strings.TrimSpace(args.Zone), args.Limit)
 			break
 		}
 		content, isError = s.mcpRoomAnnotations(sid, strings.TrimSpace(args.Zone))

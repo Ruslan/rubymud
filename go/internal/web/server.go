@@ -468,6 +468,10 @@ func newServer(listener WebListenerConfig, manager *session.Manager, store *stor
 				r.Post("/map-walk/resume", s.resumeMapWalk)
 				r.Post("/map-cell-patch", s.mapCellPatch)
 				r.Post("/map-cell-dt", s.mapCellDT)
+				r.Get("/map-cell-knowledge", s.getMapCellKnowledge)
+				r.Patch("/map-cell-knowledge", s.patchMapCellKnowledge)
+				r.Get("/map-bookmarks", s.listMapBookmarks)
+				r.Post("/map-bookmark", s.setMapBookmark)
 				r.Post("/map-dt-allow", s.mapDTAllow)
 				r.Post("/map-room-delete-leaf", s.mapDeleteLeafRoom)
 				r.Post("/map-room-delete", s.mapDeleteRoom)
@@ -3361,6 +3365,7 @@ func (s *Server) sendRestoreState(sess *session.Session, writeJSON func(session.
 		WalkState:     walk.State,
 		WalkCanResume: walk.CanResume,
 		WalkRevision:  walk.Revision,
+		WalkAhead:     walk.Ahead,
 	}); err != nil {
 		return err
 	}

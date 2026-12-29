@@ -58,6 +58,10 @@ type PathStep struct {
 	// cell, or a cell of its pipe run) whose safety condition held when the
 	// route was planned. The walk checks them again just before it sends the hop.
 	CondTraps []Coord
+	// Passed are the cells a pipe-run hop crosses before it lands on To, in
+	// walking order (nil for a one-cell hop). Route warnings read them: a note
+	// on a corridor cell the one command runs through is on the route too.
+	Passed []Coord
 
 	// Phrase is the hand-drawn command that TAKES this passage instead of the
 	// direction ("двигать ящик"). When set it IS the move — Command carries it too,
@@ -624,41 +628,77 @@ func (idx *Index) search(start Coord, goal func(*IndexRoom) bool, rules routeRul
 	if idx.roomDeadly(startRoom, rules.vars) {
 		return PathResult{Reason: "start room is a death trap"}, false, false
 	}
-	trapCut := false
+	sr := idx.dijkstra(start, rules, func(c Coord, r *IndexRoom) bool { return r != nil && goal(r) })
+	prev, declined, trapCut := sr.prev, sr.declined, sr.trapCut
+	goalCoord := sr.stopAt
+	dist := sr.dist
 
-	type prevEdge struct {
-		from Coord
-		step rawStep
+	if goalCoord == nil {
+		// DID A VETO ACTUALLY CUT SOMETHING OFF? Only a declined destination that the
+		// search never reached by any other way could open a new route if the veto were
+		// lifted — a veto beside a cell the search walked into anyway changes nothing.
+		// Asking the blunt question instead ("was any veto met") made every fully-failed
+		// search pay for the second pass, because a failed search explores the whole
+		// reachable component and therefore meets every veto in it.
+		cut := false
+		for _, c := range declined {
+			if _, seen := prev[c]; !seen {
+				cut = true
+				break
+			}
+		}
+		return PathResult{Reachable: false, Reason: "no route to target in the active set"}, cut, trapCut
 	}
-	prev := map[Coord]*prevEdge{start: nil}
-	dist := map[Coord]float64{start: 0}
+
+	// Reconstruct the per-cell raw steps (one per map cell traversed) and
+	// collapse pipe runs.
+	return PathResult{Steps: sr.stepsTo(*goalCoord), Reachable: true, TotalWeight: dist[*goalCoord]}, false, false
+}
+
+// pathPrev is the edge a Dijkstra pass reached a cell by.
+type pathPrev struct {
+	from Coord
+	step rawStep
+}
+
+// searchResult is one Dijkstra pass: how each reached cell was reached, its
+// cost, the cell it stopped at (nil when it ran out), the cells a veto kept it
+// out of, and whether it declined a death trap.
+type searchResult struct {
+	prev     map[Coord]*pathPrev
+	dist     map[Coord]float64
+	stopAt   *Coord
+	declined []Coord
+	trapCut  bool
+}
+
+// dijkstra runs one routing pass from start under rules until stop reports
+// true for a settled cell (its room, nil for an empty coordinate) or the
+// reachable component is exhausted. The caller has checked start.
+func (idx *Index) dijkstra(start Coord, rules routeRules, stop func(Coord, *IndexRoom) bool) searchResult {
+	res := searchResult{prev: map[Coord]*pathPrev{start: nil}, dist: map[Coord]float64{start: 0}}
 	queue := &pathQueue{{coord: start, cost: 0}}
 	heap.Init(queue)
 	var seq uint64
-	var goalCoord *Coord
-	// Cells a routing veto kept the search out of. Collected rather than counted so
-	// the question below can be the exact one; nil on a map with no vetoes.
-	var declined []Coord
-
 	for queue.Len() > 0 {
 		item := heap.Pop(queue).(pathQueueItem)
 		n := item.coord
-		if known := dist[n]; item.cost != known {
+		if known := res.dist[n]; item.cost != known {
 			continue
 		}
-		if r := idx.Room(n); r != nil && goal(r) {
+		if stop(n, idx.Room(n)) {
 			c := n
-			goalCoord = &c
+			res.stopAt = &c
 			break
 		}
 		nbs, vetoed, traps := idx.routeNeighbors(n, rules)
-		declined = append(declined, vetoed...)
+		res.declined = append(res.declined, vetoed...)
 		if len(traps) > 0 && !rules.throughTraps {
-			trapCut = true
+			res.trapCut = true
 		}
 		for _, nb := range nbs {
 			nextCost := item.cost + nb.weight
-			if old, seen := dist[nb.to]; seen && old <= nextCost {
+			if old, seen := res.dist[nb.to]; seen && old <= nextCost {
 				continue
 			}
 			target := idx.Room(nb.to)
@@ -688,43 +728,73 @@ func (idx *Index) search(start Coord, goal func(*IndexRoom) bool, rules routeRul
 					rs.condTrap = true
 				}
 			}
-			prev[nb.to] = &prevEdge{from: n, step: rs}
-			dist[nb.to] = nextCost
+			res.prev[nb.to] = &pathPrev{from: n, step: rs}
+			res.dist[nb.to] = nextCost
 			seq++
 			heap.Push(queue, pathQueueItem{coord: nb.to, cost: nextCost, seq: seq})
 		}
 	}
+	return res
+}
 
-	if goalCoord == nil {
-		// DID A VETO ACTUALLY CUT SOMETHING OFF? Only a declined destination that the
-		// search never reached by any other way could open a new route if the veto were
-		// lifted — a veto beside a cell the search walked into anyway changes nothing.
-		// Asking the blunt question instead ("was any veto met") made every fully-failed
-		// search pay for the second pass, because a failed search explores the whole
-		// reachable component and therefore meets every veto in it.
-		cut := false
-		for _, c := range declined {
-			if _, seen := prev[c]; !seen {
-				cut = true
-				break
-			}
-		}
-		return PathResult{Reachable: false, Reason: "no route to target in the active set"}, cut, trapCut
-	}
-
-	// Reconstruct the per-cell raw steps (one per map cell traversed).
+// stepsTo rebuilds the collapsed route to a reached cell.
+func (sr searchResult) stepsTo(goal Coord) []PathStep {
 	var raw []rawStep
-	for c := *goalCoord; prev[c] != nil; {
-		e := prev[c]
+	for c := goal; sr.prev[c] != nil; {
+		e := sr.prev[c]
 		raw = append(raw, e.step)
 		c = e.from
 	}
-	// reverse
 	for l, r := 0, len(raw)-1; l < r; l, r = l+1, r-1 {
 		raw[l], raw[r] = raw[r], raw[l]
 	}
+	return collapsePipeRuns(raw)
+}
 
-	return PathResult{Steps: collapsePipeRuns(raw), Reachable: true, TotalWeight: dist[*goalCoord]}, false, false
+// RouteCost is the route from a start to one target: its command count (what
+// a walk sends, pipe runs collapsed) and its total weight (what routing
+// minimizes).
+type RouteCost struct {
+	Steps  int
+	Weight float64
+}
+
+// RouteCosts computes, in one routing pass from start, the route cost to each
+// target the routes can reach (FindPathWith's rules: vetoes and death traps
+// respected, conditional traps judged with vars). A target missing from the
+// result is unreachable: no route, no room there, or a death trap; the start
+// itself costs zero. The pass stops once every target is settled.
+func (idx *Index) RouteCosts(start Coord, targets []Coord, vars VarLookup) map[Coord]RouteCost {
+	out := make(map[Coord]RouteCost)
+	if idx == nil || len(targets) == 0 {
+		return out
+	}
+	startRoom := idx.Room(start)
+	if startRoom == nil || idx.roomDeadly(startRoom, vars) {
+		return out
+	}
+	want := make(map[Coord]bool, len(targets))
+	for _, c := range targets {
+		if r := idx.Room(c); r != nil && !idx.DeadlyAt(c, vars) {
+			want[c] = true
+		}
+	}
+	remaining := len(want)
+	if remaining == 0 {
+		return out
+	}
+	var found []Coord
+	sr := idx.dijkstra(start, routeRules{vars: vars}, func(c Coord, _ *IndexRoom) bool {
+		if want[c] {
+			found = append(found, c)
+			remaining--
+		}
+		return remaining == 0
+	})
+	for _, c := range found {
+		out[c] = RouteCost{Steps: len(sr.stepsTo(c)), Weight: sr.dist[c]}
+	}
+	return out
 }
 
 // rawStep is one per-cell routing edge before pipe-run collapse.
@@ -790,6 +860,7 @@ func collapsePipeRuns(raw []rawStep) []PathStep {
 			rs.dir != "" && rs.dir == raw[i-1].dir && raw[i-1].toPipe {
 			last := &out[len(out)-1]
 			last.Cells++
+			last.Passed = append(last.Passed, last.To)
 			last.To = rs.to
 			last.ToZone = rs.toZone
 			last.Hint = rs.hint

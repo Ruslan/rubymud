@@ -261,7 +261,11 @@ type Session struct {
 	testBeforePassageWrite func()
 	nextWalk               uint64
 	nextWalkRequest        uint64
-	mapWalkEpoch           int64
+	// nextWalkOpts are the options of request nextWalkRequest. Only the newest
+	// request ever becomes a job (an older one is superseded), so the job made
+	// from it takes these. Guarded by mapWalkMu.
+	nextWalkOpts MapWalkOptions
+	mapWalkEpoch int64
 	// Test-only interleaving hook. Nil in production.
 	mapWalkBeforeTimeoutInvalidate func()
 	// Test-only hook after a manual FIFO has been published but before its stale

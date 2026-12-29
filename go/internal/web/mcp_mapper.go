@@ -23,30 +23,55 @@ type mcpCoordArg struct {
 }
 
 type mcpPathArgs struct {
-	ToZone string
-	ToHint string
-	To     *mcpCoordArg
-	From   *mcpCoordArg
+	ToZone       string
+	ToHint       string
+	ToAnnotation string
+	To           *mcpCoordArg
+	From         *mcpCoordArg
 }
 
 // formatMCPMapWalkState keeps every map-walk MCP tool on the same compact,
 // inspectable state contract. The underlying state remains session-owned.
 func formatMCPMapWalkState(st session.MapWalkState) string {
-	return fmt.Sprintf("active: %t\nstate: %s\ncurrent: %d/%d\ntotal: %d\nreason: %s\ncan_resume: %t\nepoch: %d\njob: %d\nrevision: %d\n",
+	out := fmt.Sprintf("active: %t\nstate: %s\ncurrent: %d/%d\ntotal: %d\nreason: %s\ncan_resume: %t\nepoch: %d\njob: %d\nrevision: %d\n",
 		st.Active, st.State, st.Current, st.Total, st.Total, st.Reason, st.CanResume, st.Epoch, st.JobID, st.Revision)
+	if st.StopBeforeHazard {
+		out += "stop_before_hazard: true\n"
+	}
+	if a := st.Ahead; a != nil {
+		out += fmt.Sprintf("ahead: step %d {%s %d,%d,%d} %q — paused before this hazard; mud_map_walk_resume walks through it.\n", a.Step, a.Zone, a.X, a.Y, a.L, a.Hint)
+		out += "  " + playerNotesLabel + "\n"
+		out += "  hazard: " + a.Hazard + "\n"
+		if a.Strategy != "" {
+			out += "  strategy (the player's instruction for this room): " + a.Strategy + "\n"
+		}
+	}
+	return out
 }
 
-func (s *Server) mcpMapWalkStart(sid int64, to mcpCoordArg) (string, bool) {
+// mapWalkPausedInError reports a paused walk that is a failure: a pause
+// before a hazard (stop_before_hazard) is what was asked for, any other pause
+// means a hop's outcome is unknown.
+func mapWalkPausedInError(st session.MapWalkState) bool {
+	return st.State == "paused" && st.Ahead == nil
+}
+
+func (s *Server) mcpMapWalkStart(sid int64, to mcpCoordArg, opts session.MapWalkOptions) (string, bool) {
 	sess, ok := s.manager.GetSession(sid)
 	if !ok {
 		return fmt.Sprintf("Session %d not connected — no live tracker.", sid), true
 	}
-	st := sess.StartMapWalk(mapper.Coord{Zone: to.Zone, X: to.X, Y: to.Y, L: to.L})
+	st := sess.StartMapWalkWith(mapper.Coord{Zone: to.Zone, X: to.X, Y: to.Y, L: to.L}, opts)
 	// "already here" is a successful no-op, like a zero-hop mud_path result.
 	// A paused result means dispatch was unsafe (for example, a partial write
 	// made the command outcome ambiguous), even though Session retains the job
-	// so it can be re-anchored and resumed later.
-	return formatMCPMapWalkState(st), st.State == "paused" || (!st.Active && st.Reason != "already here")
+	// so it can be re-anchored and resumed later — unless it paused before a
+	// hazard, as stop_before_hazard asked.
+	out := formatMCPMapWalkState(st)
+	if st.Active {
+		out += formatRouteWarnings(sess.MapWalkRouteWarnings())
+	}
+	return out, mapWalkPausedInError(st) || (!st.Active && st.Reason != "already here")
 }
 
 func (s *Server) mcpMapWalkStatus(sid int64) (string, bool) {
@@ -79,8 +104,8 @@ func (s *Server) mcpMapWalkResume(sid int64) (string, bool) {
 	st := sess.ResumeMapWalk()
 	// A replan may leave the job paused (pending/lost tracker) or complete it
 	// immediately if a fresh anchor is already the target; only the latter is a
-	// successful terminal no-op.
-	return formatMCPMapWalkState(st), st.State == "paused" || (!st.Active && st.Reason != "completed")
+	// successful terminal no-op. A pause before another hazard is no error.
+	return formatMCPMapWalkState(st), mapWalkPausedInError(st) || (!st.Active && st.Reason != "completed")
 }
 
 // confidenceGlyph renders a confidence enum for text output.
@@ -368,6 +393,27 @@ func (s *Server) mcpPath(sid int64, args mcpPathArgs) (string, bool) {
 	if !ok {
 		return "session not connected — no live tracker.", true
 	}
+	// to_annotation reads the knowledge from storage before the tracker lock
+	// (no DB access under mapMu).
+	var hits []storage.KnowledgeHit
+	var hitsSet int64
+	if q := strings.TrimSpace(args.ToAnnotation); q != "" && args.To == nil && strings.TrimSpace(args.ToHint) == "" && strings.TrimSpace(args.ToZone) == "" {
+		setID, ok, err := s.store.GetActiveMapSetID(sid)
+		if err != nil {
+			return "failed to resolve active map set: " + err.Error(), true
+		}
+		if !ok || setID <= 0 {
+			return "No active map set for this session.", true
+		}
+		hits, err = s.store.SearchRoomKnowledge(setID, q)
+		if err != nil {
+			return "failed to search room knowledge: " + err.Error(), true
+		}
+		if len(hits) == 0 {
+			return fmt.Sprintf("No room knowledge or bookmark of map set %d matches %q (searched bookmark labels, room names, strategy, hazard, note and battle_log in every zone).", setID, q), true
+		}
+		hitsSet = setID
+	}
 	var out string
 	var isErr bool
 	found := sess.WithMapTracker(func(t *mapper.Tracker) {
@@ -389,6 +435,10 @@ func (s *Server) mcpPath(sid int64, args mcpPathArgs) (string, bool) {
 			}
 			start = pos.Coord
 		}
+		if hits != nil {
+			out, isErr = s.mcpPathToAnnotation(sess, idx, start, args.ToAnnotation, hits, hitsSet)
+			return
+		}
 		// Build the goal predicate.
 		goal, desc, gerr := buildGoal(args)
 		if gerr != "" {
@@ -406,19 +456,30 @@ func (s *Server) mcpPath(sid int64, args mcpPathArgs) (string, bool) {
 			res = idx.FindPathWith(start, goal, vars)
 		}
 		out, isErr = formatPath(desc, res)
-		if traps := res.ConditionalTraps(); res.Reachable && len(traps) > 0 {
-			out += "\nNote: this route goes through conditional death trap(s), safe only while their condition holds:"
-			for _, c := range traps {
-				cond, _ := idx.DTConditionAt(c)
-				out += fmt.Sprintf(" {%s %d,%d,%d} safe while %s = %q;", c.Zone, c.X, c.Y, c.L, cond.Var, cond.Value)
-			}
-			out += " mud_map_walk checks each before stepping in.\n"
-		}
+		out += routeExtras(idx, res)
 	})
 	if !found {
 		return "No tracker for this session yet (no active map set loaded).", true
 	}
 	return out, isErr
+}
+
+// routeExtras is what follows a reachable route's text: its conditional
+// death traps and the route warnings.
+func routeExtras(idx *mapper.Index, res mapper.PathResult) string {
+	if !res.Reachable {
+		return ""
+	}
+	out := ""
+	if traps := res.ConditionalTraps(); len(traps) > 0 {
+		out += "\nNote: this route goes through conditional death trap(s), safe only while their condition holds:"
+		for _, c := range traps {
+			cond, _ := idx.DTConditionAt(c)
+			out += fmt.Sprintf(" {%s %d,%d,%d} safe while %s = %q;", c.Zone, c.X, c.Y, c.L, cond.Var, cond.Value)
+		}
+		out += " mud_map_walk checks each before stepping in.\n"
+	}
+	return out + formatRouteWarnings(idx.RouteWarnings(res.Steps, 1))
 }
 
 // buildGoal converts the tool args into a BFS goal predicate + a human label.
@@ -443,7 +504,7 @@ func buildGoal(args mcpPathArgs) (func(*mapper.IndexRoom) bool, string, string) 
 			return r.Zone == zone
 		}, fmt.Sprintf("zone %q", zone), ""
 	default:
-		return nil, "", "no target given: provide to_zone, to_hint, or to:{zone,x,y,l}"
+		return nil, "", "no target given: provide to_zone, to_hint, to_annotation, or to:{zone,x,y,l}"
 	}
 }
 
@@ -637,7 +698,7 @@ const annotationTimeFormat = "2006-01-02 15:04:05 -0700"
 // true so dt is visible there.
 func formatAnnotation(a storage.RoomAnnotation, showDT bool) string {
 	var sb strings.Builder
-	sb.WriteString("Annotation:\n")
+	sb.WriteString("Annotation: " + playerNotesLabel + "\n")
 	if showDT && a.DT {
 		sb.WriteString("  dt: true (DEATH TRAP — annotated)\n")
 	}
@@ -647,11 +708,21 @@ func formatAnnotation(a storage.RoomAnnotation, showDT bool) string {
 	if a.Hazard != "" {
 		sb.WriteString("  hazard: " + a.Hazard + "\n")
 	}
+	if a.Strategy != "" {
+		sb.WriteString("  strategy (the player's instruction for this room): " + a.Strategy + "\n")
+	}
 	if a.Note != "" {
 		sb.WriteString("  note: " + a.Note + "\n")
 	}
 	if a.BattleLog != "" {
 		sb.WriteString("  battle_log: " + a.BattleLog + "\n")
+	}
+	if a.Favorite {
+		label := "(no label: shown as the room's name)"
+		if a.FavoriteLabel != "" {
+			label = fmt.Sprintf("%q", a.FavoriteLabel)
+		}
+		sb.WriteString(fmt.Sprintf("  bookmark: %s, order %d\n", label, a.FavoriteOrder))
 	}
 	meta := ""
 	if a.Author != "" {
@@ -730,6 +801,7 @@ func (s *Server) mcpRoomAnnotate(sid int64, c mcpCoordArg, f storage.AnnotationF
 		capField(f.Note, "note"),
 		capField(f.BattleLog, "battle_log"),
 		capField(f.Author, "author"),
+		capField(f.Strategy, "strategy"),
 	} {
 		if lbl != "" {
 			clipped = append(clipped, lbl)

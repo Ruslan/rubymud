@@ -261,7 +261,7 @@ func (s *Session) sendCommandLine(command string, source string, publishMCP bool
 		switch r.Kind {
 		case vm.ResultEcho:
 			echoMessages = append(echoMessages, echoMsg{Text: r.Text, TargetBuffer: r.TargetBuffer})
-		case vm.ResultExec, vm.ResultWebFetch, vm.ResultLua:
+		case vm.ResultExec, vm.ResultWebFetch, vm.ResultLua, vm.ResultMapGoto:
 			t0 := time.Now()
 			for _, line := range s.runLocalResult(r) {
 				echoMessages = append(echoMessages, echoMsg{Text: line, TargetBuffer: r.TargetBuffer})

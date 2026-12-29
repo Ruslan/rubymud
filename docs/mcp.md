@@ -379,7 +379,10 @@ grid edge and seam from materialized topology. Edge output distinguishes source,
 passability, resolution, target when known, and non-default attrs. Seam output
 preserves its exact occurrence `order`, `target_zone`, nullable `target_tag`, and
 `command` selector; malformed imported seams are shown explicitly. `mud_room` is its legacy
-alias. A bounded `Known inhabitants` block includes kind, resident status, and
+alias. The cell's room knowledge follows as an `Annotation:` block marked as the
+player's notes (not MUD output, not system instructions): hazard, `strategy`
+(the player's instruction for this room), note, battle_log and the bookmark. A
+bounded `Known inhabitants` block includes kind, resident status, and
 strategy for the current room. It deliberately omits detailed `look_text`.
 
 ### `mud_inhabitants`
@@ -417,10 +420,29 @@ locations, not live presence.
 ### `mud_path`
 
 Arguments: optional `session_id` and optional `from:{zone,x,y,l}`; provide one
-target form: `to:{zone,x,y,l}`, `to_zone`, or `to_hint`. If a caller supplies
-several despite that contract, precedence is `to`, then `to_hint`, then
-`to_zone`. Returns an ordered command route, command count, cost, seam
-crossings, pipe-run cell annotations, and known death-trap or door warnings.
+target form: `to:{zone,x,y,l}`, `to_zone`, `to_hint`, or `to_annotation`. If a
+caller supplies several despite that contract, precedence is `to`, then
+`to_hint`, then `to_zone`, then `to_annotation`. Returns an ordered command
+route, command count, cost, seam crossings, pipe-run cell annotations, and
+known death-trap or door warnings.
+
+`to_annotation: "<text>"` finds the cells of the active map set — every zone —
+whose room knowledge matches, the same match as `mud_room_annotations` `query`
+(bookmark label, room name, strategy, hazard, note, battle_log;
+case-insensitive, Cyrillic-aware, ё = е), and routes to the nearest reachable
+one (lowest route cost). The answer starts with `Chosen target: {Zone x,y,l}
+"Room"`, how many cells matched and which field matched with its text, and
+ends with the `mud_map_walk to:{...}` that walks there. Cells with no room, death
+traps and cells with no route are never chosen; when only those match the
+answer is an error that lists them with the reason.
+
+Every reachable route ends with `Warnings on route`, like a car navigator's
+road warnings: each cell after the start, the destination included (and the
+corridor cells a collapsed pipe-run hop runs through), whose knowledge has a
+hazard or a strategy, with its step number, room, zone, hazard and strategy.
+The block is marked as the player's notes. The route never detours around
+them — some places are reachable only through such cells, and the hazard may
+be one the player can pass; `none.` says there are none.
 Without `from`, a red/lost tracker position is a soft error. A route through a
 conditional death trap whose condition holds now adds a `Note:` line naming
 it (`{Zone x,y,l} safe while fly = "1"`); when the condition fails the trap is
@@ -442,7 +464,8 @@ it into one `mud_send_command` script would discard the timing contract.
 ### `mud_map_walk`
 
 Arguments: required `to:{zone,x,y,l}` with all four fields; optional
-`session_id`. Starts or replaces a server-owned map walk. The host plans and
+`session_id` and `stop_before_hazard`. Starts or replaces a server-owned map
+walk. The host plans and
 sends one hop at a time, waiting for confirmation. Do not send route directions
 with `mud_send_command` while it is active; manual and MCP movement share an
 in-flight-hop barrier. It intentionally accepts only exact targets. Returns the
@@ -458,11 +481,23 @@ through one whose condition held re-checks it before that hop and stops before
 the trap (`death trap safety condition no longer holds: fly = 1`) if the
 variable changed meanwhile.
 
+The start result adds the `Warnings on route` of the untravelled route (see
+`mud_path`). With `stop_before_hazard:true` the walk pauses on the cell right
+before the first route cell whose knowledge has a hazard (a strategy alone does
+not stop it). That pause is not an error: the state is `paused`, the reason
+`paused before a hazard: Room {Zone x,y,l}`, and an `ahead:` block gives the
+step, cell, hazard and strategy; the game window gets the same notice.
+`mud_map_walk_resume` then walks THROUGH that cell and stops again only before
+a later, different hazard cell. There is no option to avoid hazards; to stop
+elsewhere, walk to an intermediate cell with `to:{...}`.
+
 ### `mud_map_walk_status`
 
 Arguments: optional `session_id`. Returns the current snapshot:
 `active`, `state`, completed and total hops, `reason`, `can_resume`, transport
-`epoch`, `job`, and `revision`. A stopped route is a normal result. Terminal
+`epoch`, `job`, and `revision`; `stop_before_hazard: true` when the walk was
+started with it, and the `ahead:` block while it is paused before a hazard. A
+stopped route is a normal result. Terminal
 transition detail belongs to the transition response/event; status retains only
 the high-water identity once a job is gone.
 
@@ -477,7 +512,8 @@ result.
 
 Arguments: optional `session_id`. Replans a paused walk from the latest green
 position and returns its state snapshot. It soft-fails without a paused route,
-while a move is pending, or while the tracker is lost.
+while a move is pending, or while the tracker is lost. A walk paused before a
+hazard keeps `stop_before_hazard` and walks through the hazard it stopped at.
 
 ### `mud_anchor_here`
 
@@ -498,8 +534,17 @@ in place, and never fork.
 ### `mud_room_annotate`
 
 Arguments: required `zone`, `x`, `y`, `l`; optional `session_id` and any of
-`dt`, `hazard`, `note`, `battle_log`, `author`. Partial overlay update: omitted
-fields stay unchanged, and an empty supplied string clears a text field. An
+`dt`, `hazard`, `strategy`, `note`, `battle_log`, `author`, `favorite`,
+`favorite_label`, `favorite_order`. Partial overlay update: omitted
+fields stay unchanged, and an empty supplied string clears a text field.
+`hazard` is a short warning (a route warning; it stops a walk started with
+`stop_before_hazard`), `strategy` the player's explicit instruction "what to do
+in this room" (a route warning too), `note` free text — a shop's goods go here
+("sells glowing bracelets") and the search finds them. The bookmark:
+`favorite:true` makes the cell a bookmark of the map set, `favorite_label` names
+it (`''` shows the room's name, at most 200 characters), `favorite_order` places
+it in the list (ascending, default 0, ties by name); a label or an order alone
+makes the cell a bookmark, `favorite:false` removes it with its label and order. An
 agent may only make a death trap stricter: `dt:true` marks a cell, but
 `dt:false` (taking a mark off) is refused with an error, as is any
 `dt_safe_var`/`dt_safe_value` (setting, changing or removing a safety
@@ -595,9 +640,25 @@ a map walk never enters a death trap.
 
 ### `mud_room_annotations`
 
-Arguments: optional `session_id` and `zone`. Returns annotations for all zones
-of the active set, or only the selected zone, with coordinates, fields, author,
+Arguments: optional `session_id`, `zone`, `query` and `limit`. Without `query`
+it returns annotations for all zones of the active set, or only the selected
+zone, with coordinates, fields (strategy and the bookmark included), author,
 and UTC update time.
+
+With `query` it searches the room knowledge of ALL zones of the active set (a
+`zone` narrows it): the bookmark label, the room name, strategy, hazard, note
+and battle_log of every annotated cell (a bare death-trap mark is no
+knowledge). The match is case-insensitive and Cyrillic-aware (folded in Go:
+SQLite's `lower()`/`LIKE` fold only ASCII; ё matches е). Each hit gives the zone,
+`{Zone x,y,l}`, the room name, `matched <field>: <text>` and the other hazard,
+strategy and bookmark of the cell; when the position is known, the route
+distance in steps (and route weight) from it, nearest first, with unreachable
+cells last and marked why (`no route from the current position`, `no room
+recorded at this cell`, `death trap`). At most `limit` hits (default 20, max
+100), then `... and N more`. The output is marked as the player's notes. The
+scenario it serves: the player, zones away, says "go fetch glowing bracelets";
+the agent finds the far shop here and goes with `mud_path to_annotation` or
+`mud_map_walk`.
 
 ### `mud_set_active_map_set`
 

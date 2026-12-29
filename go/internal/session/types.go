@@ -108,6 +108,8 @@ type ServerMsg struct {
 	WalkState        string         `json:"walk_state,omitempty"`
 	WalkCanResume    bool           `json:"walk_can_resume"`
 	WalkRevision     uint64         `json:"walk_revision,omitempty"`
+	// WalkAhead is the hazard cell a paused map walk stopped before.
+	WalkAhead *MapWalkAhead `json:"walk_ahead,omitempty"`
 
 	// MapDTAllow is the one-step permission to walk into a death trap
 	// (Type:"map_dt_allow"): true while armed. Server state, so every tab of the
