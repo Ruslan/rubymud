@@ -47,8 +47,11 @@ const holdPollInterval = 200 * time.Millisecond
 type outgoing struct {
 	text    string
 	dtAllow bool
-	entryID int64
-	buffer  string
+	// gotoQuery: text is a #goto bookmark query. It starts a map walk when its
+	// turn in the line comes, after the commands before it are written.
+	gotoQuery bool
+	entryID   int64
+	buffer    string
 }
 
 // dtLineBatch is one input line's (or one incoming line's trigger actions')
@@ -265,7 +268,8 @@ func (s *Session) holdTimeout() time.Duration {
 // direction word, a known passage command, or #dtallow (the permission applies
 // to the next step after it)?
 func (s *Session) isMovementItem(item outgoing) bool {
-	if item.dtAllow {
+	if item.dtAllow || item.gotoQuery {
+		// #goto starts a walk: it keeps its place among the steps.
 		return true
 	}
 	if _, move := s.moveDir(item.text); move {

@@ -122,8 +122,8 @@ func TestMapWalkWithoutStopGoesThroughHazardsAndReportsWarnings(t *testing.T) {
 	if !st.Active || st.State != "running" || h.conn.String() != "s\n" {
 		t.Fatalf("start = %+v writes %q", st, h.conn.String())
 	}
-	w := h.s.MapWalkRouteWarnings()
-	if len(w) != 2 || w[0].Step != 1 || w[0].Hazard != "тролль" || w[1].Step != 3 || w[1].Strategy != "сорвать яблоко" || w[1].Hint != "Сад" {
+	w, ready := h.s.MapWalkRouteWarnings(st.Request)
+	if ready != MapWalkWarningsReady || len(w) != 2 || w[0].Step != 1 || w[0].Hazard != "тролль" || w[1].Step != 3 || w[1].Strategy != "сорвать яблоко" || w[1].Hint != "Сад" {
 		t.Fatalf("warnings = %+v", w)
 	}
 	confirmWalkAt(h.s, zc(2))
@@ -228,5 +228,141 @@ func TestGotoConsoleCommandRussian(t *testing.T) {
 	h.send(t, "#goto", "input")
 	if got := h.logLines(t, "#goto: использование:"); len(got) != 1 {
 		t.Fatalf("ru usage: %q", h.logLines(t, "#goto"))
+	}
+}
+
+// gotoOrderHarness: the corridor anchored on the bridge, a bookmark one step
+// south.
+func gotoOrderHarness(t *testing.T) dtGuardHarness {
+	t.Helper()
+	h := newDTGuardHarnessWithRooms(t, knowledgeCorridorRooms())
+	if err := h.store.SetSetting("language", "en"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.UpsertRoomAnnotation(h.setID, "Z", 3, 0, 0, storage.AnnotationFields{FavoriteLabel: kStr("Гостиница")}); err != nil {
+		t.Fatal(err)
+	}
+	h.anchor(2, 0)
+	return h
+}
+
+// #goto keeps its place in the line: the commands before it are written
+// first, the walk starts at its turn, and the ones after follow — from the
+// input line, an alias and a trigger alike.
+func TestGotoKeepsItsPlaceInTheLine(t *testing.T) {
+	t.Run("before", func(t *testing.T) {
+		h := gotoOrderHarness(t)
+		h.send(t, "stand;#goto Гостиница", "input")
+		if got := h.conn.String(); got != "stand\ns\n" {
+			t.Fatalf("writes = %q, want stand before the walk's hop", got)
+		}
+	})
+	t.Run("after", func(t *testing.T) {
+		h := gotoOrderHarness(t)
+		h.send(t, "#goto Гостиница;look", "input")
+		if got := h.conn.String(); got != "s\nlook\n" {
+			t.Fatalf("writes = %q, want the hop before look", got)
+		}
+	})
+	t.Run("step before", func(t *testing.T) {
+		// The line's own step goes first; the walk then sees the step pending
+		// and says so instead of claiming to walk and being stopped by it.
+		h := gotoOrderHarness(t)
+		h.send(t, "n;#goto Гостиница", "input")
+		if got := h.conn.String(); got != "n\n" {
+			t.Fatalf("writes = %q, want only the line's step", got)
+		}
+		if _, active := h.s.MapWalkSnapshot(); active {
+			t.Fatal("a walk started behind an unconfirmed step")
+		}
+		if got := h.logLines(t, "#goto: walking to"); len(got) != 0 {
+			t.Fatalf("claimed to walk: %q", got)
+		}
+		if got := h.logLines(t, "#goto: cannot walk to \"Гостиница\""); len(got) != 1 {
+			t.Fatalf("refusal: %q", h.logLines(t, "#goto"))
+		}
+	})
+	t.Run("alias", func(t *testing.T) {
+		h := gotoOrderHarness(t)
+		h.send(t, "#alias {ночлег} {stand;#goto Гостиница}", "input")
+		h.conn.Reset()
+		h.send(t, "ночлег", "input")
+		if got := h.conn.String(); got != "stand\ns\n" {
+			t.Fatalf("alias writes = %q", got)
+		}
+	})
+	t.Run("trigger", func(t *testing.T) {
+		h := gotoOrderHarness(t)
+		h.send(t, "#action {^Петух поёт$} {stand;#goto Гостиница;look}", "input")
+		h.conn.Reset()
+		h.s.processLine("Петух поёт")
+		// stand goes before the walk. A walk started while a MUD line is read
+		// sends its first hop at the end of that line (line_gate.go: the
+		// line's triggers are in before a hop is judged), so the trigger's
+		// own look is written before that hop.
+		if got := h.conn.String(); got != "stand\nlook\ns\n" {
+			t.Fatalf("trigger writes = %q", got)
+		}
+		if _, active := h.s.MapWalkSnapshot(); !active {
+			t.Fatal("the trigger's #goto started no walk")
+		}
+	})
+}
+
+// Several bookmarks named exactly as the query: only those are listed, not
+// the partial matches.
+func TestGotoListsOnlyExactMatchesWhenSeveral(t *testing.T) {
+	h := newDTGuardHarnessWithRooms(t, knowledgeCorridorRooms())
+	if err := h.store.SetSetting("language", "en"); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []struct {
+		x     int
+		label string
+	}{{3, "Гостиница"}, {4, "гостиница"}, {1, "Гостиница у моста"}} {
+		if _, err := h.store.UpsertRoomAnnotation(h.setID, "Z", b.x, 0, 0, storage.AnnotationFields{FavoriteLabel: kStr(b.label)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.send(t, "#goto Гостиница", "input")
+	if got := h.logLines(t, "2 bookmarks match"); len(got) != 1 {
+		t.Fatalf("exact list: %q", h.logLines(t, "#goto"))
+	}
+	if got := h.logLines(t, "Гостиница у моста —"); len(got) != 0 {
+		t.Fatalf("a partial match was listed: %q", got)
+	}
+	if h.conn.String() != "" {
+		t.Fatalf("an ambiguous #goto walked: %q", h.conn.String())
+	}
+}
+
+// While a walk is paused before a hazard, a change of that cell's knowledge
+// updates what the pause says; clearing the hazard drops it, and the walk
+// stays paused for the player to continue.
+func TestPausedHazardFollowsKnowledgeChanges(t *testing.T) {
+	h := newDTGuardHarnessWithRooms(t, knowledgeCorridorRooms())
+	h.annotate(t, 2, 0, storage.AnnotationFields{Hazard: kStr("тролль")})
+	h.anchor(1, 0)
+	h.s.StartMapWalkWith(zc(4), MapWalkOptions{StopBeforeHazard: true})
+	st, _ := h.s.MapWalkSnapshot()
+	if st.State != "paused" || st.Ahead == nil || st.Ahead.Hazard != "тролль" {
+		t.Fatalf("pause = %+v", st)
+	}
+	h.annotate(t, 2, 0, storage.AnnotationFields{Hazard: kStr("два тролля"), Strategy: kStr("ждать ночи")})
+	st, _ = h.s.MapWalkSnapshot()
+	if st.Ahead == nil || st.Ahead.Hazard != "два тролля" || st.Ahead.Strategy != "ждать ночи" {
+		t.Fatalf("after the edit = %+v ahead %+v", st, st.Ahead)
+	}
+	h.annotate(t, 2, 0, storage.AnnotationFields{Hazard: kStr("")})
+	st, active := h.s.MapWalkSnapshot()
+	if !active || st.State != "paused" || st.Ahead != nil || st.Reason != mapWalkHazardClearedReason || !st.CanResume {
+		t.Fatalf("after clearing = %+v", st)
+	}
+	if key, _, _ := MapWalkReasonKey(st.Reason); key == "" || strings.Contains(string(key), "failed") {
+		t.Fatalf("cleared reason key = %q", key)
+	}
+	st = h.s.ResumeMapWalk()
+	if st.State != "running" || h.conn.String() != "s\n" {
+		t.Fatalf("resume = %+v writes %q", st, h.conn.String())
 	}
 }

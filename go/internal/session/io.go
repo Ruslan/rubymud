@@ -236,7 +236,18 @@ func (s *Session) processLine(line string) {
 	sendTrigger := func(cmd string, entryID int64, buffer string) error {
 		return s.sendTriggerCommandInBatch(batch, cmd, entryID, buffer)
 	}
-	buttons, variablesChanged := s.vm.ApplyEffects(effects, id, routing.TargetBuffer, sendTrigger, s.BroadcastResult)
+	// #goto from a trigger keeps its place among the actions' commands, like
+	// a step (dispatchOutgoing), instead of running as the VM yields it.
+	triggerLocal := func(res vm.Result) {
+		if res.Kind == vm.ResultMapGoto {
+			if err := s.dispatchOutgoing(batch, outgoing{text: res.Text, gotoQuery: true, entryID: id, buffer: routing.TargetBuffer}, false); err != nil {
+				log.Printf("trigger #goto error: %v", err)
+			}
+			return
+		}
+		s.BroadcastResult(res)
+	}
+	buttons, variablesChanged := s.vm.ApplyEffects(effects, id, routing.TargetBuffer, sendTrigger, triggerLocal)
 	var luaEchoes []string
 	if !luaOut.Empty() {
 		var luaVars bool

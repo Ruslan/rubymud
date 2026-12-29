@@ -14,10 +14,10 @@ const gotoListLimit = 10
 
 // runGoto applies #goto {name}: it searches the bookmark names of the active
 // map set (the label, or the room's name for a bookmark without one;
-// case-insensitive, Cyrillic folded, ё as е). Exactly one match — or exactly
-// one whose whole name equals the query — starts the map walk there, the same
-// server walk the bookmark list's «Идти» starts (death-trap targets and routes
-// through traps are refused as always). Several matches are listed, none is
+// case-insensitive, Cyrillic folded, ё as е). Whole-name matches win over
+// partial ones. Exactly one match starts the map walk there, the same server
+// walk POST /map-walk starts (death-trap targets and routes through traps are
+// refused as always). Several matches are listed, none is
 // said. It returns the lines to show in the game window.
 func (s *Session) runGoto(query string) []string {
 	locale := s.appLocale()
@@ -48,7 +48,8 @@ func (s *Session) runGoto(query string) []string {
 			exact = append(exact, b)
 		}
 	}
-	if len(exact) == 1 {
+	if len(exact) > 0 {
+		// A whole-name match wins: one walks, several are the list.
 		matches = exact
 	}
 	switch {

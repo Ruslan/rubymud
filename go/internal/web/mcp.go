@@ -699,12 +699,15 @@ func (s *Server) mcpListTools() any {
 			},
 			map[string]any{
 				"name":        "mud_room_annotations",
-				"description": "List the crowdsourced/LLM annotations of the session's active map set (dt, the death trap's safety condition dt_safe_while, hazard/strategy/note/battle_log, the bookmark, + author/updated_at per cell), optionally filtered to one zone. With query it SEARCHES the room knowledge of ALL zones of the active set (case-insensitive, Cyrillic-aware) over the bookmark label, room name, strategy, hazard, note and battle_log: each hit gives zone,x,y,l, room name, which field matched with its text and — when the position is known — the route distance in steps from the current position, nearest first (unreachable cells last, marked with why); at most limit hits, and it says how many more. Use it to find a far place the player described (\"where are glowing bracelets sold\"), then mud_path to_annotation or mud_map_walk to go. Read side of mud_room_annotate. An omitted session_id defaults to the first session.",
+				"description": "List the crowdsourced/LLM annotations of the session's active map set (dt, the death trap's safety condition dt_safe_while, hazard/strategy/note/battle_log, the bookmark, + author/updated_at per cell), optionally filtered to one zone; each text field is cut to 300 characters there — pass zone,x,y,l to read one cell in full. With query it SEARCHES the room knowledge of ALL zones of the active set (case-insensitive, Cyrillic-aware) over the bookmark label, room name, strategy, hazard, note and battle_log: each hit gives zone,x,y,l, room name, which field matched with its text and — when the position is known — the route distance in steps from the current position, nearest first (unreachable cells last, marked with why); at most limit hits, and it says how many more. Use it to find a far place the player described (\"where are glowing bracelets sold\"), then mud_path to_annotation or mud_map_walk to go. Read side of mud_room_annotate. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"session_id": sessionIDProp,
 						"zone":       map[string]any{"type": "string", "description": "Optional zone filter; omit for all zones in the active set."},
+						"x":          map[string]any{"type": "integer", "description": "With zone, y and l: read ONE cell with its full text (listings cut each field to 300 characters)."},
+						"y":          map[string]any{"type": "integer"},
+						"l":          map[string]any{"type": "integer"},
 						"query":      map[string]any{"type": "string", "maxLength": 256, "description": "Search text over the room knowledge of every zone (see the tool description)."},
 						"limit":      map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Most hits a query returns (default 20)."},
 					},
@@ -1737,6 +1740,9 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			Zone      string `json:"zone"`
 			Query     string `json:"query"`
 			Limit     int    `json:"limit"`
+			X         *int   `json:"x"`
+			Y         *int   `json:"y"`
+			L         *int   `json:"l"`
 		}
 		if err := json.Unmarshal(call.Arguments, &args); err != nil {
 			return nil, err
@@ -1745,6 +1751,14 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 		if err != nil {
 			content = err.Error()
 			isError = true
+			break
+		}
+		if args.X != nil || args.Y != nil || args.L != nil {
+			if args.X == nil || args.Y == nil || args.L == nil || strings.TrimSpace(args.Zone) == "" {
+				content, isError = "one cell needs zone, x, y and l.", true
+				break
+			}
+			content, isError = s.mcpRoomAnnotationCell(sid, mcpCoordArg{Zone: strings.TrimSpace(args.Zone), X: *args.X, Y: *args.Y, L: *args.L})
 			break
 		}
 		if q := strings.TrimSpace(args.Query); q != "" {

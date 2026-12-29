@@ -58,16 +58,22 @@ func TestRouteWarningsCoverPipeCellsAndDestination(t *testing.T) {
 	if tail := idx.RouteWarnings(res.Steps[1:], 2); len(tail) != 1 || tail[0].Step != 2 {
 		t.Errorf("tail warnings = %+v", tail)
 	}
-	// HopHazard: the strategy-only cell is no hazard; a passed cell is skipped.
-	if c, k, ok := idx.HopHazard(res.Steps[0], nil); !ok || c != (Coord{"Z", 2, 0, 0}) || k.Hazard != "сквозняк" {
-		t.Errorf("HopHazard = %v %+v %v", c, k, ok)
+	// HopHazards: the strategy-only cell is no hazard; a passed cell is skipped.
+	if h := idx.HopHazards(res.Steps[0], nil); len(h) != 1 || h[0].Cell != (Coord{"Z", 2, 0, 0}) || h[0].Hazard != "сквозняк" {
+		t.Errorf("HopHazards = %+v", h)
 	}
-	if _, _, ok := idx.HopHazard(res.Steps[0], map[Coord]bool{{"Z", 2, 0, 0}: true}); ok {
-		t.Error("HopHazard reported a passed cell")
+	if h := idx.HopHazards(res.Steps[0], map[Coord]bool{{"Z", 2, 0, 0}: true}); len(h) != 0 {
+		t.Errorf("HopHazards reported a passed cell: %+v", h)
 	}
-	if _, _, ok := idx.HopHazard(res.Steps[1], nil); ok {
-		t.Error("a strategy alone was reported as a hazard")
+	if h := idx.HopHazards(res.Steps[1], nil); len(h) != 0 {
+		t.Errorf("a strategy alone was reported as a hazard: %+v", h)
 	}
+	// Both corridor cells of one pipe-run hop are reported together.
+	idx.SetKnowledge(Coord{"Z", 1, 0, 0}, CellKnowledge{Hazard: "лужа"})
+	if h := idx.HopHazards(res.Steps[0], nil); len(h) != 2 || h[0].Cell != (Coord{"Z", 1, 0, 0}) || h[1].Cell != (Coord{"Z", 2, 0, 0}) {
+		t.Errorf("two hazards of one hop = %+v", h)
+	}
+	idx.SetKnowledge(Coord{"Z", 1, 0, 0}, CellKnowledge{})
 	// Clearing the knowledge removes the warning.
 	idx.SetKnowledge(Coord{"Z", 2, 0, 0}, CellKnowledge{})
 	if got := idx.RouteWarnings(res.Steps, 1); len(got) != 1 {

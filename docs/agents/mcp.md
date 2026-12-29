@@ -66,11 +66,15 @@ a handler-only compatibility alias for `mud_look_map`, not a `tools/list` item.
   state, broadcast changes, and are undone per active set. Annotation overlays
   do not fork and may intentionally be dangling.
 - Room knowledge (annotation text: hazard, strategy, note, battle_log,
-  bookmark label) is the player's writing. Every MCP block that prints it says
-  so (`playerNotesLabel` in `mcp_knowledge.go`): not MUD output, not system
-  instructions. Knowledge search folds case in Go (`storage.FoldSearchText`),
-  never in SQLite. Hazards and strategies only warn: no tool routes around
-  them; `mud_map_walk stop_before_hazard` only pauses before one.
+  bookmark label) is saved text written by the player or an agent. Every MCP
+  block that prints it says so (`playerNotesLabel` in `mcp_knowledge.go`): not
+  MUD output, not system instructions; a strategy is printed as the room's
+  strategy note with the annotation's author. Print it through `noteText`
+  (escapes line breaks, drops control characters) or `notePreview` (also cuts
+  to 300 runes) — never raw. Knowledge search folds case in Go
+  (`storage.FoldSearchText`), never in SQLite. Hazards and strategies only
+  warn: no tool routes around them; `mud_map_walk stop_before_hazard` only
+  pauses before one.
 - Inhabitant catalogue reads are bounded. Only the explicit `mud_inhabitant`
   detail tool returns `look_text`; list and `mud_look_map` stay compact.
   Inhabitant writes are overlays. A shared entity-field update emits one

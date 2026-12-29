@@ -42,6 +42,8 @@ func MapWalkReasonKey(reason string) (appi18n.Key, map[string]any, string) {
 		return appi18n.MapperWalkCompleted, nil, ""
 	case "replaced":
 		return appi18n.MapperWalkReplaced, nil, ""
+	case mapWalkHazardClearedReason:
+		return appi18n.MapperWalkHazardCleared, nil, ""
 	default:
 		if reason == "" {
 			return "", nil, ""
