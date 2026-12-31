@@ -1232,11 +1232,8 @@ func (s *Session) applyDTMark(c mapper.Coord, annoDT bool, cond *mapper.DTCondit
 // swap read the index again (rebuildIfMarksRacedLocked). One row, by key.
 // ok=false when there is no store or the read failed.
 func (s *Session) storedDTMarkLocked(setID int64, c mapper.Coord) (bool, *mapper.DTCondition, bool) {
-	if s.store == nil {
-		return false, nil, false
-	}
-	a, found, err := s.store.GetRoomAnnotation(setID, c.Zone, c.X, c.Y, c.L)
-	if err != nil {
+	a, found, ok := s.storedAnnotationLocked(setID, c)
+	if !ok {
 		return false, nil, false
 	}
 	if !found {
@@ -1247,6 +1244,20 @@ func (s *Session) storedDTMarkLocked(setID int64, c mapper.Coord) (bool, *mapper
 		cond = &mapper.DTCondition{Var: *a.DTSafeVar, Value: *a.DTSafeValue}
 	}
 	return a.DT, cond, true
+}
+
+// storedAnnotationLocked reads one cell's annotation row (found=false: none)
+// under mapMu, for the live applies (see storedDTMarkLocked). ok=false when
+// there is no store or the read failed.
+func (s *Session) storedAnnotationLocked(setID int64, c mapper.Coord) (storage.RoomAnnotation, bool, bool) {
+	if s.store == nil {
+		return storage.RoomAnnotation{}, false, false
+	}
+	a, found, err := s.store.GetRoomAnnotation(setID, c.Zone, c.X, c.Y, c.L)
+	if err != nil {
+		return storage.RoomAnnotation{}, false, false
+	}
+	return a, found, true
 }
 
 // ApplyKnowledge sets one cell's hazard and strategy in the live index in
@@ -1263,6 +1274,14 @@ func (s *Session) ApplyKnowledge(zone string, x, y, l int, k mapper.CellKnowledg
 	applied := false
 	if s.mapTracker != nil {
 		if idx := s.mapTracker.Index(); idx != nil {
+			if a, found, ok := s.storedAnnotationLocked(idx.MapSetID, c); ok {
+				// What storage holds now, as for a death-trap mark: a live apply
+				// can arrive after a shift moved another room onto the cell.
+				k = mapper.CellKnowledge{}
+				if found {
+					k = mapper.CellKnowledge{Hazard: a.Hazard, Strategy: a.Strategy, Author: a.Author}
+				}
+			}
 			s.dtMarkSeq++
 			s.dtMarks = append(s.dtMarks, dtMarkEntry{seq: s.dtMarkSeq, setID: idx.MapSetID, cell: c, knowledge: true, know: k})
 			if len(s.dtMarks) > maxDTMarkLog {

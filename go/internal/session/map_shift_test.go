@@ -439,3 +439,34 @@ func TestShiftRoomsLateDeathTrapApplyReadsStorage(t *testing.T) {
 		t.Fatalf("live marks: Reed Hall (0,2) %v, Fern Loft (0,3) %v; storage holds true, false", reed, fern)
 	}
 }
+
+// A hazard written on Fern Loft before the shift whose live apply comes after
+// the swap must not land on Reed Hall, which the shift put on that cell.
+func TestShiftRoomsLateKnowledgeApplyReadsStorage(t *testing.T) {
+	s, _ := storedMapSession(t, shiftRooms())
+	editable, err := s.store.ForkMapSet(activeSetID(t, s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SetActiveMapSetID(s.sessionID, editable); err != nil {
+		t.Fatal(err)
+	}
+	s.LoadActiveMapSet()
+	s.AnchorMapPosition(mapper.Coord{Zone: "Z"})
+	hazard := "Falling slates."
+	if _, err := s.store.UpsertRoomAnnotation(editable, "Z", 0, 2, 0, storage.AnnotationFields{Hazard: &hazard}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ShiftRooms(storage.ShiftRoomsInput{Zone: "Z", Rooms: []storage.ZoneCoord{{X: 0, Y: 2}}, Dir: "E", Distance: 1}); err != nil {
+		t.Fatal(err)
+	}
+	s.ApplyKnowledge("Z", 0, 2, 0, mapper.CellKnowledge{Hazard: hazard}) // the late live apply
+	s.mapMu.Lock()
+	idx := s.mapTracker.Index()
+	moved, _ := idx.KnowledgeAt(mapper.Coord{Zone: "Z", X: 0, Y: 3})
+	stayed, _ := idx.KnowledgeAt(mapper.Coord{Zone: "Z", X: 0, Y: 2})
+	s.mapMu.Unlock()
+	if moved.Hazard != hazard || stayed.Hazard != "" {
+		t.Fatalf("live hazard: moved room (0,3) %q, cell it left (0,2) %q", moved.Hazard, stayed.Hazard)
+	}
+}
