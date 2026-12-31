@@ -1202,7 +1202,12 @@ func (s *Session) applyDTMark(c mapper.Coord, annoDT bool, cond *mapper.DTCondit
 	applied := false
 	if s.mapTracker != nil {
 		if idx := s.mapTracker.Index(); idx != nil {
-			if keepCond {
+			if dt, stored, ok := s.storedDTMarkLocked(idx.MapSetID, c); ok {
+				// What storage holds now wins over what the caller wrote: a live
+				// apply can arrive after a shift moved another room onto the cell
+				// it names (the write committed before the shift).
+				annoDT, cond = dt, stored
+			} else if keepCond {
 				if cur, ok := idx.StoredDTCondition(c); ok {
 					cond = &cur
 				}
@@ -1218,6 +1223,30 @@ func (s *Session) applyDTMark(c mapper.Coord, annoDT bool, cond *mapper.DTCondit
 	s.mapWalkMu.Unlock()
 	s.publishMapWalkCarry(carry)
 	return applied
+}
+
+// storedDTMarkLocked reads one cell's death-trap mark and condition from
+// storage. It runs under mapMu on purpose: no index swap can happen meanwhile,
+// so the state read is the cell's state for the index installed now — or, if
+// a shift committed and its swap is still pending, the logged mark makes that
+// swap read the index again (rebuildIfMarksRacedLocked). One row, by key.
+// ok=false when there is no store or the read failed.
+func (s *Session) storedDTMarkLocked(setID int64, c mapper.Coord) (bool, *mapper.DTCondition, bool) {
+	if s.store == nil {
+		return false, nil, false
+	}
+	a, found, err := s.store.GetRoomAnnotation(setID, c.Zone, c.X, c.Y, c.L)
+	if err != nil {
+		return false, nil, false
+	}
+	if !found {
+		return false, nil, true
+	}
+	var cond *mapper.DTCondition
+	if a.DTSafeVar != nil && a.DTSafeValue != nil {
+		cond = &mapper.DTCondition{Var: *a.DTSafeVar, Value: *a.DTSafeValue}
+	}
+	return a.DT, cond, true
 }
 
 // ApplyKnowledge sets one cell's hazard and strategy in the live index in

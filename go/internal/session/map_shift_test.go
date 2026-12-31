@@ -403,3 +403,39 @@ func TestShiftRoomsKeepsEveryStepGuard(t *testing.T) {
 		})
 	}
 }
+
+// The unmark of Fern Loft commits before the shift; its live apply comes after
+// the swap (the annotate handler was descheduled in between). It must not take
+// the mark off Reed Hall, which the shift put on that cell.
+func TestShiftRoomsLateDeathTrapApplyReadsStorage(t *testing.T) {
+	s, _ := storedMapSession(t, shiftRooms())
+	editable, err := s.store.ForkMapSet(activeSetID(t, s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SetActiveMapSetID(s.sessionID, editable); err != nil {
+		t.Fatal(err)
+	}
+	yes, no := true, false
+	for _, y := range []int{1, 2} {
+		if _, err := s.store.UpsertRoomAnnotation(editable, "Z", 0, y, 0, storage.AnnotationFields{DT: &yes}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.LoadActiveMapSet()
+	s.AnchorMapPosition(mapper.Coord{Zone: "Z"})
+	if _, err := s.store.UpsertRoomAnnotation(editable, "Z", 0, 2, 0, storage.AnnotationFields{DT: &no}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ShiftRooms(storage.ShiftRoomsInput{Zone: "Z", Rooms: []storage.ZoneCoord{{X: 0, Y: 1}, {X: 0, Y: 2}}, Dir: "E", Distance: 1}); err != nil {
+		t.Fatal(err)
+	}
+	s.ApplyAnnotationDT("Z", 0, 2, 0, false) // the late live apply
+	s.mapMu.Lock()
+	reed := s.mapTracker.Index().DeathTrapAt(mapper.Coord{Zone: "Z", X: 0, Y: 2})
+	fern := s.mapTracker.Index().DeathTrapAt(mapper.Coord{Zone: "Z", X: 0, Y: 3})
+	s.mapMu.Unlock()
+	if !reed || fern {
+		t.Fatalf("live marks: Reed Hall (0,2) %v, Fern Loft (0,3) %v; storage holds true, false", reed, fern)
+	}
+}

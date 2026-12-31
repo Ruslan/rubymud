@@ -151,6 +151,7 @@ func TestMapWalkReplansItsTailAroundAnEdit(t *testing.T) {
 		other = mapper.Coord{Zone: "Z", X: 1, Y: 1}
 	}
 
+	markStored(t, s, via.X, via.Y, via.L) // the write the live apply follows
 	if !s.ApplyDTMark("Z", via.X, via.Y, via.L, true, nil) {
 		t.Fatal("ApplyDTMark returned false")
 	}
@@ -219,6 +220,7 @@ func TestMapWalkEditDeletingTheHopLandingDropsTheWalkAndFIFO(t *testing.T) {
 // the wire, so the walk stops when it lands, and never goes on from a trap.
 func TestMapWalkDTMarkOnTheHopLandingStopsAfterTheHop(t *testing.T) {
 	s, conn := editWalkHarness(t, lineRooms(), mapper.Coord{Zone: "Z", X: 2})
+	markStored(t, s, 1, 0, 0)
 	if !s.ApplyAnnotationDT("Z", 1, 0, 0, true) {
 		t.Fatal("ApplyAnnotationDT returned false")
 	}
@@ -548,5 +550,15 @@ func TestMapWalkCancelAfterAnEditReportsTheCancel(t *testing.T) {
 	feedBriefRoom(s, "Хрупкий мост", "N S")
 	if last == "" || strings.HasPrefix(last, "no route") {
 		t.Fatalf("final walk reason = %q, want the cancel's own outcome", last)
+	}
+}
+
+// markStored writes a death-trap mark the way the annotate handler does
+// before its live apply (which reads the stored state).
+func markStored(t *testing.T, s *Session, x, y, l int) {
+	t.Helper()
+	yes := true
+	if _, err := s.store.UpsertRoomAnnotation(activeSetID(t, s), "Z", x, y, l, storage.AnnotationFields{DT: &yes}); err != nil {
+		t.Fatal(err)
 	}
 }
