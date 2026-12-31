@@ -565,15 +565,11 @@ func zoneMovePreviewTx(tx *gorm.DB, mapSetID int64, in ZoneMoveInput) (ZoneMoveP
 	return p, rooms, affected, annos, inhabitants, nil
 }
 
-// zoneMoveAnnotationsTx is the annotations a zone move carries along. Those at
-// a selected room's coordinate always. A rename (AllSource) carries every
-// annotation of the zone, on empty coordinates too. A move of part of a zone
-// carries an annotation on an EMPTY coordinate — typically a death trap marked
-// on a cell nobody could record — when it borders the selection and nothing
-// else: at least one of its six grid neighbours is a selected room and none is a
-// source-zone room left behind. Such a mark describes the selection's edge;
-// one between a moved room and a staying one belongs to both and stays, as does
-// one with no room beside it.
+// zoneMoveAnnotationsTx is the annotations a zone move carries along. A rename
+// (AllSource) carries every annotation of the zone, on empty coordinates too. A
+// move of part of a zone carries those annotationsCarriedWith picks: the ones
+// on a selected room, and a mark on an empty cell that borders the selection
+// and nothing else (the rule is shared with the shift, shift_rooms.go).
 func zoneMoveAnnotationsTx(tx *gorm.DB, mapSetID int64, in ZoneMoveInput, allRooms []Room, selected map[string]bool) ([]RoomAnnotation, error) {
 	var all []RoomAnnotation
 	if err := tx.Where("map_set_id=? AND zone=?", mapSetID, in.SourceZone).Order("id").Find(&all).Error; err != nil {
@@ -588,31 +584,9 @@ func zoneMoveAnnotationsTx(tx *gorm.DB, mapSetID int64, in ZoneMoveInput, allRoo
 			sourceRoom[zoneCoordKey(in.SourceZone, r.X, r.Y, r.L)] = true
 		}
 	}
-	deltas := [][3]int{{-1, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}
-	var out []RoomAnnotation
-	for _, a := range all {
-		key := zoneCoordKey(in.SourceZone, a.X, a.Y, a.L)
-		if selected[key] {
-			out = append(out, a)
-			continue
-		}
-		if sourceRoom[key] {
-			continue // an annotation on a room that stays
-		}
-		bordersSelection, bordersRest := false, false
-		for _, d := range deltas {
-			n := zoneCoordKey(in.SourceZone, a.X+d[0], a.Y+d[1], a.L+d[2])
-			if selected[n] {
-				bordersSelection = true
-			} else if sourceRoom[n] {
-				bordersRest = true
-			}
-		}
-		if bordersSelection && !bordersRest {
-			out = append(out, a)
-		}
-	}
-	return out, nil
+	return annotationsCarriedWith(all, in.SourceZone,
+		func(c EdgeCell) bool { return selected[zoneCoordKey(c.Zone, c.X, c.Y, c.L)] },
+		func(c EdgeCell) bool { return sourceRoom[zoneCoordKey(c.Zone, c.X, c.Y, c.L)] }), nil
 }
 
 // PreviewZoneMove is read-only; it deliberately does not fork frozen sets.

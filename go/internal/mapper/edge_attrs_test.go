@@ -509,15 +509,28 @@ func TestPipeRunDoesNotSwallowAHopThatNeedsItsOwnCommand(t *testing.T) {
 	if cmds[0] != "e" || cmds[1] != "двигать ящик" {
 		t.Errorf("commands = %v, want [e двигать ящик]", cmds)
 	}
-	// A door needing an opening action is the same shape and must behave the same.
+	// A door is NOT that shape: the server walks the whole run with one move, so
+	// the door at the run's far end is opened before that move (the tracker skips
+	// the run in one step too; a split route would wait for a landing on the pipe
+	// cell that never comes). The opening action rides on the one folded hop.
 	edges = decorate(rooms, func(e *storage.MapEdge) {
 		if isFace(e, 0, 1, 0, "E") {
 			e.Door = true
 		}
 	})
 	res = routeAToC(t, rmudIndex(rooms, edges))
-	if len(res.Steps) != 2 || res.Steps[1].OpenAction == "" {
-		t.Errorf("a door hop was folded into the pipe run, losing its opening command: %+v", res.Steps)
+	if len(res.Steps) != 1 || res.Steps[0].Cells != 2 || res.Steps[0].OpenAction == "" || res.Steps[0].Command != "e" {
+		t.Errorf("a door at the run's end must ride on its one hop: %+v", res.Steps)
+	}
+	// And a door at the run's entrance carries the cells behind it.
+	edges = decorate(rooms, func(e *storage.MapEdge) {
+		if isFace(e, 0, 0, 0, "E") {
+			e.Door = true
+		}
+	})
+	res = routeAToC(t, rmudIndex(rooms, edges))
+	if len(res.Steps) != 1 || res.Steps[0].Cells != 2 || res.Steps[0].OpenAction == "" {
+		t.Errorf("a door at the run's entrance must carry the run: %+v", res.Steps)
 	}
 }
 

@@ -46,6 +46,7 @@ describe("paint record", () => {
       knowledge: [],
       placeholders: [],
       previews: [],
+      shifts: [],
     });
   });
 
@@ -69,6 +70,24 @@ describe("paint record", () => {
     expect(r.paintRecord().previews).toEqual([]);
   });
 
+  it("lists the shift preview: moved rooms, new corridor cells and refused cells on the active floor", () => {
+    const r = new MapRenderer(canvas());
+    r.setZone("Test Hamlet", [slim({ h: "Gate" }), slim({ h: "Mill", x: 1 })]);
+    r.centerOn(0, 0, 0);
+    r.setShiftPreview({ zone: "Test Hamlet", dir: "S", moved: [{ x: 3, y: 0, l: 0 }, { x: 3, y: 0, l: 1 }], pipes: [{ x: 1, y: 0, l: 0 }, { x: 2, y: 0, l: 0 }], refused: [], blocked: false });
+    paint(r);
+    expect(r.paintRecord().shifts).toEqual(["1,0,0:pipe", "2,0,0:pipe", "3,0,0:room"]);
+    r.setShiftPreview({ zone: "Test Hamlet", dir: "E", moved: [{ x: 1, y: 1, l: 0 }], pipes: [], refused: [{ x: 1, y: 0, l: 0 }], blocked: true });
+    paint(r);
+    expect(r.paintRecord().shifts).toEqual(["1,0,0:refused", "1,1,0:room:blocked"]);
+    r.setShiftPreview({ zone: "Elsewhere", dir: "S", moved: [{ x: 3, y: 0, l: 0 }], pipes: [], refused: [], blocked: false });
+    paint(r);
+    expect(r.paintRecord().shifts).toEqual([]);
+    r.setShiftPreview(null);
+    paint(r);
+    expect(r.paintRecord().shifts).toEqual([]);
+  });
+
   it("copies the record and the view into a probe only when the page defines one", () => {
     const r = new MapRenderer(canvas());
     r.setZone("Test Hamlet", [slim({ h: "Gate", mb: ["E"] })]);
@@ -79,7 +98,10 @@ describe("paint record", () => {
     const probe: Record<string, unknown> = {};
     (globalThis as Record<string, unknown>).__rubymudMapProbe = probe;
     paint(r);
-    expect(probe).toMatchObject({ zone: "Test Hamlet", level: 0, cell: 30, walls: ["Test Hamlet:0,0,0:E"], overlaps: [] });
+    expect(probe).toMatchObject({ zone: "Test Hamlet", level: 0, cell: 30, marker: null, walls: ["Test Hamlet:0,0,0:E"], overlaps: [] });
+    r.setMarker({ x: 0, y: 0, l: 0, color: "#54e888" });
+    paint(r);
+    expect(probe.marker).toBe("0,0,0");
     expect(probe.view).toEqual({ s: expect.any(Number), ox: expect.any(Number), oy: expect.any(Number) });
   });
 });

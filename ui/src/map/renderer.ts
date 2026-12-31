@@ -112,6 +112,11 @@ export interface PaintRecord {
   // The add-room preview cells the last paint drew on the active floor, sorted,
   // as "x,y,l:room" / "x,y,l:pipe", with ":blocked" while the line is refused.
   previews: string[];
+  // The shift preview («Stretch passage…» / «Shift…») the last paint drew on the
+  // active floor, sorted: "x,y,l:room" for a moved room at its new cell,
+  // "x,y,l:pipe" for a new corridor cell (both with ":blocked" while the shift
+  // is refused) and "x,y,l:refused" for a cell the refusal names.
+  shifts: string[];
 }
 
 // The add-room dialog's preview: the cells the write would create, drawn as
@@ -122,6 +127,18 @@ export interface AddRoomPreview {
   dir: string;
   pipes: ZoneCoord[];
   target: ZoneCoord;
+  blocked: boolean;
+}
+
+// The shift dialog's preview: the moved rooms as dashed squares at their new
+// cells, the new corridor cells as dashed bars, red while the shift is refused,
+// and the cells a refusal names ringed in red. Display only, logical cells.
+export interface ShiftPreview {
+  zone: string;
+  dir: string;
+  moved: ZoneCoord[];
+  pipes: ZoneCoord[];
+  refused: ZoneCoord[];
   blocked: boolean;
 }
 
@@ -318,8 +335,9 @@ export class MapRenderer {
   // fix for the "murk" band of stale pixels at the bottom of the map. Torn down
   // in destroy().
   private resizeObserver: ResizeObserver | null = null;
-  private record: PaintRecord = { walls: [], overlaps: [], deathTraps: [], knowledge: [], placeholders: [], previews: [] };
+  private record: PaintRecord = { walls: [], overlaps: [], deathTraps: [], knowledge: [], placeholders: [], previews: [], shifts: [] };
   private addRoomPreview: AddRoomPreview | null = null;
+  private shiftPreview: ShiftPreview | null = null;
   // Cells with room knowledge, by logical "x,y,l" (map pane: /knowledge).
   private knowledge = new Map<string, KnowledgeMark>();
   // The cell a bookmark or route card points at: a ring round it, drawn only
@@ -508,6 +526,13 @@ export class MapRenderer {
     this.render();
   }
 
+  // Show/clear the shift dialog's preview cells.
+  setShiftPreview(preview: ShiftPreview | null): void {
+    if (JSON.stringify(preview) === JSON.stringify(this.shiftPreview)) return;
+    this.shiftPreview = preview;
+    this.render();
+  }
+
   // Place/clear the candidate (ghost) cell. Cheap no-op when nothing changed so
   // the per-position refresh does not schedule a paint on every broadcast.
   setGhost(g: GhostCell | null): void {
@@ -644,6 +669,7 @@ export class MapRenderer {
       walls: [...this.record.walls], overlaps: [...this.record.overlaps],
       deathTraps: [...this.record.deathTraps], knowledge: [...this.record.knowledge],
       placeholders: [...this.record.placeholders], previews: [...this.record.previews],
+      shifts: [...this.record.shifts],
     };
   }
 
@@ -719,7 +745,7 @@ export class MapRenderer {
   }
 
   private paint(): void {
-    this.record = { walls: [], overlaps: [], deathTraps: [], knowledge: [], placeholders: [], previews: [] };
+    this.record = { walls: [], overlaps: [], deathTraps: [], knowledge: [], placeholders: [], previews: [], shifts: [] };
     this.paintLayers();
     this.record.walls.sort();
     this.record.overlaps.sort();
@@ -727,13 +753,16 @@ export class MapRenderer {
     this.record.knowledge.sort();
     this.record.placeholders.sort();
     this.record.previews.sort();
+    this.record.shifts.sort();
     // Opt-in readout for the live E2E: the page defines the object before the
     // app loads; production never does, so this is one property read.
     const probe = (globalThis as { __rubymudMapProbe?: unknown }).__rubymudMapProbe;
     if (probe && typeof probe === "object") {
       // `view`/`cell` let the test aim at a cell: canvas x = ox + display y ×
       // cell × s, canvas y = oy + display x × cell × s (see sx/sy).
-      Object.assign(probe, { zone: this.zoneName, level: this.level, view: { ...this.view }, cell: CELL, ...this.paintRecord() });
+      // `marker` is the "you are here" cell as "x,y,l" (null without one).
+      const m = this.marker;
+      Object.assign(probe, { zone: this.zoneName, level: this.level, view: { ...this.view }, cell: CELL, marker: m ? `${m.x},${m.y},${m.l}` : null, ...this.paintRecord() });
     }
   }
 
@@ -766,6 +795,7 @@ export class MapRenderer {
     if (this.rooms.length === 0) {
       // Nothing to draw for rooms — but the player marker still must paint.
       this.paintAddRoomPreview(S, half, AL);
+    this.paintShiftPreview(S, half, AL);
       this.paintKnowledge(S, half, AL, byLogical);
       this.paintFocus(S, half, AL, byLogical);
       this.paintScannedFrontier(S, half, AL);
@@ -979,6 +1009,7 @@ export class MapRenderer {
     }
 
     this.paintAddRoomPreview(S, half, AL);
+    this.paintShiftPreview(S, half, AL);
     this.paintOverlaps(S, half, AL);
     this.paintKnowledge(S, half, AL, byLogical);
     this.paintFocus(S, half, AL, byLogical);
@@ -1416,6 +1447,50 @@ export class MapRenderer {
       const cx = screenX(t) * CELL * S + this.view.ox;
       const cy = screenY(t) * CELL * S + this.view.oy;
       this.roundRect(cx - half, cy - half, half * 2, half * 2, 3 * S);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // The shift preview: the moved rooms' new cells and the new corridor cells
+  // as dashed ghosts (logical coordinates), refused cells ringed red.
+  private paintShiftPreview(S: number, half: number, AL: number): void {
+    const p = this.shiftPreview;
+    if (!p || p.zone !== this.zoneName) return;
+    const ctx = this.ctx;
+    const vertical = p.dir === "N" || p.dir === "S";
+    const suffix = p.blocked ? ":blocked" : "";
+    const at = (c: ZoneCoord) => ({ cx: screenX(c) * CELL * S + this.view.ox, cy: screenY(c) * CELL * S + this.view.oy });
+    ctx.save();
+    ctx.setLineDash([Math.max(2, 3 * S), Math.max(2, 3 * S)]);
+    ctx.lineWidth = Math.max(1, 1.5 * S);
+    ctx.strokeStyle = p.blocked ? COL.red : "#54e888";
+    for (const c of p.pipes) {
+      if (c.l !== AL) continue;
+      this.record.shifts.push(`${c.x},${c.y},${c.l}:pipe${suffix}`);
+      const { cx, cy } = at(c);
+      const thin = Math.max(3, 5 * S);
+      const span = CELL * S;
+      if (vertical) this.roundRect(cx - thin / 2, cy - span / 2, thin, span, 1 * S);
+      else this.roundRect(cx - span / 2, cy - thin / 2, span, thin, 1 * S);
+      ctx.stroke();
+    }
+    for (const c of p.moved) {
+      if (c.l !== AL) continue;
+      this.record.shifts.push(`${c.x},${c.y},${c.l}:room${suffix}`);
+      const { cx, cy } = at(c);
+      this.roundRect(cx - half, cy - half, half * 2, half * 2, 3 * S);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.strokeStyle = COL.red;
+    ctx.lineWidth = Math.max(1.5, 2.5 * S);
+    for (const c of p.refused) {
+      if (c.l !== AL) continue;
+      this.record.shifts.push(`${c.x},${c.y},${c.l}:refused`);
+      const { cx, cy } = at(c);
+      const r = half + 3 * S;
+      this.roundRect(cx - r, cy - r, r * 2, r * 2, 4 * S);
       ctx.stroke();
     }
     ctx.restore();

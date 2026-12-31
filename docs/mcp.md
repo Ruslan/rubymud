@@ -210,7 +210,7 @@ session; capacity pressure evicts the least recently used state. A client that
 needs durable or exact control should pass its own cursor and tolerate losing
 implicit state.
 
-## Tool Inventory (46 Tools)
+## Tool Inventory (47 Tools)
 
 The following block is intentionally machine-checked against `tools/list`.
 
@@ -246,6 +246,7 @@ The following block is intentionally machine-checked against `tools/list`.
 - `mud_room_link`
 - `mud_room_unlink`
 - `mud_room_add`
+- `mud_rooms_shift`
 - `mud_room_mark_edge`
 - `mud_room_set_seam_attrs`
 - `mud_room_portal`
@@ -800,6 +801,53 @@ any cell of the line; `length` out of range or above 1 for U, D or a diagonal;
 a passage face that already leads elsewhere or is marked blocked; a stale
 `expected_revision`. A topology write: a frozen set forks (`forked_to`), and one
 `mud_map_undo` takes back the room, the corridor and the exit.
+
+### `mud_rooms_shift`
+
+Arguments: required `zone`, `dir` (`N`, `S`, `E` or `W`), `k` (1–30); either
+`rooms` (a list of `{x,y,l}`, up to 8000) or `from` (`{x,y,l}`); optional
+`dry_run`, `expected_revision`, `session_id`. The same write as the map pane's
+«Удлинить проход…» / «Stretch passage…» (cell menu, the `from` form) and
+«Сдвинуть…» / «Shift…» (room selection, the `rooms` form).
+
+It moves a set of rooms of the zone `k` cells in `dir`, each room on its own
+level, and fills every passage the move stretches with `k` legacy pipe
+corridor cells (the `mud_room_add` format), so a passage that is long in the
+game stays one hop for routes and map walks and one step for the tracker. With
+`from`, the passage leaving that room in `dir` is stretched, and the set is
+every room reachable from its far side without crossing it: grid steps and
+recorded corridors of the zone, up and down included (a staircase moves with
+the floor it leads from), never portals or seams. If the far side leads back to
+`from` another way there is no far side to push away: refused, give `rooms`.
+
+What moves with a room: the room row (and its images), every passage from or
+to it — exits, hand-drawn passages and walls (kept on their face), recorded
+corridors (they keep their exact landing and stay one hop), portals, seams and
+cross-zone contacts (their exact endpoint follows) — its annotations (notes,
+hazards, strategy, battle log, bookmarks, death-trap marks and conditions; a
+mark on an empty cell beside the set and nothing else goes too), inhabitant
+placements and layout (display shifted as well). The player's position, an
+outstanding hop and an active or paused map walk move with the rooms; OBS
+recording stops, as after every hand edit.
+
+A passage between the set and the rest is judged from the moved room: away
+from the shift it is stretched (an existing corridor on that line is simply
+extended); along the shift it would be squeezed, and sideways, diagonal or
+vertical it would break — both refused.
+
+`dry_run=true` writes nothing and reports the rooms that would move, the new
+corridor cells, the stretched passages, the counts of what moves with them and
+the revision; apply with the same arguments and `expected_revision` set to it.
+A refused dry run still lists the set it computed. Refusals (soft errors,
+nothing written): an empty or oversized set, a missing room, a bad direction or
+`k`; a destination or corridor cell holding a room that does not move; a
+passage that would break or be squeezed; a stretched passage taken by a
+traversal phrase (a phrase never folds a corridor into one hop); a corridor
+longer than 32 cells (the tracker's skip); a note, inhabitant or layout that
+does not move landing on a moved room or a corridor cell; a shifted room drawn
+over another room; coordinates beyond ±1000000; a stale `expected_revision`.
+A topology write: a frozen set forks (`forked_to`), and one `mud_map_undo`
+takes the whole shift back. Output lists at most 20 cells per list.
 
 ### `mud_room_mark_edge`
 

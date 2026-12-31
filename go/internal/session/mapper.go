@@ -1310,10 +1310,20 @@ func (s *Session) reloadPreservingPositionWithBroadcast(broadcast bool) {
 // the old route can be dispatched against the edited map in between. The
 // caller publishes the result once no lock is held.
 func (s *Session) installIndexPreservingPosition(idx *mapper.Index) mapWalkCarry {
+	return s.installIndexPreservingPositionWith(idx, nil)
+}
+
+// installIndexPreservingPositionWith is installIndexPreservingPosition with
+// before run under both locks ahead of the swap (a shift moves the live
+// coordinates there, see reloadPreservingPositionAfterShift).
+func (s *Session) installIndexPreservingPositionWith(idx *mapper.Index, before func()) mapWalkCarry {
 	s.mapWalkMu.Lock()
 	defer s.mapWalkMu.Unlock()
 	s.mapMu.Lock()
 	defer s.mapMu.Unlock()
+	if before != nil {
+		before()
+	}
 	if s.mapTracker == nil {
 		s.installIndexOverlaysLocked(idx)
 		s.mapTracker = mapper.NewTracker(idx)
@@ -1610,6 +1620,8 @@ func (s *Session) applyTopologyToSet(setID int64, op storage.TopologyOp, res Top
 		s.reloadPreservingPositionWithoutBroadcast()
 	} else if op.Kind == storage.TopoMoveRooms && op.ZoneMove != nil {
 		s.reloadPreservingPositionAfterZoneMove(*op.ZoneMove)
+	} else if before.Shift != nil {
+		s.reloadPreservingPositionAfterShift(shiftOf(*before.Shift, false))
 	} else {
 		s.reloadPreservingPosition()
 	}
@@ -1724,6 +1736,8 @@ func (s *Session) undoTopologyLocked() (TopologyWriteResult, storage.UndoEntry, 
 		move := entry.Before.ZoneMove.Input
 		move.SourceZone, move.TargetZone = move.TargetZone, move.SourceZone
 		s.reloadPreservingPositionAfterZoneMove(move)
+	} else if entry.Before.Shift != nil {
+		s.reloadPreservingPositionAfterShift(shiftOf(*entry.Before.Shift, true))
 	} else {
 		s.reloadPreservingPosition()
 	}

@@ -364,6 +364,31 @@ and how to fill it (OBS, or «I'm here» + «Update room from live data» when
 the player arrived by a trigger). `paintRecord().placeholders` / `previews`
 feed the E2E probe. `e2e/mapper-add-room.spec.ts` covers both flows.
 
+## Mapper «Stretch passage…» / «Shift…»
+
+`ui/src/map/stretch.ts` (kept out of `pane.ts`) is one dialog for two entry
+points of `POST /api/sessions/{id}/map-rooms-shift` (`storage.TopoShiftRooms`):
+the cell menu of a real room has «Stretch passage…» (`{zone, from, dir, k}`;
+the directions offered are the room's N/S/E/W passages into a neighbouring
+room as the loaded zone shows them, `passageDirections`; without one the item
+is disabled with the reason), and the zone manager has «Shift…» next to «Move
+to zone…» for the selected rooms (`{zone, rooms, dir, k}`, any of N/S/E/W).
+The server computes the set for the quick form. Every change asks for a dry run
+(debounced; a change event that leaves the request as it was — the distance
+field's change on blur when Apply is clicked — keeps the preview). A refused
+dry run is still 200 with `refused {reason, reason_code, cells, dir}` and the
+set as far as it got. The canvas shows the plan through
+`MapRenderer.setShiftPreview`: dashed squares where the moved rooms land (the
+plan lists them by their cells now), dashed bars for the new corridor cells,
+both red while refused, and red rings on the cells the refusal names. Apply
+sends the dry run's `revision` as `expected_revision`;
+`mapper.shift.stale_revision` previews again and says so. The dialog follows
+the add-room dialog (not `showModal`, Tab trapped, Escape, Ctrl+Enter, focus
+back to the opener). Success sets a sticky status line with the Undo hint; a
+selection shift leaves selection mode (its cells are stale). The topology
+broadcast redraws every pane. `paintRecord().shifts` and the probe's `marker`
+(the player's cell) feed `e2e/mapper-stretch.spec.ts`.
+
 ## Mapper localization
 
 The canvas mapper uses the typed, dependency-free catalog in `ui/src/map/i18n.ts`.

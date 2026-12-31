@@ -224,6 +224,22 @@ const (
 	MapperAddRoomCommand               Key = "mapper.add_room.command"
 	MapperAddRoomFaceTaken             Key = "mapper.add_room.face_taken"
 	MapperAddRoomStaleRevision         Key = "mapper.add_room.stale_revision"
+	MapperShiftEmpty                   Key = "mapper.shift.empty"
+	MapperShiftTooMany                 Key = "mapper.shift.too_many"
+	MapperShiftRoomMissing             Key = "mapper.shift.room_missing"
+	MapperShiftDirection               Key = "mapper.shift.direction"
+	MapperShiftDistance                Key = "mapper.shift.distance"
+	MapperShiftOccupied                Key = "mapper.shift.occupied"
+	MapperShiftOverlay                 Key = "mapper.shift.overlay"
+	MapperShiftBreaks                  Key = "mapper.shift.breaks"
+	MapperShiftCompresses              Key = "mapper.shift.compresses"
+	MapperShiftPhrase                  Key = "mapper.shift.phrase"
+	MapperShiftPipeRun                 Key = "mapper.shift.pipe_run"
+	MapperShiftRange                   Key = "mapper.shift.range"
+	MapperShiftNoPassage               Key = "mapper.shift.no_passage"
+	MapperShiftLoop                    Key = "mapper.shift.loop"
+	MapperShiftDisplayCollision        Key = "mapper.shift.display_collision"
+	MapperShiftStaleRevision           Key = "mapper.shift.stale_revision"
 
 	WebAuthDesktopLocalOnly Key = "web_auth.desktop_local_only"
 	DesktopWindowSettings   Key = "desktop.window.settings"
@@ -455,6 +471,22 @@ var catalogs = map[Locale]map[Key]string{
 		MapperAddRoomCommand:               "the traversal command is longer than {max} characters or contains a control character",
 		MapperAddRoomFaceTaken:             "the passage {dir} from {coord} already leads elsewhere or is marked as no passage",
 		MapperAddRoomStaleRevision:         "the map changed while the dialog was open — check the cells and add the room again",
+		MapperShiftEmpty:                   "select at least one room to shift",
+		MapperShiftTooMany:                 "too many rooms to shift at once (at most {max})",
+		MapperShiftRoomMissing:             "there is no room at {cells} on this map",
+		MapperShiftDirection:               "rooms can only be shifted north, south, east or west",
+		MapperShiftDistance:                "the shift must be from 1 to {max} cells",
+		MapperShiftOccupied:                "{cells} already holds a room that does not move",
+		MapperShiftOverlay:                 "{cells} carries a note, an inhabitant or a layout that does not move — the shift would give it to another room",
+		MapperShiftBreaks:                  "the passage {dir} from {cells} is not along the shift and would break — select the rooms on both sides of it, or shift the other way",
+		MapperShiftCompresses:              "the passage {dir} from {cells} lies ahead of the moved rooms and would be squeezed — shift the other way, or select the rooms beyond it too",
+		MapperShiftPhrase:                  "the passage {dir} from {cells} is taken by a traversal command and cannot become a long corridor",
+		MapperShiftPipeRun:                 "the corridor from {cells} would be longer than {max} cells",
+		MapperShiftRange:                   "{cells} would leave the map's coordinate range",
+		MapperShiftNoPassage:               "there is no passage {dir} from {cells} to a neighbouring room",
+		MapperShiftLoop:                    "the rooms beyond the passage {cells} lead back to this room another way, so there is no far side to push away — select the rooms to shift by hand",
+		MapperShiftDisplayCollision:        "a shifted room would be drawn over another room ({cells})",
+		MapperShiftStaleRevision:           "the map changed since the preview — check it and apply again",
 		WebAuthDesktopLocalOnly:            "Web Access is not available here: the desktop app is local-only. Use the mudhost server build for network access.",
 		DesktopWindowSettings:              "RubyMUD Settings",
 		LocalExecDisabled:                  "#exec is disabled in Settings. Enable Allow #exec in Settings -> App Settings to use it.",
@@ -682,6 +714,22 @@ var catalogs = map[Locale]map[Key]string{
 		MapperAddRoomCommand:               "команда перехода длиннее {max} символов или содержит управляющий символ",
 		MapperAddRoomFaceTaken:             "проход {dir} из {coord} уже ведёт в другое место или помечен как отсутствующий",
 		MapperAddRoomStaleRevision:         "карта изменилась, пока был открыт диалог — проверьте клетки и добавьте комнату ещё раз",
+		MapperShiftEmpty:                   "выберите хотя бы одну комнату для сдвига",
+		MapperShiftTooMany:                 "слишком много комнат для одного сдвига (не больше {max})",
+		MapperShiftRoomMissing:             "на карте нет комнаты в {cells}",
+		MapperShiftDirection:               "сдвигать комнаты можно только на север, юг, восток или запад",
+		MapperShiftDistance:                "сдвиг — от 1 до {max} клеток",
+		MapperShiftOccupied:                "в {cells} уже есть комната, которая не сдвигается",
+		MapperShiftOverlay:                 "в {cells} есть заметка, обитатель или раскладка, которые не сдвигаются — сдвиг отдал бы их другой комнате",
+		MapperShiftBreaks:                  "проход {dir} из {cells} идёт не вдоль сдвига и порвётся — выберите комнаты по обе его стороны или сдвигайте в другую сторону",
+		MapperShiftCompresses:              "проход {dir} из {cells} лежит впереди сдвигаемых комнат и сожмётся — сдвигайте в другую сторону или выберите и комнаты за ним",
+		MapperShiftPhrase:                  "проход {dir} из {cells} проходится особой командой и не может стать длинным коридором",
+		MapperShiftPipeRun:                 "коридор от {cells} получится длиннее {max} клеток",
+		MapperShiftRange:                   "{cells} выйдет за пределы координат карты",
+		MapperShiftNoPassage:               "из {cells} нет прохода {dir} в соседнюю комнату",
+		MapperShiftLoop:                    "комнаты за проходом {cells} другим путём ведут обратно к этой комнате, поэтому дальней стороны нет — выберите сдвигаемые комнаты вручную",
+		MapperShiftDisplayCollision:        "сдвинутая комната легла бы на другую комнату на экране ({cells})",
+		MapperShiftStaleRevision:           "карта изменилась после предпросмотра — проверьте её и примените ещё раз",
 		WebAuthDesktopLocalOnly:            "Веб-доступ здесь недоступен: настольное приложение работает только локально. Для доступа по сети используйте серверную сборку mudhost.",
 		DesktopWindowSettings:              "Настройки RubyMUD",
 		LocalExecDisabled:                  "#exec выключен. Чтобы им пользоваться, включите «Разрешить #exec» в Настройках → «Приложение».",

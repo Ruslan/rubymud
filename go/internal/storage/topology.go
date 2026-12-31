@@ -304,6 +304,8 @@ type TopologyOp struct {
 	Kxwt *KxwtRecordInput
 	// AddRoom is the payload for TopoAddRoom (add_room.go).
 	AddRoom *AddRoomInput
+	// Shift is the payload for TopoShiftRooms (shift_rooms.go).
+	Shift *ShiftRoomsInput
 }
 
 // NormalizeTopologyOp canonicalizes every zone-bearing member of a topology
@@ -356,6 +358,16 @@ func NormalizeTopologyOp(op TopologyOp) (TopologyOp, error) {
 			return op, err
 		}
 		op.AddRoom = &in
+	case TopoShiftRooms:
+		if op.Shift == nil {
+			return op, fmt.Errorf("shift payload is required")
+		}
+		in := *op.Shift
+		var err error
+		if in.Zone, err = NormalizeZoneName(in.Zone); err != nil {
+			return op, err
+		}
+		op.Shift = &in
 	default:
 		return op, nil
 	}
@@ -475,6 +487,8 @@ type TopologyBefore struct {
 	Faces    []DirectionalFaceSnapshot
 	Layouts  []RoomLayoutSnapshot
 	ZoneMove *ZoneMoveBefore
+	// Shift is the undo payload of TopoShiftRooms (shift_rooms.go).
+	Shift *ShiftBefore
 	// Revision is the topology revision immediately before this write. The write
 	// commits as Revision+1; the session journal uses that value to fence undo.
 	Revision int64
@@ -495,6 +509,10 @@ type UndoEntry struct {
 // PrimaryCell returns the coord of the first room snapshot (the op's target cell)
 // for reporting, plus ok=false when the entry has no room snapshots.
 func (e UndoEntry) PrimaryCell() (zone string, x, y, l int, ok bool) {
+	if b := e.Before.Shift; b != nil && len(b.Moved) > 0 {
+		// The first moved room, where it stands again after the undo.
+		return b.Zone, b.Moved[0].X, b.Moved[0].Y, b.Moved[0].L, true
+	}
 	if len(e.Before.Rooms) == 0 {
 		return "", 0, 0, 0, false
 	}
@@ -542,6 +560,20 @@ func (s *Store) ApplyTopologyOp(mapSetID int64, op TopologyOp) (before TopologyB
 					*op.ZoneMoveResult = report
 				}
 				return rerr
+			}
+			if op.Kind == TopoShiftRooms {
+				// Never a no-op (a non-empty set moves at least one cell), and its
+				// undo payload is not the per-cell snapshot topologyMatchesBeforeTx
+				// compares: fence it directly, like the zone move.
+				if op.Shift == nil {
+					return fmt.Errorf("shift payload is required")
+				}
+				before, found, rerr = inner.shiftRoomsWithSnapshotTx(mapSetID, *op.Shift)
+				if rerr != nil || !found {
+					return rerr
+				}
+				before.Revision = revision
+				return advanceTopologyRevisionTx(tx, mapSetID, revision)
 			}
 			if rerr := tx.Exec("SAVEPOINT topology_apply_arm").Error; rerr != nil {
 				return rerr
@@ -792,6 +824,14 @@ func (op TopologyOp) UndoLabel() string {
 			return fmt.Sprintf("add room %s at the end of a %d-cell passage", strings.ToUpper(op.AddRoom.Dir), op.AddRoom.Length)
 		}
 		return "add room " + strings.ToUpper(op.AddRoom.Dir)
+	case TopoShiftRooms:
+		if op.Shift == nil {
+			return "shift rooms"
+		}
+		if op.Shift.From != nil {
+			return fmt.Sprintf("stretch passage %s by %d", strings.ToUpper(op.Shift.Dir), op.Shift.Distance)
+		}
+		return fmt.Sprintf("shift %d room(s) %s by %d", len(op.Shift.Rooms), strings.ToUpper(op.Shift.Dir), op.Shift.Distance)
 	default:
 		return string(op.Kind)
 	}

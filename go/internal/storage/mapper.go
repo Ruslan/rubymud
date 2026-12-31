@@ -2454,6 +2454,9 @@ func (s *Store) restoreTopologyBeforeUnfenced(mapSetID int64, before TopologyBef
 	if before.ZoneMove != nil {
 		return s.restoreZoneMoveBeforeUnfenced(mapSetID, *before.ZoneMove)
 	}
+	if before.Shift != nil {
+		return s.restoreShiftBeforeUnfenced(mapSetID, *before.Shift)
+	}
 	snaps := before.Rooms
 	err = s.db.Transaction(func(tx *gorm.DB) error {
 		cells := make([]EdgeCell, 0, len(snaps))

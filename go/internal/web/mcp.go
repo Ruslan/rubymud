@@ -816,6 +816,28 @@ func (s *Server) mcpListTools() any {
 				},
 			},
 			map[string]any{
+				"name": "mud_rooms_shift",
+				"description": "Stretch a passage on the recorded map: move a set of rooms of one zone k cells north, south, east or west (each room stays on its level) and fill every passage the move stretches with k legacy pipe corridor cells, so the longer passage is still ONE step for routes and the tracker. Use it when a passage is longer in the game than on the map and the rooms recorded beyond it collide with others. " +
+					"Give the set either as rooms=[{x,y,l},…] (up to 8000), or as from={x,y,l} plus dir: the passage leaving that room in dir is stretched and the set is every room reachable from its far side without crossing it (grid steps and recorded corridors of the zone, stairs included; portals and seams are not followed) — refused when the far side leads back to the room another way. dir is also the shift direction. " +
+					"Everything keyed by a moved room's cell moves with it: exits and hand-drawn passages, recorded corridors (they keep their exact landing), portals and seams from or to it, annotations (notes, hazards, strategy, bookmarks, death-trap marks), inhabitant placements, layouts, images; the player's position and an active map walk too. " +
+					"Refuses (isError, nothing written) when a destination or corridor cell holds a room that does not move, a passage between the set and the rest is sideways/diagonal/vertical (it would break) or lies ahead of the set (it would be squeezed), a stretched passage is taken by a traversal phrase, a corridor would exceed 32 cells, or a note/inhabitant/layout that does not move would end up on a moved room or corridor cell. dry_run=true writes nothing and reports the plan (rooms moved, corridor cells, passages stretched, what moves with them) and its revision; pass that revision as expected_revision to apply only what was previewed. Topology write — forks a frozen set (forked_to reported); ONE mud_map_undo takes the whole shift back. An omitted session_id defaults to the first session.",
+				"inputSchema": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"properties": map[string]any{
+						"session_id":        sessionIDProp,
+						"zone":              map[string]any{"type": "string"},
+						"rooms":             map[string]any{"type": "array", "maxItems": storage.ShiftMaxRooms, "items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"x", "y", "l"}, "properties": map[string]any{"x": map[string]any{"type": "integer"}, "y": map[string]any{"type": "integer"}, "l": map[string]any{"type": "integer"}}}, "description": "The rooms to move (their cells now). Give rooms or from, not both."},
+						"from":              map[string]any{"type": "object", "additionalProperties": false, "required": []string{"x", "y", "l"}, "properties": map[string]any{"x": map[string]any{"type": "integer"}, "y": map[string]any{"type": "integer"}, "l": map[string]any{"type": "integer"}}},
+						"dir":               map[string]any{"type": "string", "enum": []string{"N", "S", "E", "W"}, "description": "Shift direction; with from, also the passage that is stretched."},
+						"k":                 map[string]any{"type": "integer", "minimum": 1, "maximum": storage.ShiftMaxDistance, "description": "How many cells to move; each stretched passage gains this many corridor cells."},
+						"dry_run":           map[string]any{"type": "boolean", "description": "Report the plan or the refusal and write nothing."},
+						"expected_revision": map[string]any{"type": "integer", "minimum": 0, "description": "Optional topology revision the caller last saw (the dry run reports it); a changed map is refused instead of written."},
+					},
+					"required": []string{"zone", "dir", "k"},
+				},
+			},
+			map[string]any{
 				"name":        "mud_room_unlink",
 				"description": "Remove the exit-edge in direction dir from the cell {zone,x,y,l} of the session's ACTIVE map set, and the reverse on the grid neighbor if that neighbor room advertises it. When the MUD refused a mapped step, this is one of TWO fixes — the other is mud_room_mark_edge mark=\"blocked\" (a red wall); offer the player both and let them choose (see mud_room_mark_edge). Topology write — forks a frozen set (forked_to reported). dir is a canonical code N/S/E/W/U/D, or a diagonal NE/NW/SE/SW on a mud that has them. Reversible with mud_map_undo (restores BOTH cells). Soft-fails (isError) with no active set, no room at the cell, or a bad direction. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
@@ -1902,6 +1924,31 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 		content, isError = s.mcpRoomAdd(sid, addRoomRequest{
 			Zone: coord.Zone, X: coord.X, Y: coord.Y, L: coord.L, Dir: args.Dir, Length: args.Length,
 			Hint: args.Hint, Command: args.Command, ExpectedRevision: args.ExpectedRevision,
+		})
+
+	case "mud_rooms_shift":
+		var args struct {
+			SessionID        int64               `json:"session_id"`
+			Zone             string              `json:"zone"`
+			Rooms            []storage.ZoneCoord `json:"rooms"`
+			From             *storage.ZoneCoord  `json:"from"`
+			Dir              string              `json:"dir"`
+			K                int                 `json:"k"`
+			DryRun           bool                `json:"dry_run"`
+			ExpectedRevision *int64              `json:"expected_revision"`
+		}
+		if err := json.Unmarshal(call.Arguments, &args); err != nil {
+			return nil, err
+		}
+		sid, err := s.mcpResolveSessionID(args.SessionID)
+		if err != nil {
+			content = err.Error()
+			isError = true
+			break
+		}
+		content, isError = s.mcpRoomsShift(sid, shiftRoomsRequest{
+			Zone: args.Zone, Rooms: args.Rooms, From: args.From, Dir: args.Dir, K: args.K,
+			DryRun: args.DryRun, ExpectedRevision: args.ExpectedRevision,
 		})
 
 	case "mud_room_mark_edge":

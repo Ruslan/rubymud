@@ -68,6 +68,7 @@ import {
 } from "./knowledge";
 import { BookmarkList } from "./bookmarks";
 import { AddRoomDialog, addRoomDoneText } from "./addRoom";
+import { ShiftDialog, passageDirections, shiftDoneText, SHIFT_DIRS, type ShiftTarget } from "./stretch";
 import { RouteCard, tipKnowledgeRows, walkAheadLines, type RouteTarget } from "./routeCard";
 import {
   canonicalZoneName,
@@ -444,6 +445,7 @@ export class MapPaneController {
   private recordingState: MapRecordingState = { mode: "off", pending: 0, revision: 0 };
   private reconciliationDialog: HTMLDialogElement | null = null;
   private addRoomDialog: AddRoomDialog | null = null;
+  private shiftDialog: ShiftDialog | null = null;
   private reconciliationOpener: HTMLElement | null = null;
   private reconciliationGeneration = 0;
   private reconciliationZoneRequest: AbortController | null = null;
@@ -451,6 +453,7 @@ export class MapPaneController {
   private reconciliationDialogConflictID = 0;
   private selectionCount: HTMLElement;
   private moveZoneButton: HTMLButtonElement;
+  private shiftButton: HTMLButtonElement;
   private renameZoneButton: HTMLButtonElement;
   private selectedCoords: ZoneCoord[] = [];
   private zoneDialog: HTMLElement | null = null;
@@ -573,6 +576,16 @@ export class MapPaneController {
     this.moveZoneButton.addEventListener("click", () => this.openZoneDialog("move"));
     this.moveZoneButton.hidden = true;
     bar.appendChild(this.moveZoneButton);
+
+    this.shiftButton = document.createElement("button");
+    this.shiftButton.type = "button";
+    this.shiftButton.className = "map-pane__zone-command map-pane__shift-command";
+    this.shiftButton.textContent = this.i18n.t('shiftSelected');
+    this.shiftButton.title = this.i18n.t('shiftSelectedTitle');
+    this.shiftButton.disabled = true;
+    this.shiftButton.addEventListener("click", () => this.openShiftSelection());
+    this.shiftButton.hidden = true;
+    bar.appendChild(this.shiftButton);
 
     this.renameZoneButton = document.createElement("button");
     this.renameZoneButton.type = "button";
@@ -911,6 +924,8 @@ export class MapPaneController {
     this.selectionToggle.setAttribute('aria-label', next.t('selectRooms'));
     this.moveZoneButton.textContent = next.t('moveToZone');
     this.moveZoneButton.title = next.t('moveSelectedTitle');
+    this.shiftButton.textContent = next.t('shiftSelected');
+    this.shiftButton.title = next.t('shiftSelectedTitle');
     this.renameZoneButton.textContent = next.t('renameZone');
     this.renameZoneButton.title = next.t('renameZoneTitle');
     const follow = this.followToggle.closest('label');
@@ -955,6 +970,7 @@ export class MapPaneController {
     this.closeZoneDialog(false);
     this.closeReconciliationDialog(false);
     this.addRoomDialog?.close();
+    this.shiftDialog?.close();
     this.knowledgeDialog.dispose();
     if (this.annotationsTimer != null) window.clearTimeout(this.annotationsTimer);
     this.annotationsTimer = null;
@@ -1345,6 +1361,7 @@ export class MapPaneController {
     this.selectionCount.title = this.i18n.plural('selectedRoom', count);
     this.selectionCount.setAttribute("aria-label", this.selectionCount.title);
     this.moveZoneButton.disabled = this.zoneOperationBusy || count === 0 || count > 8000 || this.config.sessionID == null;
+    this.shiftButton.disabled = this.moveZoneButton.disabled;
     this.managerButton.classList.toggle("on", this.renderer.isSelectionMode() || count > 0);
   }
 
@@ -1354,6 +1371,7 @@ export class MapPaneController {
     this.selectionCount.textContent = "";
     this.selectionCount.setAttribute("aria-label", this.i18n.plural('selectedRoom', 0));
     this.moveZoneButton.disabled = true;
+    this.shiftButton.disabled = true;
     this.managerButton.classList.toggle("on", this.renderer?.isSelectionMode() ?? false);
     this.renderer?.clearSelection(false);
   }
@@ -1427,8 +1445,9 @@ export class MapPaneController {
     count.className = "map-pane__manager-count";
     count.textContent = this.i18n.t('selected', { count: this.selectedCoords.length });
     this.moveZoneButton.hidden = false;
+    this.shiftButton.hidden = false;
     this.renameZoneButton.hidden = false;
-    popover.append(select, count, this.moveZoneButton, this.renameZoneButton);
+    popover.append(select, count, this.moveZoneButton, this.shiftButton, this.renameZoneButton);
     this.root.appendChild(popover);
     this.managerPopover = popover;
     this.placePopover(popover, this.managerButton);
@@ -1444,8 +1463,9 @@ export class MapPaneController {
   private closeManagerPopover(returnFocus = true): void {
     if (!this.managerPopover) return;
     this.moveZoneButton.hidden = true;
+    this.shiftButton.hidden = true;
     this.renameZoneButton.hidden = true;
-    this.root.querySelector(".map-pane__bar")?.append(this.moveZoneButton, this.renameZoneButton);
+    this.root.querySelector(".map-pane__bar")?.append(this.moveZoneButton, this.shiftButton, this.renameZoneButton);
     this.managerPopover.remove();
     this.managerPopover = null;
     this.popoverListeners.abort();
@@ -2658,6 +2678,7 @@ export class MapPaneController {
         addRoom.classList.add("map-cell-menu__add-room");
         addRoom.title = this.i18n.t('addRoomTitle');
         menu.appendChild(addRoom);
+        menu.appendChild(this.stretchMenuItem(room));
       }
       const knowledge = this.menuButton(this.i18n.t('knowledge'), () => this.openKnowledge(cell, room));
       knowledge.classList.add("map-cell-menu__knowledge");
@@ -2792,6 +2813,50 @@ export class MapPaneController {
       },
     });
     this.addRoomDialog = dialog;
+    void dialog.open();
+  }
+
+  // «Удлинить проход…»: offered for the room's N/S/E/W passages into a
+  // neighbouring room; disabled, with the reason, when it has none.
+  private stretchMenuItem(room: SlimRoom): HTMLButtonElement {
+    const zone = room.z;
+    const dirs = passageDirections(room, (c) => (this.currentZone === zone ? this.renderer.findRoom(c.x, c.y, c.l) : undefined));
+    const item = this.menuButton(this.i18n.t('stretchPassage'), () => this.openShiftDialog(zone, { kind: "passage", from: room }, dirs));
+    item.classList.add("map-cell-menu__stretch");
+    item.title = dirs.length > 0 ? this.i18n.t('stretchPassageTitle') : this.i18n.t('stretchNoPassage');
+    item.disabled = dirs.length === 0 || this.config.sessionID == null;
+    return item;
+  }
+
+  // «Сдвинуть…» in the zone manager: the selected rooms of the current zone.
+  private openShiftSelection(): void {
+    if (!this.currentZone || this.selectedCoords.length === 0) return;
+    this.closeManagerPopover(false);
+    this.openShiftDialog(this.currentZone, { kind: "selection", rooms: [...this.selectedCoords] }, SHIFT_DIRS);
+  }
+
+  // The shift dialog (stretch.ts) previews on the canvas; the write's
+  // rooms_changed broadcast redraws every open pane, this one included.
+  private openShiftDialog(zone: string, target: ShiftTarget, directions: readonly string[]): void {
+    if (this.config.sessionID == null) return;
+    this.shiftDialog?.close();
+    const dialog = new ShiftDialog({
+      host: this.root,
+      i18n: this.i18n,
+      sessionID: this.config.sessionID,
+      zone,
+      target,
+      directions,
+      onPreview: (cells) => this.renderer.setShiftPreview(cells),
+      onShifted: (plan) => {
+        if (target.kind === "selection") this.exitSelectionMode();
+        this.setStatus(shiftDoneText(plan, this.i18n), { sticky: true });
+      },
+      onClose: () => {
+        if (this.shiftDialog === dialog) this.shiftDialog = null;
+      },
+    });
+    this.shiftDialog = dialog;
     void dialog.open();
   }
 

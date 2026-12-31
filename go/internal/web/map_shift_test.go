@@ -1,0 +1,171 @@
+package web
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"rubymud/go/internal/mapper"
+	"rubymud/go/internal/session"
+)
+
+func postShift(t *testing.T, ts *httptest.Server, token string, sid int64, body string) addRoomReply {
+	t.Helper()
+	req, _ := newAuthenticatedRequest(http.MethodPost, fmt.Sprintf("%s/api/sessions/%d/map-rooms-shift", ts.URL, sid), strings.NewReader(body), token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	out := addRoomReply{status: resp.StatusCode, code: resp.Header.Get("X-RubyMUD-Reason-Code"), body: string(raw)}
+	_ = json.Unmarshal(raw, &out.json)
+	return out
+}
+
+// The tracker set (seedTrackerSet) is a line south: (0,0) — (1,0) — (2,0); the
+// player stands on (0,0).
+func TestRESTShiftRoomsDryRunRefusalsWriteBroadcastAndUndo(t *testing.T) {
+	s, sess, ts, sid, frozen := addRoomServer(t)
+	var mu sync.Mutex
+	var seen []string
+	sess.AttachClient("shift observer", func(msg session.ServerMsg) error {
+		mu.Lock()
+		seen = append(seen, msg.Type)
+		mu.Unlock()
+		return nil
+	})
+	req, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/api/sessions/%d/map-rooms-shift", ts.URL, sid), strings.NewReader(`{"dry_run":true}`))
+	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode < 400 {
+		t.Fatalf("unauthenticated shift: status=%v err=%v", resp.StatusCode, err)
+	}
+
+	dry := postShift(t, ts, s.apiToken, sid, `{"zone":"Z","from":{"x":0,"y":0,"l":0},"dir":"S","k":2,"dry_run":true}`)
+	if dry.status != http.StatusOK || dry.json["ok"] != true || dry.json["max_k"] != float64(30) ||
+		fmt.Sprint(dry.json["moved"]) != "[map[l:0 x:1 y:0] map[l:0 x:2 y:0]]" || fmt.Sprint(dry.json["pipes"]) != "[map[l:0 x:1 y:0] map[l:0 x:2 y:0]]" {
+		t.Fatalf("dry run = %+v", dry)
+	}
+	if ps := dry.json["passages"].([]any); len(ps) != 1 || fmt.Sprint(ps[0]) != "map[dir:S moved:map[l:0 x:1 y:0] stay:map[l:0 x:0 y:0]]" {
+		t.Fatalf("passages = %v", dry.json["passages"])
+	}
+	revision := int64(dry.json["revision"].(float64))
+
+	// A refused dry run is still 200: the plan as far as it got and the reason.
+	for _, tc := range []struct {
+		name, body, code, cells string
+		moved                   int
+	}{
+		{"no passage", `{"zone":"Z","from":{"x":2,"y":0,"l":0},"dir":"S","k":1,"dry_run":true}`, "mapper.shift.no_passage", "[map[l:0 x:2 y:0]]", 0},
+		{"sideways", `{"zone":"Z","rooms":[{"x":1,"y":0,"l":0}],"dir":"E","k":1,"dry_run":true}`, "mapper.shift.breaks", "[map[l:0 x:1 y:0]]", 1},
+		{"distance", `{"zone":"Z","rooms":[{"x":1,"y":0,"l":0}],"dir":"S","k":40,"dry_run":true}`, "mapper.shift.distance", "[]", 0},
+	} {
+		got := postShift(t, ts, s.apiToken, sid, tc.body)
+		refused, _ := got.json["refused"].(map[string]any)
+		if got.status != http.StatusOK || got.json["ok"] != false || refused == nil || refused["reason_code"] != tc.code ||
+			fmt.Sprint(refused["cells"]) != tc.cells || len(got.json["moved"].([]any)) != tc.moved || refused["reason"] == "" {
+			t.Fatalf("%s: %+v", tc.name, got)
+		}
+	}
+
+	for _, tc := range []struct {
+		name, body, code string
+		status           int
+		contains         string
+	}{
+		{"unknown field", `{"zone":"Z","rooms":[{"x":1,"y":0,"l":0}],"dir":"S","k":1,"bogus":1}`, "mapper.invalid_body", http.StatusBadRequest, ""},
+		{"diagonal", `{"zone":"Z","rooms":[{"x":1,"y":0,"l":0}],"dir":"NE","k":1}`, "mapper.shift.direction", http.StatusBadRequest, ""},
+		{"distance", `{"zone":"Z","rooms":[{"x":1,"y":0,"l":0}],"dir":"S","k":31}`, "mapper.shift.distance", http.StatusBadRequest, "30"},
+		{"empty", `{"zone":"Z","dir":"S","k":1}`, "mapper.shift.empty", http.StatusBadRequest, ""},
+		{"missing", `{"zone":"Z","rooms":[{"x":9,"y":9,"l":0}],"dir":"S","k":1}`, "mapper.shift.room_missing", http.StatusNotFound, "(9, 9, 0)"},
+		{"squeezed", `{"zone":"Z","rooms":[{"x":0,"y":0,"l":0}],"dir":"S","k":2}`, "mapper.shift.compresses", http.StatusConflict, "(0, 0, 0)"},
+		{"no passage east", `{"zone":"Z","from":{"x":0,"y":0,"l":0},"dir":"E","k":1}`, "mapper.shift.no_passage", http.StatusConflict, "E"},
+		{"stale", fmt.Sprintf(`{"zone":"Z","from":{"x":0,"y":0,"l":0},"dir":"S","k":2,"expected_revision":%d}`, revision+3), "mapper.shift.stale_revision", http.StatusConflict, ""},
+	} {
+		got := postShift(t, ts, s.apiToken, sid, tc.body)
+		if got.status != tc.status || got.code != tc.code || !strings.Contains(got.body, tc.contains) {
+			t.Fatalf("%s: status=%d code=%q body=%q", tc.name, got.status, got.code, got.body)
+		}
+	}
+	if active, _, _ := s.store.GetActiveMapSetID(sid); active != frozen {
+		t.Fatalf("a refusal forked the set: active=%d frozen=%d", active, frozen)
+	}
+
+	ok := postShift(t, ts, s.apiToken, sid, fmt.Sprintf(`{"zone":"Z","from":{"x":0,"y":0,"l":0},"dir":"S","k":2,"expected_revision":%d}`, revision))
+	if ok.status != http.StatusOK || ok.json["shifted"] != true || ok.json["forked_to"] == nil || ok.json["revision"] != float64(revision+1) {
+		t.Fatalf("shift = %+v", ok)
+	}
+	setID, _, _ := s.store.GetActiveMapSetID(sid)
+	for x, want := range map[int]string{3: "Вторая", 4: "Третья"} {
+		if r := slimRoomAt(t, s, setID, "Z", x, 0, 0); r == nil || r.H != want || r.P {
+			t.Fatalf("x=%d after the shift = %+v", x, r)
+		}
+	}
+	for x := 1; x <= 2; x++ {
+		if r := slimRoomAt(t, s, setID, "Z", x, 0, 0); r == nil || !r.P || r.Ch != 3 {
+			t.Fatalf("pipe at x=%d = %+v", x, r)
+		}
+	}
+	var pos mapper.Position
+	sess.WithMapTracker(func(tr *mapper.Tracker) { pos = tr.Position() })
+	if !pos.Valid || pos.Coord != (mapper.Coord{Zone: "Z"}) || pos.Confidence != mapper.Green {
+		t.Fatalf("position after the shift = %+v", pos)
+	}
+	mu.Lock()
+	broadcast := strings.Join(seen, ",")
+	mu.Unlock()
+	if !strings.Contains(broadcast, "rooms_changed") || !strings.Contains(broadcast, "map_sets_changed") {
+		t.Fatalf("broadcast = %s", broadcast)
+	}
+
+	undo := postMapUndo(t, ts, s.apiToken, sid)
+	if undo["applied"] != true || undo["x"] != float64(1) {
+		t.Fatalf("undo = %v", undo)
+	}
+	for x, want := range map[int]string{1: "Вторая", 2: "Третья"} {
+		if r := slimRoomAt(t, s, setID, "Z", x, 0, 0); r == nil || r.H != want || r.P {
+			t.Fatalf("x=%d after the undo = %+v", x, r)
+		}
+	}
+	for x := 3; x <= 4; x++ {
+		if r := slimRoomAt(t, s, setID, "Z", x, 0, 0); r != nil {
+			t.Fatalf("undo left x=%d: %+v", x, r)
+		}
+	}
+}
+
+func TestMCPRoomsShift(t *testing.T) {
+	s, sess, _, sid, _ := addRoomServer(t)
+	// The player stands on the far side: the position moves with it.
+	if ok, exact := sess.AnchorMapPosition(mapper.Coord{Zone: "Z", X: 2}); !ok || !exact {
+		t.Fatal("anchor failed")
+	}
+	dry := toolText(t, callTool(t, s, "mud_rooms_shift", fmt.Sprintf(`{"session_id":%d,"zone":"Z","from":{"x":0,"y":0,"l":0},"dir":"S","k":3,"dry_run":true}`, sid)))
+	if !strings.Contains(dry, "Dry run") || !strings.Contains(dry, "Would move 2 room(s)") || !strings.Contains(dry, "3 pipe corridor cell(s)") ||
+		!strings.Contains(dry, "expected_revision=") {
+		t.Fatalf("dry run = %q", dry)
+	}
+	res := callTool(t, s, "mud_rooms_shift", fmt.Sprintf(`{"session_id":%d,"zone":"Z","rooms":[{"x":1,"y":0,"l":0}],"dir":"W","k":1}`, sid))
+	if res["isError"] != true || !strings.Contains(toolText(t, res), "would break") || !strings.Contains(toolText(t, res), "Nothing was written") {
+		t.Fatalf("refused = %q", toolText(t, res))
+	}
+	res = callTool(t, s, "mud_rooms_shift", fmt.Sprintf(`{"session_id":%d,"zone":"Z","from":{"x":0,"y":0,"l":0},"dir":"S","k":3}`, sid))
+	text := toolText(t, res)
+	if res["isError"] == true || !strings.Contains(text, "Moved 2 room(s)") || !strings.Contains(text, "forked_to:") || !strings.Contains(text, "mud_map_undo") {
+		t.Fatalf("shift = %q", text)
+	}
+	if where := toolText(t, callTool(t, s, "mud_where", fmt.Sprintf(`{"session_id":%d}`, sid))); !strings.Contains(where, "x=5 y=0 l=0") {
+		t.Fatalf("mud_where after the shift = %q", where)
+	}
+	if undo := toolText(t, callTool(t, s, "mud_map_undo", fmt.Sprintf(`{"session_id":%d}`, sid))); !strings.Contains(undo, "Undid") || !strings.Contains(undo, "{Z 1,0,0}") {
+		t.Fatalf("undo = %q", undo)
+	}
+	if where := toolText(t, callTool(t, s, "mud_where", fmt.Sprintf(`{"session_id":%d}`, sid))); !strings.Contains(where, "x=2 y=0 l=0") {
+		t.Fatalf("mud_where after the undo = %q", where)
+	}
+}

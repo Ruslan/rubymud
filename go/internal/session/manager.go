@@ -202,6 +202,30 @@ func (m *Manager) RefreshSharedZoneMove(mapSetID, skipSessionID int64, move stor
 	}
 }
 
+// RefreshSharedShift keeps other live sessions on the same editable set
+// coherent after a shift of rooms (storage.TopoShiftRooms): each moves its
+// tracker and walk with the rooms before it rebuilds, as the writer did.
+func (m *Manager) RefreshSharedShift(mapSetID, skipSessionID int64, plan storage.ShiftRoomsPlan) {
+	m.mu.Lock()
+	type peer struct {
+		id int64
+		s  *Session
+	}
+	peers := make([]peer, 0, len(m.sessions))
+	for id, s := range m.sessions {
+		if id != skipSessionID && !s.IsClosed() {
+			peers = append(peers, peer{id, s})
+		}
+	}
+	m.mu.Unlock()
+	for _, p := range peers {
+		active, ok, err := m.store.GetActiveMapSetID(p.id)
+		if err == nil && ok && active == mapSetID {
+			p.s.RefreshTopologyAfterShift(mapSetID, plan)
+		}
+	}
+}
+
 // ApplyAnnotationDTShared brings an annotation write to every live session
 // whose active set is mapSetID: each updates its index in place (the cell's
 // effective is_dt, or the empty-coordinate death-trap set, and the trap's

@@ -346,6 +346,34 @@ func (t *Tracker) RelocatePosition(from, to string, x, y, l int) bool {
 	return true
 }
 
+// ShiftCells moves every coordinate the tracker holds that names a cell of
+// moved by (dx,dy) in the same zone and level: the position, an outstanding
+// hop's ends and the last departed cell. It is used by a shift of rooms
+// (storage.TopoShiftRooms) and its undo before the index rebuild: the rooms and
+// every edge between them moved together, so confidence and the pending queue
+// stay meaningful — a queued step across a stretched passage now crosses its
+// corridor, which skipPipeRun takes as the same one step.
+func (t *Tracker) ShiftCells(moved func(Coord) bool, dx, dy int) {
+	shift := func(c Coord) Coord {
+		if moved(c) {
+			c.X += dx
+			c.Y += dy
+		}
+		return c
+	}
+	if t.pos.Valid {
+		t.pos.Coord = shift(t.pos.Coord)
+	}
+	if t.hop != nil {
+		h := *t.hop
+		h.from, h.to = shift(h.from), shift(h.to)
+		t.hop = &h
+	}
+	if t.departedOK {
+		t.departed = shift(t.departed)
+	}
+}
+
 // Index returns the current index (may be nil).
 func (t *Tracker) Index() *Index { return t.idx }
 

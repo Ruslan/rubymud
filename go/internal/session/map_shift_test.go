@@ -1,0 +1,225 @@
+package session
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"rubymud/go/internal/mapper"
+	"rubymud/go/internal/storage"
+)
+
+// shiftRooms is an invented lane, west to east: Clay Gate (0,0), Reed Hall
+// (0,1), Fern Loft (0,2). The walk tests go east from the gate.
+func shiftRooms() []storage.Room {
+	return []storage.Room{
+		editRoom(0, 0, 1, "Clay Gate", "E"),
+		editRoom(0, 1, 2, "Reed Hall", "E", "W"),
+		editRoom(0, 2, 3, "Fern Loft", "W"),
+	}
+}
+
+func shiftEast(t *testing.T, s *Session, rooms []storage.ZoneCoord, k int) ShiftRoomsOutcome {
+	t.Helper()
+	out, err := s.ShiftRooms(storage.ShiftRoomsInput{Zone: "Z", Rooms: rooms, Dir: "E", Distance: k})
+	if err != nil || !out.Write.Applied {
+		t.Fatalf("ShiftRooms = %+v, %v", out, err)
+	}
+	return out
+}
+
+func TestShiftRoomsCarriesThePositionAndThePendingStepAndOneUndoTakesItBack(t *testing.T) {
+	s, conn := storedMapSession(t, shiftRooms())
+	// OBS records only into an editable set: work on one.
+	editable, err := s.store.ForkMapSet(activeSetID(t, s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SetActiveMapSetID(s.sessionID, editable); err != nil {
+		t.Fatal(err)
+	}
+	s.LoadActiveMapSet()
+	if ok, exact := s.AnchorMapPosition(mapper.Coord{Zone: "Z", X: 0, Y: 1}); !ok || !exact {
+		t.Fatal("anchor on Reed Hall failed")
+	}
+	feedFullRoom(s, "Reed Hall", "Reed Hall без описания.", "E W")
+	if _, err := s.StartMapRecording(); err != nil {
+		t.Fatal(err)
+	}
+	// A step west is on the wire when the map is edited.
+	if _, err := s.SendCommandWithTrace("w", "input"); err != nil {
+		t.Fatal(err)
+	}
+	if conn.String() != "w\n" {
+		t.Fatalf("writes = %q", conn.String())
+	}
+
+	out := shiftEast(t, s, []storage.ZoneCoord{{X: 0, Y: 1}, {X: 0, Y: 2}}, 2)
+	if out.Write.Forked || out.Write.SetID != editable || len(out.Plan.Pipes) != 2 {
+		t.Fatalf("write = %+v plan=%+v, want two corridor cells on the editable set", out.Write, out.Plan)
+	}
+	fork := editable
+	if d := s.store.WriteJournal().Depth(fork); d != 1 {
+		t.Fatalf("undo entries = %d, want one", d)
+	}
+	pos, pending := trackerState(s)
+	if !pos.Valid || pos.Confidence != mapper.Green || pos.Coord != (mapper.Coord{Zone: "Z", X: 0, Y: 3}) || pending != 1 {
+		t.Fatalf("after the shift tracker = %+v pending=%d, want green on Reed Hall's new cell with the step queued", pos, pending)
+	}
+	if st := s.MapRecordingState(); st.Mode != MapRecordingOff {
+		t.Fatalf("recording after a hand edit = %+v, want it stopped like every hand edit", st)
+	}
+	// The queued step crosses the new corridor in one step and lands on the gate.
+	feedFullRoom(s, "Clay Gate", "Clay Gate без описания.", "E")
+	if pos, pending = trackerState(s); pos.Confidence != mapper.Green || pos.Coord != (mapper.Coord{Zone: "Z"}) || pending != 0 {
+		t.Fatalf("after the step tracker = %+v pending=%d, want green on the gate", pos, pending)
+	}
+	// And back east: one step over the corridor.
+	if _, err := s.SendCommandWithTrace("e", "input"); err != nil {
+		t.Fatal(err)
+	}
+	feedFullRoom(s, "Reed Hall", "Reed Hall без описания.", "E W")
+	if pos, _ = trackerState(s); pos.Confidence != mapper.Green || pos.Coord != (mapper.Coord{Zone: "Z", X: 0, Y: 3}) {
+		t.Fatalf("back east = %+v", pos)
+	}
+
+	if _, entry, err := s.UndoTopology(); err != nil || entry.Before.Shift == nil {
+		t.Fatalf("undo entry=%+v err=%v", entry, err)
+	}
+	if pos, _ = trackerState(s); pos.Confidence != mapper.Green || pos.Coord != (mapper.Coord{Zone: "Z", X: 0, Y: 1}) {
+		t.Fatalf("after the undo tracker = %+v, want Reed Hall's old cell", pos)
+	}
+	if r := storedRoom(t, s, fork, mapper.Coord{Zone: "Z", X: 0, Y: 1}); r == nil || r.Hint != "Reed Hall" {
+		t.Fatalf("undo left %+v at Reed Hall's cell", r)
+	}
+	if r := storedRoom(t, s, fork, mapper.Coord{Zone: "Z", X: 0, Y: 3}); r != nil {
+		t.Fatalf("undo left %+v at the shifted cell", r)
+	}
+}
+
+func TestShiftRoomsCarriesARunningWalkAcrossTheStretchedPassage(t *testing.T) {
+	s, conn := storedMapSession(t, shiftRooms())
+	if st := s.StartMapWalk(mapper.Coord{Zone: "Z", X: 0, Y: 1}); !st.Active || conn.String() != "e\n" {
+		t.Fatalf("walk = %+v writes=%q", st, conn.String())
+	}
+	// The hop east is on the wire; Reed Hall and Fern Loft move three cells.
+	// The imported set is frozen: the write forks it and the walk goes on there.
+	if out := shiftEast(t, s, []storage.ZoneCoord{{X: 0, Y: 1}, {X: 0, Y: 2}}, 3); !out.Write.Forked {
+		t.Fatalf("write = %+v, want a fork of the frozen set", out.Write)
+	}
+	if st, active := s.MapWalkSnapshot(); !active || st.State == "stopped" {
+		t.Fatalf("the walk did not survive the shift: %+v", st)
+	}
+	feedFullRoom(s, "Reed Hall", "Reed Hall без описания.", "E W")
+	pos, pending := trackerState(s)
+	if pos.Confidence != mapper.Green || pos.Coord != (mapper.Coord{Zone: "Z", X: 0, Y: 4}) || pending != 0 {
+		t.Fatalf("landing = %+v pending=%d", pos, pending)
+	}
+	waitWalkDone(t, s)
+	if conn.String() != "e\n" {
+		t.Fatalf("writes = %q, want the one hop", conn.String())
+	}
+}
+
+func waitWalkDone(t *testing.T, s *Session) {
+	t.Helper()
+	for i := 0; i < 300; i++ {
+		if _, active := s.MapWalkSnapshot(); !active {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	st, _ := s.MapWalkSnapshot()
+	t.Fatalf("the walk did not complete: %+v", st)
+}
+
+func TestShiftRoomsMovesAPausedWalkAndItsHazardPause(t *testing.T) {
+	s, conn := storedMapSession(t, shiftRooms())
+	set := activeSetID(t, s)
+	hazard := "Loose floorboards."
+	if _, err := s.store.UpsertRoomAnnotation(set, "Z", 0, 2, 0, storage.AnnotationFields{Hazard: &hazard}); err != nil {
+		t.Fatal(err)
+	}
+	s.LoadActiveMapSet()
+	if ok, _ := s.AnchorMapPosition(mapper.Coord{Zone: "Z"}); !ok {
+		t.Fatal("anchor")
+	}
+	feedFullRoom(s, "Clay Gate", "Clay Gate без описания.", "E")
+	if st := s.StartMapWalkWith(mapper.Coord{Zone: "Z", X: 0, Y: 2}, MapWalkOptions{StopBeforeHazard: true}); !st.Active {
+		t.Fatalf("walk = %+v", st)
+	}
+	feedFullRoom(s, "Reed Hall", "Reed Hall без описания.", "E W")
+	st, active := s.MapWalkSnapshot()
+	if !active || st.State != "paused" || st.Ahead == nil || st.Ahead.Y != 2 {
+		t.Fatalf("walk before the shift = %+v", st)
+	}
+
+	shiftEast(t, s, []storage.ZoneCoord{{X: 0, Y: 1}, {X: 0, Y: 2}}, 2)
+	st, active = s.MapWalkSnapshot()
+	if !active || st.State != "paused" || st.Ahead == nil || st.Ahead.Y != 4 || st.Ahead.Hazard != hazard {
+		t.Fatalf("paused walk after the shift = %+v (ahead %+v), want the pause moved with the hazard cell", st, st.Ahead)
+	}
+	if pos, _ := trackerState(s); pos.Coord != (mapper.Coord{Zone: "Z", X: 0, Y: 3}) || pos.Confidence != mapper.Green {
+		t.Fatalf("tracker = %+v", pos)
+	}
+	if st = s.ResumeMapWalk(); !st.Active {
+		t.Fatalf("resume = %+v", st)
+	}
+	if got := conn.String(); got != "e\ne\n" {
+		t.Fatalf("writes = %q, want the resumed hop into the loft", got)
+	}
+	feedFullRoom(s, "Fern Loft", "Fern Loft без описания.", "W")
+	if pos, _ := trackerState(s); pos.Coord != (mapper.Coord{Zone: "Z", X: 0, Y: 4}) || pos.Confidence != mapper.Green {
+		t.Fatalf("tracker after the loft = %+v", pos)
+	}
+	waitWalkDone(t, s)
+}
+
+func TestShiftRoomsRefusalLeavesNoFork(t *testing.T) {
+	s, _ := storedMapSession(t, shiftRooms())
+	frozen := activeSetID(t, s)
+	sets, _ := s.store.ListMapSets()
+	// Reed Hall alone east: its passage to Fern Loft lies ahead of it.
+	_, err := s.ShiftRooms(storage.ShiftRoomsInput{Zone: "Z", Rooms: []storage.ZoneCoord{{X: 0, Y: 1}}, Dir: "E", Distance: 1})
+	if !errors.Is(err, storage.ErrShiftCompresses) {
+		t.Fatalf("err = %v", err)
+	}
+	if got := activeSetID(t, s); got != frozen {
+		t.Fatalf("a refused shift switched the session to %d", got)
+	}
+	if after, _ := s.store.ListMapSets(); len(after) != len(sets) {
+		t.Fatal("a refused shift left a fork")
+	}
+	plan, _, err := s.PreviewShiftRooms(storage.ShiftRoomsInput{Zone: "Z", From: &storage.ZoneCoord{}, Dir: "E", Distance: 2})
+	if err != nil || len(plan.Moved) != 2 || len(plan.Pipes) != 2 {
+		t.Fatalf("quick preview = %+v, %v", plan, err)
+	}
+}
+
+func TestShiftRoomsMovesAPeerSessionsPosition(t *testing.T) {
+	writer, _ := storedMapSession(t, shiftRooms())
+	// The first write forks; peers share the editable fork from then on.
+	mustWrite(t, writer, storage.TopologyOp{Kind: storage.TopoSetMutableExits, Zone: "Z", MutableExits: []string{"N"}})
+	setID := activeSetID(t, writer)
+	rec, err := writer.store.CreateSession("peer", "localhost", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.store.SetActiveMapSetID(rec.ID, setID); err != nil {
+		t.Fatal(err)
+	}
+	rooms, _ := writer.store.ListRooms(setID)
+	edges, _ := writer.store.ListMapEdges(setID)
+	tr := mapper.NewTracker(mapper.BuildIndexWithEdges(setID, rooms, edges))
+	tr.Anchor(mapper.Coord{Zone: "Z", X: 0, Y: 2})
+	peer := &Session{sessionID: rec.ID, store: writer.store, mapTracker: tr, clients: map[int]clientSink{}}
+	manager := NewManager(writer.store)
+	manager.sessions[writer.sessionID] = writer
+	manager.sessions[peer.sessionID] = peer
+
+	out := shiftEast(t, writer, []storage.ZoneCoord{{X: 0, Y: 1}, {X: 0, Y: 2}}, 2)
+	manager.RefreshSharedShift(out.Write.SetID, writer.sessionID, out.Plan)
+	if pos := peer.mapTracker.Position(); !pos.Valid || pos.Coord != (mapper.Coord{Zone: "Z", X: 0, Y: 4}) || pos.Confidence != mapper.Green {
+		t.Fatalf("peer = %+v, want Fern Loft's new cell", pos)
+	}
+}

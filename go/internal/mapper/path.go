@@ -840,6 +840,15 @@ func strongerDoor(a, b DoorKind) DoorKind {
 // lands on the run's final cell (its hint/zone/dt), keeping seams and doors from
 // wherever they occur in the run. Non-pipe and direction-changing steps flush a
 // new command as usual. Seams never collapse (a seam is always its own command).
+//
+// A DOOR does not break the run: the one move that walks the whole corridor is
+// the move the door must be opened for, so its opening action goes before that
+// move whether the door stands at the corridor's entrance (the first cell's
+// face) or at its exit (a door recorded only on the far room, presumed from
+// here). The tracker reads the run the same way (Tracker.skipPipeRun crosses
+// it in one step), so a route that split at a door would expect a landing the
+// tracker never reports. «Удлинить проход» puts a corridor behind doors that
+// used to open straight into the next room.
 func collapsePipeRuns(raw []rawStep) []PathStep {
 	var out []PathStep
 	for i := 0; i < len(raw); i++ {
@@ -848,17 +857,25 @@ func collapsePipeRuns(raw []rawStep) []PathStep {
 		// a previous emitted step, neither is a seam, it is the same grid
 		// direction, and the cell we are LEAVING (raw[i-1]'s landing cell) is a
 		// pipe corridor traversed in one server step.
-		// A hop that needs its OWN command — a hand-drawn traversal phrase, or a door
-		// to open first — can never be folded into a neighbour's single command, and
-		// cannot swallow a following cell either: the server does not walk a pipe run
-		// with "двигать ящик", and an opening action must land between two moves, not
-		// inside one. So such a step both refuses to continue the previous command and
-		// stops the next one from continuing it.
-		ownCommand := rs.phrase != "" || rs.openAction != "" || rs.exactCommand
-		prevOwn := len(out) > 0 && (out[len(out)-1].Phrase != "" || out[len(out)-1].OpenAction != "" || raw[i-1].exactCommand)
+		// A hop that needs its OWN command — a hand-drawn traversal phrase, or an
+		// exact corridor's recorded command — can never be folded into a
+		// neighbour's single command, and cannot swallow a following cell either:
+		// the server does not walk a pipe run with "двигать ящик". So such a step
+		// both refuses to continue the previous command and stops the next one
+		// from continuing it. A door is not such a hop (see above): its opening
+		// action rides on the run's one move.
+		ownCommand := rs.phrase != "" || rs.exactCommand
+		prevOwn := len(out) > 0 && (out[len(out)-1].Phrase != "" || raw[i-1].exactCommand)
 		if len(out) > 0 && !ownCommand && !prevOwn && !rs.seam && !out[len(out)-1].Seam &&
 			rs.dir != "" && rs.dir == raw[i-1].dir && raw[i-1].toPipe {
 			last := &out[len(out)-1]
+			if rs.openAction != "" && last.OpenAction == "" {
+				// A door further along the run (at its far end) is opened before
+				// the run's one move, as one at its entrance is.
+				last.OpenAction = rs.openAction
+				last.OpenDelayMS = rs.openDelayMS
+				last.Locked = rs.locked
+			}
 			last.Cells++
 			last.Passed = append(last.Passed, last.To)
 			last.To = rs.to

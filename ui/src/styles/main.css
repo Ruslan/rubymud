@@ -1839,6 +1839,14 @@ body {
   color: #7fa08b;
   font-size: 11px;
 }
+/* «Stretch passage…» / «Shift…» reuse the add-room dialog's frame; the
+   summary can name several refused cells, so it wraps instead of growing. */
+.map-shift__summary {
+  overflow-wrap: anywhere;
+  max-height: 9em;
+  overflow-y: auto;
+}
+.map-cell-menu__item.map-cell-menu__stretch:disabled { opacity: .5; cursor: default; }
 .map-zone-dialog input:disabled,
 .map-zone-dialog select:disabled { opacity: .5; }
 .map-tip__placeholder { color: #f0b64e; }
