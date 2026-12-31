@@ -480,7 +480,8 @@ export class MapPaneController {
   // The room at the route card's target cell when it opened (null: none or its
   // zone not loaded): a refresh that finds another room there (a shift moved
   // it) closes the card instead of routing to whatever stands there now.
-  private routeCardRoom: { h: string; t: number | null } | null = null;
+  // The room the route card opened on (its id), to tell when it left the cell.
+  private routeCardRoom: { id: number } | null = null;
   private readonly routeCardRequest = new LatestRequest();
   private routeCardPositionKey = "";
   private walkAheadBox: HTMLElement;
@@ -1022,6 +1023,7 @@ export class MapPaneController {
     // its room gone; otherwise it defers so an unsaved form or save survives.
     const knowledgeOpen = this.knowledgeDialog.openRoom() !== null;
     this.knowledgeDialog.topologyRefreshed(this.knowledgeRoomPresence, settled);
+    if (settled) this.bindKnowledgeRoomID();
     const notes: string[] = [];
     if (settled && knowledgeOpen && this.knowledgeDialog.openRoom() === null) notes.push(this.i18n.t('knowledgeRoomMoved'));
     // The route from here may run differently over the changed rooms (a new
@@ -1046,7 +1048,7 @@ export class MapPaneController {
     const rooms = this.zoneCache.get(target.zone);
     if (!before || !rooms) return false;
     const now = rooms.find((r) => r.x === target.x && r.y === target.y && r.l === target.l);
-    return !now || now.h !== before.h || now.t !== before.t;
+    return !now || now.id !== before.id;
   }
 
   // Whether the Knowledge dialog's room is on the map, judged from the zone cache
@@ -1056,10 +1058,22 @@ export class MapPaneController {
     if (room.mapSetID !== this.mapSetID) return false;
     const rooms = this.zoneCache.get(room.zone);
     if (!rooms) return undefined;
-    // A named room must still be the one at the cell: a shift can put another
-    // room there, and the dialog must not quietly edit that one.
-    return rooms.some((r) => r.x === room.x && r.y === room.y && r.l === room.l && (room.name === "" || r.h === room.name));
+    // The room must still be the one at the cell: a shift can put another
+    // room there, and the dialog must not quietly edit that one. By id (a
+    // rename keeps it); after a fork dropped the id, by name until it is
+    // bound again (bindKnowledgeRoomID).
+    return rooms.some((r) => r.x === room.x && r.y === room.y && r.l === room.l &&
+      (room.roomID !== undefined ? r.id === room.roomID : room.name === "" || r.h === room.name));
   };
+
+  // A Knowledge dialog that follows a fork has no room id there: take it from
+  // the cell once the room there is still the one it opened on (by name).
+  private bindKnowledgeRoomID(): void {
+    const room = this.knowledgeDialog.openRoom();
+    if (!room || room.roomID !== undefined || room.mapSetID !== this.mapSetID) return;
+    const there = this.zoneCache.get(room.zone)?.find((r) => r.x === room.x && r.y === room.y && r.l === room.l);
+    if (there?.id !== undefined && (room.name === "" || there.h === room.name)) this.knowledgeDialog.bindRoomID(there.id);
+  }
 
   private nextLoadGeneration(): number { return ++this.loadGeneration; }
 
@@ -3330,6 +3344,7 @@ export class MapPaneController {
     if (this.mapSetID == null) return;
     this.knowledgeDialog.open({
       mapSetID: this.mapSetID, zone: cell.z, x: cell.x, y: cell.y, l: cell.l, name: room?.h ?? "",
+      ...(room?.id !== undefined ? { roomID: room.id } : {}),
     }, this.managerButton, { notesOnly: room === null });
   }
 
@@ -3495,7 +3510,7 @@ export class MapPaneController {
     this.closeRouteCard(false);
     this.routeCardOpener = opener;
     const there = this.zoneCache.get(target.zone)?.find((r) => r.x === target.x && r.y === target.y && r.l === target.l);
-    this.routeCardRoom = there ? { h: there.h, t: there.t } : null;
+    this.routeCardRoom = there?.id !== undefined ? { id: there.id } : null;
     const card = new RouteCard(this.i18n, target, {
       onGo: (stop) => void this.goFromRouteCard(card, stop),
       onRefresh: () => void this.loadRouteCard(card),

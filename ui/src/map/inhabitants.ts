@@ -42,6 +42,10 @@ export interface KnowledgeRoom {
   y: number;
   l: number;
   name: string;
+  // The room's id in mapSetID (SlimRoom.id), when known: the room the dialog
+  // is about, told apart from another room that comes to its cell. A fork
+  // renumbers rooms, so rebinding to one drops it (bindRoomID takes it again).
+  roomID?: number;
 }
 
 interface RoomKnowledgeDetails {
@@ -445,9 +449,14 @@ export class RoomKnowledgeDialog {
   rebindMapSet(mapSetID: number): void {
     if (!this.room) return;
     const moved = this.room.mapSetID !== mapSetID;
-    this.room = { ...this.room, mapSetID };
+    this.room = { ...this.room, mapSetID, ...(moved ? { roomID: undefined } : {}) };
     this.notes?.rebindMapSet(mapSetID);
     if (moved) this.changedMapSet(mapSetID);
+  }
+
+  // The pane found the open room's id in its set (after a fork dropped it).
+  bindRoomID(roomID: number): void {
+    if (this.room) this.room = { ...this.room, roomID };
   }
 
   // The session switched to an unrelated set: unsaved notes stay on screen,

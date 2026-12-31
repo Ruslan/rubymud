@@ -578,6 +578,10 @@ func (s *Store) ListZones(mapSetID int64) ([]ZoneInfo, error) {
 // SlimRoom is the compact wire form for map rendering and MCP. img is 1 when a
 // room_images row exists for the room, else 0.
 type SlimRoom struct {
+	// ID is the room's row id in its map set: stable across a shift, a rename
+	// or a record, so a window open on a room can tell it from another room
+	// that comes to stand on its cell. A fork renumbers it.
+	ID     int64    `json:"id"`
 	Z      string   `json:"z"` // zone
 	T      *int     `json:"t"` // tag
 	H      string   `json:"h"` // hint
@@ -1066,6 +1070,7 @@ func (s *Store) ListSlimRooms(mapSetID int64, zone string) ([]SlimRoom, error) {
 			m, mb, g, gf, ea, se, xz, co = d.m, d.mb, d.g, d.gf, d.attrs, d.seams, d.crossZone, d.corridors
 		}
 		sr := SlimRoom{
+			ID:  r.ID,
 			Z:   r.Zone,
 			T:   r.Tag,
 			H:   r.Hint,

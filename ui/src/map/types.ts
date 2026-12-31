@@ -1,5 +1,8 @@
 // Slim room record as returned by GET /api/rooms (see storage.SlimRoom).
 export interface SlimRoom {
+  // The room's row id in its map set: stable across a shift, a rename or a
+  // record (a fork renumbers it). Absent in hand-built test rooms.
+  id?: number;
   z: string; // zone name
   t: number | null; // tag (int8, NOT unique within a zone)
   h: string; // hint (room name)

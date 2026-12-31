@@ -884,3 +884,32 @@ func TestShiftRoomsLineFallbackIsJudgedByTheSameRules(t *testing.T) {
 		t.Fatalf("fallback over a diagonal: line_fallback %v err %v", plan.LineFallback, err)
 	}
 }
+
+// The slim rooms carry the row id, and a shift keeps it: the UI tells a
+// moved room from one that came to its cell by it.
+func TestShiftRoomsKeepsTheSlimRoomID(t *testing.T) {
+	store, id := dtFixture(t)
+	before, err := store.ListSlimRooms(id, "Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]int64{}
+	for _, r := range before {
+		if r.ID == 0 {
+			t.Fatalf("slim room %q has no id", r.H)
+		}
+		ids[r.H] = r.ID
+	}
+	if _, _, err := shiftApply(store, id, ShiftRoomsInput{Zone: "Z", Rooms: []ZoneCoord{{X: 0, Y: 1}}, Dir: "E", Distance: 2}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := store.ListSlimRooms(id, "Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range after {
+		if !r.P && r.ID != ids[r.H] {
+			t.Fatalf("%q: id %d after the shift, %d before", r.H, r.ID, ids[r.H])
+		}
+	}
+}

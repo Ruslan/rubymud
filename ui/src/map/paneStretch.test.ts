@@ -24,11 +24,11 @@ function stubCanvas(): void {
 }
 
 const gate: SlimRoom = {
-  z: "Alpha", t: 1, h: "Stone Gate", x: 0, y: 0, l: 0, e: ["S"], d: [], ch: 2, se: [],
+  id: 11, z: "Alpha", t: 1, h: "Stone Gate", x: 0, y: 0, l: 0, e: ["S"], d: [], ch: 2, se: [],
   p: false, i: null, s: false, dx: 0, dy: 0, dl: 0, img: 0, m: [], mb: [], g: ["S"], gf: [],
 };
-const hall: SlimRoom = { ...gate, t: 2, h: "Long Hall", x: 1, e: ["N"], g: ["N"] };
-const lone: SlimRoom = { ...gate, t: 3, h: "Lone Hut", x: 0, y: 5, e: [], g: [] };
+const hall: SlimRoom = { ...gate, id: 12, t: 2, h: "Long Hall", x: 1, e: ["N"], g: ["N"] };
+const lone: SlimRoom = { ...gate, id: 13, t: 3, h: "Lone Hut", x: 0, y: 5, e: [], g: [] };
 
 const plan = (dry: boolean) => ({
   ok: true, revision: dry ? 3 : 4, zone: "Alpha", dir: "S", k: 2,
@@ -179,6 +179,62 @@ describe("map pane «Stretch passage…» and «Shift…»", () => {
     expect(pane.root.querySelector(".map-pane__status-text")!.textContent)
       .toBe("The Knowledge window closed: its room is no longer in that cell. The route card closed: its room is no longer in that cell.");
     expect(bookmarkReads()).toBe(readsBefore + 1);
+  });
+
+  // «Обновить комнату» renames Long Hall in place (another name and tag, the
+  // same room): neither window may say its room left.
+  it("keeps the route card and the Knowledge window of a room renamed in place", async () => {
+    const p = pane as unknown as {
+      openRouteCard(t: { zone: string; x: number; y: number; l: number; name: string }): void;
+      openKnowledge(cell: { z: string; x: number; y: number; l: number }, room: SlimRoom | null): void;
+      zoneCache: Map<string, SlimRoom[]>;
+    };
+    p.zoneCache.set("Alpha", [gate, hall, lone]);
+    p.openRouteCard({ zone: "Alpha", x: 1, y: 0, l: 0, name: "Long Hall" });
+    p.openKnowledge({ z: "Alpha", x: 1, y: 0, l: 0 }, hall);
+    await settle();
+    afterShift();
+    const renamed = [gate, { ...hall, h: "Grand Hall", t: 7 }, lone];
+    const route = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      url.includes("zone=Alpha") ? Promise.resolve(res(renamed)) : route(url, init));
+    await pane.refreshRooms();
+    await settle();
+    expect(pane.root.querySelector(".map-route-card")).not.toBeNull();
+    expect(document.querySelector(".map-knowledge-dialog")).not.toBeNull();
+    expect(pane.root.querySelector(".map-pane__status-text")?.textContent ?? "").not.toContain("no longer in that cell");
+  });
+
+  // A fork renumbers rooms: the Knowledge window that follows one takes its
+  // room's id there again, so a later rename is still the same room.
+  it("binds the Knowledge window's room id again after following a fork", async () => {
+    const p = pane as unknown as {
+      openKnowledge(cell: { z: string; x: number; y: number; l: number }, room: SlimRoom | null): void;
+      zoneCache: Map<string, SlimRoom[]>;
+      knowledgeDialog: { rebindMapSet(id: number): void; openRoom(): { roomID?: number; mapSetID: number } | null };
+      config: { getActiveMapSetID: () => number };
+    };
+    p.zoneCache.set("Alpha", [gate, hall, lone]);
+    p.openKnowledge({ z: "Alpha", x: 1, y: 0, l: 0 }, hall);
+    await settle();
+    expect(p.knowledgeDialog.openRoom()?.roomID).toBe(12);
+    afterShift();
+    internal().mapSetID = 2;
+    p.config.getActiveMapSetID = () => 2;
+    p.knowledgeDialog.rebindMapSet(2);
+    expect(p.knowledgeDialog.openRoom()?.roomID).toBeUndefined();
+    const forked = [{ ...gate, id: 21 }, { ...hall, id: 22 }, { ...lone, id: 23 }];
+    const route = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      url.includes("zone=Alpha") ? Promise.resolve(res(forked)) : route(url, init));
+    await pane.refreshRooms();
+    await settle();
+    expect(p.knowledgeDialog.openRoom()).toMatchObject({ mapSetID: 2, roomID: 22 });
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      url.includes("zone=Alpha") ? Promise.resolve(res([forked[0], { ...forked[1], h: "Grand Hall" }, forked[2]])) : route(url, init));
+    await pane.refreshRooms();
+    await settle();
+    expect(document.querySelector(".map-knowledge-dialog")).not.toBeNull();
   });
 
   it("keeps the route card of a room that stayed and asks for the route again", async () => {

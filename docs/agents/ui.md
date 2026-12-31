@@ -401,9 +401,11 @@ beyond the line and says `line_fallback: true`: the dialog shows the
 becomes «Push the zone beyond the line», and only then does the write send
 `line_fallback: true` (a write without it refuses the loop). After any
 `refreshRooms` the route card closes when its target cell no longer holds the
-room it opened on (`routeCardRoom`), the Knowledge window closes when its named
-room is no longer the one at its cell (both with a status note), and an open
-bookmark list reloads. Success sets a sticky status line with the Undo hint; a
+room it opened on (`routeCardRoom`), the Knowledge window closes when its room
+is no longer the one at its cell (both with a status note), and an open
+bookmark list reloads. Both tell rooms apart by `SlimRoom.id` (a rename by
+«Обновить комнату» keeps it); a fork renumbers rooms, so the Knowledge window
+that follows one judges by name until `bindKnowledgeRoomID` takes the id again. Success sets a sticky status line with the Undo hint; a
 selection shift leaves selection mode (its cells are stale). The topology
 broadcast redraws every pane. `paintRecord().shifts` and the probe's `marker`
 (the player's cell) feed `e2e/mapper-stretch.spec.ts`.
