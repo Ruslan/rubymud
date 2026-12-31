@@ -233,6 +233,23 @@ type ShiftGuardState struct {
 	Annotations []RoomAnnotation
 }
 
+// hasDeathTraps: does the zone hold a death trap (a native is_dt room or a
+// dt annotation)? Without one no step has a guard to lose, and the guard check
+// — and a preview's rolled-back write for it — is skipped.
+func (d shiftData) hasDeathTraps() bool {
+	for _, r := range d.rooms {
+		if r.IsDT {
+			return true
+		}
+	}
+	for _, a := range d.annotations {
+		if a.DT {
+			return true
+		}
+	}
+	return false
+}
+
 func shiftGuardState(d shiftData) ShiftGuardState {
 	return ShiftGuardState{Rooms: d.rooms, Edges: d.edges, Annotations: d.annotations}
 }
@@ -244,7 +261,7 @@ var errShiftPreviewRollback = errors.New("shift preview: roll back")
 // checkShiftGuardTx runs in.GuardCheck on the zone as the transaction now
 // holds it (after the shift's writes) against d (before them).
 func checkShiftGuardTx(tx *gorm.DB, mapSetID int64, in ShiftRoomsInput, d shiftData) error {
-	if in.GuardCheck == nil {
+	if in.GuardCheck == nil || !d.hasDeathTraps() {
 		return nil
 	}
 	after, err := loadShiftDataTx(tx, mapSetID, in.Zone)
@@ -1152,16 +1169,18 @@ func (s *Store) PreviewShiftRooms(mapSetID int64, input ShiftRoomsInput) (ShiftR
 		return ShiftRoomsPlan{}, err
 	}
 	var out ShiftRoomsPlan
-	if in.GuardCheck == nil {
-		err = s.readSnapshot(func(tx *gorm.DB) error {
-			d, e := loadShiftDataTx(tx, mapSetID, in.Zone)
-			if e != nil {
-				return e
-			}
-			p, e := planShift(d, in, true)
-			out = p.public
+	check := in.GuardCheck != nil
+	err = s.readSnapshot(func(tx *gorm.DB) error {
+		d, e := loadShiftDataTx(tx, mapSetID, in.Zone)
+		if e != nil {
 			return e
-		})
+		}
+		p, e := planShift(d, in, true)
+		out = p.public
+		check = check && e == nil && d.hasDeathTraps()
+		return e
+	})
+	if !check {
 		return out, err
 	}
 	// The guard check judges the zone with the shift applied: apply it in a
