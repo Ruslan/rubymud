@@ -120,9 +120,10 @@ func TestTrackerWalksIntoACreatedPlaceholderAndBackAtGreen(t *testing.T) {
 	if pos, _ = tr.Reconcile(ev("Mossy Grotto", "Moss everywhere.", "N E")); pos.Confidence != Green || pos.Coord != (Coord{"Z", 3, 0, 0}) {
 		t.Fatalf("look on the placeholder = %+v", pos)
 	}
-	// And back through the corridor to the source, confirmed by its text.
+	// And back through the corridor to the source, confirmed by its text: the
+	// hall still prints only N (the passage south is a hidden exit).
 	tr.PushMove("N")
-	if pos, _ = tr.Reconcile(ev("Pebble Hall", "Small round pebbles.", "N S")); pos.Confidence != Green || pos.Coord != (Coord{"Z", 0, 0, 0}) {
+	if pos, _ = tr.Reconcile(ev("Pebble Hall", "Small round pebbles.", "N")); pos.Confidence != Green || pos.Coord != (Coord{"Z", 0, 0, 0}) {
 		t.Fatalf("walk back = %+v", pos)
 	}
 
