@@ -114,17 +114,50 @@ func (s *Session) RefreshTopologyAfterShift(mapSetID int64, plan storage.ShiftRo
 // new map from where it stands.
 func (s *Session) reloadPreservingPositionAfterShift(sh cellShift) {
 	idx := s.buildActiveIndex()
-	carry := s.installIndexPreservingPositionWith(idx, func() {
+	carry := s.installIndexPreservingPositionWith(idx, func(idx *mapper.Index) *mapper.Index {
 		if s.mapTracker != nil {
 			s.mapTracker.ShiftCells(sh.moved, sh.dx, sh.dy)
 		}
 		if s.mapWalk != nil {
 			s.mapWalk.shiftCells(sh)
 		}
+		return s.rebuildIfMarksRacedLocked(idx)
 	})
 	s.publishMapWalkCarry(carry)
 	s.BroadcastMapPosition()
 	s.pokeHold()
+}
+
+// rebuildIfMarksRacedLocked handles marks (death traps, conditions, knowledge)
+// applied live while the shift's index was being built. The ordinary replay
+// re-applies them at the coordinate they were logged with, which across a
+// shift is ambiguous: one committed before the shift names the cell before
+// it, one committed after names the cell after. Storage knows which, so when
+// there are any the index is read again here, under mapMu: no mark can be
+// logged meanwhile (logging takes mapMu), and each logged mark was committed
+// before it was applied, so the new read holds them all and nothing needs a
+// replay. The DB read under the lock happens only in that race. Caller holds
+// mapMu.
+func (s *Session) rebuildIfMarksRacedLocked(idx *mapper.Index) *mapper.Index {
+	if idx == nil {
+		return idx
+	}
+	raced := false
+	for _, m := range s.dtMarks {
+		if m.seq > idx.DTMarkSeq && m.setID == idx.MapSetID {
+			raced = true
+			break
+		}
+	}
+	if !raced {
+		return idx
+	}
+	fresh := s.buildActiveIndexFromStorage()
+	if fresh == nil {
+		return idx
+	}
+	fresh.DTMarkSeq = s.dtMarkSeq
+	return fresh
 }
 
 // shiftCells moves the walk's coordinates of moved rooms. Caller holds

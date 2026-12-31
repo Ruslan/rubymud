@@ -1316,14 +1316,15 @@ func (s *Session) installIndexPreservingPosition(idx *mapper.Index) mapWalkCarry
 
 // installIndexPreservingPositionWith is installIndexPreservingPosition with
 // before run under both locks ahead of the swap (a shift moves the live
-// coordinates there, see reloadPreservingPositionAfterShift).
-func (s *Session) installIndexPreservingPositionWith(idx *mapper.Index, before func()) mapWalkCarry {
+// coordinates there and may hand back a fresher index, see
+// reloadPreservingPositionAfterShift).
+func (s *Session) installIndexPreservingPositionWith(idx *mapper.Index, before func(*mapper.Index) *mapper.Index) mapWalkCarry {
 	s.mapWalkMu.Lock()
 	defer s.mapWalkMu.Unlock()
 	s.mapMu.Lock()
 	defer s.mapMu.Unlock()
 	if before != nil {
-		before()
+		idx = before(idx)
 	}
 	if s.mapTracker == nil {
 		s.installIndexOverlaysLocked(idx)

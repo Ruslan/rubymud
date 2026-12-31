@@ -263,3 +263,50 @@ func TestShiftRoomsKeepsTheDeathTrapGuardOnBothSides(t *testing.T) {
 		t.Fatal("Tower's step E lost its death-trap guard")
 	}
 }
+
+// Clay Gate (0,0) — Reed Hall (0,1) — Fern Loft (0,2), Reed and Fern marked
+// as death traps. Fern's unmark commits just before the shift and its live
+// apply lands between the shift's index build and the swap: replaying it at
+// Fern's old cell would unmark Reed Hall, which the shift put there.
+func TestShiftRoomsDoesNotReplayARacingMarkOntoTheRoomThatMovedIn(t *testing.T) {
+	s, _ := storedMapSession(t, shiftRooms())
+	editable, err := s.store.ForkMapSet(activeSetID(t, s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SetActiveMapSetID(s.sessionID, editable); err != nil {
+		t.Fatal(err)
+	}
+	yes, no := true, false
+	for _, y := range []int{1, 2} {
+		if _, err := s.store.UpsertRoomAnnotation(editable, "Z", 0, y, 0, storage.AnnotationFields{DT: &yes}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.LoadActiveMapSet()
+	s.AnchorMapPosition(mapper.Coord{Zone: "Z"})
+	if _, err := s.store.UpsertRoomAnnotation(editable, "Z", 0, 2, 0, storage.AnnotationFields{DT: &no}); err != nil {
+		t.Fatal(err)
+	}
+	s.testAfterIndexBuild = func() {
+		s.testAfterIndexBuild = nil
+		s.ApplyAnnotationDT("Z", 0, 2, 0, false)
+	}
+	out, err := s.ShiftRooms(storage.ShiftRoomsInput{Zone: "Z", Rooms: []storage.ZoneCoord{{X: 0, Y: 1}, {X: 0, Y: 2}}, Dir: "E", Distance: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		y    int
+		hint string
+	}{{2, "Reed Hall"}, {3, "Fern Loft"}} {
+		a, _, _ := s.store.GetRoomAnnotation(out.Write.SetID, "Z", 0, c.y, 0)
+		s.mapMu.Lock()
+		live := s.mapTracker.Index().DeathTrapAt(mapper.Coord{Zone: "Z", X: 0, Y: c.y})
+		r := s.mapTracker.Index().Room(mapper.Coord{Zone: "Z", X: 0, Y: c.y})
+		s.mapMu.Unlock()
+		if r == nil || r.Hint != c.hint || a.DT != live {
+			t.Fatalf("(0,%d) holds %+v: stored dt=%v, live=%v", c.y, r, a.DT, live)
+		}
+	}
+}
