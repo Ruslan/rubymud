@@ -204,6 +204,32 @@ describe("add room dialog", () => {
     expect(d.added).toHaveBeenCalledTimes(1);
   });
 
+  // While the write is in flight Add is disabled, which drops the browser's
+  // focus to <body>; Escape must still close the dialog after a refusal.
+  it("keeps the focus inside and closes on Escape after a refused write", async () => {
+    const d = openDialog([
+      { json: { directions: all, revision: 3 } },
+      { status: 409, text: "the cell is taken", code: "mapper.add_room.occupied" },
+      { json: { directions: all, revision: 3 } },
+    ]);
+    await d.dialog.open();
+    d.submit.focus();
+    d.submit.click();
+    // The focus never leaves the dialog while Add is disabled.
+    expect(d.submit.disabled).toBe(true);
+    expect(document.activeElement).not.toBe(d.submit);
+    expect(d.dialog.dialog.contains(document.activeElement)).toBe(true);
+    await flush();
+    await flush();
+    await flush();
+    expect(d.preview.textContent).toBe("Room was not added: the cell is taken");
+    // Whatever else drops it there, Escape on <body> closes the dialog.
+    (document.activeElement as HTMLElement | null)?.blur();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(d.dialog.isOpen()).toBe(false);
+    expect(d.closed).toHaveBeenCalled();
+  });
+
   it("treats a changed map set like a stale revision: shows the reason and refences on the new set", async () => {
     const d = openDialog([
       { json: { directions: all, revision: 3, map_set_id: 5 } },

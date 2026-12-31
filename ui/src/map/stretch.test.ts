@@ -210,6 +210,26 @@ describe("shift dialog", () => {
     });
   });
 
+  // Apply is disabled while the write is in flight, which drops the
+  // browser's focus to <body>; Escape must still close the dialog.
+  it("keeps the focus inside and closes on Escape after a refused write", async () => {
+    const d = openDialog([
+      { json: plan() },
+      { status: 409, text: "the shift would take the death-trap guard off a step", code: "mapper.shift.dt_guard" },
+      { json: plan() },
+    ]);
+    await d.dialog.open();
+    d.submit.focus();
+    d.submit.click();
+    expect(document.activeElement).not.toBe(d.submit);
+    expect(d.dialog.dialog.contains(document.activeElement)).toBe(true);
+    await flush();
+    (document.activeElement as HTMLElement | null)?.blur();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(d.dialog.isOpen()).toBe(false);
+    expect(d.closed).toHaveBeenCalled();
+  });
+
   it("draws a refusal with its cells and keeps Apply off", async () => {
     const refused = plan({
       ok: false, dir: "N", k: 1, moved: [{ x: 0, y: 0, l: 0 }], pipes: [], passages: [],

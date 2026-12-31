@@ -1,3 +1,4 @@
+import { escapeWhenFocusLost, setDisabledKeepingFocus } from "./dialogFocus";
 import { fetchWithToken } from "../dom";
 import { stepDelta } from "./geometry";
 import { LatestRequest } from "./latestRequest";
@@ -178,6 +179,8 @@ export class ShiftDialog {
   private readonly submitButton: HTMLButtonElement;
   private plan: ShiftPlan | null = null;
   private busy = false;
+  // Escape on <body> (escapeWhenFocusLost) while open.
+  private removeEscape: (() => void) | null = null;
   private closed = false;
   private serverError = "";
   // The request the shown preview answers: a change event that does not alter
@@ -261,7 +264,7 @@ export class ShiftDialog {
     this.submitButton.type = "submit";
     this.submitButton.className = "map-shift__submit";
     this.submitButton.textContent = i18n.t("apply");
-    this.submitButton.disabled = true;
+    setDisabledKeepingFocus(this.submitButton, true, this.dialog);
     actions.append(cancel, this.submitButton);
     form.appendChild(actions);
 
@@ -304,6 +307,7 @@ export class ShiftDialog {
   // Mount, show and ask for the first preview.
   async open(): Promise<void> {
     this.opts.host.appendChild(this.backdrop);
+    this.removeEscape = escapeWhenFocusLost(() => !this.closed, () => this.close());
     // Not showModal: the top layer would cover the map and its preview cells.
     if (typeof this.dialog.show === "function") {
       try { this.dialog.show(); } catch { this.dialog.setAttribute("open", ""); }
@@ -379,7 +383,7 @@ export class ShiftDialog {
       this.setPlan(plan);
       if (this.serverError) this.showResult(this.serverError, true);
       else this.showResult(shiftSummary(plan, i18n, this.opts.level), false);
-      this.submitButton.disabled = this.busy;
+      setDisabledKeepingFocus(this.submitButton, this.busy, this.dialog);
     } catch (err) {
       if (this.closed || controller.signal.aborted || !this.latest.isCurrent(generation)) return;
       this.opts.onPreview(null);
@@ -392,7 +396,7 @@ export class ShiftDialog {
   // pushing a whole part of the zone is never a plain «Apply».
   private setPlan(plan: ShiftPlan | null): void {
     this.plan = plan;
-    this.submitButton.disabled = true;
+    setDisabledKeepingFocus(this.submitButton, true, this.dialog);
     this.submitButton.textContent = plan?.line_fallback ? this.opts.i18n.t("shiftApplyLoop") : this.opts.i18n.t("apply");
   }
 
@@ -439,7 +443,7 @@ export class ShiftDialog {
     if (this.busy || this.closed || !plan || this.submitButton.disabled) return;
     const { i18n } = this.opts;
     this.busy = true;
-    this.submitButton.disabled = true;
+    setDisabledKeepingFocus(this.submitButton, true, this.dialog);
     this.showResult(i18n.t("applying"), false);
     try {
       const res = await this.fetchImpl(`/api/sessions/${this.opts.sessionID}/map-rooms-shift`, {
@@ -462,7 +466,7 @@ export class ShiftDialog {
         this.serverError = code === SHIFT_STALE_REVISION_CODE ? i18n.t("shiftStale") : i18n.t("shiftFailed", { reason });
         this.busy = false;
         await this.preview();
-        if (!stale) this.submitButton.disabled = true;
+        if (!stale) setDisabledKeepingFocus(this.submitButton, true, this.dialog);
         return;
       }
       const done = await res.json() as ShiftPlan;
@@ -481,6 +485,8 @@ export class ShiftDialog {
   close(returnFocus = true): void {
     if (this.closed) return;
     this.closed = true;
+    this.removeEscape?.();
+    this.removeEscape = null;
     if (this.timer !== null) clearTimeout(this.timer);
     this.request?.abort();
     this.opts.onPreview(null);

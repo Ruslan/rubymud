@@ -1,3 +1,4 @@
+import { escapeWhenFocusLost, setDisabledKeepingFocus } from "./dialogFocus";
 import { fetchWithToken } from "../dom";
 import { stepDelta } from "./geometry";
 import type { MapperI18n, MapperMessageKey } from "./i18n";
@@ -157,6 +158,8 @@ export class AddRoomDialog {
   private revision: number | null = null;
   private mapSetID: number | null = null;
   private busy = false;
+  // Escape on <body> (escapeWhenFocusLost) while open.
+  private removeEscape: (() => void) | null = null;
   private closed = false;
   private serverError = "";
   private readonly opener: HTMLElement | null;
@@ -233,7 +236,7 @@ export class AddRoomDialog {
     this.submitButton.type = "submit";
     this.submitButton.className = "map-add-room__submit";
     this.submitButton.textContent = i18n.t("addRoomSubmit");
-    this.submitButton.disabled = true;
+    setDisabledKeepingFocus(this.submitButton, true, this.dialog);
     actions.append(cancel, this.submitButton);
     form.appendChild(actions);
 
@@ -280,6 +283,7 @@ export class AddRoomDialog {
   // revision the write will be fenced on.
   async open(): Promise<void> {
     this.opts.host.appendChild(this.backdrop);
+    this.removeEscape = escapeWhenFocusLost(() => !this.closed, () => this.close());
     // Not showModal: the top layer would cover the map and its preview cells.
     // The backdrop still takes the pane's clicks, and Tab stays inside.
     if (typeof this.dialog.show === "function") {
@@ -373,7 +377,7 @@ export class AddRoomDialog {
       const notes = addRoomPreviewNotes(this.opts.source, check.line, dir, this.commandInput.value, i18n);
       this.showResult([addRoomPreviewText(check.line, i18n), ...notes].join("; "), false);
     }
-    this.submitButton.disabled = this.busy || check.blocked !== null || !check.line;
+    setDisabledKeepingFocus(this.submitButton, this.busy || check.blocked !== null || !check.line, this.dialog);
   }
 
   private showResult(text: string, error: boolean): void {
@@ -416,7 +420,7 @@ export class AddRoomDialog {
     const line = check.line;
     const { source } = this.opts;
     this.busy = true;
-    this.submitButton.disabled = true;
+    setDisabledKeepingFocus(this.submitButton, true, this.dialog);
     try {
       const body: Record<string, unknown> = {
         zone: source.z, x: source.x, y: source.y, l: source.l,
@@ -456,6 +460,8 @@ export class AddRoomDialog {
   close(returnFocus = true): void {
     if (this.closed) return;
     this.closed = true;
+    this.removeEscape?.();
+    this.removeEscape = null;
     this.opts.onPreview(null, "", false);
     try { this.dialog.close(); } catch { /* already closed */ }
     this.backdrop.remove();
