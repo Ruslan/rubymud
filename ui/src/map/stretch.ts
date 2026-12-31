@@ -38,6 +38,7 @@ export interface ShiftPlan {
   inhabitants: number;
   layouts: number;
   portals: number;
+  map_set_id?: number;
   set_id?: number;
   forked_to?: number;
   refused?: { reason: string; reason_code: string; cells: Cell[]; dir?: string };
@@ -386,7 +387,8 @@ export class ShiftDialog {
       const res = await this.fetchImpl(`/api/sessions/${this.opts.sessionID}/map-rooms-shift`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...this.body(), expected_revision: plan.revision }),
+        // The set the dry run was made on: a revision alone does not tell sets apart.
+        body: JSON.stringify({ ...this.body(), expected_revision: plan.revision, ...(typeof plan.map_set_id === "number" ? { map_set_id: plan.map_set_id } : {}) }),
       });
       if (!res.ok) {
         const reason = (await res.text()).trim() || `HTTP ${res.status}`;
@@ -410,7 +412,9 @@ export class ShiftDialog {
     }
   }
 
-  close(): void {
+  // returnFocus=false when the pane closes it because its zone, floor, map set
+  // or language changed: the opener (a menu item) is gone.
+  close(returnFocus = true): void {
     if (this.closed) return;
     this.closed = true;
     if (this.timer !== null) clearTimeout(this.timer);
@@ -419,7 +423,7 @@ export class ShiftDialog {
     try { this.dialog.close(); } catch { /* already closed */ }
     this.backdrop.remove();
     this.opts.onClose();
-    if (this.opener && this.opener.isConnected) this.opener.focus();
+    if (returnFocus && this.opener && this.opener.isConnected) this.opener.focus();
   }
 
   isOpen(): boolean {

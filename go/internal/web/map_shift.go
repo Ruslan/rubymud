@@ -22,7 +22,11 @@ type shiftRoomsRequest struct {
 	Dir              string              `json:"dir"`
 	K                int                 `json:"k"`
 	ExpectedRevision *int64              `json:"expected_revision"`
-	DryRun           bool                `json:"dry_run"`
+	// MapSetID, when given, is the set the dry run was made on: the write is
+	// refused (409 mapper.knowledge.map_set_changed) when the session's active
+	// set is another one — a revision alone does not tell two sets apart.
+	MapSetID *int64 `json:"map_set_id"`
+	DryRun   bool   `json:"dry_run"`
 }
 
 func (b shiftRoomsRequest) input() storage.ShiftRoomsInput {
@@ -127,8 +131,10 @@ func shiftPlanJSON(p storage.ShiftRoomsPlan) map[string]any {
 // annotations, inhabitants, layouts, portals} and, when the shift would be
 // refused, ok=false plus refused {reason, reason_code, reason_args, cells, dir}:
 // the plan as far as it got still names the set so the pane can draw it. The
-// write sends the dry run's revision back as expected_revision; a map that
-// changed meanwhile is refused (409 mapper.shift.stale_revision). A write
+// write sends the dry run's revision back as expected_revision and its
+// map_set_id; a map that changed meanwhile is refused (409
+// mapper.shift.stale_revision), another active set too (409
+// mapper.knowledge.map_set_changed). A write
 // answers {shifted, set_id, forked_to?} plus the plan, revision being the one
 // it committed. Refusals are a status plus the localized reason as text and its
 // code in X-RubyMUD-Reason-Code, like map-room-add.
@@ -174,6 +180,20 @@ func (s *Server) mapShiftRooms(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, out)
 		return
+	}
+	if body.MapSetID != nil {
+		active, ok, err := s.store.GetActiveMapSetID(id)
+		if err != nil {
+			s.writeShiftRoomsError(w, locale, err)
+			return
+		}
+		if !ok {
+			s.writeShiftRoomsError(w, locale, session.ErrNoActiveMapSet)
+			return
+		}
+		if refuseOtherSet(w, locale, body.MapSetID, active) {
+			return
+		}
 	}
 	out, err := sess.ShiftRooms(body.input())
 	if err != nil {

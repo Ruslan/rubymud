@@ -786,11 +786,17 @@ room always gets the way back.
 
 The placeholder has no description and is not confirmed (`verification_state`
 `provisional`, `record_source` `manual`; `mud_look_map` flags it). When the
-player arrives by the passage the tracker places them on it (green); when they
-arrived some other way (a trigger), `mud_anchor_here` on it does. OBS then fills
-it with the live room text instead of raising the occupied-room conflict, and
-so does «Обновить комнату из живого стейта» (or `mud_room_upsert` with a
-description). A real room with other text still conflicts as before. Typing the
+player steps into it from a green position and the block is no room the map
+already knows, the tracker places them on it (green); a lost position, a
+refused step whose block belongs to another move, or a block of a known room
+never lands there. With OBS on, that confirmed step fills the placeholder with
+the live room text instead of raising the occupied-room conflict (OBS writes
+only the target of a step taken after it started; a block the tracker does not
+confirm on the placeholder stops OBS and writes nothing). A player already
+standing in it, or who arrived some other way (a trigger), uses
+`mud_anchor_here` on it and then «Обновить комнату из живого стейта» (or
+`mud_room_upsert` with a description). A real room with other text still
+conflicts as before. Typing the
 traversal command by hand is not a step the tracker queues (a known limit of
 traversal phrases), so after a hand-typed command use `mud_anchor_here`.
 
@@ -798,7 +804,8 @@ Refusals (soft errors, nothing written): no room at the source or a pipe cell
 there; a direction the session's room format has no step for; a room already on
 any cell of the line; `length` out of range or above 1 for U, D or a diagonal;
 `command` with `length` above 1 (a phrase never folds a pipe run into one hop);
-a passage face that already leads elsewhere or is marked blocked; a stale
+a passage face that already leads elsewhere or is marked blocked, or an
+imported seam of the source room whose command reads as that direction; a stale
 `expected_revision`. A topology write: a frozen set forks (`forked_to`), and one
 `mud_map_undo` takes back the room, the corridor and the exit.
 

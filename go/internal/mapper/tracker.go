@@ -854,7 +854,11 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 					pred = skipped
 				}
 			}
-			if room := t.idx.Room(pred); room != nil && landingMatches(room, matchFP) {
+			next := ""
+			if len(t.pending) > 1 {
+				next = t.pending[1]
+			}
+			if room := t.idx.Room(pred); room != nil && (matchesFingerprint(room, matchFP) || t.placeholderLanding(room, matchFP, next)) {
 				// confirmed step
 				t.pos = Position{Valid: true, Coord: pred, Confidence: Green, EventDescribesCell: true}
 				t.pending = t.pending[1:]
@@ -877,7 +881,7 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 		(except == nil || *except != t.hop.to) {
 		room := t.idx.Room(t.hop.to)
 		settled := false
-		if room != nil && landingMatches(room, matchFP) {
+		if room != nil && (matchesFingerprint(room, matchFP) || t.placeholderLanding(room, matchFP, "")) {
 			t.pos = Position{Valid: true, Coord: room.Coord, Confidence: Green, EventDescribesCell: true}
 			settled = true
 		} else if nb, ambiguous := t.neighborMatch(t.pos.Coord, matchFP, true, except); nb == nil && !ambiguous {
@@ -1936,20 +1940,47 @@ func appendUniqueRoom(list []*IndexRoom, r *IndexRoom) []*IndexRoom {
 //
 // A brief block's key (BriefFingerprint, its own namespace) is compared with the
 // room's name+exits key instead: the description it does not show is unknown.
+//
+// It never selects a placeholder («Добавить комнату…»): its
+// stored text is only what the player typed, so it is no identity. The one
+// way onto a placeholder by text is placeholderLanding.
 func matchesFingerprint(room *IndexRoom, fingerprint string) bool {
-	return fingerprint != "" && (room.Fingerprint == fingerprint || room.BriefFingerprint == fingerprint)
+	return !room.Placeholder && fingerprint != "" && (room.Fingerprint == fingerprint || room.BriefFingerprint == fingerprint)
 }
 
-// landingMatches is matchesFingerprint for a cell the graph itself predicts —
-// the landing of a queued step (step 1) or of a mapper-owned hop (step 1b),
-// never a search. A placeholder has no text to compare, so any named block
-// arriving there by that predicted step is the room it stands for: the step
-// confirms it (🟢, the confidence an imported corridor's real room gives) and
-// the block describes the cell, so OBS or «Обновить комнату» can fill it.
-// A search (neighbours, the unique-fingerprint resync) never selects a
-// placeholder: text it does not have cannot pick it out of other cells.
-func landingMatches(room *IndexRoom, fingerprint string) bool {
-	return matchesFingerprint(room, fingerprint) || (room.Placeholder && fingerprint != "")
+// placeholderLanding decides a block arriving on room, the cell the graph
+// itself predicts for a queued step (step 1) or a mapper-owned hop (step 1b) —
+// never a search. A placeholder has no text to compare, so the step is the
+// evidence, and only a trustworthy one: the position it starts from must be
+// 🟢 (a 🟡 guess or a 🔴 lost cell predicts nothing), and the block must not
+// be a room the map already knows — one that resolves uniquely anywhere in
+// the set, one next door to the current cell (by grid, edge or seam), or the
+// landing of the next queued step (next, when a step was refused by a line
+// the tracker does not know, the block belongs to the one after it). Such a
+// block decides by the searches below instead. Accepted, the step confirms
+// the placeholder (🟢) and the block describes the cell, so the OBS write for
+// that step (or «Обновить комнату») can fill it.
+func (t *Tracker) placeholderLanding(room *IndexRoom, fingerprint, next string) bool {
+	if !room.Placeholder || fingerprint == "" || !t.pos.Valid || t.pos.Confidence != Green {
+		return false
+	}
+	if t.idx.resolveFingerprint(fingerprint) != nil {
+		return false
+	}
+	if nb, ambiguous := t.neighborMatch(t.pos.Coord, fingerprint, false, nil); nb != nil || ambiguous {
+		return false
+	}
+	if next != "" {
+		if c, ok := t.predict(t.pos.Coord, next); ok {
+			if skipped, ok := t.skipPipeRun(c, next); ok {
+				c = skipped
+			}
+			if r := t.idx.Room(c); r != nil && matchesFingerprint(r, fingerprint) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // MutableExitVariant accepts an exit-only variant of this exact room when, and

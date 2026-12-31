@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AddRoomDialog, addRoomDoneText, addRoomLine, addRoomPreviewText, checkAddRoom, type AddRoomLine } from "./addRoom";
+import { AddRoomDialog, addRoomDoneText, addRoomLine, addRoomPreviewNotes, addRoomPreviewText, checkAddRoom, sourceGainsExit, type AddRoomLine } from "./addRoom";
 import { createMapperI18n } from "./i18n";
 import type { SlimRoom } from "./types";
 
@@ -41,6 +41,20 @@ describe("add room line and refusals", () => {
     expect(checkAddRoom({ ...base, dir: "N", length: 3 }, ru).blocked).toBe("Нельзя: в (-1,0,0) уже есть комната");
     // Unknown directions (dry run not answered yet) do not block by themselves.
     expect(checkAddRoom({ ...base, directions: null }, en).blocked).toBeNull();
+  });
+
+  it("says when the source gains an exit and when the room is on another floor", () => {
+    expect(sourceGainsExit(porch, "S", "")).toBe(true);
+    expect(sourceGainsExit(porch, "N", "")).toBe(false);
+    expect(sourceGainsExit(porch, "S", "pull lever")).toBe(false);
+    // No connectivity data at all: the write leaves its text alone.
+    expect(sourceGainsExit(room({ e: [], ch: 0 }), "S", "")).toBe(false);
+    // edirs without ch bits decide by membership.
+    expect(sourceGainsExit(room({ e: ["S"], ch: 0 }), "S", "")).toBe(false);
+    expect(sourceGainsExit(room({ e: ["S"], ch: 0 }), "E", "")).toBe(true);
+    const up = addRoomLine(porch, "U", 1)!;
+    expect(addRoomPreviewNotes(porch, up, "U", "", ru)).toEqual(["на этаже выше (уровень 1)", "у комнаты «Sandy Porch» появится выход U"]);
+    expect(addRoomPreviewNotes(porch, addRoomLine(porch, "N", 1)!, "N", "", en)).toEqual([]);
   });
 
   it("previews and reports the corridor with plural forms", () => {
@@ -109,7 +123,7 @@ afterEach(() => { document.body.replaceChildren(); });
 describe("add room dialog", () => {
   it("offers the room format's directions, previews the line and submits it fenced on the revision", async () => {
     const d = openDialog([
-      { json: { directions: all, revision: 7, max_length: 30 } },
+      { json: { directions: all, revision: 7, max_length: 30, map_set_id: 12 } },
       { json: { created: true, set_id: 9, target: { zone: "Tin Hamlet", x: 3, y: 0, l: 0 }, pipes: [{}, {}], source_exit_added: true, hidden_exit: false } },
     ]);
     expect(d.preview.textContent).toBe("Loading the directions of this room format…");
@@ -124,10 +138,11 @@ describe("add room dialog", () => {
     expect(options[0]!.textContent).toBe("north (N) — Blocked: (-1,0,0) already holds a room");
     expect(d.dir.value).toBe("S");
     expect(document.activeElement).toBe(d.dir);
-    expect(d.preview.textContent).toBe("The room will be placed at (1,0,0), in the neighbouring cell");
+    // The porch lists only N: the write gives it the S exit, and the preview says so.
+    expect(d.preview.textContent).toBe("The room will be placed at (1,0,0), in the neighbouring cell; 'Sandy Porch' gets a S exit");
 
     set(d.length, "3");
-    expect(d.preview.textContent).toBe("The room will be placed at (3,0,0); a corridor of 2 cells between");
+    expect(d.preview.textContent).toBe("The room will be placed at (3,0,0); a corridor of 2 cells between; 'Sandy Porch' gets a S exit");
     expect(d.preview.dataset.error).toBe("false");
     expect(d.previews.at(-1)).toEqual({ line: { pipes: [{ x: 1, y: 0, l: 0 }, { x: 2, y: 0, l: 0 }], target: { x: 3, y: 0, l: 0 } }, dir: "S", blocked: false });
     expect(d.command.disabled).toBe(true);
@@ -135,7 +150,7 @@ describe("add room dialog", () => {
     d.submit.click();
     await flush();
     await flush();
-    expect(d.calls[1]!.body).toEqual({ zone: "Tin Hamlet", x: 0, y: 0, l: 0, dir: "S", length: 3, hint: "Echo Room", command: "", expected_revision: 7 });
+    expect(d.calls[1]!.body).toEqual({ zone: "Tin Hamlet", x: 0, y: 0, l: 0, dir: "S", length: 3, hint: "Echo Room", command: "", expected_revision: 7, map_set_id: 12 });
     expect(d.added).toHaveBeenCalledTimes(1);
     expect(d.added.mock.calls[0]![1]).toEqual({ pipes: [{ x: 1, y: 0, l: 0 }, { x: 2, y: 0, l: 0 }], target: { x: 3, y: 0, l: 0 } });
     expect(d.closed).toHaveBeenCalled();
@@ -151,7 +166,11 @@ describe("add room dialog", () => {
     expect(d.length.disabled).toBe(true);
     expect(d.length.value).toBe("1");
     expect(d.command.disabled).toBe(false);
-    expect(d.preview.textContent).toBe("The room will be placed at (0,0,-1), in the neighbouring cell");
+    expect(d.preview.textContent).toBe("The room will be placed at (0,0,-1), in the neighbouring cell; on the floor below (level -1); 'Sandy Porch' gets a D exit");
+    // With a traversal command the passage is a hidden exit: the porch's text stays.
+    set(d.command, "pull lever");
+    expect(d.preview.textContent).toBe("The room will be placed at (0,0,-1), in the neighbouring cell; on the floor below (level -1)");
+    set(d.command, "");
     set(d.dir, "S");
     set(d.length, "31");
     expect(d.preview.textContent).toBe("Blocked: the length must be a whole number from 1 to 30");

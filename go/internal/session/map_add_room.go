@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/storage"
 )
 
@@ -65,6 +66,9 @@ func (s *Session) AddRoom(in storage.AddRoomInput) (AddRoomOutcome, error) {
 		return out, fmt.Errorf("%w: %s", ErrAddRoomUnknownDirection, in.Dir)
 	}
 	in.RecordOrigin = fmt.Sprintf("session:%d", s.sessionID)
+	// The tracker reads seam commands with mapper.SeamDir (predict); a seam
+	// that reads as this direction already is the passage.
+	in.SeamDir = mapper.SeamDir
 	in.Result = &out.Result
 	out.Write, err = s.WriteTopology(storage.TopologyOp{Kind: storage.TopoAddRoom, AddRoom: &in})
 	return out, err

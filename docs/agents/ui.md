@@ -344,9 +344,11 @@ kept out of `pane.ts`). The dialog asks the server first with
 `POST /api/sessions/{id}/map-room-add` `{zone,x,y,l,dry_run:true}`: the
 answer lists the directions of the session's room format (only those are
 offered; one whose next cell is taken is a disabled option with the reason)
-and the map revision, which the write sends back as `expected_revision`
-(`mapper.add_room.stale_revision` → the dialog fetches the new revision and
-says so). Length 1..30, more than 1 only for N/S/E/W; the traversal command
+the map revision and the map set id, which the write sends back as
+`expected_revision` and `map_set_id` (`mapper.add_room.stale_revision` → the
+dialog fetches the new revision and says so; another active set → 409
+`mapper.knowledge.map_set_changed`). A change of floor, zone, map set or
+language closes the dialog, like the zone dialogs. Length 1..30, more than 1 only for N/S/E/W; the traversal command
 field is for a one-cell passage only. `checkAddRoom` mirrors the server's
 refusals against the loaded zone so the reason shows before the click; the
 server stays authoritative and its text is shown inline. While the dialog is
@@ -354,14 +356,17 @@ open the renderer draws the cells the write would create
 (`MapRenderer.setAddRoomPreview`: a dashed square for the room, a dashed bar
 per corridor cell, red while blocked). The dialog is not `showModal`: the top
 layer would cover those cells; its backdrop takes the pane's clicks and Tab
-stays inside. Enter / Ctrl+Enter submit, Escape cancels. Success sets a
+stays inside. The preview line also names the floor of a U/D room (nothing is
+drawn on the shown floor) and the exit the source room gains
+(`sourceGainsExit`, mirroring `RoomHasExplicitExits`/`RoomExitsInDir`).
+Enter / Ctrl+Enter submit, Escape cancels. Success sets a
 sticky status line; the topology broadcast redraws every open pane.
 
 A placeholder (`ph: true` in the slim room = `storage.Room.IsPlaceholder()`:
 not a pipe, `verification_state = provisional`, `record_source = manual`) is
 drawn with a dashed light outline, and its tip says it is not confirmed yet
-and how to fill it (OBS, or «I'm here» + «Update room from live data» when
-the player arrived by a trigger). `paintRecord().placeholders` / `previews`
+and how to fill it (walk in with OBS on, or stand in it / «I'm here» and
+«Update room from live data»). `paintRecord().placeholders` / `previews`
 feed the E2E probe. `e2e/mapper-add-room.spec.ts` covers both flows.
 
 ## Mapper «Stretch passage…» / «Shift…»
@@ -381,10 +386,12 @@ set as far as it got. The canvas shows the plan through
 `MapRenderer.setShiftPreview`: dashed squares where the moved rooms land (the
 plan lists them by their cells now), dashed bars for the new corridor cells,
 both red while refused, and red rings on the cells the refusal names. Apply
-sends the dry run's `revision` as `expected_revision`;
+sends the dry run's `revision` as `expected_revision` and its `map_set_id`
+(another active set: 409 `mapper.knowledge.map_set_changed`);
 `mapper.shift.stale_revision` previews again and says so. The dialog follows
 the add-room dialog (not `showModal`, Tab trapped, Escape, Ctrl+Enter, focus
-back to the opener). Success sets a sticky status line with the Undo hint; a
+back to the opener) and shares its lifecycle: `closeMapEditDialogs` closes
+both on a floor, zone, map-set or language change, without moving the focus. Success sets a sticky status line with the Undo hint; a
 selection shift leaves selection mode (its cells are stale). The topology
 broadcast redraws every pane. `paintRecord().shifts` and the probe's `marker`
 (the player's cell) feed `e2e/mapper-stretch.spec.ts`.

@@ -108,6 +108,13 @@ type AddRoomInput struct {
 	ExpectedRevision *int64
 	// Result is filled inside the transaction (optional).
 	Result *AddRoomResult
+	// SeamDir, when set, reads an imported seam's command as a direction
+	// (mapper.SeamDir; storage cannot import the mapper). A passable seam of
+	// the source room that reads as Dir already is the passage that way — the
+	// tracker predicts it before the grid — so the write is refused
+	// (ErrAddRoomFaceTaken) rather than leaving a grid face the router takes
+	// and the tracker never confirms.
+	SeamDir func(command string) string `json:"-"`
 }
 
 // AddRoomResult reports what one TopoAddRoom wrote.
@@ -262,6 +269,18 @@ func (s *Store) addRoomWithSnapshotTx(mapSetID int64, in AddRoomInput) (before T
 		return TopologyBefore{}, false, ferr
 	} else if has && !addRoomFaceFree(face, line[0]) {
 		return TopologyBefore{}, false, &AddRoomRefusal{Err: ErrAddRoomFaceTaken, Cell: in.Source, Dir: in.Dir}
+	}
+	if in.SeamDir != nil {
+		var seams []MapEdge
+		if err = tx.Where("map_set_id = ? AND kind = ? AND passable = ? AND from_zone = ? AND from_x = ? AND from_y = ? AND from_l = ?",
+			mapSetID, EdgeKindSeam, true, in.Source.Zone, in.Source.X, in.Source.Y, in.Source.L).Find(&seams).Error; err != nil {
+			return TopologyBefore{}, false, err
+		}
+		for _, seam := range seams {
+			if in.SeamDir(seam.Command) == in.Dir {
+				return TopologyBefore{}, false, &AddRoomRefusal{Err: ErrAddRoomFaceTaken, Cell: in.Source, Dir: in.Dir}
+			}
+		}
 	}
 	touched := append([]EdgeCell{in.Source}, line...)
 	if before.Manual, err = captureManualEdgesTx(tx, mapSetID, touched); err != nil {

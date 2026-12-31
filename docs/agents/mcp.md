@@ -72,9 +72,11 @@ a handler-only compatibility alias for `mud_look_map`, not a `tools/list` item.
   byte-for-byte the importer's format), the source exit (parsed layer) or a
   hidden exit with the traversal command, and ONE undo entry. A placeholder is
   `provisional` + `record_source=manual` (`storage.Room.IsPlaceholder`,
-  `IndexRoom.Placeholder`, slim `ph`); the tracker accepts any named block on it
-  only as the landing of a queued step or a walk hop (`landingMatches`), never in
-  a search, and OBS/record fill it instead of conflicting.
+  `IndexRoom.Placeholder`, slim `ph`); the tracker accepts a named block on it
+  only as the landing of a queued step or a walk hop taken from a 🟢 position,
+  and only when the block is no room the map already knows
+  (`placeholderLanding`); it is never a fingerprint match or a search key. OBS
+  fills it only on that confirmed landing; «record room» fills it in place.
 - Room knowledge (annotation text: hazard, strategy, note, battle_log,
   bookmark label) is saved text written by the player or an agent. Every MCP
   block that prints it says so (`playerNotesLabel` in `mcp_knowledge.go`): not

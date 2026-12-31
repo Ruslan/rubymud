@@ -847,6 +847,7 @@ export class MapPaneController {
     this.renderer.onSelectionChange = (coords) => this.setSelection(coords);
     this.renderer.onLevelChange = () => {
       this.closeZoneDialog();
+      this.closeMapEditDialogs();
       this.closeSearchPopover(false);
       this.closeManagerPopover(false);
       this.clearZoneSelection();
@@ -903,6 +904,7 @@ export class MapPaneController {
     this.closeRouteCard(false);
     this.closeZoneDialog(false);
     this.closeReconciliationDialog(false);
+    this.closeMapEditDialogs();
     this.dismissStatus();
     // position_reason is localized server copy, but the current wire/UI model has
     // no reason_code/args with which to rebuild it. Drop only the cached display
@@ -969,8 +971,7 @@ export class MapPaneController {
     this.closeRouteCard(false);
     this.closeZoneDialog(false);
     this.closeReconciliationDialog(false);
-    this.addRoomDialog?.close();
-    this.shiftDialog?.close();
+    this.closeMapEditDialogs();
     this.knowledgeDialog.dispose();
     if (this.annotationsTimer != null) window.clearTimeout(this.annotationsTimer);
     this.annotationsTimer = null;
@@ -990,7 +991,10 @@ export class MapPaneController {
   // Resolves true when this load is still the current one once it finishes, and
   // false when a newer load superseded it.
   async reload(opts: { preserveView?: boolean; applyPosition?: boolean } = {}): Promise<boolean> {
-    if (opts.preserveView !== true) this.closeZoneDialog();
+    if (opts.preserveView !== true) {
+      this.closeZoneDialog();
+      this.closeMapEditDialogs();
+    }
     const generation = this.nextLoadGeneration();
     const preserveView = opts.preserveView === true;
     const preferredZone = preserveView ? this.currentZone : undefined;
@@ -1083,6 +1087,7 @@ export class MapPaneController {
     this.closeBookmarksPopover(false);
     this.closeRouteCard(false);
     this.knowledgeDialog.closeForView();
+    this.closeMapEditDialogs();
     this.zoneKnowledge = new Map();
     this.renderer.clear();
     this.refreshNewExit();
@@ -1137,6 +1142,7 @@ export class MapPaneController {
       this.pendingFollowZone = null;
       this.zoneListSetID = null;
       this.closeZoneDialog();
+      this.closeMapEditDialogs();
       this.closeSearchPopover(false);
       this.closeManagerPopover(false);
       this.closeReconciliationDialog(false);
@@ -1263,6 +1269,7 @@ export class MapPaneController {
       if (signal?.aborted) return null;
       if (zone !== this.currentZone) {
         this.closeZoneDialog();
+        this.closeMapEditDialogs();
         this.closeSearchPopover(false);
         this.closeManagerPopover(false);
         this.knowledgeDialog.closeForView();
@@ -2790,6 +2797,14 @@ export class MapPaneController {
     this.armMenuDismissal(menu);
   }
 
+  // The add-room and shift dialogs belong to the zone, floor, map set and
+  // language they were opened in: any of them changing closes them (like the
+  // zone dialogs), without taking the focus back to a menu that is gone.
+  private closeMapEditDialogs(): void {
+    this.addRoomDialog?.close(false);
+    this.shiftDialog?.close(false);
+  }
+
   // «Добавить комнату…»: the dialog (addRoom.ts) previews the cells on the
   // canvas; the write's rooms_changed broadcast redraws every open pane.
   private openAddRoomDialog(room: SlimRoom): void {
@@ -2797,7 +2812,7 @@ export class MapPaneController {
       this.setStatus(this.i18n.t('addRoomNoSession'));
       return;
     }
-    this.addRoomDialog?.close();
+    this.closeMapEditDialogs();
     const zone = room.z;
     const dialog = new AddRoomDialog({
       host: this.root,
@@ -2839,7 +2854,7 @@ export class MapPaneController {
   // rooms_changed broadcast redraws every open pane, this one included.
   private openShiftDialog(zone: string, target: ShiftTarget, directions: readonly string[]): void {
     if (this.config.sessionID == null) return;
-    this.shiftDialog?.close();
+    this.closeMapEditDialogs();
     const dialog = new ShiftDialog({
       host: this.root,
       i18n: this.i18n,

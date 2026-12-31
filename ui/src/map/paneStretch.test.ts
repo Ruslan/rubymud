@@ -113,6 +113,22 @@ describe("map pane «Stretch passage…» and «Shift…»", () => {
       .toBe("Shifted 1 room by 2 cells south; new corridor: 2 cells; Undo is in the cell menu");
   });
 
+  it("closes the dialog and clears its preview when the floor changes, without moving the focus", async () => {
+    click(gate);
+    pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__stretch")!.click();
+    await settle();
+    expect(pane.root.querySelector(".map-shift")).not.toBeNull();
+    expect(shifts()).not.toEqual([]);
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    outside.focus();
+    (internal().renderer as unknown as { onLevelChange?: () => void }).onLevelChange?.();
+    expect(pane.root.querySelector(".map-shift")).toBeNull();
+    expect(shifts()).toEqual([]);
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+
   it("shifts the selected rooms from the zone manager next to «Move to zone…»", async () => {
     const manager = [...pane.root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.title === "Zone manager")!;
     manager.click();

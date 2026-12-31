@@ -9,9 +9,9 @@ import (
 	"rubymud/go/internal/storage"
 )
 
-// addRoomRooms is an invented hamlet: a porch with an exit north only, and a
-// real room four cells south of it (so a passage can be refused by it, and an
-// OBS walk can still conflict on it).
+// addRoomRooms is an invented hamlet: a porch with an exit north only, the
+// yard north of it (so a passage north is refused as occupied) and the shed
+// east of the yard (a real room an OBS step can still conflict on).
 func addRoomRooms() []storage.Room {
 	return []storage.Room{
 		editRoom(0, 0, 1, "Sandy Porch", "N"),

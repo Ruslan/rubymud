@@ -340,8 +340,12 @@ func buildRoomIndex(mapSetID int64, rooms []storage.Room) *Index {
 		}
 		ir.BriefFingerprint = briefPrefix + roomFingerprints.fingerprint(r.Hint, "", r.Exits)
 		idx.byCoord[ir.Coord] = ir
-		idx.byFP[fp] = append(idx.byFP[fp], ir)
-		idx.byBrief[ir.BriefFingerprint] = append(idx.byBrief[ir.BriefFingerprint], ir)
+		// A placeholder's text is only what the player typed: no resync or
+		// search key (see placeholderLanding).
+		if !ir.Placeholder {
+			idx.byFP[fp] = append(idx.byFP[fp], ir)
+			idx.byBrief[ir.BriefFingerprint] = append(idx.byBrief[ir.BriefFingerprint], ir)
+		}
 		if ir.Tag != nil {
 			zm := idx.byTag[ir.Zone]
 			if zm == nil {

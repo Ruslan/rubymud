@@ -90,6 +90,8 @@ func TestRESTAddRoomDryRunRefusalsWriteBroadcastAndUndo(t *testing.T) {
 		{"command is a step", `{"zone":"Z","x":2,"y":0,"l":0,"dir":"D","command":"s"}`, "mapper.edge.movement_command", http.StatusBadRequest, "\"s\""},
 		{"missing source", `{"zone":"Z","x":9,"y":9,"l":0,"dir":"S"}`, "mapper.add_room.source_missing", http.StatusNotFound, "Z (9, 9, 0)"},
 		{"stale revision", fmt.Sprintf(`{"zone":"Z","x":2,"y":0,"l":0,"dir":"S","expected_revision":%d}`, revision+5), "mapper.add_room.stale_revision", http.StatusConflict, ""},
+		// The dialog was opened on another set: a revision does not tell sets apart.
+		{"other map set", fmt.Sprintf(`{"zone":"Z","x":2,"y":0,"l":0,"dir":"S","expected_revision":%d,"map_set_id":%d}`, revision, frozen+100), "mapper.knowledge.map_set_changed", http.StatusConflict, fmt.Sprint(frozen + 100)},
 	} {
 		got := postAddRoom(t, ts, s.apiToken, sid, tc.body)
 		if got.status != tc.status || got.code != tc.code || !strings.Contains(got.body, tc.contains) {
@@ -100,7 +102,7 @@ func TestRESTAddRoomDryRunRefusalsWriteBroadcastAndUndo(t *testing.T) {
 		t.Fatalf("a refusal forked the set: active=%d frozen=%d", active, frozen)
 	}
 
-	ok := postAddRoom(t, ts, s.apiToken, sid, fmt.Sprintf(`{"zone":"Z","x":2,"y":0,"l":0,"dir":"S","length":4,"hint":"Echo Room","expected_revision":%d}`, revision))
+	ok := postAddRoom(t, ts, s.apiToken, sid, fmt.Sprintf(`{"zone":"Z","x":2,"y":0,"l":0,"dir":"S","length":4,"hint":"Echo Room","expected_revision":%d,"map_set_id":%d}`, revision, frozen))
 	if ok.status != http.StatusOK || ok.json["created"] != true || ok.json["forked_to"] == nil || ok.json["source_exit_added"] != true {
 		t.Fatalf("add = %+v", ok)
 	}

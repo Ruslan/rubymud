@@ -108,7 +108,7 @@ describe("shift dialog", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const d = openDialog([
       { json: plan({ k: 1, pipes: [{ x: 0, y: 1, l: 0 }], moved: [{ x: 0, y: 1, l: 0 }] }) },
-      { json: plan() },
+      { json: { ...plan(), map_set_id: 2 } },
       { json: { ...plan({ revision: 5 }), shifted: true, set_id: 3, forked_to: 3 } },
     ]);
     const opened = d.dialog.open();
@@ -133,7 +133,7 @@ describe("shift dialog", () => {
     d.submit.click();
     await vi.advanceTimersByTimeAsync(0);
     expect(d.calls).toHaveLength(3);
-    expect(d.calls[2]!.body).toEqual({ zone: "Clay Farm", dir: "E", k: 2, from: { x: 0, y: 0, l: 0 }, expected_revision: 4 });
+    expect(d.calls[2]!.body).toEqual({ zone: "Clay Farm", dir: "E", k: 2, from: { x: 0, y: 0, l: 0 }, expected_revision: 4, map_set_id: 2 });
     expect(d.shifted).toHaveBeenCalledTimes(1);
     expect(d.shifted.mock.calls[0]![0].revision).toBe(5);
     expect(d.closed).toHaveBeenCalled();

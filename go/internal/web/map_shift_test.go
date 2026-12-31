@@ -85,6 +85,7 @@ func TestRESTShiftRoomsDryRunRefusalsWriteBroadcastAndUndo(t *testing.T) {
 		{"missing", `{"zone":"Z","rooms":[{"x":9,"y":9,"l":0}],"dir":"S","k":1}`, "mapper.shift.room_missing", http.StatusNotFound, "(9, 9, 0)"},
 		{"squeezed", `{"zone":"Z","rooms":[{"x":0,"y":0,"l":0}],"dir":"S","k":2}`, "mapper.shift.compresses", http.StatusConflict, "(0, 0, 0)"},
 		{"no passage east", `{"zone":"Z","from":{"x":0,"y":0,"l":0},"dir":"E","k":1}`, "mapper.shift.no_passage", http.StatusConflict, "E"},
+		{"other map set", fmt.Sprintf(`{"zone":"Z","from":{"x":0,"y":0,"l":0},"dir":"S","k":2,"expected_revision":%d,"map_set_id":%d}`, revision, frozen+100), "mapper.knowledge.map_set_changed", http.StatusConflict, fmt.Sprint(frozen + 100)},
 		{"stale", fmt.Sprintf(`{"zone":"Z","from":{"x":0,"y":0,"l":0},"dir":"S","k":2,"expected_revision":%d}`, revision+3), "mapper.shift.stale_revision", http.StatusConflict, ""},
 	} {
 		got := postShift(t, ts, s.apiToken, sid, tc.body)
@@ -96,7 +97,10 @@ func TestRESTShiftRoomsDryRunRefusalsWriteBroadcastAndUndo(t *testing.T) {
 		t.Fatalf("a refusal forked the set: active=%d frozen=%d", active, frozen)
 	}
 
-	ok := postShift(t, ts, s.apiToken, sid, fmt.Sprintf(`{"zone":"Z","from":{"x":0,"y":0,"l":0},"dir":"S","k":2,"expected_revision":%d}`, revision))
+	if dry.json["map_set_id"] != float64(frozen) {
+		t.Fatalf("dry run map_set_id = %v, want %d", dry.json["map_set_id"], frozen)
+	}
+	ok := postShift(t, ts, s.apiToken, sid, fmt.Sprintf(`{"zone":"Z","from":{"x":0,"y":0,"l":0},"dir":"S","k":2,"expected_revision":%d,"map_set_id":%d}`, revision, frozen))
 	if ok.status != http.StatusOK || ok.json["shifted"] != true || ok.json["forked_to"] == nil || ok.json["revision"] != float64(revision+1) {
 		t.Fatalf("shift = %+v", ok)
 	}
