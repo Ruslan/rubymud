@@ -90,6 +90,23 @@ describe("map pane server walk", () => {
     expect(status()).toBe('Arrived at "Target"');
   });
 
+  // A placeholder has no name yet: the route to it is a route to "cell", as
+  // its menu says («Go here: cell»), never to "".
+  it("names an unnamed target 'cell' in the progress and arrival lines", async () => {
+    fetchMock.mockImplementation((url: string) => {
+      if (url === "/api/sessions/7/map-walk") {
+        return Promise.resolve(jsonRes({ active: true, epoch: 1, job_id: 9, current: 0, total: 2, state: "running" }));
+      }
+      return Promise.resolve(jsonRes({ seen: false }));
+    });
+    const placeholder = { ...room, h: "", t: null, ph: true };
+    await internals.routeToCell(placeholder, placeholder, "send");
+    const status = () => pane.root.querySelector(".map-pane__status-text")?.textContent ?? "";
+    expect(status()).toBe('Route to "cell": 1/2');
+    pane.onMapWalk({ active: false, epoch: 1, job_id: 9, current: 2, total: 2, state: "stopped", reason: "completed", reason_code: "mapper.walk.completed" });
+    expect(status()).toBe('Arrived at "cell"');
+  });
+
   it("names its walk's stop in the status line, and leaves another walk's progress alone", async () => {
     fetchMock.mockImplementation((url: string) => {
       if (url === "/api/sessions/7/map-walk") {

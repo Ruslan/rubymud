@@ -4925,10 +4925,13 @@ export class MapPaneController {
   // Returns whether a walk started ("send").
   private async routeToCell(
     cell: { z: string; x: number; y: number; l: number },
-    room: { h: string },
+    target: { h: string },
     action: "insert" | "send",
     opts: { stopBeforeHazard?: boolean } = {},
   ): Promise<boolean> {
+    // An unnamed room (a placeholder) is "cell" here, as in its menu's
+    // «Go here: cell» — never an empty «».
+    const room = { h: target.h || this.i18n.t('cell') };
     if (this.config.sessionID == null) {
       this.setStatus(this.i18n.t('noSessionRoute'));
       return false;
