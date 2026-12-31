@@ -60,6 +60,8 @@ export interface ShiftPreviewCells {
   pipes: Cell[];
   refused: Cell[];
   blocked: boolean;
+  // Cells that get a copy of a death-trap mark, drawn as a ghost trap marker.
+  dtCopies?: Cell[];
 }
 
 export type ShiftTarget =
@@ -367,6 +369,7 @@ export class ShiftDialog {
       this.opts.onPreview({
         zone: this.opts.zone, dir, moved: (plan.moved ?? []).map((c) => shiftCell(c, dir, by)), pipes: plan.pipes ?? [],
         refused: refused?.cells ?? [], blocked: !!refused,
+        ...(plan.dt_copies?.length ? { dtCopies: plan.dt_copies } : {}),
       });
       this.showLoop(plan);
       if (refused) {

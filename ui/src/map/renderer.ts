@@ -115,7 +115,8 @@ export interface PaintRecord {
   // The shift preview («Stretch passage…» / «Shift…») the last paint drew on the
   // active floor, sorted: "x,y,l:room" for a moved room at its new cell,
   // "x,y,l:pipe" for a new corridor cell (both with ":blocked" while the shift
-  // is refused) and "x,y,l:refused" for a cell the refusal names.
+  // is refused), "x,y,l:dt" for a death-trap mark copy and "x,y,l:refused" for
+  // a cell the refusal names.
   shifts: string[];
 }
 
@@ -140,6 +141,8 @@ export interface ShiftPreview {
   pipes: ZoneCoord[];
   refused: ZoneCoord[];
   blocked: boolean;
+  // Cells that get a copy of a death-trap mark (ShiftRoomsPlan.dt_copies).
+  dtCopies?: ZoneCoord[];
 }
 
 /** A cell's knowledge as the map marks it (see MapRenderer.setKnowledge). */
@@ -1480,6 +1483,23 @@ export class MapRenderer {
       this.record.shifts.push(`${c.x},${c.y},${c.l}:room${suffix}`);
       const { cx, cy } = at(c);
       this.roundRect(cx - half, cy - half, half * 2, half * 2, 3 * S);
+      ctx.stroke();
+    }
+    // A death-trap mark copy: a dashed ghost of the empty-cell trap marker
+    // (square and cross) where the copy will stand.
+    ctx.strokeStyle = DT_RED;
+    for (const c of p.dtCopies ?? []) {
+      if (c.l !== AL) continue;
+      this.record.shifts.push(`${c.x},${c.y},${c.l}:dt`);
+      const { cx, cy } = at(c);
+      this.roundRect(cx - half, cy - half, half * 2, half * 2, 3 * S);
+      ctx.stroke();
+      const arm = half * 0.6;
+      ctx.beginPath();
+      ctx.moveTo(cx - arm, cy - arm);
+      ctx.lineTo(cx + arm, cy + arm);
+      ctx.moveTo(cx + arm, cy - arm);
+      ctx.lineTo(cx - arm, cy + arm);
       ctx.stroke();
     }
     ctx.setLineDash([]);

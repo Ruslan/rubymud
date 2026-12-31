@@ -385,7 +385,9 @@ dry run is still 200 with `refused {reason, reason_code, cells, dir}` and the
 set as far as it got. The canvas shows the plan through
 `MapRenderer.setShiftPreview`: dashed squares where the moved rooms land (the
 plan lists them by their cells now), dashed bars for the new corridor cells,
-both red while refused, and red rings on the cells the refusal names. Apply
+both red while refused, red rings on the cells the refusal names, and a
+dashed trap marker (square and cross) on each death-trap mark copy
+(`dt_copies`, recorded as `x,y,l:dt`). Apply
 sends the dry run's `revision` as `expected_revision` and its `map_set_id`
 (another active set: 409 `mapper.knowledge.map_set_changed`);
 `mapper.shift.stale_revision` previews again and says so. The dialog follows

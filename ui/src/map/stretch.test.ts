@@ -173,6 +173,7 @@ describe("shift dialog", () => {
     expect(note.textContent).toBe("This passage is part of a loop, so there is no far side of its own: the WHOLE zone beyond the line will be pushed — 3 rooms (level 0: 2 rooms, level 1: 1 room), 2 passages stretched.");
     expect(d.submit.textContent).toBe("Push the zone beyond the line");
     expect(d.submit.disabled).toBe(false);
+    expect(d.previews.at(-1)?.dtCopies).toBeUndefined();
     // A plain plan (another distance) takes the warning and the explicit label away.
     set(d.k, "3");
     await vi.advanceTimersByTimeAsync(200);
@@ -198,6 +199,15 @@ describe("shift dialog", () => {
     expect(note.textContent).toContain("ВСЯ зона за линией — 1 комната (этаж 0: 1 комната)");
     expect(d.summary.textContent).toBe("Нельзя: a passage would break");
     expect(d.submit.disabled).toBe(true);
+  });
+
+  it("hands the death-trap mark copies to the canvas", async () => {
+    const d = openDialog([{ json: plan({ dt_copies: [{ x: 1, y: 3, l: 0 }] }) }]);
+    await d.dialog.open();
+    expect(d.previews.at(-1)).toEqual({
+      zone: "Clay Farm", dir: "E", moved: [{ x: 0, y: 3, l: 0 }], pipes: [{ x: 0, y: 1, l: 0 }, { x: 0, y: 2, l: 0 }],
+      refused: [], blocked: false, dtCopies: [{ x: 1, y: 3, l: 0 }],
+    });
   });
 
   it("draws a refusal with its cells and keeps Apply off", async () => {

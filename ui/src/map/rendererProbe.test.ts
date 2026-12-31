@@ -80,6 +80,10 @@ describe("paint record", () => {
     r.setShiftPreview({ zone: "Test Hamlet", dir: "E", moved: [{ x: 1, y: 1, l: 0 }], pipes: [], refused: [{ x: 1, y: 0, l: 0 }], blocked: true });
     paint(r);
     expect(r.paintRecord().shifts).toEqual(["1,0,0:refused", "1,1,0:room:blocked"]);
+    // A death-trap mark copy is drawn as a ghost trap marker at its cell.
+    r.setShiftPreview({ zone: "Test Hamlet", dir: "E", moved: [{ x: 0, y: 3, l: 0 }], pipes: [], refused: [], blocked: false, dtCopies: [{ x: 1, y: 3, l: 0 }, { x: 1, y: 3, l: 1 }] });
+    paint(r);
+    expect(r.paintRecord().shifts).toEqual(["0,3,0:room", "1,3,0:dt"]);
     r.setShiftPreview({ zone: "Elsewhere", dir: "S", moved: [{ x: 3, y: 0, l: 0 }], pipes: [], refused: [], blocked: false });
     paint(r);
     expect(r.paintRecord().shifts).toEqual([]);
