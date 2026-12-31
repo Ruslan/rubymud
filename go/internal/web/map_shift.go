@@ -11,6 +11,10 @@ import (
 	"rubymud/go/internal/storage"
 )
 
+// shiftBodyLimit caps the REST body: a selection of storage.ShiftMaxRooms
+// cells with large coordinates fits well inside, as for the zone move.
+const shiftBodyLimit = 1 << 20
+
 // shiftRoomsRequest is the body of POST /api/sessions/{id}/map-rooms-shift and
 // the argument set of mud_rooms_shift: either rooms (the explicit set, «Сдвинуть…»
 // on a selection) or from (the quick form, «Удлинить проход…»: the passage
@@ -151,7 +155,8 @@ func (s *Server) mapShiftRooms(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body shiftRoomsRequest
-	if !decodeStrictJSON(w, r, &body, locale) {
+	// A selection of up to storage.ShiftMaxRooms rooms: the zone move's cap.
+	if !decodeStrictJSONLimit(w, r, &body, locale, shiftBodyLimit) {
 		return
 	}
 	sess, ok := s.manager.GetSession(id)

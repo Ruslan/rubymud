@@ -12,6 +12,7 @@ import (
 
 	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/session"
+	"rubymud/go/internal/storage"
 )
 
 func postShift(t *testing.T, ts *httptest.Server, token string, sid int64, body string) addRoomReply {
@@ -171,5 +172,21 @@ func TestMCPRoomsShift(t *testing.T) {
 	}
 	if where := toolText(t, callTool(t, s, "mud_where", fmt.Sprintf(`{"session_id":%d}`, sid))); !strings.Contains(where, "x=2 y=0 l=0") {
 		t.Fatalf("mud_where after the undo = %q", where)
+	}
+}
+
+// A selection at the room cap (8000 cells, wide coordinates) fits the body:
+// the answer is the storage verdict on those cells, not an invalid body.
+func TestRESTShiftAcceptsASelectionAtTheRoomCap(t *testing.T) {
+	s, _, ts, sid, _ := addRoomServer(t)
+	parts := make([]string, 0, storage.ShiftMaxRooms)
+	for i := 0; i < storage.ShiftMaxRooms; i++ {
+		parts = append(parts, fmt.Sprintf(`{"x":%d,"y":%d,"l":-1}`, -900000+i/100, -900000+i%100))
+	}
+	body := `{"zone":"Z","rooms":[` + strings.Join(parts, ",") + `],"dir":"E","k":1,"dry_run":true}`
+	got := postShift(t, ts, s.apiToken, sid, body)
+	refused, _ := got.json["refused"].(map[string]any)
+	if got.status != http.StatusOK || refused == nil || refused["reason_code"] != "mapper.shift.room_missing" {
+		t.Fatalf("%d-byte selection: status=%d code=%q body=%.200s", len(body), got.status, got.code, got.body)
 	}
 }

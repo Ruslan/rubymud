@@ -31,7 +31,13 @@ func decodeEmptyStrict(w http.ResponseWriter, r *http.Request, locale appi18n.Lo
 }
 
 func decodeStrictJSON(w http.ResponseWriter, r *http.Request, dst any, locale appi18n.Locale) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
+	return decodeStrictJSONLimit(w, r, dst, locale, 16*1024)
+}
+
+// decodeStrictJSONLimit is decodeStrictJSON with its own body cap, for a body
+// that carries a room selection.
+func decodeStrictJSONLimit(w http.ResponseWriter, r *http.Request, dst any, locale appi18n.Locale, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
