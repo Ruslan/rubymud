@@ -206,24 +206,55 @@ func (m *Manager) RefreshSharedZoneMove(mapSetID, skipSessionID int64, move stor
 // coherent after a shift of rooms (storage.TopoShiftRooms): each moves its
 // tracker and walk with the rooms before it rebuilds, as the writer did.
 func (m *Manager) RefreshSharedShift(mapSetID, skipSessionID int64, plan storage.ShiftRoomsPlan) {
+	for _, s := range m.peersOn(mapSetID, skipSessionID) {
+		s.RefreshTopologyAfterShift(mapSetID, plan)
+	}
+}
+
+// RefreshSharedAfterUndo brings an undo to the other live sessions on the
+// same set the way the writer's own undo reloads: a shift or a zone move is
+// translated back (their position, hop and walk move with the rooms), any
+// other undo is the plain shared reload.
+func (m *Manager) RefreshSharedAfterUndo(mapSetID, skipSessionID int64, entry storage.UndoEntry) {
+	switch {
+	case entry.Before.Shift != nil:
+		sh := shiftOf(*entry.Before.Shift, true)
+		for _, s := range m.peersOn(mapSetID, skipSessionID) {
+			s.reloadPreservingPositionAfterShift(sh)
+			s.broadcastRoomsChanged(mapSetID)
+		}
+	case entry.Before.ZoneMove != nil:
+		move := entry.Before.ZoneMove.Input
+		move.SourceZone, move.TargetZone = move.TargetZone, move.SourceZone
+		m.RefreshSharedZoneMove(mapSetID, skipSessionID, move)
+	default:
+		m.RefreshSharedTopology(mapSetID, skipSessionID)
+	}
+}
+
+// peersOn lists the live sessions other than skipSessionID whose active set
+// is mapSetID.
+func (m *Manager) peersOn(mapSetID, skipSessionID int64) []*Session {
 	m.mu.Lock()
 	type peer struct {
 		id int64
 		s  *Session
 	}
-	peers := make([]peer, 0, len(m.sessions))
+	all := make([]peer, 0, len(m.sessions))
 	for id, s := range m.sessions {
 		if id != skipSessionID && !s.IsClosed() {
-			peers = append(peers, peer{id, s})
+			all = append(all, peer{id, s})
 		}
 	}
 	m.mu.Unlock()
-	for _, p := range peers {
+	var out []*Session
+	for _, p := range all {
 		active, ok, err := m.store.GetActiveMapSetID(p.id)
 		if err == nil && ok && active == mapSetID {
-			p.s.RefreshTopologyAfterShift(mapSetID, plan)
+			out = append(out, p.s)
 		}
 	}
+	return out
 }
 
 // ApplyAnnotationDTShared brings an annotation write to every live session

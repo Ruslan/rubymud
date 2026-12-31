@@ -1817,6 +1817,7 @@ func (s *Server) mapZoneMove(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, mapperReasonBody(locale, false, appi18n.MapperZoneMoveNotApplied, nil))
 		return
 	}
+	s.manager.RefreshSharedZoneMove(res.SetID, sid, in)
 	out := map[string]any{"ok": true, "active_map_set": res.SetID, "preview": res.ZoneMove}
 	if res.Forked {
 		out["forked_to"] = res.ForkedTo
@@ -1961,6 +1962,9 @@ func (s *Server) mapUndo(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, addMapperReason(map[string]any{"applied": false, "nothing_to_undo": true, "set_id": res.SetID},
 			locale, appi18n.MapperNothingToUndo, nil))
 		return
+	}
+	if res.Applied {
+		s.manager.RefreshSharedAfterUndo(res.SetID, id, entry)
 	}
 	out := map[string]any{"applied": res.Applied, "nothing_to_undo": false,
 		"label": entry.Label, "set_id": res.SetID}

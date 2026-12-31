@@ -1021,6 +1021,9 @@ func (s *Server) mcpMapUndo(sid int64) (string, bool) {
 	if res.NothingToUndo {
 		return fmt.Sprintf("Nothing to undo on map set %d.", res.SetID), false
 	}
+	if res.Applied {
+		s.manager.RefreshSharedAfterUndo(res.SetID, sid, entry)
+	}
 	zone, x, y, l, ok := entry.PrimaryCell()
 	if !res.Applied {
 		// Every target cell vanished (e.g. deleted by a later write) — the before-state
@@ -1100,6 +1103,7 @@ func (s *Server) mcpZoneMove(sid int64, in storage.ZoneMoveInput, dryRun bool) (
 	if !res.Applied || res.ZoneMove == nil {
 		return "zone move did not apply.", true
 	}
+	s.manager.RefreshSharedZoneMove(res.SetID, sid, in)
 	var sb strings.Builder
 	sb.WriteString("Applied: " + formatZoneMoveReport(*res.ZoneMove) + ".\n")
 	writeTopologyResultText(&sb, res)
