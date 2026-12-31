@@ -391,7 +391,14 @@ sends the dry run's `revision` as `expected_revision` and its `map_set_id`
 `mapper.shift.stale_revision` previews again and says so. The dialog follows
 the add-room dialog (not `showModal`, Tab trapped, Escape, Ctrl+Enter, focus
 back to the opener) and shares its lifecycle: `closeMapEditDialogs` closes
-both on a floor, zone, map-set or language change, without moving the focus. Success sets a sticky status line with the Undo hint; a
+both on a floor, zone, map-set or language change, without moving the focus;
+a 409 `mapper.knowledge.map_set_changed` previews again like a stale revision.
+The summary counts rooms on the floor on screen and then each other floor
+(`level` option), and names death-trap mark copies (`dt_copies`). After any
+`refreshRooms` the route card closes when its target cell no longer holds the
+room it opened on (`routeCardRoom`), the Knowledge window closes when its named
+room is no longer the one at its cell (both with a status note), and an open
+bookmark list reloads. Success sets a sticky status line with the Undo hint; a
 selection shift leaves selection mode (its cells are stale). The topology
 broadcast redraws every pane. `paintRecord().shifts` and the probe's `marker`
 (the player's cell) feed `e2e/mapper-stretch.spec.ts`.
