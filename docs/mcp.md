@@ -787,8 +787,12 @@ The placeholder has no description and is not confirmed (`verification_state`
 `provisional`, `record_source` `manual`; `mud_look_map` flags it). When the
 player steps into it from a green position and the block is no room the map
 already knows, the tracker places them on it (green); a lost position, a
-refused step whose block belongs to another move, or a block of a known room
-never lands there. With OBS on, that confirmed step fills the placeholder with
+refused step whose block belongs to another move, a room the source has a
+passage to, or a full room block (with description) that exactly one other
+room on the map prints never lands there (a brief block, name and exits only,
+does not veto). If the room behind the passage prints exactly the text of
+another known room, the position goes red: `mud_anchor_here` on the
+placeholder and «Обновить комнату из живого стейта» fix it. With OBS on, that confirmed step fills the placeholder with
 the live room text instead of raising the occupied-room conflict (OBS writes
 only the target of a step taken after it started; a block the tracker does not
 confirm on the placeholder stops OBS and writes nothing). A player already

@@ -2,7 +2,6 @@ package session
 
 import (
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -34,7 +33,7 @@ func TestOBSDoesNotFillAPlaceholderWithTheBlockOfAnotherRoom(t *testing.T) {
 		t.Fatalf("the yard's block confirmed the placeholder: %+v", pos)
 	}
 	st := s.MapRecordingState()
-	if st.Mode != MapRecordingOff || (st.Reason != "position lost" && !strings.Contains(st.Reason, "placeholder not confirmed")) {
+	if st.Mode != MapRecordingOff || (st.Reason != "position lost" && st.Reason != MapRecordingPlaceholderUnconfirmedReason) {
 		t.Fatalf("OBS state = %+v, want stopped (position lost / placeholder not confirmed)", st)
 	}
 	s.mapMu.Lock()
@@ -106,7 +105,7 @@ func TestPlaceholderAutorecordJobNeedsTheTrackersGreenOnThatCell(t *testing.T) {
 			if got != job || mode == MapRecordingOff {
 				t.Fatalf("%s: job=%v mode=%s, want the job kept", tc.name, got, mode)
 			}
-		} else if got != nil || mode != MapRecordingOff || writes != 0 || !strings.Contains(reason, "placeholder not confirmed") {
+		} else if got != nil || mode != MapRecordingOff || writes != 0 || reason != MapRecordingPlaceholderUnconfirmedReason {
 			t.Fatalf("%s: job=%v mode=%s writes=%d reason=%q, want dropped", tc.name, got, mode, writes, reason)
 		}
 		s.StopMapRecording("test")

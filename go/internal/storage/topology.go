@@ -350,6 +350,9 @@ func NormalizeTopologyOp(op TopologyOp) (TopologyOp, error) {
 		if op.AddRoom == nil {
 			return op, fmt.Errorf("add room payload is required")
 		}
+		if op.AddRoom.SeamDir == nil {
+			return op, ErrAddRoomNoSeamReader
+		}
 		in := *op.AddRoom
 		var err error
 		if in.Source.Zone, err = NormalizeZoneName(in.Source.Zone); err != nil {

@@ -15,7 +15,9 @@ import (
 //	(0,-1) Reed Room <-W- (0,0) Brass Hall -E-> pipe (0,1) pipe (0,2) (0,3) Willow Room
 //	                         |S
 //	                   placeholder (1,0)
+//	(-1,0) Shut Room (no passage to the hall)
 //	(5,5) Far Cellar   (9,9) Reed Room twin   (9,10) Willow Room twin
+//	(9,11) Shut Room twin   (6,6) Guessed Name (the placeholder's typed name)
 func placeholderIndex(t *testing.T) *Index {
 	t.Helper()
 	store, err := storage.Open(filepath.Join(t.TempDir(), "mudhost.db"))
@@ -34,13 +36,20 @@ func placeholderIndex(t *testing.T) *Index {
 		mkRoom("Z", 5, 5, 0, 4, "Far Cellar", "Cold and far.", "N", 1),
 		mkRoom("Z", 9, 9, 0, 5, "Reed Room", "Reeds by the wall.", "E", 4),
 		mkRoom("Z", 9, 10, 0, 6, "Willow Room", "Willow branches.", "W", 8),
+		// North of the hall with no passage either way (bare adjacency), and
+		// its text twin far away.
+		mkRoom("Z", -1, 0, 0, 7, "Shut Room", "No door to the hall.", "W", 8),
+		mkRoom("Z", 9, 11, 0, 8, "Shut Room", "No door to the hall.", "W", 8),
+		// A unique far room carrying the very name typed for the placeholder.
+		mkRoom("Z", 6, 6, 0, 9, "Guessed Name", "A real room far away.", "E", 4),
 	}
 	id, err := store.CreateMapSet(storage.MapSetInput{Name: "placeholder", Rooms: rooms})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, found, err := store.ApplyTopologyOp(id, storage.TopologyOp{Kind: storage.TopoAddRoom, AddRoom: &storage.AddRoomInput{
-		Source: storage.EdgeCell{Zone: "Z"}, Dir: "S", Length: 1, Hint: "Guessed Name",
+		SeamDir: SeamDir,
+		Source:  storage.EdgeCell{Zone: "Z"}, Dir: "S", Length: 1, Hint: "Guessed Name",
 	}}); err != nil || !found {
 		t.Fatalf("add room found=%v err=%v", found, err)
 	}
@@ -90,7 +99,7 @@ func TestPlaceholderIsNotConfirmedByANeighboursBlock(t *testing.T) {
 	tr.Anchor(Coord{"Z", 0, 0, 0})
 	tr.PushMove("S")
 	pos, _ := tr.Reconcile(ev("Reed Room", "Reeds by the wall.", "E"))
-	if onPlaceholder(pos) {
+	if onPlaceholder(pos) || pos.Confidence != Red {
 		t.Fatalf("the west room's block confirmed the southern placeholder: %+v", pos)
 	}
 }
@@ -101,7 +110,7 @@ func TestPlaceholderIsNotConfirmedByAKnownRoomsBlock(t *testing.T) {
 	tr := NewTracker(placeholderIndex(t))
 	tr.Anchor(Coord{"Z", 0, 0, 0})
 	tr.PushMove("S")
-	if pos, _ := tr.Reconcile(ev("Far Cellar", "Cold and far.", "N")); onPlaceholder(pos) {
+	if pos, _ := tr.Reconcile(ev("Far Cellar", "Cold and far.", "N")); onPlaceholder(pos) || pos.Confidence != Red {
 		t.Fatalf("a known room's block confirmed the placeholder: %+v", pos)
 	}
 }
@@ -136,5 +145,41 @@ func TestPlaceholderIsConfirmedByAStepFromGreen(t *testing.T) {
 	tr.PushMove("S")
 	if pos, _ := tr.Reconcile(ev("Mossy Grotto", "Moss everywhere.", "N")); !onPlaceholder(pos) || !pos.EventDescribesCell {
 		t.Fatalf("step from green = %+v, want green on the placeholder", pos)
+	}
+}
+
+// A brief block (name and exits only) that one room elsewhere also fits is
+// weak evidence — names repeat — so it does not veto the step.
+func TestPlaceholderIsConfirmedDespiteABriefTwinElsewhere(t *testing.T) {
+	tr := NewTracker(placeholderIndex(t))
+	tr.Anchor(Coord{"Z", 0, 0, 0})
+	tr.PushMove("S")
+	brief := RoomEvent{Hint: "Far Cellar", Exits: "N", Brief: true}
+	if pos, _ := tr.Reconcile(brief); !onPlaceholder(pos) {
+		t.Fatalf("brief block with a twin elsewhere = %+v, want green on the placeholder", pos)
+	}
+}
+
+// A room next to the hall with no passage to it is no neighbour in the graph:
+// its text (twinned elsewhere, so unique nowhere) does not veto the step.
+func TestPlaceholderIsConfirmedDespiteABareAdjacentTwin(t *testing.T) {
+	tr := NewTracker(placeholderIndex(t))
+	tr.Anchor(Coord{"Z", 0, 0, 0})
+	tr.PushMove("S")
+	if pos, _ := tr.Reconcile(ev("Shut Room", "No door to the hall.", "W")); !onPlaceholder(pos) {
+		t.Fatalf("block of a bare-adjacent room = %+v, want green on the placeholder", pos)
+	}
+}
+
+// The name typed for a placeholder is no identity for the diverged-exits
+// guess either: a block copying a unique far room that bears that name never
+// describes the placeholder (which would unlock «Обновить комнату» on it).
+func TestPlaceholderTypedNameDoesNotDescribeTheCell(t *testing.T) {
+	tr := NewTracker(placeholderIndex(t))
+	tr.Anchor(Coord{"Z", 0, 0, 0})
+	tr.PushMove("S")
+	pos, _ := tr.Reconcile(ev("Guessed Name", "A real room far away.", "E"))
+	if pos.Valid && pos.Coord == placeholderCell && pos.EventDescribesCell {
+		t.Fatalf("a far room's block was taken as the placeholder by its typed name: %+v", pos)
 	}
 }

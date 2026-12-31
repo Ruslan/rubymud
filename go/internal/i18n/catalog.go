@@ -67,6 +67,9 @@ const (
 	MapperRecordingLifecycleChanged    Key = "mapper.recording.lifecycle_changed"
 	MapperRecordingPendingTimeout      Key = "mapper.recording.pending_timeout"
 	MapperRecordingObscured            Key = "mapper.recording.room_obscured"
+
+	MapperRecordingPlaceholderUnconfirmed Key = "mapper.recording.placeholder_unconfirmed"
+
 	MapperRecordingBriefRoom           Key = "mapper.recording.brief_room"
 	MapperRecordingBriefLiveRoom       Key = "mapper.recording.brief_live_room"
 	MapperRecordBriefRoom              Key = "mapper.record.brief_room"
@@ -298,6 +301,9 @@ var catalogs = map[Locale]map[Key]string{
 		MapperRecordingLifecycleChanged:    "autorecord lifecycle changed",
 		MapperRecordingPendingTimeout:      "movement confirmation timed out",
 		MapperRecordingObscured:            "room obscured; restore visibility and restart OBS",
+
+		MapperRecordingPlaceholderUnconfirmed: "placeholder not confirmed by the tracker; stand in it and use “Update room from live data”",
+
 		MapperRecordingBriefRoom:           "room shown in brief mode (name and exits only); OBS needs full room descriptions — turn brief mode off and restart OBS",
 		MapperRecordingBriefLiveRoom:       "the latest room is shown in brief mode (name and exits only); OBS needs full room descriptions — turn brief mode off",
 		MapperRecordBriefRoom:              "the latest room block is shown in brief mode (name and exits only) — look first, so the record keeps the description",
@@ -525,6 +531,9 @@ var catalogs = map[Locale]map[Key]string{
 		MapperRecordingLifecycleChanged:    "запись карты остановлена: состояние сессии изменилось",
 		MapperRecordingPendingTimeout:      "запись карты остановлена: подтверждение перемещения не получено вовремя",
 		MapperRecordingObscured:            "запись карты остановлена: комната не видна — восстановите освещение и снова включите НАБЛ",
+
+		MapperRecordingPlaceholderUnconfirmed: "запись карты остановлена: трекер не подтвердил заготовку — встаньте в неё и нажмите «Обновить комнату из живого стейта»",
+
 		MapperRecordingBriefRoom:           "запись карты остановлена: комната пришла в кратком режиме (только название и выходы), а НАБЛ нужны полные описания — выключите краткий режим и снова включите НАБЛ",
 		MapperRecordingBriefLiveRoom:       "последняя комната пришла в кратком режиме (только название и выходы), а НАБЛ нужны полные описания — выключите краткий режим",
 		MapperRecordBriefRoom:              "последний блок комнаты пришёл в кратком режиме (только название и выходы) — сначала осмотритесь, чтобы запись сохранила описание",

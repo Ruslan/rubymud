@@ -39,7 +39,8 @@ func createdCorridorIndex(t *testing.T) (*Index, *storage.Store, int64) {
 		t.Fatal(err)
 	}
 	if _, found, err := store.ApplyTopologyOp(id, storage.TopologyOp{Kind: storage.TopoAddRoom, AddRoom: &storage.AddRoomInput{
-		Source: storage.EdgeCell{Zone: "Z"}, Dir: "S", Length: 3,
+		SeamDir: SeamDir,
+		Source:  storage.EdgeCell{Zone: "Z"}, Dir: "S", Length: 3,
 	}}); err != nil || !found {
 		t.Fatalf("add room found=%v err=%v", found, err)
 	}

@@ -91,6 +91,7 @@ func TestMapRecordingRuntimeReasonsLocalizeStateAndConflict(t *testing.T) {
 		"map topology changed while autorecord was pending", "autorecord lifecycle changed",
 		"movement confirmation timed out",
 		"room obscured; restore visibility and restart OBS",
+		session.MapRecordingPlaceholderUnconfirmedReason,
 	}
 	for _, reason := range reasons {
 		state := session.MapRecordingState{Mode: session.MapRecordingOff, Reason: reason, Conflict: &session.MapRecordingConflictSnapshot{Reason: reason}}

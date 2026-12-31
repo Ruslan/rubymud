@@ -112,6 +112,11 @@ const (
 	MapRecordingNoColumnLiveRoomReason = "the latest room block has no minimap; OBS records only full room blocks — look first"
 )
 
+// MapRecordingPlaceholderUnconfirmedReason: a block arrived for a step onto a
+// placeholder and the tracker did not confirm it there, so OBS wrote nothing
+// (dropPlaceholderAutorecordLocked).
+const MapRecordingPlaceholderUnconfirmedReason = "placeholder not confirmed by the tracker; stand in it and use “Update room from live data”"
+
 // unrecordableRoomReasons picks the stop and start-refusal reasons for a block
 // that is not recordable.
 func unrecordableRoomReasons(ev mapper.RoomEvent) (stop, start string) {
@@ -1087,7 +1092,7 @@ func (s *Session) dropPlaceholderAutorecordLocked(job *mapAutorecordJob, pos map
 	if pos.Valid && pos.Confidence == mapper.Green && pos.EventDescribesCell && pos.Coord == job.Target {
 		return job
 	}
-	reason := "placeholder not confirmed by the tracker; stand in it and use «Обновить комнату из живого стейта»"
+	reason := MapRecordingPlaceholderUnconfirmedReason
 	if !pos.Valid || pos.Confidence == mapper.Red {
 		reason = "position lost"
 	}
