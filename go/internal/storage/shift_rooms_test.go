@@ -674,3 +674,59 @@ func TestShiftRoomsStretchesAnExactCorridorAgainFromBothEnds(t *testing.T) {
 		t.Fatalf("stretch from Hazel west: moved %+v, err %v", plan.Moved, err)
 	}
 }
+
+// Gate (0,0) E→ Hall (0,1). Tower's exit N and Watch's exit N lead nowhere
+// on the map (dangling rows). A stretch that puts a corridor cell or the moved
+// room in front of such an exit would let the derivation wire a passage the
+// game does not have: refused, both cells named. A wall on the face holds.
+func TestShiftRoomsRefusesToWireAnExitThatLedNowhere(t *testing.T) {
+	fixture := func(t *testing.T, extra Room) (*Store, int64) {
+		store := newMapperTestStore(t)
+		id, err := store.CreateMapSet(MapSetInput{Name: "c", Rooms: []Room{
+			{Zone: "Z", X: 0, Y: 0, Hint: "Gate", EDirs: `["E"]`, Doors: `[]`, Ch: 4},
+			{Zone: "Z", X: 0, Y: 1, Hint: "Hall", EDirs: `["W"]`, Doors: `[]`, Ch: 8},
+			extra,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store, id
+	}
+	shiftHall := ShiftRoomsInput{Zone: "Z", Rooms: []ZoneCoord{{X: 0, Y: 1}}, Dir: "E", Distance: 2}
+	for _, tc := range []struct {
+		name  string
+		extra Room
+		cells []ZoneCoord
+	}{
+		{"a corridor cell before an exit", Room{Zone: "Z", X: 1, Y: 2, Hint: "Tower", EDirs: `["N"]`, Doors: `[]`, Ch: 1}, []ZoneCoord{{X: 0, Y: 2}, {X: 1, Y: 2}}},
+		{"the moved room before an exit", Room{Zone: "Z", X: 1, Y: 3, Hint: "Watch", EDirs: `["N"]`, Doors: `[]`, Ch: 1}, []ZoneCoord{{X: 0, Y: 3}, {X: 1, Y: 3}}},
+		{"a diagonal exit", Room{Zone: "Z", X: 1, Y: 4, Hint: "Spire", EDirs: `["NW"]`, Doors: `[]`}, []ZoneCoord{{X: 0, Y: 3}, {X: 1, Y: 4}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, id := fixture(t, tc.extra)
+			want := fullState(t, store, id)
+			_, _, err := shiftApply(store, id, shiftHall)
+			var ref *ShiftRefusal
+			if !errors.Is(err, ErrShiftNewPassage) || !errors.As(err, &ref) || !reflect.DeepEqual(ref.Cells, tc.cells) {
+				t.Fatalf("err = %v", err)
+			}
+			if got := fullState(t, store, id); !reflect.DeepEqual(got, want) {
+				t.Fatal("a refused shift wrote")
+			}
+		})
+	}
+	t.Run("a wall holds the face", func(t *testing.T) {
+		store, id := fixture(t, Room{Zone: "Z", X: 1, Y: 2, Hint: "Tower", EDirs: `["N"]`, Doors: `[]`, Ch: 1})
+		// A hand-drawn wall over Tower's face N (what «нет прохода» writes).
+		db := store.DB()
+		if err := db.Where("map_set_id=? AND from_x=1 AND from_y=2 AND dir='N'", id).Delete(&MapEdge{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&MapEdge{MapSetID: id, Kind: EdgeKindGrid, Source: EdgeSourceManual, FromZone: "Z", FromX: 1, FromY: 2, Dir: "N", EdgeAttrs: EdgeAttrs{Weight: 1}}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := shiftApply(store, id, shiftHall); err != nil {
+			t.Fatalf("shift past a walled exit: %v", err)
+		}
+	})
+}

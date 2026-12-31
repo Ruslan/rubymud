@@ -96,6 +96,7 @@ var (
 	ErrShiftNoPassage        = errors.New("no passage from the room in that direction")
 	ErrShiftLoop             = errors.New("the room is reachable from the far side of the passage")
 	ErrShiftDisplayCollision = errors.New("a shifted room would be drawn over another room")
+	ErrShiftNewPassage       = errors.New("the shift would join rooms by a passage the map does not have")
 	ErrShiftStaleRevision    = errors.New("stale topology revision")
 )
 
@@ -443,6 +444,67 @@ func annotationsCarriedWith(all []RoomAnnotation, zone string, moving, room func
 	return out
 }
 
+// newPassages lists the cells the shift would join by a passage the map does
+// not have: a moved room landing in front of a staying room (or a corridor
+// cell landing in front of any room) where one of them has an exit that way —
+// an exit that led nowhere, a dangling row, which the re-derivation would turn
+// into a real passage (RoomsConnect, the derivation's own rule). The stretched
+// passages themselves (intended) are not counted, nor a face a hand-drawn wall
+// holds. Both cells of each new adjacency are listed, after the shift.
+func (p *shiftPlan) newPassages(d shiftData, roomAt map[EdgeCell]*Room, pipeSet map[EdgeCell]bool,
+	intended map[[2]EdgeCell]bool, shift func(EdgeCell) EdgeCell) []EdgeCell {
+	zone := p.zone
+	type occ struct {
+		ch     int
+		edirs  []string
+		before EdgeCell // where its rows are now (walls move with a room)
+		member bool     // of the moved set (its neighbours in the set are as before)
+	}
+	final := map[EdgeCell]occ{}
+	for c, r := range roomAt {
+		if !p.inSet[c] {
+			final[c] = occ{ch: r.Ch, edirs: DecodeJSONStrArray(r.EDirs), before: c}
+		}
+	}
+	var fresh []EdgeCell
+	for _, c := range p.moved {
+		r := roomAt[c]
+		n := shift(c)
+		final[n] = occ{ch: r.Ch, edirs: DecodeJSONStrArray(r.EDirs), before: c, member: true}
+		fresh = append(fresh, n)
+	}
+	for c := range pipeSet {
+		ch, _, _ := pipeAxisCh(p.public.Dir)
+		final[c] = occ{ch: ch, before: c}
+		fresh = append(fresh, c)
+	}
+	walled := map[[2]any]bool{}
+	for _, e := range d.edges {
+		if e.Kind == EdgeKindGrid && !e.Passable && (e.Source == EdgeSourceManual || e.Source == EdgeSourceReconciled) {
+			walled[[2]any{e.From(), e.Dir}] = true
+		}
+	}
+	var out []EdgeCell
+	for _, a := range fresh {
+		oa := final[a]
+		for dir, dd := range dirDelta {
+			b := EdgeCell{zone, a.X + dd.dx, a.Y + dd.dy, a.L + dd.dl}
+			ob, ok := final[b]
+			if !ok || (oa.member && ob.member) || intended[[2]EdgeCell{a, b}] {
+				continue // nothing there, two of the set (as before), or the stretched passage
+			}
+			if walled[[2]any{oa.before, dir}] || walled[[2]any{ob.before, oppositeDir[dir]}] {
+				continue
+			}
+			if RoomsConnect(oa.ch, oa.edirs, ob.ch, ob.edirs, dir) {
+				out = append(out, a, b)
+			}
+		}
+	}
+	sortCells(out)
+	return uniqueCells(out)
+}
+
 // copyDeathTrapMarks keeps every step guarded that led into a death-trap mark
 // on an EMPTY cell (DT or a safety condition). Such a mark stays or goes by
 // the zone-move rule (annotationsCarriedWith), so after the shift a moved
@@ -709,6 +771,20 @@ func planShift(d shiftData, in ShiftRoomsInput) (shiftPlan, error) {
 	}
 	if len(tooLong) > 0 {
 		return p, refusal(ErrShiftPipeRun, in.Dir, tooLong...)
+	}
+	intended := map[[2]EdgeCell]bool{}
+	for _, pr := range pairs {
+		c := pr.stay
+		for i := 0; i < in.Distance; i++ {
+			next := c.step(in.Dir)
+			intended[[2]EdgeCell{c, next}], intended[[2]EdgeCell{next, c}] = true, true
+			c = next
+		}
+		m := shift(pr.moved)
+		intended[[2]EdgeCell{c, m}], intended[[2]EdgeCell{m, c}] = true, true
+	}
+	if joined := p.newPassages(d, roomAt, pipeSet, intended, shift); len(joined) > 0 {
+		return p, refusal(ErrShiftNewPassage, "", joined...)
 	}
 
 	// Overlays: what moves, and what would land on a cell that gets a room.

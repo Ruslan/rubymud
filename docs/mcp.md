@@ -858,8 +858,10 @@ nothing written): an empty or oversized set, a missing room, a bad direction or
 passage that would break or be squeezed; a stretched passage taken by a
 traversal phrase (a phrase never folds a corridor into one hop); a corridor
 longer than 32 cells (the tracker's skip); a note, inhabitant or layout that
-does not move landing on a moved room or a corridor cell; a shifted room drawn
-over another room; coordinates beyond ±1000000; a stale `expected_revision`.
+does not move landing on a moved room or a corridor cell; an exit that led
+nowhere reaching a moved room or a corridor cell (the shift would wire a
+passage the game does not have; a hand-drawn wall on that face holds); a
+shifted room drawn over another room; coordinates beyond ±1000000; a stale `expected_revision`.
 A topology write: a frozen set forks (`forked_to`), and one `mud_map_undo`
 takes the whole shift back. Output lists at most 20 cells per list.
 

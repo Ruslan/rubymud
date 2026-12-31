@@ -242,6 +242,7 @@ const (
 	MapperShiftNoPassage               Key = "mapper.shift.no_passage"
 	MapperShiftLoop                    Key = "mapper.shift.loop"
 	MapperShiftDisplayCollision        Key = "mapper.shift.display_collision"
+	MapperShiftNewPassage              Key = "mapper.shift.new_passage"
 	MapperShiftStaleRevision           Key = "mapper.shift.stale_revision"
 
 	WebAuthDesktopLocalOnly Key = "web_auth.desktop_local_only"
@@ -492,6 +493,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperShiftNoPassage:               "there is no passage {dir} from {cells} to a neighbouring room",
 		MapperShiftLoop:                    "the rooms beyond the passage {cells} lead back to this room another way, so there is no far side to push away — select the rooms to shift by hand",
 		MapperShiftDisplayCollision:        "a shifted room would be drawn over another room ({cells})",
+		MapperShiftNewPassage:              "the shift would join rooms the map does not join: an exit that led nowhere would reach a room or a corridor cell at {cells} — choose another distance or other rooms",
 		MapperShiftStaleRevision:           "the map changed since the preview — check it and apply again",
 		WebAuthDesktopLocalOnly:            "Web Access is not available here: the desktop app is local-only. Use the mudhost server build for network access.",
 		DesktopWindowSettings:              "RubyMUD Settings",
@@ -738,6 +740,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperShiftNoPassage:               "из {cells} нет прохода {dir} в соседнюю комнату",
 		MapperShiftLoop:                    "комнаты за проходом {cells} другим путём ведут обратно к этой комнате, поэтому дальней стороны нет — выберите сдвигаемые комнаты вручную",
 		MapperShiftDisplayCollision:        "сдвинутая комната легла бы на другую комнату на экране ({cells})",
+		MapperShiftNewPassage:              "сдвиг соединил бы комнаты, которых карта не соединяет: выход в никуда упёрся бы в комнату или клетку коридора в {cells} — выберите другое расстояние или другие комнаты",
 		MapperShiftStaleRevision:           "карта изменилась после предпросмотра — проверьте её и примените ещё раз",
 		WebAuthDesktopLocalOnly:            "Веб-доступ здесь недоступен: настольное приложение работает только локально. Для доступа по сети используйте серверную сборку mudhost.",
 		DesktopWindowSettings:              "Настройки RubyMUD",

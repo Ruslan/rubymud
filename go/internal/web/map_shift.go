@@ -97,6 +97,8 @@ func shiftRoomsRefusal(err error) (status int, key appi18n.Key, args map[string]
 		return http.StatusConflict, appi18n.MapperShiftNoPassage, passage(), true
 	case errors.Is(err, storage.ErrShiftLoop):
 		return http.StatusConflict, appi18n.MapperShiftLoop, cells, true
+	case errors.Is(err, storage.ErrShiftNewPassage):
+		return http.StatusConflict, appi18n.MapperShiftNewPassage, cells, true
 	case errors.Is(err, storage.ErrShiftDisplayCollision):
 		return http.StatusConflict, appi18n.MapperShiftDisplayCollision, cells, true
 	case errors.Is(err, storage.ErrShiftStaleRevision):
