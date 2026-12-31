@@ -121,6 +121,11 @@ const (
 	MapperPortalNotFound               Key = "mapper.portal.not_found"
 	MapperNothingToUndo                Key = "mapper.undo.nothing"
 	MapperUndoTargetMissing            Key = "mapper.undo.target_missing"
+	MapperUndoLabelAddRoom             Key = "mapper.undo.label.add_room"
+	MapperUndoLabelAddRoomPassage      Key = "mapper.undo.label.add_room_passage"
+	MapperUndoLabelStretch             Key = "mapper.undo.label.stretch"
+	MapperUndoLabelShift               Key = "mapper.undo.label.shift"
+	MapperUndoLabelMoveRooms           Key = "mapper.undo.label.move_rooms"
 	MapperUndoRestoreFailed            Key = "mapper.undo.restore_failed"
 	MapperImportRequestTooLarge        Key = "mapper.import.request_too_large"
 	MapperImportInvalidMultipart       Key = "mapper.import.invalid_multipart"
@@ -373,6 +378,11 @@ var catalogs = map[Locale]map[Key]string{
 		MapperPortalNotFound:               "source, target, or selected portal occurrence was not found",
 		MapperNothingToUndo:                "nothing to undo on this map set",
 		MapperUndoTargetMissing:            "target cell {coord} no longer exists",
+		MapperUndoLabelAddRoom:             "add room {dir}",
+		MapperUndoLabelAddRoomPassage:      "add room {dir} at the end of a {length}-cell passage",
+		MapperUndoLabelStretch:             "stretch passage {dir} by {k}",
+		MapperUndoLabelShift:               "shift {count} room(s) {dir} by {k}",
+		MapperUndoLabelMoveRooms:           "move rooms between zones",
 		MapperUndoRestoreFailed:            "the recorded before-state could not be restored",
 		MapperImportRequestTooLarge:        "archive request too large",
 		MapperImportInvalidMultipart:       "invalid multipart form",
@@ -621,6 +631,11 @@ var catalogs = map[Locale]map[Key]string{
 		MapperPortalNotFound:               "исходная клетка, цель или выбранный портал не найдены",
 		MapperNothingToUndo:                "Нечего отменять на этом наборе карт",
 		MapperUndoTargetMissing:            "целевая клетка {coord} больше не существует",
+		MapperUndoLabelAddRoom:             "добавление комнаты {dir}",
+		MapperUndoLabelAddRoomPassage:      "добавление комнаты {dir} в конце прохода длиной {length} кл.",
+		MapperUndoLabelStretch:             "удлинение прохода {dir} на {k} кл.",
+		MapperUndoLabelShift:               "сдвиг комнат ({count}) {dir} на {k} кл.",
+		MapperUndoLabelMoveRooms:           "перенос комнат между зонами",
 		MapperUndoRestoreFailed:            "не удалось восстановить записанное предыдущее состояние",
 		MapperImportRequestTooLarge:        "запрос с архивом слишком большой",
 		MapperImportInvalidMultipart:       "неверный multipart-запрос",

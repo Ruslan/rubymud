@@ -281,3 +281,37 @@ func TestShiftRoomsRefusesToDropADeathTrapGuard(t *testing.T) {
 		t.Fatalf("rooms after the refusal = %+v", rooms)
 	}
 }
+
+// The undo report names a stretch, a shift and an added room in the UI's
+// language.
+func TestUndoLabelsOfTheNewOperationsAreLocalized(t *testing.T) {
+	s, _, ts, sid, _ := addRoomServer(t)
+	if err := s.store.SetSetting("language", "ru"); err != nil {
+		t.Fatal(err)
+	}
+	s.setMapperLanguage(s.appLanguage())
+	undo := func() string {
+		t.Helper()
+		got := postJSON(t, ts, s.apiToken, sid, "map-undo", `{}`)
+		label, _ := got["label"].(string)
+		return label
+	}
+	if got := postShift(t, ts, s.apiToken, sid, `{"zone":"Z","from":{"x":0,"y":0,"l":0},"dir":"S","k":2}`); got.status != http.StatusOK {
+		t.Fatalf("stretch = %+v", got)
+	}
+	if label := undo(); label != "удлинение прохода S на 2 кл." {
+		t.Fatalf("stretch undo label = %q", label)
+	}
+	if got := postShift(t, ts, s.apiToken, sid, `{"zone":"Z","rooms":[{"x":1,"y":0,"l":0},{"x":2,"y":0,"l":0}],"dir":"S","k":1}`); got.status != http.StatusOK {
+		t.Fatalf("shift = %+v", got)
+	}
+	if label := undo(); label != "сдвиг комнат (2) S на 1 кл." {
+		t.Fatalf("shift undo label = %q", label)
+	}
+	if got := postAddRoom(t, ts, s.apiToken, sid, `{"zone":"Z","x":0,"y":0,"l":0,"dir":"E","length":3}`); got.status != http.StatusOK {
+		t.Fatalf("add room = %+v", got)
+	}
+	if label := undo(); label != "добавление комнаты E в конце прохода длиной 3 кл." {
+		t.Fatalf("add room undo label = %q", label)
+	}
+}

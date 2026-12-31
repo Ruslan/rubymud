@@ -1966,8 +1966,12 @@ func (s *Server) mapUndo(w http.ResponseWriter, r *http.Request) {
 	if res.Applied {
 		s.manager.RefreshSharedAfterUndo(res.SetID, id, entry)
 	}
+	label := entry.Label
+	if entry.LabelKey != "" {
+		label = renderMapperWireText(locale, entry.LabelKey, entry.LabelArgs)
+	}
 	out := map[string]any{"applied": res.Applied, "nothing_to_undo": false,
-		"label": entry.Label, "set_id": res.SetID}
+		"label": label, "set_id": res.SetID}
 	if zone, x, y, l, ok := entry.PrimaryCell(); ok {
 		out["zone"], out["x"], out["y"], out["l"] = zone, x, y, l
 		if !res.Applied {

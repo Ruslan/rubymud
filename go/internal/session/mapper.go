@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"runtime/debug"
+	"strings"
 
 	appi18n "rubymud/go/internal/i18n"
 	"rubymud/go/internal/mapper"
@@ -1654,8 +1655,11 @@ func (s *Session) applyTopologyToSet(setID int64, op storage.TopologyOp, res Top
 		// Journal the BEFORE-STATE snapshot, keyed to the (editable) set — NOT the
 		// session. Restoring this literal prior state is a true inverse regardless of
 		// the patch's idempotency.
+		labelKey, labelArgs := undoLabelKey(op)
 		s.store.WriteJournal().Push(setID, storage.UndoEntry{
 			Label:            op.UndoLabel(),
+			LabelKey:         labelKey,
+			LabelArgs:        labelArgs,
 			Before:           before,
 			ExpectedRevision: before.Revision + 1,
 		})
@@ -1858,4 +1862,26 @@ func (s *Session) installIndexOverlaysLocked(idx *mapper.Index) {
 	}
 	set := idx.PassageCommands()
 	s.passageCommands.Store(&set)
+}
+
+// undoLabelKey is op's undo label as a localizable message for the ops that
+// have one (the empty key: only the English UndoLabel).
+func undoLabelKey(op storage.TopologyOp) (string, map[string]any) {
+	switch {
+	case op.Kind == storage.TopoAddRoom && op.AddRoom != nil:
+		dir := strings.ToUpper(op.AddRoom.Dir)
+		if op.AddRoom.Length > 1 {
+			return string(appi18n.MapperUndoLabelAddRoomPassage), map[string]any{"dir": dir, "length": op.AddRoom.Length}
+		}
+		return string(appi18n.MapperUndoLabelAddRoom), map[string]any{"dir": dir}
+	case op.Kind == storage.TopoShiftRooms && op.Shift != nil:
+		dir := strings.ToUpper(op.Shift.Dir)
+		if op.Shift.From != nil {
+			return string(appi18n.MapperUndoLabelStretch), map[string]any{"dir": dir, "k": op.Shift.Distance}
+		}
+		return string(appi18n.MapperUndoLabelShift), map[string]any{"dir": dir, "k": op.Shift.Distance, "count": len(op.Shift.Rooms)}
+	case op.Kind == storage.TopoMoveRooms:
+		return string(appi18n.MapperUndoLabelMoveRooms), nil
+	}
+	return "", nil
 }

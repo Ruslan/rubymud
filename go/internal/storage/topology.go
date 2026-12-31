@@ -504,7 +504,12 @@ type TopologyBefore struct {
 // reports NoOp to callers for diagnostics, but the session write journal does not
 // record it because there is no mutation to undo.
 type UndoEntry struct {
-	Label            string
+	Label string
+	// LabelKey and LabelArgs, when set, are Label as a localizable message
+	// (an i18n key; the UI renders it in its language). Label stays the
+	// English text for MCP and logs.
+	LabelKey         string
+	LabelArgs        map[string]any
 	Before           TopologyBefore
 	ExpectedRevision int64
 }
