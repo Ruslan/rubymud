@@ -14,6 +14,8 @@ import type { SlimRoom } from "./types";
 export const SHIFT_MAX_K = 30;
 export const SHIFT_DIRS = ["N", "S", "E", "W"] as const;
 export const SHIFT_STALE_REVISION_CODE = "mapper.shift.stale_revision";
+// The session's active map set is no longer the one the preview was made on.
+export const SHIFT_MAP_SET_CHANGED_CODE = "mapper.knowledge.map_set_changed";
 // How long the dialog waits after the last keystroke before asking again.
 const PREVIEW_DELAY_MS = 150;
 let shiftFieldSeq = 0;
@@ -406,10 +408,11 @@ export class ShiftDialog {
       });
       if (!res.ok) {
         const reason = (await res.text()).trim() || `HTTP ${res.status}`;
-        const stale = res.headers.get("X-RubyMUD-Reason-Code") === SHIFT_STALE_REVISION_CODE;
-        // The map moved on: preview again, so a second Apply is fenced on what
-        // the player sees now.
-        this.serverError = stale ? i18n.t("shiftStale") : i18n.t("shiftFailed", { reason });
+        const code = res.headers.get("X-RubyMUD-Reason-Code");
+        const stale = code === SHIFT_STALE_REVISION_CODE || code === SHIFT_MAP_SET_CHANGED_CODE;
+        // The map (or the whole set) moved on: preview again, so a second
+        // Apply is fenced on what the player sees now. The reason stays.
+        this.serverError = code === SHIFT_STALE_REVISION_CODE ? i18n.t("shiftStale") : i18n.t("shiftFailed", { reason });
         this.busy = false;
         await this.preview();
         if (!stale) this.submitButton.disabled = true;

@@ -310,3 +310,25 @@ func TestShiftRoomsDoesNotReplayARacingMarkOntoTheRoomThatMovedIn(t *testing.T) 
 		}
 	}
 }
+
+// A position on an empty cell does not move with the rooms; when the shift
+// puts a corridor cell or a moved room there, the rebuilt index would keep it
+// (the cell now holds a room) and silently name that room: it is lost (red).
+func TestShiftRoomsLosesAPositionOnAnEmptyCellItFills(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		at   mapper.Coord
+	}{{"a corridor cell", mapper.Coord{Zone: "Z", X: 0, Y: 3}}, {"the moved room", mapper.Coord{Zone: "Z", X: 0, Y: 4}}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := storedMapSession(t, shiftRooms())
+			if ok, exact := s.AnchorMapPosition(tc.at); !ok || exact {
+				t.Fatalf("anchor on the empty cell ok=%v exact=%v", ok, exact)
+			}
+			shiftEast(t, s, []storage.ZoneCoord{{X: 0, Y: 2}}, 2)
+			pos, _ := trackerState(s)
+			if pos.Valid || pos.Confidence != mapper.Red {
+				t.Fatalf("position after the shift = %+v, want lost", pos)
+			}
+		})
+	}
+}

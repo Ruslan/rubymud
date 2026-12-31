@@ -115,13 +115,27 @@ func (s *Session) RefreshTopologyAfterShift(mapSetID int64, plan storage.ShiftRo
 func (s *Session) reloadPreservingPositionAfterShift(sh cellShift) {
 	idx := s.buildActiveIndex()
 	carry := s.installIndexPreservingPositionWith(idx, func(idx *mapper.Index) *mapper.Index {
+		// A position on an EMPTY cell (anchored there, a candidate) does not
+		// move; if the shift puts a room or a corridor cell on it, it no
+		// longer describes where the player is.
+		var empty *mapper.Coord
 		if s.mapTracker != nil {
+			if pos := s.mapTracker.Position(); pos.Valid && !sh.moved(pos.Coord) {
+				if old := s.mapTracker.Index(); old != nil && old.Room(pos.Coord) == nil {
+					c := pos.Coord
+					empty = &c
+				}
+			}
 			s.mapTracker.ShiftCells(sh.moved, sh.dx, sh.dy)
 		}
 		if s.mapWalk != nil {
 			s.mapWalk.shiftCells(sh)
 		}
-		return s.rebuildIfMarksRacedLocked(idx)
+		idx = s.rebuildIfMarksRacedLocked(idx)
+		if empty != nil && idx != nil && idx.Room(*empty) != nil {
+			s.mapTracker.Invalidate("the map was shifted onto the empty cell you stood on — use \"I'm here\" to re-anchor")
+		}
+		return idx
 	})
 	s.publishMapWalkCarry(carry)
 	s.BroadcastMapPosition()

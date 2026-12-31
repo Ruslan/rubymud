@@ -192,6 +192,25 @@ describe("shift dialog", () => {
     expect(d.shifted).toHaveBeenCalledTimes(1);
   });
 
+  it("previews again on the set the session is on now when the map set changed", async () => {
+    const d = openDialog([
+      { json: { ...plan({ revision: 2 }), map_set_id: 5 } },
+      { status: 409, text: "the active map set is now 6, not 5", code: "mapper.knowledge.map_set_changed" },
+      { json: { ...plan({ revision: 1 }), map_set_id: 6 } },
+      { json: { ...plan({ revision: 2 }), shifted: true, set_id: 6 } },
+    ]);
+    await d.dialog.open();
+    d.submit.click();
+    await flush();
+    expect(d.calls[2]!.body.dry_run).toBe(true);
+    expect(d.summary.textContent).toBe("Not shifted: the active map set is now 6, not 5");
+    expect(d.submit.disabled).toBe(false);
+    d.submit.click();
+    await flush();
+    expect(d.calls[3]!.body).toMatchObject({ expected_revision: 1, map_set_id: 6 });
+    expect(d.shifted).toHaveBeenCalledTimes(1);
+  });
+
   it("closes on Escape, keeps Tab inside and reports a failed dry run", async () => {
     const d = openDialog([{ status: 409, text: "session not connected — no live tracker" }]);
     await d.dialog.open();

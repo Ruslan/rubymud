@@ -795,7 +795,7 @@ export class MapRenderer {
     if (this.rooms.length === 0) {
       // Nothing to draw for rooms — but the player marker still must paint.
       this.paintAddRoomPreview(S, half, AL);
-    this.paintShiftPreview(S, half, AL);
+      this.paintShiftPreview(S, half, AL);
       this.paintKnowledge(S, half, AL, byLogical);
       this.paintFocus(S, half, AL, byLogical);
       this.paintScannedFrontier(S, half, AL);
