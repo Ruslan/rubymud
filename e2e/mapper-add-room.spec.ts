@@ -133,7 +133,7 @@ test("adds a room at the end of a long passage, draws it in every tab and takes 
   const length = dialog.getByLabel("Passage length, cells");
   await length.fill("3");
   const preview = dialog.locator(".map-add-room__preview");
-  await expect(preview).toHaveText("The room will be placed at (0,-3,0); a corridor of 2 cells between");
+  await expect(preview).toHaveText("The room will be placed at (0,-3,0); a corridor of 2 cells between; 'Loop Room 1' gets a W exit");
   await expect.poll(async () => (await mapProbe(page)).previews).toEqual(["0,-1,0:pipe", "0,-2,0:pipe", "0,-3,0:room"]);
   await saveShot(page, "add-room-preview.png");
   // Up can only be one cell long.

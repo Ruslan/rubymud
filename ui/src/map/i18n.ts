@@ -96,8 +96,8 @@ const en = {
   addRoomSubmit: 'Add', addRoomLoading: 'Loading the directions of this room format…', addRoomPreviewNear: 'The room will be placed at ({coords}), in the neighbouring cell',
   addRoomBlockedOccupied: 'Blocked: ({coords}) already holds a room', addRoomBlockedPipe: 'Blocked: this cell is a corridor — add rooms from a real room', addRoomBlockedDirection: 'Blocked: {dir} is not a movement of this room format',
   addRoomBlockedLength: 'Blocked: the length must be a whole number from 1 to {max}', addRoomBlockedLong: 'Blocked: only a north, south, east or west passage can be longer than one cell', addRoomBlockedLongCommand: 'Blocked: a traversal command needs a passage of one cell',
-  addRoomDoneNear: 'Room added at ({coords}); Undo is in the cell menu', addRoomFailed: 'Room was not added: {reason}', addRoomNoSession: 'No session — cannot add a room', addRoomUnavailable: 'Cannot add a room here: {reason}',
-  tipPlaceholder: 'Placeholder — not confirmed yet. Stand in it (or use “I\'m here”) and use OBS or “Update room from live data” to fill it from the game.',
+  addRoomDoneNear: 'Room added at ({coords}); Undo is in the cell menu', addRoomPreviewBelow: 'on the floor below (level {level})', addRoomPreviewAbove: 'on the floor above (level {level})', addRoomPreviewExit: "'{room}' gets a {dir} exit", addRoomFailed: 'Room was not added: {reason}', addRoomNoSession: 'No session — cannot add a room', addRoomUnavailable: 'Cannot add a room here: {reason}',
+  tipPlaceholder: 'Placeholder — not confirmed yet. Walk into it with OBS on, or stand in it (or use “I\'m here”) and use “Update room from live data” to fill it from the game.',
   tipHazard: '⚠ Hazard: {hazard}', tipStrategy: 'Strategy: {strategy}', tipNote: '📝 note', tipBattleLog: '⚔ battle log', tipBookmark: '★ {name}', tipEmptyCell: 'No room · ({x},{y},{l})',
 } as const;
 
@@ -165,8 +165,8 @@ const ru = {
   addRoomSubmit: 'Добавить', addRoomLoading: 'Загружаю направления этого формата комнат…', addRoomPreviewNear: 'Комната встанет в ({coords}), в соседней клетке',
   addRoomBlockedOccupied: 'Нельзя: в ({coords}) уже есть комната', addRoomBlockedPipe: 'Нельзя: это клетка коридора — добавляйте комнату от настоящей комнаты', addRoomBlockedDirection: 'Нельзя: {dir} — не шаг в этом формате комнат',
   addRoomBlockedLength: 'Нельзя: длина — целое число от 1 до {max}', addRoomBlockedLong: 'Нельзя: длиннее одной клетки может быть только проход на север, юг, восток или запад', addRoomBlockedLongCommand: 'Нельзя: команда перехода возможна только для прохода в одну клетку',
-  addRoomDoneNear: 'Комната добавлена в ({coords}); отменить можно в меню клетки', addRoomFailed: 'Комната не добавлена: {reason}', addRoomNoSession: 'Нет сессии — нельзя добавить комнату', addRoomUnavailable: 'Здесь нельзя добавить комнату: {reason}',
-  tipPlaceholder: 'Заготовка — ещё не подтверждена. Встаньте в неё (или «Я здесь») и включите НАБЛ или нажмите «Обновить комнату из живого стейта», чтобы заполнить её из игры.',
+  addRoomDoneNear: 'Комната добавлена в ({coords}); отменить можно в меню клетки', addRoomPreviewBelow: 'на этаже ниже (уровень {level})', addRoomPreviewAbove: 'на этаже выше (уровень {level})', addRoomPreviewExit: 'у комнаты «{room}» появится выход {dir}', addRoomFailed: 'Комната не добавлена: {reason}', addRoomNoSession: 'Нет сессии — нельзя добавить комнату', addRoomUnavailable: 'Здесь нельзя добавить комнату: {reason}',
+  tipPlaceholder: 'Заготовка — ещё не подтверждена. Чтобы заполнить её из игры, войдите в неё с включённым НАБЛ или встаньте в неё (или «Я здесь») и нажмите «Обновить комнату из живого стейта».',
   tipHazard: '⚠ Опасность: {hazard}', tipStrategy: 'Стратегия: {strategy}', tipNote: '📝 заметка', tipBattleLog: '⚔ журнал боёв', tipBookmark: '★ {name}', tipEmptyCell: 'Без комнаты · ({x},{y},{l})',
 } as const satisfies Catalog;
 

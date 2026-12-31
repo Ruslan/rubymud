@@ -793,6 +793,7 @@ func (s *Session) observeIncomingLine(plainText, raw string) {
 		if changed {
 			toBroadcast = append(toBroadcast, s.roomPositionMsgLocked())
 		}
+		autorecordJob = s.dropPlaceholderAutorecordLocked(autorecordJob, pos)
 		if !conflicted && (s.mapRecordingMode == MapRecordingArmed || s.mapRecordingMode == MapRecordingRecording) && (!pos.Valid || pos.Confidence == mapper.Red) {
 			s.stopMapRecordingLocked("position lost")
 		}

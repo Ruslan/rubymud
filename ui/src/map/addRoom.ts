@@ -84,6 +84,33 @@ export function addRoomPreviewText(line: AddRoomLine, i18n: MapperI18n): string 
     : i18n.plural("addRoomPreviewCorridor", line.pipes.length, { coords });
 }
 
+const CH_BIT: Readonly<Record<string, number>> = { N: 0, S: 1, E: 2, W: 3, U: 4, D: 5, NE: 6, NW: 7, SE: 8, SW: 9 };
+
+// Whether the write adds dir to the source room's exits (storage: a room with
+// explicit exits that lacks it gets it; with a traversal command the exit is a
+// hidden one and the room's text is left alone). Mirrors RoomHasExplicitExits
+// and RoomExitsInDir.
+export function sourceGainsExit(source: SlimRoom, dir: string, command: string): boolean {
+  if (command.trim() !== "") return false;
+  if (source.ch === 0 && source.e.length === 0) return false;
+  if (source.ch !== 0) {
+    const bit = CH_BIT[dir];
+    return bit === undefined || (source.ch & (1 << bit)) === 0;
+  }
+  return !source.e.includes(dir);
+}
+
+// What the preview line adds after where the room goes: the floor it lands on
+// when that is not the one shown (U/D draw nothing on this floor), and the exit
+// the source room gains (it changes the room's exits line and identity).
+export function addRoomPreviewNotes(source: SlimRoom, line: AddRoomLine, dir: string, command: string, i18n: MapperI18n): string[] {
+  const notes: string[] = [];
+  if (line.target.l < source.l) notes.push(i18n.t("addRoomPreviewBelow", { level: line.target.l }));
+  if (line.target.l > source.l) notes.push(i18n.t("addRoomPreviewAbove", { level: line.target.l }));
+  if (sourceGainsExit(source, dir, command)) notes.push(i18n.t("addRoomPreviewExit", { room: source.h || i18n.t("unnamed"), dir }));
+  return notes;
+}
+
 export function addRoomDoneText(line: AddRoomLine, i18n: MapperI18n): string {
   const coords = coordsText(line.target);
   return line.pipes.length === 0
@@ -126,6 +153,7 @@ export class AddRoomDialog {
   private readonly submitButton: HTMLButtonElement;
   private directions: string[] | null = null;
   private revision: number | null = null;
+  private mapSetID: number | null = null;
   private busy = false;
   private closed = false;
   private serverError = "";
@@ -270,10 +298,11 @@ export class AddRoomDialog {
         body: JSON.stringify({ zone: source.z, x: source.x, y: source.y, l: source.l, dry_run: true }),
       });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
-      const data = await res.json() as { directions?: string[]; revision?: number };
+      const data = await res.json() as { directions?: string[]; revision?: number; map_set_id?: number };
       if (this.closed) return;
       this.directions = Array.isArray(data.directions) ? data.directions : [];
       this.revision = typeof data.revision === "number" ? data.revision : null;
+      this.mapSetID = typeof data.map_set_id === "number" ? data.map_set_id : null;
       this.fillDirections();
       this.refresh(false);
     } catch (err) {
@@ -339,7 +368,8 @@ export class AddRoomDialog {
     } else if (check.blocked) {
       this.showResult(check.blocked, true);
     } else if (check.line) {
-      this.showResult(addRoomPreviewText(check.line, i18n), false);
+      const notes = addRoomPreviewNotes(this.opts.source, check.line, dir, this.commandInput.value, i18n);
+      this.showResult([addRoomPreviewText(check.line, i18n), ...notes].join("; "), false);
     }
     this.submitButton.disabled = this.busy || check.blocked !== null || !check.line;
   }
@@ -391,6 +421,8 @@ export class AddRoomDialog {
         dir: input.dir, length: input.length, hint: this.nameInput.value.trim(), command: input.command.trim(),
       };
       if (this.revision !== null) body.expected_revision = this.revision;
+      // The set the dialog was opened on: a revision alone does not tell sets apart.
+      if (this.mapSetID !== null) body.map_set_id = this.mapSetID;
       const res = await this.fetchImpl(`/api/sessions/${this.opts.sessionID}/map-room-add`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -417,14 +449,14 @@ export class AddRoomDialog {
     }
   }
 
-  close(): void {
+  close(returnFocus = true): void {
     if (this.closed) return;
     this.closed = true;
     this.opts.onPreview(null, "", false);
     try { this.dialog.close(); } catch { /* already closed */ }
     this.backdrop.remove();
     this.opts.onClose();
-    if (this.opener && this.opener.isConnected) this.opener.focus();
+    if (returnFocus && this.opener && this.opener.isConnected) this.opener.focus();
   }
 
   isOpen(): boolean {

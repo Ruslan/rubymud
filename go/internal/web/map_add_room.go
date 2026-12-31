@@ -24,7 +24,11 @@ type addRoomRequest struct {
 	Hint             string `json:"hint"`
 	Command          string `json:"command"`
 	ExpectedRevision *int64 `json:"expected_revision"`
-	DryRun           bool   `json:"dry_run"`
+	// MapSetID, when given, is the set the dialog was opened on: the write is
+	// refused (409 mapper.knowledge.map_set_changed) when the session's active
+	// set is another one — a revision alone does not tell two sets apart.
+	MapSetID *int64 `json:"map_set_id"`
+	DryRun   bool   `json:"dry_run"`
 }
 
 func (b addRoomRequest) input() storage.AddRoomInput {
@@ -105,7 +109,7 @@ func checkAddRoomRequest(moves *mapper.MoveTable, in storage.AddRoomInput) (stor
 // behind the cell menu's «Добавить комнату…» dialog.
 //
 // Body: {zone,x,y,l, dir, length (default 1), hint, command, expected_revision,
-// dry_run}. dry_run answers {directions, revision, map_set_id, max_length} and
+// map_set_id, dry_run}. dry_run answers {directions, revision, map_set_id, max_length} and
 // writes nothing: the dialog offers only the directions of the session's room
 // format and sends the revision back as expected_revision, so a map that
 // changed meanwhile is refused (409 mapper.add_room.stale_revision) instead of
@@ -141,6 +145,16 @@ func (s *Server) mapAddRoom(w http.ResponseWriter, r *http.Request) {
 			"max_length": storage.AddRoomMaxLength,
 		})
 		return
+	}
+	if body.MapSetID != nil {
+		opts, err := sess.AddRoomOptions()
+		if err != nil {
+			s.writeAddRoomError(w, locale, err, "")
+			return
+		}
+		if refuseOtherSet(w, locale, body.MapSetID, opts.MapSetID) {
+			return
+		}
 	}
 	in, movement, err := checkAddRoomRequest(sess.Moves(), body.input())
 	if movement != nil {
@@ -245,7 +259,7 @@ func addRoomResultText(in storage.AddRoomInput, out session.AddRoomOutcome) stri
 	case out.Result.SourceExitAdded:
 		sb.WriteString(fmt.Sprintf("Exit %s was added to the source room's exits (as mud_room_link does).\n", in.Dir))
 	}
-	sb.WriteString("The new room has the way back and no description: it is a placeholder until the player stands there and OBS or «Обновить комнату из живого стейта» fills it from the live room.\n")
+	sb.WriteString("The new room has the way back and no description: it is a placeholder until a step into it with OBS on fills it from the live room, or the player stands in it (mud_anchor_here) and uses «Обновить комнату из живого стейта».\n")
 	writeTopologyResultText(&sb, out.Write)
 	sb.WriteString("Undo: mud_map_undo takes back the room, the corridor and the exit in one step.\n")
 	return sb.String()

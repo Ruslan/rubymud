@@ -158,6 +158,10 @@ type mapAutorecordJob struct {
 	Target           mapper.Coord
 	Event            mapper.RoomEvent
 	BatchID          string
+	// Placeholder: Target is a placeholder. The write waits for the tracker to
+	// confirm the landing (dropPlaceholderAutorecordLocked) — this block may belong
+	// to another room (a flee, a refused step, a trigger).
+	Placeholder bool
 }
 
 type MapRecordingConflictSnapshot struct {
@@ -821,7 +825,8 @@ func (s *Session) observeMapRecordingRoomLockedForAutorecord(ev mapper.RoomEvent
 	expected := s.mapTracker.Index().Room(move.Expected)
 	// A placeholder («Добавить комнату…») is a cell waiting for this very block:
 	// it is filled like an unknown target (the autorecord write fills it in
-	// place) instead of being judged by text it never had.
+	// place) instead of being judged by text it never had — but only once the
+	// tracker confirms the landing (dropPlaceholderAutorecordLocked).
 	if expected != nil && !expected.Placeholder {
 		observedFingerprint := mapimport.Fingerprint(ev.Hint, ev.Desc, ev.Exits)
 		_, _, mutableVariant := expected.MutableExitVariant(ev)
@@ -863,6 +868,7 @@ func (s *Session) observeMapRecordingRoomLockedForAutorecord(ev mapper.RoomEvent
 		Target:           move.Expected,
 		Event:            event,
 		BatchID:          fmt.Sprintf("session-%d-epoch-%d-move-%d", s.sessionID, s.mapRecordingEpoch, move.Sequence),
+		Placeholder:      expected != nil && expected.Placeholder,
 	}
 	s.mapRecordingWrites++
 	s.reserveMapAutorecordBoundaryLocked(job.Epoch, job.Move.Sequence)
@@ -1064,4 +1070,27 @@ func boundedMapText(v string, max int) string {
 		return string(r[:max])
 	}
 	return v
+}
+
+// dropPlaceholderAutorecordLocked runs after the tracker reconciled the block
+// a placeholder job was made from. The job stands only when the tracker
+// confirmed the step onto that very placeholder (🟢, the block describing the
+// cell); otherwise the block may be another room's — a flee, a step refused by
+// a line the tracker does not know, a trigger — and writing it into the
+// placeholder would record a room where it is not. OBS stops with the reason;
+// the player can stand in the placeholder and use «Обновить комнату». It
+// returns the job to start, or nil. Caller holds mapMu.
+func (s *Session) dropPlaceholderAutorecordLocked(job *mapAutorecordJob, pos mapper.Position) *mapAutorecordJob {
+	if job == nil || !job.Placeholder {
+		return job
+	}
+	if pos.Valid && pos.Confidence == mapper.Green && pos.EventDescribesCell && pos.Coord == job.Target {
+		return job
+	}
+	reason := "placeholder not confirmed by the tracker; stand in it and use «Обновить комнату из живого стейта»"
+	if !pos.Valid || pos.Confidence == mapper.Red {
+		reason = "position lost"
+	}
+	s.failMapAutorecordLocked(job, reason)
+	return nil
 }

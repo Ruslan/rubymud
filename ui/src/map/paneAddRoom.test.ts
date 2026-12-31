@@ -34,7 +34,7 @@ const placeholder: SlimRoom = { ...porch, h: "", x: 3, e: ["N"], ph: true };
 type Internal = {
   mapSetID: number;
   currentZone: string;
-  renderer: MapRenderer & { onRoomClick?: (r: SlimRoom, x: number, y: number) => void };
+  renderer: MapRenderer & { onRoomClick?: (r: SlimRoom, x: number, y: number) => void; onLevelChange?: () => void };
   showTip(room: SlimRoom | null, x: number, y: number): void;
 };
 
@@ -51,6 +51,7 @@ describe("map pane «Add room…»", () => {
         return Promise.resolve(res({ created: true, set_id: 1, target: { zone: "Alpha", x: 3, y: 0, l: 0 }, pipes: [{}, {}], source_exit_added: true, hidden_exit: false }));
       }
       if (url.includes("zone=Alpha")) return Promise.resolve(res([porch, pipe]));
+      if (url.includes("zone=Beta")) return Promise.resolve(res([]));
       return Promise.resolve(res({ seen: false }));
     });
     pane = new MapPaneController({ sessionID: 7, getActiveMapSetID: () => null });
@@ -115,6 +116,40 @@ describe("map pane «Add room…»", () => {
     expect(paintRecord().previews).toEqual([]);
     expect(pane.root.querySelector(".map-pane__status-text")!.textContent)
       .toBe("Room added at (3,0,0) with a corridor of 2 cells; Undo is in the cell menu");
+  });
+
+  it("closes the dialog and its preview when the floor, the zone, the language or the map set changes", async () => {
+    const open = async () => {
+      click(porch);
+      pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__add-room")!.click();
+      await settle();
+      expect(pane.root.querySelector(".map-add-room")).not.toBeNull();
+      expect(paintRecord().previews.length).toBeGreaterThan(0);
+    };
+    const closed = () => {
+      expect(pane.root.querySelector(".map-add-room")).toBeNull();
+      expect(paintRecord().previews).toEqual([]);
+    };
+    const pane_ = internal() as unknown as Internal & {
+      loadMapSet(opts: { mapSetID?: number }): Promise<void>;
+      showZone(zone: string, opts: { resetView: boolean }): Promise<unknown>;
+    };
+    await open();
+    internal().renderer.onLevelChange?.();
+    closed();
+    await open();
+    const shown = pane_.showZone("Beta", { resetView: true });
+    closed();
+    await shown;
+    internal().currentZone = "Alpha";
+    internal().renderer.setZone("Alpha", [porch, pipe]);
+    await open();
+    pane.setLocale("ru");
+    closed();
+    pane.setLocale("en");
+    await open();
+    void pane_.loadMapSet({ mapSetID: 99 });
+    closed();
   });
 
   it("draws a placeholder dashed and says how to fill it in the tooltip", () => {

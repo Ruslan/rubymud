@@ -261,7 +261,7 @@ func (s *Server) mcpLookMap(sid int64) (string, bool) {
 			sb.WriteString("(pipe corridor)\n")
 		}
 		if room.Placeholder {
-			sb.WriteString("(placeholder added by hand — not confirmed by room text yet; OBS or «Обновить комнату из живого стейта» fills it when the player stands there)\n")
+			sb.WriteString("(placeholder added by hand — not confirmed by room text yet; walking into it with OBS on fills it, or stand in it (mud_anchor_here) and use «Обновить комнату из живого стейта»)\n")
 		}
 		sb.WriteString("Exits:\n")
 		writeExitLine(&sb, t, room)

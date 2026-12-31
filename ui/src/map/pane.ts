@@ -834,6 +834,7 @@ export class MapPaneController {
     this.renderer.onSelectionChange = (coords) => this.setSelection(coords);
     this.renderer.onLevelChange = () => {
       this.closeZoneDialog();
+      this.closeAddRoomDialog();
       this.closeSearchPopover(false);
       this.closeManagerPopover(false);
       this.clearZoneSelection();
@@ -890,6 +891,7 @@ export class MapPaneController {
     this.closeRouteCard(false);
     this.closeZoneDialog(false);
     this.closeReconciliationDialog(false);
+    this.closeAddRoomDialog();
     this.dismissStatus();
     // position_reason is localized server copy, but the current wire/UI model has
     // no reason_code/args with which to rebuild it. Drop only the cached display
@@ -954,7 +956,7 @@ export class MapPaneController {
     this.closeRouteCard(false);
     this.closeZoneDialog(false);
     this.closeReconciliationDialog(false);
-    this.addRoomDialog?.close();
+    this.closeAddRoomDialog();
     this.knowledgeDialog.dispose();
     if (this.annotationsTimer != null) window.clearTimeout(this.annotationsTimer);
     this.annotationsTimer = null;
@@ -974,7 +976,10 @@ export class MapPaneController {
   // Resolves true when this load is still the current one once it finishes, and
   // false when a newer load superseded it.
   async reload(opts: { preserveView?: boolean; applyPosition?: boolean } = {}): Promise<boolean> {
-    if (opts.preserveView !== true) this.closeZoneDialog();
+    if (opts.preserveView !== true) {
+      this.closeZoneDialog();
+      this.closeAddRoomDialog();
+    }
     const generation = this.nextLoadGeneration();
     const preserveView = opts.preserveView === true;
     const preferredZone = preserveView ? this.currentZone : undefined;
@@ -1067,6 +1072,7 @@ export class MapPaneController {
     this.closeBookmarksPopover(false);
     this.closeRouteCard(false);
     this.knowledgeDialog.closeForView();
+    this.closeAddRoomDialog();
     this.zoneKnowledge = new Map();
     this.renderer.clear();
     this.refreshNewExit();
@@ -1121,6 +1127,7 @@ export class MapPaneController {
       this.pendingFollowZone = null;
       this.zoneListSetID = null;
       this.closeZoneDialog();
+      this.closeAddRoomDialog();
       this.closeSearchPopover(false);
       this.closeManagerPopover(false);
       this.closeReconciliationDialog(false);
@@ -1247,6 +1254,7 @@ export class MapPaneController {
       if (signal?.aborted) return null;
       if (zone !== this.currentZone) {
         this.closeZoneDialog();
+        this.closeAddRoomDialog();
         this.closeSearchPopover(false);
         this.closeManagerPopover(false);
         this.knowledgeDialog.closeForView();
@@ -2769,6 +2777,13 @@ export class MapPaneController {
     this.armMenuDismissal(menu);
   }
 
+  // The dialog belongs to the zone, floor, map set and language it was opened
+  // in: any of them changing closes it (like the zone dialogs), without taking
+  // the focus back to a menu that is gone.
+  private closeAddRoomDialog(): void {
+    this.addRoomDialog?.close(false);
+  }
+
   // «Добавить комнату…»: the dialog (addRoom.ts) previews the cells on the
   // canvas; the write's rooms_changed broadcast redraws every open pane.
   private openAddRoomDialog(room: SlimRoom): void {
@@ -2776,7 +2791,7 @@ export class MapPaneController {
       this.setStatus(this.i18n.t('addRoomNoSession'));
       return;
     }
-    this.addRoomDialog?.close();
+    this.closeAddRoomDialog();
     const zone = room.z;
     const dialog = new AddRoomDialog({
       host: this.root,

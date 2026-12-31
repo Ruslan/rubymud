@@ -355,3 +355,41 @@ func TestPlaceholderIsFilledByRoomTextButARealRoomIsNot(t *testing.T) {
 		t.Fatalf("recorded placeholder=%+v", p)
 	}
 }
+
+// An imported seam whose command reads as the direction already is the
+// passage that way: the tracker predicts it before the grid, so a new grid
+// face there would be routed and never confirmed. Refused; a seam reading as
+// another direction (or no direction) does not block.
+func TestAddRoomRefusesADirectionAPassableSeamAlreadyTakes(t *testing.T) {
+	store := newMapperTestStore(t)
+	tag := 3
+	id, err := store.CreateMapSet(MapSetInput{Name: "seam", Rooms: []Room{
+		{Zone: "Z", X: 0, Y: 0, Hint: "Pebble Hall", Desc: "A hall of pebbles.", Exits: "N", EDirs: `["N"]`, Doors: `[]`, Ch: 1},
+		{Zone: "Other", X: 7, Y: 7, Tag: &tag, Hint: "Far Quay", Desc: "Ropes.", Exits: "", EDirs: `[]`, Doors: `[]`},
+	}, LegacySeams: []LegacySeamDraft{{From: EdgeCell{Zone: "Z"}, Entries: []string{"Other|на юг|3", "Other|lift|3"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A test reading of seam commands (the session passes mapper.SeamDir).
+	seamDir := func(cmd string) string {
+		if cmd == "на юг" {
+			return "S"
+		}
+		return ""
+	}
+	op := addRoomOp("Z", 0, 0, 0, "S", 3, "", "")
+	op.AddRoom.SeamDir = seamDir
+	_, _, err = store.ApplyTopologyOp(id, op)
+	var refusal *AddRoomRefusal
+	if !errors.Is(err, ErrAddRoomFaceTaken) || !errors.As(err, &refusal) || refusal.Dir != "S" || refusal.Cell != (EdgeCell{Zone: "Z"}) {
+		t.Fatalf("add S beside a southern seam err = %v, want ErrAddRoomFaceTaken on Z (0,0,0) S", err)
+	}
+	if rooms, _ := store.ListRooms(id); len(rooms) != 2 {
+		t.Fatalf("a refused add wrote rooms: %d", len(rooms))
+	}
+	op = addRoomOp("Z", 0, 0, 0, "W", 3, "", "")
+	op.AddRoom.SeamDir = seamDir
+	if _, found, err := store.ApplyTopologyOp(id, op); err != nil || !found {
+		t.Fatalf("add W (no seam that way) found=%v err=%v", found, err)
+	}
+}
