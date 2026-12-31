@@ -202,9 +202,20 @@ type ShiftBefore struct {
 	// EmptyAnnotationIDs are the marks on empty cells that went with the set;
 	// undo brings them back by id (the room cells cover the others).
 	EmptyAnnotationIDs []int64
-	// CopiedAnnotationIDs are the death-trap mark copies the write inserted;
-	// undo deletes them first.
-	CopiedAnnotationIDs []int64
+	// DTMarks are the death-trap fields the write set (copyDeathTrapMarks):
+	// undo puts each row's prior fields back, and deletes a row it inserted
+	// only when nothing else has been written on it since.
+	DTMarks []ShiftDTMark
+}
+
+// ShiftDTMark is one death-trap mark copy: the annotation row it set (by id),
+// whether the write inserted that row, and the row's death-trap fields before.
+type ShiftDTMark struct {
+	ID        int64
+	Inserted  bool
+	PrevDT    bool
+	PrevVar   *string
+	PrevValue *string
 }
 
 // NormalizeShiftRoomsShape validates what needs no database: zone, direction,
@@ -298,8 +309,53 @@ type shiftPlan struct {
 	annos     []RoomAnnotation
 	emptyAnno []int64
 	dtCopies  []RoomAnnotation // new rows, no id yet
+	dtUpgrade []dtUpgrade      // existing rows made at least as strong as the mark
 	inhabs    []RoomInhabitant
 	layouts   []RoomLayout
+}
+
+// dtUpgrade raises an existing annotation's death-trap fields (by id) to at
+// least a copied mark's strength; prev is what undo puts back.
+type dtUpgrade struct {
+	id        int64
+	dt        bool
+	safeVar   *string
+	safeValue *string
+	prev      ShiftDTMark
+}
+
+// dtStrength orders death-trap fields by how much they guard a step: none,
+// a conditional trap (safe while its condition holds), an unconditional one.
+func dtStrength(dt bool, safeVar *string) int {
+	switch {
+	case !dt:
+		return 0
+	case safeVar != nil:
+		return 1
+	default:
+		return 2
+	}
+}
+
+// strongerDT is the death-trap fields that guard at least as much as both:
+// the stronger of the two, and for two different conditions no condition.
+func strongerDT(dt bool, v, val *string, srcDT bool, sv, sval *string) (bool, *string, *string) {
+	a, b := dtStrength(dt, v), dtStrength(srcDT, sv)
+	switch {
+	case a > b:
+		return dt, v, val
+	case b > a:
+		return srcDT, sv, sval
+	case a == 1 && !sameDT(dt, v, val, srcDT, sv, sval):
+		return true, nil, nil
+	default:
+		return dt, v, val
+	}
+}
+
+func sameDT(dt bool, v, val *string, dt2 bool, v2, val2 *string) bool {
+	eq := func(a, b *string) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+	return dt == dt2 && eq(v, v2) && eq(val, val2)
 }
 
 func zc(c EdgeCell) ZoneCoord { return ZoneCoord{X: c.X, Y: c.Y, L: c.L} }
@@ -512,10 +568,12 @@ func (p *shiftPlan) newPassages(d shiftData, roomAt map[EdgeCell]*Room, pipeSet 
 // room's step can face the cell the mark left (the mark went). Each side gets
 // a copy: one at the cell the moved room's step now faces, one left behind for
 // the staying room. Steps are the ten directions (diagonals, up and down
-// included); pipes take no steps. A copy is skipped where the cell will hold a
-// room or a corridor cell (the step lands in it) or already carries a mark;
-// any other annotation there refuses the shift (the copy would change it).
-// It returns the refusal's cells.
+// included), and a pipe cell counts as the end of a step through its run. A
+// copy is skipped where the cell will hold a room or a corridor cell (the
+// step lands in it). Where an annotation already stands, its death-trap
+// fields are raised to at least the mark's strength (strongerDT) and the rest
+// of it is left alone; undo puts the prior fields back. A condition alone
+// guards nothing and is not copied. It refuses nothing (nil).
 func (p *shiftPlan) copyDeathTrapMarks(d shiftData, roomAt map[EdgeCell]*Room, staysAnno map[EdgeCell]bool,
 	finalRoom func(EdgeCell) bool, pipeSet map[EdgeCell]bool, shift func(EdgeCell) EdgeCell, inRange func(EdgeCell) bool) []EdgeCell {
 	zone := p.zone
@@ -530,58 +588,81 @@ func (p *shiftPlan) copyDeathTrapMarks(d shiftData, roomAt map[EdgeCell]*Room, s
 			final[c] = a
 		}
 	}
-	isMark := func(a RoomAnnotation) bool { return a.DT || a.DTSafeVar != nil }
+	// Whether a cell of the wanted side borders c: a room, whose step faces c,
+	// or a pipe cell, at whose end the step guard (Tracker.stepTargetsFrom)
+	// lands on c after walking the room's step through the pipe run. Every
+	// pipe counts — a copy for a pipe whose run does not end here is harmless.
 	stepper := func(c EdgeCell, wantMoved bool) bool {
 		for _, dd := range dirDelta {
 			from := EdgeCell{zone, c.X - dd.dx, c.Y - dd.dy, c.L - dd.dl}
-			if r := roomAt[from]; r != nil && !r.Pipe && p.inSet[from] == wantMoved {
+			if roomAt[from] != nil && p.inSet[from] == wantMoved {
 				return true
 			}
 		}
 		return false
 	}
-	var refused []EdgeCell
-	seen := map[EdgeCell]bool{}
+	// The cells that get a mark: an inserted copy, or an existing row upgraded.
+	type target struct {
+		insert  *RoomAnnotation
+		upgrade *dtUpgrade
+	}
+	targets := map[EdgeCell]*target{}
+	var order []EdgeCell
 	for _, a := range d.annotations {
 		c := EdgeCell{zone, a.X, a.Y, a.L}
-		if !isMark(a) || roomAt[c] != nil {
-			continue
+		if !a.DT || roomAt[c] != nil {
+			continue // a condition alone guards nothing; marks on rooms go with them
 		}
 		var at EdgeCell
 		if moving[a.ID] {
 			if !stepper(c, false) {
 				continue
 			}
-			at = c // the mark goes; the staying room's step keeps one here
+			at = c // the mark goes; the staying side's step keeps one here
 		} else {
 			if !stepper(c, true) {
 				continue
 			}
-			at = shift(c) // the mark stays; the moved room's step gets one
+			at = shift(c) // the mark stays; the moved side's step gets one
 		}
-		if seen[at] || !inRange(at) || finalRoom(at) || pipeSet[at] {
+		if !inRange(at) || finalRoom(at) || pipeSet[at] {
 			continue
 		}
-		if prev, ok := final[at]; ok {
-			if !isMark(prev) {
-				refused = append(refused, at)
+		tg := targets[at]
+		if tg == nil {
+			tg = &target{}
+			targets[at] = tg
+			order = append(order, at)
+			if prev, ok := final[at]; ok {
+				tg.upgrade = &dtUpgrade{id: prev.ID, dt: prev.DT, safeVar: prev.DTSafeVar, safeValue: prev.DTSafeValue,
+					prev: ShiftDTMark{ID: prev.ID, PrevDT: prev.DT, PrevVar: prev.DTSafeVar, PrevValue: prev.DTSafeValue}}
+			} else {
+				tg.insert = &RoomAnnotation{MapSetID: a.MapSetID, Zone: zone, X: at.X, Y: at.Y, L: at.L,
+					DT: a.DT, DTSafeVar: a.DTSafeVar, DTSafeValue: a.DTSafeValue, Author: a.Author, UpdatedAt: a.UpdatedAt}
+				continue
 			}
-			continue
 		}
-		seen[at] = true
-		cp := RoomAnnotation{MapSetID: a.MapSetID, Zone: zone, X: at.X, Y: at.Y, L: at.L, DT: a.DT,
-			DTSafeVar: a.DTSafeVar, DTSafeValue: a.DTSafeValue, Author: a.Author, UpdatedAt: a.UpdatedAt}
-		final[at] = cp
-		p.dtCopies = append(p.dtCopies, cp)
+		if tg.insert != nil {
+			tg.insert.DT, tg.insert.DTSafeVar, tg.insert.DTSafeValue = strongerDT(tg.insert.DT, tg.insert.DTSafeVar, tg.insert.DTSafeValue, a.DT, a.DTSafeVar, a.DTSafeValue)
+		} else {
+			u := tg.upgrade
+			u.dt, u.safeVar, u.safeValue = strongerDT(u.dt, u.safeVar, u.safeValue, a.DT, a.DTSafeVar, a.DTSafeValue)
+		}
 	}
-	sort.Slice(p.dtCopies, func(i, j int) bool {
-		a, b := p.dtCopies[i], p.dtCopies[j]
-		return cellLess(EdgeCell{zone, a.X, a.Y, a.L}, EdgeCell{zone, b.X, b.Y, b.L})
-	})
-	for _, a := range p.dtCopies {
-		p.public.DTCopies = append(p.public.DTCopies, ZoneCoord{X: a.X, Y: a.Y, L: a.L})
+	sort.Slice(order, func(i, j int) bool { return cellLess(order[i], order[j]) })
+	for _, at := range order {
+		tg := targets[at]
+		switch {
+		case tg.insert != nil:
+			p.dtCopies = append(p.dtCopies, *tg.insert)
+		case !sameDT(tg.upgrade.dt, tg.upgrade.safeVar, tg.upgrade.safeValue, tg.upgrade.prev.PrevDT, tg.upgrade.prev.PrevVar, tg.upgrade.prev.PrevValue):
+			p.dtUpgrade = append(p.dtUpgrade, *tg.upgrade)
+		default:
+			continue // already at least as strong
+		}
+		p.public.DTCopies = append(p.public.DTCopies, zc(at))
 	}
-	return refused
+	return nil
 }
 
 // planShift computes a shift from the zone's data. It never writes. On a
@@ -1082,7 +1163,9 @@ func (s *Store) shiftRoomsWithSnapshotTx(mapSetID int64, input ShiftRoomsInput) 
 			return before, false, err
 		}
 	}
-	var copied []int64
+	// Death-trap mark copies, after the annotations moved (an upgraded row may
+	// be one that moved): inserted rows and raised fields, by id.
+	var dtMarks []ShiftDTMark
 	if len(p.dtCopies) > 0 {
 		rows := append([]RoomAnnotation(nil), p.dtCopies...)
 		for i := range rows {
@@ -1092,8 +1175,14 @@ func (s *Store) shiftRoomsWithSnapshotTx(mapSetID int64, input ShiftRoomsInput) 
 			return before, false, err
 		}
 		for _, r := range rows {
-			copied = append(copied, r.ID)
+			dtMarks = append(dtMarks, ShiftDTMark{ID: r.ID, Inserted: true})
 		}
+	}
+	for _, u := range p.dtUpgrade {
+		if err = setAnnotationDTTx(tx, mapSetID, u.id, u.dt, u.safeVar, u.safeValue); err != nil {
+			return before, false, err
+		}
+		dtMarks = append(dtMarks, u.prev)
 	}
 	if len(p.inhabs) > 0 {
 		ids := make([]int64, len(p.inhabs))
@@ -1120,7 +1209,7 @@ func (s *Store) shiftRoomsWithSnapshotTx(mapSetID int64, input ShiftRoomsInput) 
 		return before, false, err
 	}
 
-	sb := &ShiftBefore{Zone: zone, DX: p.dx, DY: p.dy, Edges: append([]MapEdge(nil), p.edges...), EmptyAnnotationIDs: p.emptyAnno, CopiedAnnotationIDs: copied}
+	sb := &ShiftBefore{Zone: zone, DX: p.dx, DY: p.dy, Edges: append([]MapEdge(nil), p.edges...), EmptyAnnotationIDs: p.emptyAnno, DTMarks: dtMarks}
 	for _, c := range p.moved {
 		sb.Moved = append(sb.Moved, zc(c))
 	}
@@ -1136,6 +1225,39 @@ func (s *Store) shiftRoomsWithSnapshotTx(mapSetID int64, input ShiftRoomsInput) 
 		in.Result.Revision = d.revision + 1
 	}
 	return before, true, nil
+}
+
+func setAnnotationDTTx(tx *gorm.DB, mapSetID, id int64, dt bool, safeVar, safeValue *string) error {
+	return tx.Model(&RoomAnnotation{}).Where("map_set_id=? AND id=?", mapSetID, id).
+		UpdateColumns(map[string]any{"dt": dt, "dt_safe_var": safeVar, "dt_safe_value": safeValue}).Error
+}
+
+// restoreShiftDTMarksTx undoes copyDeathTrapMarks: each row gets its prior
+// death-trap fields back; a row the shift inserted is deleted only when
+// nothing else (a note, a hazard, a bookmark…) has been written on it since.
+func restoreShiftDTMarksTx(tx *gorm.DB, mapSetID int64, marks []ShiftDTMark) error {
+	for _, m := range marks {
+		if err := setAnnotationDTTx(tx, mapSetID, m.ID, m.PrevDT, m.PrevVar, m.PrevValue); err != nil {
+			return err
+		}
+		if !m.Inserted {
+			continue
+		}
+		var a RoomAnnotation
+		err := tx.Where("map_set_id=? AND id=?", mapSetID, m.ID).First(&a).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !a.DT && a.DTSafeVar == nil && a.Hazard == "" && a.Note == "" && a.BattleLog == "" && a.Strategy == "" && !a.Favorite {
+			if err := tx.Where("map_set_id=? AND id=?", mapSetID, m.ID).Delete(&RoomAnnotation{}).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func addRoomCountTx(tx *gorm.DB, mapSetID int64, n int) error {
@@ -1264,7 +1386,7 @@ func (s *Store) restoreShiftBeforeUnfenced(mapSetID int64, b ShiftBefore) (bool,
 		}
 		// The death-trap mark copies go first: one may sit where a mark that
 		// went with the set returns.
-		if err := deleteByIDsTx(tx, &RoomAnnotation{}, mapSetID, b.CopiedAnnotationIDs); err != nil {
+		if err := restoreShiftDTMarksTx(tx, mapSetID, b.DTMarks); err != nil {
 			return err
 		}
 		// Annotations on the moved rooms (whenever written) and the empty-cell

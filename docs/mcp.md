@@ -839,8 +839,12 @@ hazards, strategy, battle log, bookmarks, death-trap marks and conditions; a
 mark on an empty cell beside the set and nothing else goes too), inhabitant
 placements and layout (display shifted as well). A death-trap mark on an
 empty cell between a moved and a staying room (any of the ten directions) is
-duplicated so a step into it stays guarded from both sides; the plan lists
-the copies (`dt_copies`), and the undo removes them. The player's position, an
+duplicated so a step into it stays guarded from both sides (a step through
+a corridor counts from the corridor's end, as the step guard walks it); the
+plan lists the copies (`dt_copies`). A weaker mark already at the copy's cell
+(a condition alone, another condition) is raised, a note there is kept; the
+undo restores that cell's exact death-trap fields and removes an inserted copy
+only when nothing else was written on it since. The player's position, an
 outstanding hop and an active or paused map walk move with the rooms; OBS
 recording stops, as after every hand edit.
 

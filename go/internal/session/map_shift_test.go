@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -328,6 +329,76 @@ func TestShiftRoomsLosesAPositionOnAnEmptyCellItFills(t *testing.T) {
 			pos, _ := trackerState(s)
 			if pos.Valid || pos.Confidence != mapper.Red {
 				t.Fatalf("position after the shift = %+v, want lost", pos)
+			}
+		})
+	}
+}
+
+// guardOfEveryStep is the death-trap step guard of every room of the active
+// set in each of the ten directions, keyed by the room's name: what the copy
+// rule must keep across a shift, read from the guard itself.
+func guardOfEveryStep(t *testing.T, s *Session) map[string]trapRisk {
+	t.Helper()
+	rooms, err := s.store.ListRooms(activeSetID(t, s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]trapRisk{}
+	for _, r := range rooms {
+		if r.Pipe {
+			continue
+		}
+		if ok, _ := s.AnchorMapPosition(mapper.Coord{Zone: r.Zone, X: r.X, Y: r.Y, L: r.L}); !ok {
+			t.Fatalf("anchor %s", r.Hint)
+		}
+		for _, dir := range []string{"N", "S", "E", "W", "U", "D", "NE", "NW", "SE", "SW"} {
+			s.mapMu.Lock()
+			risk, _, _ := s.stepRiskLocked(dir)
+			s.mapMu.Unlock()
+			out[r.Hint+" "+dir] = risk
+		}
+	}
+	return out
+}
+
+// Across a shift no room's step guard changes: a corridor ending in a marked
+// empty cell (the guard walks a step through the run), a mark between a moved
+// and a staying room, and a diagonal one.
+func TestShiftRoomsKeepsEveryStepGuard(t *testing.T) {
+	pipe := func(y int) storage.Room {
+		return storage.Room{Zone: "Z", X: 0, Y: y, Pipe: true, Ch: 12, Exits: "EW", EDirs: "[]", Doors: "[]"}
+	}
+	for _, tc := range []struct {
+		name  string
+		rooms []storage.Room
+		marks [][2]int
+		set   []storage.ZoneCoord
+	}{
+		{"a pipe run ending in the mark", []storage.Room{pipe(1), pipe(2), editRoom(0, 3, 2, "Hall", "W"), editRoom(1, 0, 3, "Tower", "S")},
+			[][2]int{{0, 0}}, []storage.ZoneCoord{{Y: 1}, {Y: 2}, {Y: 3}}},
+		{"a mark between both sides", []storage.Room{editRoom(0, 0, 1, "Gate", "E"), editRoom(0, 1, 2, "Hall", "W", "S"), editRoom(1, 0, 3, "Tower", "N")},
+			[][2]int{{1, 1}}, []storage.ZoneCoord{{Y: 1}}},
+		{"a diagonal mark", []storage.Room{editRoom(0, 0, 1, "Gate", "E"), editRoom(0, 1, 2, "Hall", "W"), editRoom(2, 0, 3, "Shed", "N")},
+			[][2]int{{1, 1}}, []storage.ZoneCoord{{Y: 1}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := storedMapSession(t, tc.rooms)
+			set := activeSetID(t, s)
+			yes := true
+			for _, m := range tc.marks {
+				if _, err := s.store.UpsertRoomAnnotation(set, "Z", m[0], m[1], 0, storage.AnnotationFields{DT: &yes}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.LoadActiveMapSet()
+			want := guardOfEveryStep(t, s)
+			shiftEast(t, s, tc.set, 2)
+			if got := guardOfEveryStep(t, s); !reflect.DeepEqual(got, want) {
+				for k, v := range want {
+					if got[k] != v {
+						t.Errorf("%s: guard %v before, %v after", k, v, got[k])
+					}
+				}
 			}
 		})
 	}
