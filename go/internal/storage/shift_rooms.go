@@ -144,6 +144,13 @@ type ShiftRoomsInput struct {
 	// ExpectedRevision, when set, refuses the write if the set's topology
 	// revision is no longer this value (ErrShiftStaleRevision).
 	ExpectedRevision *int64
+	// LineFallback lets the quick form (From) fall back to the line when the
+	// far side leads back to From (a loop): the set becomes every room of the
+	// zone, on every floor, strictly beyond the line between From and the next
+	// cell in Dir. A preview always plans the fallback (and says so,
+	// ShiftRoomsPlan.LineFallback); a write needs this flag, so pushing a whole
+	// part of the zone is always asked for explicitly.
+	LineFallback bool
 	// Result is filled inside the transaction (optional).
 	Result *ShiftRoomsPlan
 }
@@ -181,6 +188,9 @@ type ShiftRoomsPlan struct {
 	// guarded from both sides: the moved room's step now faces the copy, the
 	// staying room's step still faces the original (copyDeathTrapMarks).
 	DTCopies []ZoneCoord `json:"dt_copies"`
+	// LineFallback: the passage is part of a loop, so the set is every room of
+	// the zone beyond the line (ShiftRoomsInput.LineFallback).
+	LineFallback bool `json:"line_fallback"`
 }
 
 // Delta is the plan's move in cells (x, y); a shift never changes the level.
@@ -465,6 +475,22 @@ func shiftReachable(d shiftData, zone string, near, far EdgeCell, dir string, ro
 	return seen, nil
 }
 
+// beyondLine is the quick form's fallback set for a passage in a loop (the
+// old mapper's «раздвинуть по линии»): every room of the zone, on every floor
+// so stairs stay aligned, strictly beyond the line between near and the next
+// cell in dir along the shift's axis. Every passage that crosses the line
+// along the axis is stretched; the others are judged as always.
+func beyondLine(roomAt map[EdgeCell]*Room, near EdgeCell, dir string) map[EdgeCell]bool {
+	d := dirDelta[dir]
+	out := map[EdgeCell]bool{}
+	for c := range roomAt {
+		if (c.X-near.X)*d.dx+(c.Y-near.Y)*d.dy > 0 {
+			out[c] = true
+		}
+	}
+	return out
+}
+
 // annotationsCarriedWith is the rule that decides which annotations of zone go
 // with a set of moving rooms (zone move and shift): every one on a moving room,
 // and one on an EMPTY cell — typically a death trap marked on a cell nobody
@@ -668,7 +694,7 @@ func (p *shiftPlan) copyDeathTrapMarks(d shiftData, roomAt map[EdgeCell]*Room, s
 // planShift computes a shift from the zone's data. It never writes. On a
 // refusal the plan is filled as far as it got (the set, at least, once it is
 // known) so a preview can still draw it.
-func planShift(d shiftData, in ShiftRoomsInput) (shiftPlan, error) {
+func planShift(d shiftData, in ShiftRoomsInput, preview bool) (shiftPlan, error) {
 	zone := in.Zone
 	p := shiftPlan{zone: zone, inSet: map[EdgeCell]bool{}}
 	p.public = ShiftRoomsPlan{Revision: d.revision, Zone: zone, Dir: in.Dir, Distance: in.Distance,
@@ -697,6 +723,10 @@ func planShift(d shiftData, in ShiftRoomsInput) (shiftPlan, error) {
 			return p, refusal(ErrShiftNoPassage, in.Dir, near)
 		}
 		set, err := shiftReachable(d, zone, near, far, in.Dir, roomAt)
+		if errors.Is(err, ErrShiftLoop) && (preview || in.LineFallback) {
+			set, err = beyondLine(roomAt, near, in.Dir), nil
+			p.public.LineFallback = true
+		}
 		for c := range set {
 			p.inSet[c] = true
 		}
@@ -1074,7 +1104,7 @@ func (s *Store) PreviewShiftRooms(mapSetID int64, input ShiftRoomsInput) (ShiftR
 		if e != nil {
 			return e
 		}
-		p, e := planShift(d, in)
+		p, e := planShift(d, in, true)
 		out = p.public
 		return e
 	})
@@ -1101,7 +1131,7 @@ func (s *Store) shiftRoomsWithSnapshotTx(mapSetID int64, input ShiftRoomsInput) 
 	if in.ExpectedRevision != nil && d.revision != *in.ExpectedRevision {
 		return before, false, fmt.Errorf("%w: expected %d, current %d", ErrShiftStaleRevision, *in.ExpectedRevision, d.revision)
 	}
-	p, err := planShift(d, in)
+	p, err := planShift(d, in, false)
 	if err != nil {
 		return before, false, err
 	}

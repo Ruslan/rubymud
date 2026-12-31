@@ -394,7 +394,12 @@ back to the opener) and shares its lifecycle: `closeMapEditDialogs` closes
 both on a floor, zone, map-set or language change, without moving the focus;
 a 409 `mapper.knowledge.map_set_changed` previews again like a stale revision.
 The summary counts rooms on the floor on screen and then each other floor
-(`level` option), and names death-trap mark copies (`dt_copies`). After any
+(`level` option), and names death-trap mark copies (`dt_copies`). When the
+quick form's passage is part of a loop the server plans every room of the zone
+beyond the line and says `line_fallback: true`: the dialog shows the
+`.map-shift__loop` alert (`shiftLoopText`: rooms per floor, passages), Apply
+becomes «Push the zone beyond the line», and only then does the write send
+`line_fallback: true` (a write without it refuses the loop). After any
 `refreshRooms` the route card closes when its target cell no longer holds the
 room it opened on (`routeCardRoom`), the Knowledge window closes when its named
 room is no longer the one at its cell (both with a status note), and an open

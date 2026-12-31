@@ -829,7 +829,13 @@ game stays one hop for routes and map walks and one step for the tracker. With
 every room reachable from its far side without crossing it: grid steps and
 recorded corridors of the zone, up and down included (a staircase moves with
 the floor it leads from), never portals or seams. If the far side leads back to
-`from` another way there is no far side to push away: refused, give `rooms`.
+`from` another way (a loop) there is no far side of its own: the dry run
+proposes instead every room of the zone, on every floor, strictly beyond the
+line between `from` and the next cell in `dir` along the shift's axis (the old
+mapper's «push along the line»), judged by the same rules — reported as
+`Loop: … WHOLE zone beyond the line — N room(s) (level L: n, …), P passage(s)
+stretched` (REST: `line_fallback: true`). A write pushes that set only with
+`line_fallback=true`; without it a loop is refused, as before.
 
 What moves with a room: the room row (and its images), every passage from or
 to it — exits, hand-drawn passages and walls (kept on their face), recorded

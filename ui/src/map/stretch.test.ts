@@ -148,6 +148,58 @@ describe("shift dialog", () => {
     expect(d.host.querySelector(".map-shift")).toBeNull();
   });
 
+  it("warns that a loop pushes the whole zone beyond the line and applies only that, explicitly", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const loop = plan({
+      line_fallback: true, k: 1,
+      moved: [{ x: 0, y: 1, l: 0 }, { x: 1, y: 1, l: 0 }, { x: 0, y: 1, l: 1 }],
+      pipes: [{ x: 0, y: 1, l: 0 }, { x: 1, y: 1, l: 0 }],
+      passages: [
+        { stay: { x: 0, y: 0, l: 0 }, moved: { x: 0, y: 1, l: 0 }, dir: "E" },
+        { stay: { x: 1, y: 0, l: 0 }, moved: { x: 1, y: 1, l: 0 }, dir: "E" },
+      ],
+    });
+    const d = openDialog([
+      { json: loop },
+      { json: plan({ k: 1, pipes: [{ x: 0, y: 1, l: 0 }] }) },
+      { json: { ...loop, k: 2 } },
+      { json: { ...loop, k: 2, revision: 5, shifted: true, set_id: 3 } },
+    ]);
+    const note = d.dialog.dialog.querySelector<HTMLParagraphElement>(".map-shift__loop")!;
+    expect(note.hidden).toBe(true);
+    await d.dialog.open();
+    expect(note.hidden).toBe(false);
+    expect(note.getAttribute("role")).toBe("alert");
+    expect(note.textContent).toBe("This passage is part of a loop, so there is no far side of its own: the WHOLE zone beyond the line will be pushed — 3 rooms (level 0: 2 rooms, level 1: 1 room), 2 passages stretched.");
+    expect(d.submit.textContent).toBe("Push the zone beyond the line");
+    expect(d.submit.disabled).toBe(false);
+    // A plain plan (another distance) takes the warning and the explicit label away.
+    set(d.k, "3");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(note.hidden).toBe(true);
+    expect(d.submit.textContent).toBe("Apply");
+    set(d.k, "2");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(d.submit.textContent).toBe("Push the zone beyond the line");
+    d.submit.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(d.calls[3]!.body).toEqual({ zone: "Clay Farm", dir: "E", k: 2, from: { x: 0, y: 0, l: 0 }, expected_revision: 4, line_fallback: true });
+    expect(d.shifted).toHaveBeenCalledTimes(1);
+  });
+
+  it("says a loop's fallback is blocked when the zone beyond the line cannot move", async () => {
+    const d = openDialog([{ json: plan({
+      ok: false, line_fallback: true, moved: [{ x: 0, y: 1, l: 0 }], passages: [],
+      refused: { reason: "a passage would break", reason_code: "mapper.shift.breaks", cells: [{ x: 0, y: 1, l: 0 }] },
+    }) }], { kind: "passage", from: yard }, ["E"], "ru");
+    await d.dialog.open();
+    const note = d.dialog.dialog.querySelector<HTMLParagraphElement>(".map-shift__loop")!;
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toContain("ВСЯ зона за линией — 1 комната (этаж 0: 1 комната)");
+    expect(d.summary.textContent).toBe("Нельзя: a passage would break");
+    expect(d.submit.disabled).toBe(true);
+  });
+
   it("draws a refusal with its cells and keeps Apply off", async () => {
     const refused = plan({
       ok: false, dir: "N", k: 1, moved: [{ x: 0, y: 0, l: 0 }], pipes: [], passages: [],

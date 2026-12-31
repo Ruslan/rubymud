@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	appi18n "rubymud/go/internal/i18n"
@@ -26,6 +27,10 @@ type shiftRoomsRequest struct {
 	Dir              string              `json:"dir"`
 	K                int                 `json:"k"`
 	ExpectedRevision *int64              `json:"expected_revision"`
+	// LineFallback lets a quick-form write push every room of the zone beyond
+	// the line when the passage is part of a loop (the dry run plans that on
+	// its own and reports line_fallback=true).
+	LineFallback bool `json:"line_fallback"`
 	// MapSetID, when given, is the set the dry run was made on: the write is
 	// refused (409 mapper.knowledge.map_set_changed) when the session's active
 	// set is another one — a revision alone does not tell two sets apart.
@@ -34,7 +39,7 @@ type shiftRoomsRequest struct {
 }
 
 func (b shiftRoomsRequest) input() storage.ShiftRoomsInput {
-	return storage.ShiftRoomsInput{Zone: b.Zone, Rooms: b.Rooms, From: b.From, Dir: b.Dir, Distance: b.K, ExpectedRevision: b.ExpectedRevision}
+	return storage.ShiftRoomsInput{Zone: b.Zone, Rooms: b.Rooms, From: b.From, Dir: b.Dir, Distance: b.K, ExpectedRevision: b.ExpectedRevision, LineFallback: b.LineFallback}
 }
 
 // shiftCellsText renders a refusal's cells for its message.
@@ -131,7 +136,7 @@ func shiftPlanJSON(p storage.ShiftRoomsPlan) map[string]any {
 		"revision": p.Revision, "zone": p.Zone, "dir": p.Dir, "k": p.Distance,
 		"moved": moved, "pipes": pipes, "passages": passages,
 		"annotations": p.Annotations, "inhabitants": p.Inhabitants, "layouts": p.Layouts, "portals": p.Portals,
-		"dt_copies": dtCopies,
+		"dt_copies": dtCopies, "line_fallback": p.LineFallback,
 	}
 }
 
@@ -139,7 +144,7 @@ func shiftPlanJSON(p storage.ShiftRoomsPlan) map[string]any {
 // write behind «Удлинить проход…» (cell menu) and «Сдвинуть…» (room selection).
 //
 // dry_run answers 200 {ok, map_set_id, max_k, revision, moved, pipes, passages,
-// annotations, inhabitants, layouts, portals} and, when the shift would be
+// annotations, inhabitants, layouts, portals, dt_copies, line_fallback} and, when the shift would be
 // refused, ok=false plus refused {reason, reason_code, reason_args, cells, dir}:
 // the plan as far as it got still names the set so the pane can draw it. The
 // write sends the dry run's revision back as expected_revision and its
@@ -257,6 +262,9 @@ func (s *Server) mcpRoomsShift(sid int64, body shiftRoomsRequest) (string, bool)
 		plan, setID, err := sess.PreviewShiftRooms(body.input())
 		if err != nil {
 			text, isErr := refused(err)
+			if plan.LineFallback {
+				text += "\n" + shiftLineFallbackText(plan)
+			}
 			if len(plan.Moved) > 0 {
 				text += fmt.Sprintf("\nThe set would have been %d room(s): %s", len(plan.Moved), shiftCellsList(plan.Moved))
 			}
@@ -265,7 +273,12 @@ func (s *Server) mcpRoomsShift(sid int64, body shiftRoomsRequest) (string, bool)
 		var sb strings.Builder
 		sb.WriteString(fmt.Sprintf("Dry run on map set %d (revision %d) — nothing was written.\n", setID, plan.Revision))
 		writeShiftPlanText(&sb, plan, "Would move")
-		sb.WriteString(fmt.Sprintf("Apply with the same arguments, dry_run=false and expected_revision=%d.\n", plan.Revision))
+		if plan.LineFallback {
+			sb.WriteString(shiftLineFallbackText(plan) + "\n")
+			sb.WriteString(fmt.Sprintf("Apply with the same arguments, dry_run=false, line_fallback=true and expected_revision=%d.\n", plan.Revision))
+		} else {
+			sb.WriteString(fmt.Sprintf("Apply with the same arguments, dry_run=false and expected_revision=%d.\n", plan.Revision))
+		}
 		return sb.String(), false
 	}
 	out, err := sess.ShiftRooms(body.input())
@@ -279,6 +292,9 @@ func (s *Server) mcpRoomsShift(sid int64, body shiftRoomsRequest) (string, bool)
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Shifted on map set %d (now revision %d).\n", out.Write.SetID, out.Plan.Revision))
 	writeShiftPlanText(&sb, out.Plan, "Moved")
+	if out.Plan.LineFallback {
+		sb.WriteString(shiftLineFallbackText(out.Plan) + "\n")
+	}
 	writeTopologyResultText(&sb, out.Write)
 	sb.WriteString("The player's position and an active map walk moved with the rooms. Undo: mud_map_undo takes the whole shift back in one step.\n")
 	return sb.String(), false
@@ -309,6 +325,26 @@ func writeShiftPlanText(sb *strings.Builder, p storage.ShiftRoomsPlan, verb stri
 	if len(p.DTCopies) > 0 {
 		sb.WriteString(fmt.Sprintf("Death-trap mark(s) duplicated so a step that led into one stays guarded from both sides: %s\n", shiftCellsList(p.DTCopies)))
 	}
+}
+
+// shiftLineFallbackText explains a loop fallback (ShiftRoomsPlan.LineFallback)
+// with its counts: rooms per floor and passages stretched.
+func shiftLineFallbackText(p storage.ShiftRoomsPlan) string {
+	perFloor := map[int]int{}
+	var floors []int
+	for _, c := range p.Moved {
+		if perFloor[c.L] == 0 {
+			floors = append(floors, c.L)
+		}
+		perFloor[c.L]++
+	}
+	sort.Ints(floors)
+	parts := make([]string, 0, len(floors))
+	for _, l := range floors {
+		parts = append(parts, fmt.Sprintf("level %d: %d", l, perFloor[l]))
+	}
+	return fmt.Sprintf("Loop: the passage is part of a loop (its far side leads back to the room), so the set is the WHOLE zone beyond the line — %d room(s) (%s), %d passage(s) stretched.",
+		len(p.Moved), strings.Join(parts, ", "), len(p.Passages))
 }
 
 func shiftCellsList(cells []storage.ZoneCoord) string {

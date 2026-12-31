@@ -42,6 +42,9 @@ export interface ShiftPlan {
   portals: number;
   // Cells that get a copy of a death-trap mark (both sides stay guarded).
   dt_copies?: Cell[];
+  // The quick form's passage is part of a loop: the set is every room of the
+  // zone (all floors) beyond the line, and a write must ask for it.
+  line_fallback?: boolean;
   map_set_id?: number;
   set_id?: number;
   forked_to?: number;
@@ -120,6 +123,21 @@ export function shiftSummary(plan: ShiftPlan, i18n: MapperI18n, level?: number):
   return parts.join("; ");
 }
 
+// The loop warning: the whole zone beyond the line moves, per floor, and how
+// many passages stretch. Empty when the plan is not a loop fallback.
+export function shiftLoopText(plan: ShiftPlan, i18n: MapperI18n): string {
+  if (!plan.line_fallback) return "";
+  const byFloor = new Map<number, number>();
+  for (const c of plan.moved ?? []) byFloor.set(c.l, (byFloor.get(c.l) ?? 0) + 1);
+  const floors = [...byFloor.entries()].sort((a, b) => a[0] - b[0])
+    .map(([l, n]) => i18n.t("shiftLoopFloor", { level: l, rooms: i18n.plural("shiftRooms", n) })).join(", ");
+  return i18n.t("shiftLoop", {
+    rooms: i18n.plural("shiftRooms", plan.moved?.length ?? 0),
+    floors,
+    passages: i18n.plural("shiftPassages", plan.passages?.length ?? 0),
+  });
+}
+
 export function shiftDoneText(plan: ShiftPlan, i18n: MapperI18n): string {
   return i18n.t("shiftDone", {
     rooms: i18n.plural("shiftRooms", plan.moved.length),
@@ -153,6 +171,8 @@ export class ShiftDialog {
   private readonly dirSelect: HTMLSelectElement;
   private readonly kInput: HTMLInputElement;
   private readonly result: HTMLParagraphElement;
+  // The loop fallback warning (shiftLoopText), hidden otherwise.
+  private readonly loopNote: HTMLParagraphElement;
   private readonly submitButton: HTMLButtonElement;
   private plan: ShiftPlan | null = null;
   private busy = false;
@@ -221,7 +241,12 @@ export class ShiftDialog {
     this.result.setAttribute("aria-live", "polite");
     this.result.setAttribute("role", "status");
     this.result.textContent = i18n.t("shiftChecking");
-    form.appendChild(this.result);
+    this.loopNote = document.createElement("p");
+    this.loopNote.className = "map-zone-dialog__result map-shift__loop";
+    this.loopNote.dataset.error = "true";
+    this.loopNote.setAttribute("role", "alert");
+    this.loopNote.hidden = true;
+    form.append(this.loopNote, this.result);
 
     const actions = document.createElement("div");
     actions.className = "map-zone-dialog__actions";
@@ -302,8 +327,7 @@ export class ShiftDialog {
   private changed(): void {
     if (this.closed || JSON.stringify(this.body()) === this.previewKey) return;
     this.serverError = "";
-    this.plan = null;
-    this.submitButton.disabled = true;
+    this.setPlan(null);
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = setTimeout(() => { this.timer = null; void this.preview(); }, PREVIEW_DELAY_MS);
   }
@@ -315,8 +339,7 @@ export class ShiftDialog {
     const k = this.k();
     this.previewKey = JSON.stringify(this.body());
     this.request?.abort();
-    this.plan = null;
-    this.submitButton.disabled = true;
+    this.setPlan(null);
     if (!Number.isInteger(k) || k < 1 || k > SHIFT_MAX_K) {
       this.opts.onPreview(null);
       this.showResult(i18n.t("shiftBlockedK", { max: SHIFT_MAX_K }), true);
@@ -345,19 +368,35 @@ export class ShiftDialog {
         zone: this.opts.zone, dir, moved: (plan.moved ?? []).map((c) => shiftCell(c, dir, by)), pipes: plan.pipes ?? [],
         refused: refused?.cells ?? [], blocked: !!refused,
       });
+      this.showLoop(plan);
       if (refused) {
         this.showResult(i18n.t("shiftBlocked", { reason: refused.reason }), true);
         return;
       }
-      this.plan = plan;
+      this.setPlan(plan);
       if (this.serverError) this.showResult(this.serverError, true);
       else this.showResult(shiftSummary(plan, i18n, this.opts.level), false);
       this.submitButton.disabled = this.busy;
     } catch (err) {
       if (this.closed || controller.signal.aborted || !this.latest.isCurrent(generation)) return;
       this.opts.onPreview(null);
+      this.showLoop(null);
       this.showResult(i18n.t("shiftUnavailable", { reason: err instanceof Error ? err.message : String(err) }), true);
     }
+  }
+
+  // The plan Apply would write (null: none). A loop fallback renames Apply, so
+  // pushing a whole part of the zone is never a plain «Apply».
+  private setPlan(plan: ShiftPlan | null): void {
+    this.plan = plan;
+    this.submitButton.disabled = true;
+    this.submitButton.textContent = plan?.line_fallback ? this.opts.i18n.t("shiftApplyLoop") : this.opts.i18n.t("apply");
+  }
+
+  private showLoop(plan: ShiftPlan | null): void {
+    const text = plan ? shiftLoopText(plan, this.opts.i18n) : "";
+    this.loopNote.textContent = text;
+    this.loopNote.hidden = text === "";
   }
 
   private showResult(text: string, error: boolean): void {
@@ -404,7 +443,12 @@ export class ShiftDialog {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // The set the dry run was made on: a revision alone does not tell sets apart.
-        body: JSON.stringify({ ...this.body(), expected_revision: plan.revision, ...(typeof plan.map_set_id === "number" ? { map_set_id: plan.map_set_id } : {}) }),
+        body: JSON.stringify({
+          ...this.body(), expected_revision: plan.revision,
+          ...(typeof plan.map_set_id === "number" ? { map_set_id: plan.map_set_id } : {}),
+          // Only the fallback the player was shown: the server refuses a loop otherwise.
+          ...(plan.line_fallback ? { line_fallback: true } : {}),
+        }),
       });
       if (!res.ok) {
         const reason = (await res.text()).trim() || `HTTP ${res.status}`;

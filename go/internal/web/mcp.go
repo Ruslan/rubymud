@@ -818,7 +818,7 @@ func (s *Server) mcpListTools() any {
 			map[string]any{
 				"name": "mud_rooms_shift",
 				"description": "Stretch a passage on the recorded map: move a set of rooms of one zone k cells north, south, east or west (each room stays on its level) and fill every passage the move stretches with k legacy pipe corridor cells, so the longer passage is still ONE step for routes and the tracker. Use it when a passage is longer in the game than on the map and the rooms recorded beyond it collide with others. " +
-					"Give the set either as rooms=[{x,y,l},…] (up to 8000), or as from={x,y,l} plus dir: the passage leaving that room in dir is stretched and the set is every room reachable from its far side without crossing it (grid steps and recorded corridors of the zone, stairs included; portals and seams are not followed) — refused when the far side leads back to the room another way. dir is also the shift direction. " +
+					"Give the set either as rooms=[{x,y,l},…] (up to 8000), or as from={x,y,l} plus dir: the passage leaving that room in dir is stretched and the set is every room reachable from its far side without crossing it (grid steps and recorded corridors of the zone, stairs included; portals and seams are not followed) — when the far side leads back to the room another way (a loop), the dry run proposes instead every room of the zone (all levels) strictly beyond the line between that room and the next cell in dir, reported as line_fallback/\"Loop:\" with its counts, and a write needs line_fallback=true to push it. dir is also the shift direction. " +
 					"Everything keyed by a moved room's cell moves with it: exits and hand-drawn passages, recorded corridors (they keep their exact landing), portals and seams from or to it, annotations (notes, hazards, strategy, bookmarks, death-trap marks), inhabitant placements, layouts, images; the player's position and an active map walk too. " +
 					"Refuses (isError, nothing written) when a destination or corridor cell holds a room that does not move, a passage between the set and the rest is sideways/diagonal/vertical (it would break) or lies ahead of the set (it would be squeezed), a stretched passage is taken by a traversal phrase, a corridor would exceed 32 cells, a note/inhabitant/layout that does not move would end up on a moved room or corridor cell, or an exit that led nowhere would reach a moved room or corridor cell (a passage the game does not have). dry_run=true writes nothing and reports the plan (rooms moved, corridor cells, passages stretched, what moves with them) and its revision; pass that revision as expected_revision to apply only what was previewed. Topology write — forks a frozen set (forked_to reported); ONE mud_map_undo takes the whole shift back. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
@@ -832,6 +832,7 @@ func (s *Server) mcpListTools() any {
 						"dir":               map[string]any{"type": "string", "enum": []string{"N", "S", "E", "W"}, "description": "Shift direction; with from, also the passage that is stretched."},
 						"k":                 map[string]any{"type": "integer", "minimum": 1, "maximum": storage.ShiftMaxDistance, "description": "How many cells to move; each stretched passage gains this many corridor cells."},
 						"dry_run":           map[string]any{"type": "boolean", "description": "Report the plan or the refusal and write nothing."},
+						"line_fallback":     map[string]any{"type": "boolean", "description": "With from: when the passage is part of a loop, push every room of the zone beyond the line instead of refusing (what the dry run proposed)."},
 						"expected_revision": map[string]any{"type": "integer", "minimum": 0, "description": "Optional topology revision the caller last saw (the dry run reports it); a changed map is refused instead of written."},
 					},
 					"required": []string{"zone", "dir", "k"},
@@ -1935,6 +1936,7 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			Dir              string              `json:"dir"`
 			K                int                 `json:"k"`
 			DryRun           bool                `json:"dry_run"`
+			LineFallback     bool                `json:"line_fallback"`
 			ExpectedRevision *int64              `json:"expected_revision"`
 		}
 		if err := json.Unmarshal(call.Arguments, &args); err != nil {
@@ -1947,7 +1949,7 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			break
 		}
 		content, isError = s.mcpRoomsShift(sid, shiftRoomsRequest{
-			Zone: args.Zone, Rooms: args.Rooms, From: args.From, Dir: args.Dir, K: args.K,
+			Zone: args.Zone, Rooms: args.Rooms, From: args.From, Dir: args.Dir, K: args.K, LineFallback: args.LineFallback,
 			DryRun: args.DryRun, ExpectedRevision: args.ExpectedRevision,
 		})
 

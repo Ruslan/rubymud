@@ -389,10 +389,23 @@ func TestShiftRoomsQuickFormFollowsStairsAndRefusesALoop(t *testing.T) {
 	// the Far room the Shed.
 	mustWriteOp(t, store, id, TopologyOp{Kind: TopoLink, Zone: "Z", X: 0, Y: 1, Dir: "S"})
 	mustWriteOp(t, store, id, TopologyOp{Kind: TopoLink, Zone: "Z", X: 1, Y: 1, Dir: "W"})
-	_, err = store.PreviewShiftRooms(id, ShiftRoomsInput{Zone: "Z", From: &ZoneCoord{}, Dir: "E", Distance: 1})
+	// The write refuses the loop unless the fallback to the line is asked for.
+	_, _, err = shiftApply(store, id, ShiftRoomsInput{Zone: "Z", From: &ZoneCoord{}, Dir: "E", Distance: 1})
 	var ref *ShiftRefusal
 	if !errors.Is(err, ErrShiftLoop) || !errors.As(err, &ref) || len(ref.Cells) != 2 {
 		t.Fatalf("loop err = %v", err)
+	}
+	// The preview plans the fallback: every room beyond the line between Near
+	// and Far, on both floors; the Shed's passage to the Yard is stretched too.
+	plan, err = store.PreviewShiftRooms(id, ShiftRoomsInput{Zone: "Z", From: &ZoneCoord{}, Dir: "E", Distance: 1})
+	if err != nil || !plan.LineFallback {
+		t.Fatalf("fallback preview: %+v err %v", plan, err)
+	}
+	if want := []ZoneCoord{{X: 0, Y: 1}, {X: 1, Y: 1}, {X: 0, Y: 1, L: 1}}; !sameCoordSet(plan.Moved, want) || len(plan.Passages) != 2 {
+		t.Fatalf("fallback moved %+v passages %+v", plan.Moved, plan.Passages)
+	}
+	if _, wrote, err := shiftApply(store, id, ShiftRoomsInput{Zone: "Z", From: &ZoneCoord{}, Dir: "E", Distance: 1, LineFallback: true}); err != nil || !wrote.LineFallback {
+		t.Fatalf("fallback write: %+v err %v", wrote, err)
 	}
 	if _, err := store.PreviewShiftRooms(id, ShiftRoomsInput{Zone: "Z", From: &ZoneCoord{}, Dir: "N", Distance: 1}); !errors.Is(err, ErrShiftNoPassage) {
 		t.Fatalf("no passage err = %v", err)
@@ -830,4 +843,44 @@ func TestShiftRoomsRefusesToWireAnExitThatLedNowhere(t *testing.T) {
 			t.Fatalf("shift past a walled exit: %v", err)
 		}
 	})
+}
+
+func sameCoordSet(a, b []ZoneCoord) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	in := map[ZoneCoord]int{}
+	for _, c := range a {
+		in[c]++
+	}
+	for _, c := range b {
+		if in[c] == 0 {
+			return false
+		}
+		in[c]--
+	}
+	return true
+}
+
+// The fallback set is judged by the same rules: a diagonal passage across the
+// line would break, so the loop's fallback is refused, and the plan says it
+// was the fallback that was judged.
+func TestShiftRoomsLineFallbackIsJudgedByTheSameRules(t *testing.T) {
+	store := newMapperTestStore(t)
+	id, err := store.CreateMapSet(MapSetInput{Name: "loop", Rooms: []Room{
+		{Zone: "Z", X: 0, Y: 0, Hint: "Near", EDirs: `["E","S"]`, Doors: `[]`, Ch: 4 | 2},
+		{Zone: "Z", X: 0, Y: 1, Hint: "Far", EDirs: `["W","S"]`, Doors: `[]`, Ch: 8 | 2},
+		{Zone: "Z", X: 1, Y: 0, Hint: "Yard", EDirs: `["N","E"]`, Doors: `[]`, Ch: 1 | 4},
+		{Zone: "Z", X: 1, Y: 1, Hint: "Shed", EDirs: `["N","W"]`, Doors: `[]`, Ch: 1 | 8},
+		{Zone: "Z", X: 2, Y: 0, Hint: "Well", EDirs: `["NE"]`, Doors: `[]`},
+		{Zone: "Z", X: 1, Y: 2, Hint: "Byre", EDirs: `["SW"]`, Doors: `[]`},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteOp(t, store, id, TopologyOp{Kind: TopoLink, Zone: "Z", X: 2, Y: 0, Dir: "NE"})
+	plan, err := store.PreviewShiftRooms(id, ShiftRoomsInput{Zone: "Z", From: &ZoneCoord{}, Dir: "E", Distance: 1})
+	if !errors.Is(err, ErrShiftBreaks) || !plan.LineFallback {
+		t.Fatalf("fallback over a diagonal: line_fallback %v err %v", plan.LineFallback, err)
+	}
 }

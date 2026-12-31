@@ -190,3 +190,58 @@ func TestRESTShiftAcceptsASelectionAtTheRoomCap(t *testing.T) {
 		t.Fatalf("%d-byte selection: status=%d code=%q body=%.200s", len(body), got.status, got.code, got.body)
 	}
 }
+
+// A square of four rooms: stretching one side east is a loop. The dry run
+// (REST and MCP) proposes the whole zone beyond the line and says so; a write
+// pushes it only when line_fallback is asked for.
+func TestShiftRoomsLoopFallsBackToTheLine(t *testing.T) {
+	s, sess := setupMcpTestServer(t)
+	ts := httptest.NewServer(s.httpServer.Handler)
+	t.Cleanup(ts.Close)
+	sid := sess.SessionID()
+	id, err := s.store.CreateMapSet(storage.MapSetInput{Name: "square", Rooms: []storage.Room{
+		{Zone: "Z", X: 0, Y: 0, Tag: intPtr(1), Hint: "Gate", Exits: "E S", EDirs: `["E","S"]`, Doors: `[]`, Ch: 4 | 2},
+		{Zone: "Z", X: 0, Y: 1, Tag: intPtr(2), Hint: "Hall", Exits: "W S", EDirs: `["W","S"]`, Doors: `[]`, Ch: 8 | 2},
+		{Zone: "Z", X: 1, Y: 0, Tag: intPtr(3), Hint: "Yard", Exits: "N E", EDirs: `["N","E"]`, Doors: `[]`, Ch: 1 | 4},
+		{Zone: "Z", X: 1, Y: 1, Tag: intPtr(4), Hint: "Shed", Exits: "N W", EDirs: `["N","W"]`, Doors: `[]`, Ch: 1 | 8},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SetActiveMapSetID(sid, id); err != nil {
+		t.Fatal(err)
+	}
+	sess.LoadActiveMapSet()
+	if ok, _ := sess.AnchorMapPosition(mapper.Coord{Zone: "Z"}); !ok {
+		t.Fatal("anchor")
+	}
+	const quick = `"zone":"Z","from":{"x":0,"y":0,"l":0},"dir":"E","k":2`
+	dry := postShift(t, ts, s.apiToken, sid, `{`+quick+`,"dry_run":true}`)
+	if dry.status != http.StatusOK || dry.json["ok"] != true || dry.json["line_fallback"] != true ||
+		len(dry.json["moved"].([]any)) != 2 || len(dry.json["passages"].([]any)) != 2 {
+		t.Fatalf("dry run = %+v", dry)
+	}
+	text := toolText(t, callTool(t, s, "mud_rooms_shift", fmt.Sprintf(`{"session_id":%d,%s,"dry_run":true}`, sid, quick)))
+	if !strings.Contains(text, "Loop:") || !strings.Contains(text, "WHOLE zone beyond the line — 2 room(s) (level 0: 2), 2 passage(s) stretched") ||
+		!strings.Contains(text, "line_fallback=true") {
+		t.Fatalf("MCP dry run = %q", text)
+	}
+	if got := postShift(t, ts, s.apiToken, sid, `{`+quick+`}`); got.status != http.StatusConflict || got.code != "mapper.shift.loop" {
+		t.Fatalf("write without line_fallback = %+v", got)
+	}
+	res := callTool(t, s, "mud_rooms_shift", fmt.Sprintf(`{"session_id":%d,%s}`, sid, quick))
+	if res["isError"] != true || !strings.Contains(toolText(t, res), "line_fallback") {
+		t.Fatalf("MCP write without line_fallback = %q", toolText(t, res))
+	}
+	got := postShift(t, ts, s.apiToken, sid, `{`+quick+`,"line_fallback":true}`)
+	if got.status != http.StatusOK || got.json["shifted"] != true || got.json["line_fallback"] != true {
+		t.Fatalf("write with line_fallback = %+v", got)
+	}
+	if undo := toolText(t, callTool(t, s, "mud_map_undo", fmt.Sprintf(`{"session_id":%d}`, sid))); !strings.Contains(undo, "Undid") {
+		t.Fatalf("undo = %q", undo)
+	}
+	res = callTool(t, s, "mud_rooms_shift", fmt.Sprintf(`{"session_id":%d,%s,"line_fallback":true}`, sid, quick))
+	if text := toolText(t, res); res["isError"] == true || !strings.Contains(text, "Moved 2 room(s)") || !strings.Contains(text, "Loop:") {
+		t.Fatalf("MCP write with line_fallback = %q", text)
+	}
+}
