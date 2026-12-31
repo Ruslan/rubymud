@@ -97,6 +97,7 @@ var (
 	ErrShiftLoop             = errors.New("the room is reachable from the far side of the passage")
 	ErrShiftDisplayCollision = errors.New("a shifted room would be drawn over another room")
 	ErrShiftNewPassage       = errors.New("the shift would join rooms by a passage the map does not have")
+	ErrShiftDTGuard          = errors.New("the shift would take the death-trap guard off a step into a trap")
 	ErrShiftStaleRevision    = errors.New("stale topology revision")
 )
 
@@ -151,6 +152,12 @@ type ShiftRoomsInput struct {
 	// ShiftRoomsPlan.LineFallback); a write needs this flag, so pushing a whole
 	// part of the zone is always asked for explicitly.
 	LineFallback bool
+	// GuardCheck, when set, judges the zone before and after the shift (inside
+	// the write's transaction; for a preview, in one rolled back) and returns
+	// the death-trap cells whose step guard the shift would lose: the shift is
+	// then refused (ErrShiftDTGuard). The session sets mapper.ShiftStepGuardsLost
+	// — the guard's own step computation, which storage cannot import.
+	GuardCheck func(zone string, before, after ShiftGuardState) []ZoneCoord `json:"-"`
 	// Result is filled inside the transaction (optional).
 	Result *ShiftRoomsPlan
 }
@@ -216,6 +223,43 @@ type ShiftBefore struct {
 	// undo puts each row's prior fields back, and deletes a row it inserted
 	// only when nothing else has been written on it since.
 	DTMarks []ShiftDTMark
+}
+
+// ShiftGuardState is one zone as GuardCheck sees it: its rooms (pipes
+// included), the map rows with an end in it and its annotations.
+type ShiftGuardState struct {
+	Rooms       []Room
+	Edges       []MapEdge
+	Annotations []RoomAnnotation
+}
+
+func shiftGuardState(d shiftData) ShiftGuardState {
+	return ShiftGuardState{Rooms: d.rooms, Edges: d.edges, Annotations: d.annotations}
+}
+
+// errShiftPreviewRollback ends a preview's write transaction (the guard check
+// needs the shift applied) without committing it.
+var errShiftPreviewRollback = errors.New("shift preview: roll back")
+
+// checkShiftGuardTx runs in.GuardCheck on the zone as the transaction now
+// holds it (after the shift's writes) against d (before them).
+func checkShiftGuardTx(tx *gorm.DB, mapSetID int64, in ShiftRoomsInput, d shiftData) error {
+	if in.GuardCheck == nil {
+		return nil
+	}
+	after, err := loadShiftDataTx(tx, mapSetID, in.Zone)
+	if err != nil {
+		return err
+	}
+	lost := in.GuardCheck(in.Zone, shiftGuardState(d), shiftGuardState(after))
+	if len(lost) == 0 {
+		return nil
+	}
+	cells := make([]EdgeCell, len(lost))
+	for i, c := range lost {
+		cells[i] = EdgeCell{in.Zone, c.X, c.Y, c.L}
+	}
+	return refusal(ErrShiftDTGuard, "", cells...)
 }
 
 // ShiftDTMark is one death-trap mark copy: the annotation row it set (by id),
@@ -615,23 +659,22 @@ func (p *shiftPlan) copyDeathTrapMarks(d shiftData, roomAt map[EdgeCell]*Room, s
 		}
 	}
 	// Whether a step of the wanted side ends on c, as the step guard
-	// (Tracker.stepTargetsFrom) computes it: from a room beside c, or from a
-	// room whose step enters a straight pipe run that ends beside c (the
-	// guard walks the step on through the run, up to ShiftMaxPipeRun cells,
-	// and adds the cell past its end). The side is the one of the cell beside
-	// c — a run's end decides where the walk ends once the shift is done.
+	// (StepTargetsOn) computes it for every step, exit or no exit: from a room
+	// beside c, or from a room whose step runs through straight pipe cells
+	// (of any axis) to the cell beside c. The room and every pipe on the way
+	// must be on the wanted side; a mixed path gets no copy here — the guard
+	// check (GuardCheck) then refuses the shift if a guard is lost.
 	stepper := func(c EdgeCell, wantMoved bool) bool {
 		for _, dd := range dirDelta {
-			from := EdgeCell{zone, c.X - dd.dx, c.Y - dd.dy, c.L - dd.dl}
-			r := roomAt[from]
-			if r == nil || p.inSet[from] != wantMoved {
-				continue
-			}
-			for back, i := from, 0; r != nil && r.Pipe && i < ShiftMaxPipeRun; i++ {
+			back := EdgeCell{zone, c.X - dd.dx, c.Y - dd.dy, c.L - dd.dl}
+			r := roomAt[back]
+			same := true
+			for i := 0; r != nil && r.Pipe && i < ShiftMaxPipeRun; i++ {
+				same = same && p.inSet[back] == wantMoved
 				back = EdgeCell{zone, back.X - dd.dx, back.Y - dd.dy, back.L - dd.dl}
 				r = roomAt[back]
 			}
-			if r != nil && !r.Pipe {
+			if r != nil && !r.Pipe && same && p.inSet[back] == wantMoved {
 				return true
 			}
 		}
@@ -1109,16 +1152,152 @@ func (s *Store) PreviewShiftRooms(mapSetID int64, input ShiftRoomsInput) (ShiftR
 		return ShiftRoomsPlan{}, err
 	}
 	var out ShiftRoomsPlan
-	err = s.readSnapshot(func(tx *gorm.DB) error {
+	if in.GuardCheck == nil {
+		err = s.readSnapshot(func(tx *gorm.DB) error {
+			d, e := loadShiftDataTx(tx, mapSetID, in.Zone)
+			if e != nil {
+				return e
+			}
+			p, e := planShift(d, in, true)
+			out = p.public
+			return e
+		})
+		return out, err
+	}
+	// The guard check judges the zone with the shift applied: apply it in a
+	// transaction that always rolls back (on the set itself — nothing forks or
+	// commits, whatever the set's state).
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		d, e := loadShiftDataTx(tx, mapSetID, in.Zone)
 		if e != nil {
 			return e
 		}
 		p, e := planShift(d, in, true)
 		out = p.public
-		return e
+		if e != nil {
+			return e
+		}
+		if _, e = applyShiftPlanTx(tx, mapSetID, in, p); e != nil {
+			return e
+		}
+		if e = checkShiftGuardTx(tx, mapSetID, in, d); e != nil {
+			return e
+		}
+		return errShiftPreviewRollback
 	})
+	if errors.Is(err, errShiftPreviewRollback) {
+		err = nil
+	}
 	return out, err
+}
+
+// applyShiftPlanTx writes a planned shift: rooms, rows, corridor cells,
+// overlays, death-trap mark copies and counters. It returns the marks set.
+func applyShiftPlanTx(tx *gorm.DB, mapSetID int64, in ShiftRoomsInput, p shiftPlan) ([]ShiftDTMark, error) {
+	zone := in.Zone
+	var err error
+	// Rooms: through the temporary namespace, so no step meets a unique index.
+	if err = moveRoomCellsTx(tx, mapSetID, zone, p.moved, p.dx, p.dy); err != nil {
+		return nil, err
+	}
+	// Rows: the ones following the set and the orphans go; the followers come
+	// back shifted, with their ids.
+	drop := append([]int64(nil), p.orphans...)
+	for _, e := range p.moving {
+		drop = append(drop, e.ID)
+	}
+	if err = deleteEdgeIDsTx(tx, mapSetID, drop); err != nil {
+		return nil, err
+	}
+	if len(p.moving) > 0 {
+		if err = tx.CreateInBatches(append([]MapEdge(nil), p.moving...), 500).Error; err != nil {
+			return nil, err
+		}
+	}
+	// The corridor cells, exactly as the importer and TopoAddRoom write them.
+	if len(p.pipes) > 0 {
+		ch, axis, _ := pipeAxisCh(in.Dir)
+		recordedAt := nowSQLiteTime()
+		rows := make([]Room, 0, len(p.pipes))
+		for _, c := range p.pipes {
+			rows = append(rows, Room{
+				MapSetID: mapSetID, Zone: zone, X: c.X, Y: c.Y, L: c.L,
+				EDirs: "[]", Doors: "[]", MutableExits: "[]",
+				Pipe: true, Ch: ch, Exits: axis, Fingerprint: mapimport.Fingerprint("", "", axis),
+				VerificationState: RoomVerificationProvisional, RecordSource: RoomRecordSourceManual,
+				RecordedAt: &recordedAt, RecordOrigin: in.RecordOrigin,
+			})
+		}
+		if err = tx.CreateInBatches(rows, 500).Error; err != nil {
+			return nil, err
+		}
+	}
+	// Derived rows around the boundary, the vacated cells and the corridor.
+	if err = recomputeEdgesTx(tx, mapSetID, p.recompute, false); err != nil {
+		return nil, err
+	}
+	// Overlays, by id, shifted.
+	if len(p.annos) > 0 {
+		ids := make([]int64, len(p.annos))
+		rows := make([]RoomAnnotation, len(p.annos))
+		for i, a := range p.annos {
+			ids[i] = a.ID
+			a.X, a.Y = a.X+p.dx, a.Y+p.dy
+			rows[i] = a
+		}
+		if err = deleteByIDsTx(tx, &RoomAnnotation{}, mapSetID, ids); err != nil {
+			return nil, err
+		}
+		if err = tx.CreateInBatches(rows, 500).Error; err != nil {
+			return nil, err
+		}
+	}
+	// Death-trap mark copies, after the annotations moved (an upgraded row may
+	// be one that moved): inserted rows and raised fields, by id.
+	var dtMarks []ShiftDTMark
+	if len(p.dtCopies) > 0 {
+		rows := append([]RoomAnnotation(nil), p.dtCopies...)
+		for i := range rows {
+			rows[i].MapSetID = mapSetID
+		}
+		if err = tx.CreateInBatches(rows, 500).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			dtMarks = append(dtMarks, ShiftDTMark{ID: r.ID, Inserted: true})
+		}
+	}
+	for _, u := range p.dtUpgrade {
+		if err = setAnnotationDTTx(tx, mapSetID, u.id, u.dt, u.safeVar, u.safeValue); err != nil {
+			return nil, err
+		}
+		dtMarks = append(dtMarks, u.prev)
+	}
+	if len(p.inhabs) > 0 {
+		ids := make([]int64, len(p.inhabs))
+		rows := make([]RoomInhabitant, len(p.inhabs))
+		for i, r := range p.inhabs {
+			ids[i] = r.ID
+			r.X, r.Y = r.X+p.dx, r.Y+p.dy
+			rows[i] = r
+		}
+		if err = deleteByIDsTx(tx, &RoomInhabitant{}, mapSetID, ids); err != nil {
+			return nil, err
+		}
+		if err = tx.CreateInBatches(rows, 500).Error; err != nil {
+			return nil, err
+		}
+	}
+	if err = shiftLayoutsTx(tx, mapSetID, zone, p.layouts, p.dx, p.dy); err != nil {
+		return nil, err
+	}
+	// The set's counters change by the corridor cells only (no zone or seam
+	// appears or goes), so they are adjusted rather than recounted: the undo
+	// takes the same number back and leaves them exactly as they were.
+	if err = addRoomCountTx(tx, mapSetID, len(p.pipes)); err != nil {
+		return nil, err
+	}
+	return dtMarks, nil
 }
 
 // shiftTempZone is the namespace the moved rooms pass through inside the write:
@@ -1146,106 +1325,11 @@ func (s *Store) shiftRoomsWithSnapshotTx(mapSetID int64, input ShiftRoomsInput) 
 		return before, false, err
 	}
 	zone := in.Zone
-
-	// Rooms: through the temporary namespace, so no step meets a unique index.
-	if err = moveRoomCellsTx(tx, mapSetID, zone, p.moved, p.dx, p.dy); err != nil {
+	dtMarks, err := applyShiftPlanTx(tx, mapSetID, in, p)
+	if err != nil {
 		return before, false, err
 	}
-	// Rows: the ones following the set and the orphans go; the followers come
-	// back shifted, with their ids.
-	drop := append([]int64(nil), p.orphans...)
-	for _, e := range p.moving {
-		drop = append(drop, e.ID)
-	}
-	if err = deleteEdgeIDsTx(tx, mapSetID, drop); err != nil {
-		return before, false, err
-	}
-	if len(p.moving) > 0 {
-		if err = tx.CreateInBatches(append([]MapEdge(nil), p.moving...), 500).Error; err != nil {
-			return before, false, err
-		}
-	}
-	// The corridor cells, exactly as the importer and TopoAddRoom write them.
-	if len(p.pipes) > 0 {
-		ch, axis, _ := pipeAxisCh(in.Dir)
-		recordedAt := nowSQLiteTime()
-		rows := make([]Room, 0, len(p.pipes))
-		for _, c := range p.pipes {
-			rows = append(rows, Room{
-				MapSetID: mapSetID, Zone: zone, X: c.X, Y: c.Y, L: c.L,
-				EDirs: "[]", Doors: "[]", MutableExits: "[]",
-				Pipe: true, Ch: ch, Exits: axis, Fingerprint: mapimport.Fingerprint("", "", axis),
-				VerificationState: RoomVerificationProvisional, RecordSource: RoomRecordSourceManual,
-				RecordedAt: &recordedAt, RecordOrigin: in.RecordOrigin,
-			})
-		}
-		if err = tx.CreateInBatches(rows, 500).Error; err != nil {
-			return before, false, err
-		}
-	}
-	// Derived rows around the boundary, the vacated cells and the corridor.
-	if err = recomputeEdgesTx(tx, mapSetID, p.recompute, false); err != nil {
-		return before, false, err
-	}
-	// Overlays, by id, shifted.
-	if len(p.annos) > 0 {
-		ids := make([]int64, len(p.annos))
-		rows := make([]RoomAnnotation, len(p.annos))
-		for i, a := range p.annos {
-			ids[i] = a.ID
-			a.X, a.Y = a.X+p.dx, a.Y+p.dy
-			rows[i] = a
-		}
-		if err = deleteByIDsTx(tx, &RoomAnnotation{}, mapSetID, ids); err != nil {
-			return before, false, err
-		}
-		if err = tx.CreateInBatches(rows, 500).Error; err != nil {
-			return before, false, err
-		}
-	}
-	// Death-trap mark copies, after the annotations moved (an upgraded row may
-	// be one that moved): inserted rows and raised fields, by id.
-	var dtMarks []ShiftDTMark
-	if len(p.dtCopies) > 0 {
-		rows := append([]RoomAnnotation(nil), p.dtCopies...)
-		for i := range rows {
-			rows[i].MapSetID = mapSetID
-		}
-		if err = tx.CreateInBatches(rows, 500).Error; err != nil {
-			return before, false, err
-		}
-		for _, r := range rows {
-			dtMarks = append(dtMarks, ShiftDTMark{ID: r.ID, Inserted: true})
-		}
-	}
-	for _, u := range p.dtUpgrade {
-		if err = setAnnotationDTTx(tx, mapSetID, u.id, u.dt, u.safeVar, u.safeValue); err != nil {
-			return before, false, err
-		}
-		dtMarks = append(dtMarks, u.prev)
-	}
-	if len(p.inhabs) > 0 {
-		ids := make([]int64, len(p.inhabs))
-		rows := make([]RoomInhabitant, len(p.inhabs))
-		for i, r := range p.inhabs {
-			ids[i] = r.ID
-			r.X, r.Y = r.X+p.dx, r.Y+p.dy
-			rows[i] = r
-		}
-		if err = deleteByIDsTx(tx, &RoomInhabitant{}, mapSetID, ids); err != nil {
-			return before, false, err
-		}
-		if err = tx.CreateInBatches(rows, 500).Error; err != nil {
-			return before, false, err
-		}
-	}
-	if err = shiftLayoutsTx(tx, mapSetID, zone, p.layouts, p.dx, p.dy); err != nil {
-		return before, false, err
-	}
-	// The set's counters change by the corridor cells only (no zone or seam
-	// appears or goes), so they are adjusted rather than recounted: the undo
-	// takes the same number back and leaves them exactly as they were.
-	if err = addRoomCountTx(tx, mapSetID, len(p.pipes)); err != nil {
+	if err = checkShiftGuardTx(tx, mapSetID, in, d); err != nil {
 		return before, false, err
 	}
 

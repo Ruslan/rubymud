@@ -1470,7 +1470,11 @@ func coordStr(c Coord) string {
 // комнату» writes from (the candidate cell). "No row" must keep meaning "unknown",
 // never "impossible" — only an explicit negation means impossible.
 func (t *Tracker) predict(c Coord, dir string) (Coord, bool) {
-	room := t.idx.Room(c)
+	return predictOn(t.idx, c, dir)
+}
+
+func predictOn(idx *Index, c Coord, dir string) (Coord, bool) {
+	room := idx.Room(c)
 	// Seam check first: a seam command may correspond to this direction.
 	if room != nil {
 		for _, e := range room.seams {
@@ -1479,7 +1483,7 @@ func (t *Tracker) predict(c Coord, dir string) (Coord, bool) {
 			}
 		}
 	}
-	return t.predictGrid(c, dir)
+	return predictGridOn(idx, c, dir)
 }
 
 // predictGrid follows the authoritative directed grid face when one exists,
@@ -1488,7 +1492,11 @@ func (t *Tracker) predict(c Coord, dir string) (Coord, bool) {
 // helper because an arbitrary seam command must not be swallowed into one long
 // corridor step.
 func (t *Tracker) predictGrid(c Coord, dir string) (Coord, bool) {
-	if room := t.idx.Room(c); room != nil {
+	return predictGridOn(t.idx, c, dir)
+}
+
+func predictGridOn(idx *Index, c Coord, dir string) (Coord, bool) {
+	if room := idx.Room(c); room != nil {
 		if e := room.GridEdge(dir); e != nil {
 			if !e.Passable {
 				return Coord{}, false
@@ -1608,6 +1616,14 @@ func subtractCoords(a, b []Coord) []Coord {
 
 // stepTargetsFrom is StepTargets from the given start cells.
 func (t *Tracker) stepTargetsFrom(from []Coord, dir string) []Coord {
+	return StepTargetsOn(t.idx, from, dir)
+}
+
+// StepTargetsOn is the death-trap guard's step computation on an index: the
+// cells a step in dir from each of from could enter. The tracker's guard and
+// the shift's guard check (ShiftStepGuardsLost) share it, so the two cannot
+// disagree about which cell a step faces.
+func StepTargetsOn(idx *Index, from []Coord, dir string) []Coord {
 	var cells []Coord
 	seen := map[Coord]bool{}
 	add := func(c Coord) {
@@ -1617,24 +1633,24 @@ func (t *Tracker) stepTargetsFrom(from []Coord, dir string) []Coord {
 		}
 	}
 	for _, at := range from {
-		first, ok := t.predict(at, dir)
+		first, ok := predictOn(idx, at, dir)
 		if !ok {
 			d := dirDelta[dir]
 			add(Coord{Zone: at.Zone, X: at.X + d.DX, Y: at.Y + d.DY, L: at.L + d.DL})
 			continue
 		}
 		add(first)
-		if room := t.idx.Room(first); room == nil || !room.Pipe {
+		if room := idx.Room(first); room == nil || !room.Pipe {
 			continue
 		}
 		cur := first
 		for i := 0; i < maxPipeSkip; i++ {
-			next, ok := t.predictGrid(cur, dir)
+			next, ok := predictGridOn(idx, cur, dir)
 			if !ok {
 				break
 			}
 			add(next)
-			nr := t.idx.Room(next)
+			nr := idx.Room(next)
 			if nr == nil || !nr.Pipe {
 				break // off the map (an empty cell, maybe a marked one) or a real room
 			}

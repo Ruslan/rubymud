@@ -33,6 +33,7 @@ func (s *Session) PreviewShiftRooms(in storage.ShiftRoomsInput) (storage.ShiftRo
 	if !ok || setID <= 0 {
 		return storage.ShiftRoomsPlan{}, 0, ErrNoActiveMapSet
 	}
+	in.GuardCheck = mapper.ShiftStepGuardsLost
 	plan, err := s.store.PreviewShiftRooms(setID, in)
 	return plan, setID, err
 }
@@ -51,6 +52,8 @@ func (s *Session) ShiftRooms(in storage.ShiftRoomsInput) (ShiftRoomsOutcome, err
 	}
 	in.RecordOrigin = fmt.Sprintf("session:%d", s.sessionID)
 	in.Result = &out.Plan
+	// No step into a death trap may lose its guard (judged in the write).
+	in.GuardCheck = mapper.ShiftStepGuardsLost
 	out.Write, err = s.WriteTopology(storage.TopologyOp{Kind: storage.TopoShiftRooms, Shift: &in})
 	return out, err
 }

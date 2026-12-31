@@ -243,6 +243,7 @@ const (
 	MapperShiftLoop                    Key = "mapper.shift.loop"
 	MapperShiftDisplayCollision        Key = "mapper.shift.display_collision"
 	MapperShiftNewPassage              Key = "mapper.shift.new_passage"
+	MapperShiftDTGuard                 Key = "mapper.shift.dt_guard"
 	MapperShiftStaleRevision           Key = "mapper.shift.stale_revision"
 
 	WebAuthDesktopLocalOnly Key = "web_auth.desktop_local_only"
@@ -495,6 +496,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperShiftDisplayCollision:        "a shifted room would be drawn over another room ({cells})",
 		MapperShiftNewPassage:              "the shift would join rooms the map does not join: an exit that led nowhere would reach a room or a corridor cell at {cells} — choose another distance or other rooms",
 		MapperShiftStaleRevision:           "the map changed since the preview — check it and apply again",
+		MapperShiftDTGuard:                 "a step that now leads into the death trap at {cells} would no longer be guarded after the shift (the mark cannot follow it) — choose another distance or other rooms",
 		WebAuthDesktopLocalOnly:            "Web Access is not available here: the desktop app is local-only. Use the mudhost server build for network access.",
 		DesktopWindowSettings:              "RubyMUD Settings",
 		LocalExecDisabled:                  "#exec is disabled in Settings. Enable Allow #exec in Settings -> App Settings to use it.",
@@ -742,6 +744,7 @@ var catalogs = map[Locale]map[Key]string{
 		MapperShiftDisplayCollision:        "сдвинутая комната легла бы на другую комнату на экране ({cells})",
 		MapperShiftNewPassage:              "сдвиг соединил бы комнаты, которых карта не соединяет: выход в никуда упёрся бы в комнату или клетку коридора в {cells} — выберите другое расстояние или другие комнаты",
 		MapperShiftStaleRevision:           "карта изменилась после предпросмотра — проверьте её и примените ещё раз",
+		MapperShiftDTGuard:                 "шаг, который сейчас ведёт в ловушку в {cells}, после сдвига перестал бы быть под защитой (отметка не может за ним последовать) — выберите другое расстояние или другие комнаты",
 		WebAuthDesktopLocalOnly:            "Веб-доступ здесь недоступен: настольное приложение работает только локально. Для доступа по сети используйте серверную сборку mudhost.",
 		DesktopWindowSettings:              "Настройки RubyMUD",
 		LocalExecDisabled:                  "#exec выключен. Чтобы им пользоваться, включите «Разрешить #exec» в Настройках → «Приложение».",

@@ -373,13 +373,32 @@ func TestShiftRoomsKeepsEveryStepGuard(t *testing.T) {
 		rooms []storage.Room
 		marks [][2]int
 		set   []storage.ZoneCoord
+		dir   string
+		// refused: no copy can keep the guard, so the shift is refused
+		// (ErrShiftDTGuard naming these trap cells) and nothing changes.
+		refused []storage.ZoneCoord
 	}{
 		{"a pipe run ending in the mark", []storage.Room{pipe(1), pipe(2), editRoom(0, 3, 2, "Hall", "W"), editRoom(1, 0, 3, "Tower", "S")},
-			[][2]int{{0, 0}}, []storage.ZoneCoord{{Y: 1}, {Y: 2}, {Y: 3}}},
+			[][2]int{{0, 0}}, []storage.ZoneCoord{{Y: 1}, {Y: 2}, {Y: 3}}, "E", nil},
 		{"a mark between both sides", []storage.Room{editRoom(0, 0, 1, "Gate", "E"), editRoom(0, 1, 2, "Hall", "W", "S"), editRoom(1, 0, 3, "Tower", "N")},
-			[][2]int{{1, 1}}, []storage.ZoneCoord{{Y: 1}}},
+			[][2]int{{1, 1}}, []storage.ZoneCoord{{Y: 1}}, "E", nil},
 		{"a diagonal mark", []storage.Room{editRoom(0, 0, 1, "Gate", "E"), editRoom(0, 1, 2, "Hall", "W"), editRoom(2, 0, 3, "Shed", "N")},
-			[][2]int{{1, 1}}, []storage.ZoneCoord{{Y: 1}}},
+			[][2]int{{1, 1}}, []storage.ZoneCoord{{Y: 1}}, "E", nil},
+		// (a) Hall has no exit south, but the guard judges that step too: it
+		// faced the mark, and after the shift it would face the Shed, a room
+		// that stays — no copy can go there.
+		{"a step without an exit whose copy cell holds a room", []storage.Room{editRoom(0, 0, 1, "Gate", "E"), editRoom(0, 1, 2, "Hall", "W"),
+			editRoom(1, 0, 3, "Tower", "N"), editRoom(1, 3, 4, "Shed")},
+			[][2]int{{1, 1}}, []storage.ZoneCoord{{Y: 1}}, "E", []storage.ZoneCoord{{X: 1, Y: 1}}},
+		// (b) Hall stays; its step west crosses a north–south pipe from the
+		// side and the guard walks on into the mark. The pipe moves away.
+		{"a staying room's step through the side of a moving pipe", []storage.Room{
+			{Zone: "Z", X: 0, Y: 2, Pipe: true, Ch: 3, Exits: "NS", EDirs: "[]", Doors: "[]"}, editRoom(0, 3, 2, "Hall")},
+			[][2]int{{0, 1}}, []storage.ZoneCoord{{Y: 2}}, "W", []storage.ZoneCoord{{X: 0, Y: 1}}},
+		// (b) the same across a lone pipe on a diagonal.
+		{"a staying room's diagonal step through a moving pipe", []storage.Room{
+			{Zone: "Z", X: 1, Y: 1, Pipe: true, Ch: 3, Exits: "NS", EDirs: "[]", Doors: "[]"}, editRoom(2, 2, 2, "Hall")},
+			[][2]int{{0, 0}}, []storage.ZoneCoord{{X: 1, Y: 1}}, "N", []storage.ZoneCoord{{X: 0, Y: 0}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := storedMapSession(t, tc.rooms)
@@ -392,7 +411,18 @@ func TestShiftRoomsKeepsEveryStepGuard(t *testing.T) {
 			}
 			s.LoadActiveMapSet()
 			want := guardOfEveryStep(t, s)
-			shiftEast(t, s, tc.set, 2)
+			in := storage.ShiftRoomsInput{Zone: "Z", Rooms: tc.set, Dir: tc.dir, Distance: 2}
+			if tc.refused != nil {
+				var ref *storage.ShiftRefusal
+				if _, _, err := s.PreviewShiftRooms(in); !errors.Is(err, storage.ErrShiftDTGuard) || !errors.As(err, &ref) || !reflect.DeepEqual(ref.Cells, tc.refused) {
+					t.Fatalf("preview: %v, want the guard refusal at %v", err, tc.refused)
+				}
+				if _, err := s.ShiftRooms(in); !errors.Is(err, storage.ErrShiftDTGuard) {
+					t.Fatalf("write: %v, want the guard refusal", err)
+				}
+			} else if out, err := s.ShiftRooms(in); err != nil || !out.Write.Applied {
+				t.Fatalf("ShiftRooms = %+v, %v", out, err)
+			}
 			if got := guardOfEveryStep(t, s); !reflect.DeepEqual(got, want) {
 				for k, v := range want {
 					if got[k] != v {

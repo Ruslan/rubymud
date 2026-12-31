@@ -245,3 +245,39 @@ func TestShiftRoomsLoopFallsBackToTheLine(t *testing.T) {
 		t.Fatalf("MCP write with line_fallback = %q", text)
 	}
 }
+
+// A shift that would take a step's death-trap guard away is refused, in the
+// dry run (200, refused) and the write (409), with the trap's cell.
+func TestShiftRoomsRefusesToDropADeathTrapGuard(t *testing.T) {
+	s, sess := setupMcpTestServer(t)
+	ts := httptest.NewServer(s.httpServer.Handler)
+	t.Cleanup(ts.Close)
+	sid := sess.SessionID()
+	id, err := s.store.CreateMapSet(storage.MapSetInput{Name: "guard", Rooms: []storage.Room{
+		{Zone: "Z", X: 0, Y: 2, Pipe: true, Ch: 3, Exits: "NS", EDirs: "[]", Doors: "[]"},
+		{Zone: "Z", X: 0, Y: 3, Tag: intPtr(1), Hint: "Slate Hut", EDirs: `[]`, Doors: `[]`},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SetActiveMapSetID(sid, id); err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	if _, err := s.store.UpsertRoomAnnotation(id, "Z", 0, 1, 0, storage.AnnotationFields{DT: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	sess.LoadActiveMapSet()
+	const body = `"zone":"Z","rooms":[{"x":0,"y":2,"l":0}],"dir":"W","k":2`
+	dry := postShift(t, ts, s.apiToken, sid, `{`+body+`,"dry_run":true}`)
+	refused, _ := dry.json["refused"].(map[string]any)
+	if dry.status != http.StatusOK || dry.json["ok"] != false || refused["reason_code"] != "mapper.shift.dt_guard" || fmt.Sprint(refused["cells"]) != "[map[l:0 x:0 y:1]]" {
+		t.Fatalf("dry run = %+v", dry)
+	}
+	if got := postShift(t, ts, s.apiToken, sid, `{`+body+`}`); got.status != http.StatusConflict || got.code != "mapper.shift.dt_guard" {
+		t.Fatalf("write = %+v", got)
+	}
+	if rooms, _ := s.store.ListRooms(id); len(rooms) != 2 || rooms[0].Y != 2 {
+		t.Fatalf("rooms after the refusal = %+v", rooms)
+	}
+}

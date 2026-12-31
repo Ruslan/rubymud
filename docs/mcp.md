@@ -850,7 +850,14 @@ a corridor counts from the corridor's end, as the step guard walks it); the
 plan lists the copies (`dt_copies`). A weaker mark already at the copy's cell
 (a condition alone, another condition) is raised, a note there is kept; the
 undo restores that cell's exact death-trap fields and removes an inserted copy
-only when nothing else was written on it since. The player's position, an
+only when nothing else was written on it since. Every shift is then checked
+with the death-trap guard's own step computation — every room, all ten
+directions, with or without an exit, through any corridor on the step's way:
+a step that entered a trap must still enter one at least as strong
+(unconditional, or the same condition). When no copy can keep that (the cell
+the step would now face holds a room or a corridor cell, or the step's room
+and the corridor it crosses end up on different sides of the shift) the shift
+is refused and names the trap's cells. The player's position, an
 outstanding hop and an active or paused map walk move with the rooms; OBS
 recording stops, as after every hand edit.
 
@@ -870,7 +877,8 @@ traversal phrase (a phrase never folds a corridor into one hop); a corridor
 longer than 32 cells (the tracker's skip); a note, inhabitant or layout that
 does not move landing on a moved room or a corridor cell; an exit that led
 nowhere reaching a moved room or a corridor cell (the shift would wire a
-passage the game does not have; a hand-drawn wall on that face holds); a
+passage the game does not have; a hand-drawn wall on that face holds); a step
+into a death trap that would lose its guard (the trap's cells); a
 shifted room drawn over another room; coordinates beyond ±1000000; a stale `expected_revision`.
 A topology write: a frozen set forks (`forked_to`), and one `mud_map_undo`
 takes the whole shift back. Output lists at most 20 cells per list.
