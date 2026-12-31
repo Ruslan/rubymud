@@ -12,6 +12,8 @@ import type { SlimRoom } from "./types";
 export const ADD_ROOM_MAX_LENGTH = 30;
 const CARDINAL = new Set(["N", "S", "E", "W"]);
 export const STALE_REVISION_CODE = "mapper.add_room.stale_revision";
+// The session's active map set is no longer the one the dialog was opened on.
+export const MAP_SET_CHANGED_CODE = "mapper.knowledge.map_set_changed";
 let addRoomFieldSeq = 0;
 
 const DIR_NAME_KEY: Readonly<Record<string, MapperMessageKey>> = {
@@ -430,9 +432,11 @@ export class AddRoomDialog {
       });
       if (!res.ok) {
         const reason = (await res.text()).trim() || `HTTP ${res.status}`;
-        if (res.headers.get("X-RubyMUD-Reason-Code") === STALE_REVISION_CODE) {
-          // The map moved on: take the new revision so a second click, after the
-          // player has looked at the redrawn cells, is fenced on what they saw.
+        const code = res.headers.get("X-RubyMUD-Reason-Code");
+        if (code === STALE_REVISION_CODE || code === MAP_SET_CHANGED_CODE) {
+          // The map (or the whole set) moved on: take the new revision and set
+          // so a second click, after the player has looked at the redrawn
+          // cells, is fenced on what they saw. The reason stays on screen.
           await this.loadOptions();
         }
         this.serverError = this.opts.i18n.t("addRoomFailed", { reason });

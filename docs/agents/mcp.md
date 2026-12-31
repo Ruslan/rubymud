@@ -74,8 +74,11 @@ a handler-only compatibility alias for `mud_look_map`, not a `tools/list` item.
   `provisional` + `record_source=manual` (`storage.Room.IsPlaceholder`,
   `IndexRoom.Placeholder`, slim `ph`); the tracker accepts a named block on it
   only as the landing of a queued step or a walk hop taken from a 🟢 position,
-  and only when the block is no room the map already knows
-  (`placeholderLanding`); it is never a fingerprint match or a search key. OBS
+  and only when the block is no room the map already knows — not a unique
+  FULL fingerprint elsewhere (a brief one does not veto), not a graph
+  neighbour, not the next queued step's landing (`placeholderLanding`); it is
+  never a fingerprint match, a search key or a typed-name guess
+  (`assumeDiverged`). OBS
   fills it only on that confirmed landing; «record room» fills it in place.
 - Room knowledge (annotation text: hazard, strategy, note, battle_log,
   bookmark label) is saved text written by the player or an agent. Every MCP

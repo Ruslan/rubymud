@@ -1208,7 +1208,9 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 // dir names the step in the reason; "" for a hop that is no direction. It
 // reports false, leaving the position alone, when the block is neither.
 func (t *Tracker) assumeDiverged(room *IndexRoom, dir string, ev RoomEvent, brief bool, evExits []string) bool {
-	if room == nil {
+	// A placeholder's name is only what the player typed: no identity to assume
+	// a cell by (placeholderLanding is the one way onto it).
+	if room == nil || room.Placeholder {
 		return false
 	}
 	// The step left a confirmed cell: a step from an unconfirmed 🟡 (an
@@ -1953,21 +1955,25 @@ func matchesFingerprint(room *IndexRoom, fingerprint string) bool {
 // never a search. A placeholder has no text to compare, so the step is the
 // evidence, and only a trustworthy one: the position it starts from must be
 // 🟢 (a 🟡 guess or a 🔴 lost cell predicts nothing), and the block must not
-// be a room the map already knows — one that resolves uniquely anywhere in
-// the set, one next door to the current cell (by grid, edge or seam), or the
-// landing of the next queued step (next, when a step was refused by a line
-// the tracker does not know, the block belongs to the one after it). Such a
-// block decides by the searches below instead. Accepted, the step confirms
+// be a room the map already knows — a FULL block (with its description) that
+// resolves uniquely anywhere in the set, a room the current cell has a
+// passage to (grid edge or seam: a graph neighbour, not bare adjacency), or
+// the landing of the next queued step (next: when a step was refused by a
+// line the tracker does not know, the block belongs to the one after it).
+// A brief block (name and exits) unique elsewhere is no veto: names repeat
+// and brief mode is common, so it is weak evidence against a step. Such a
+// block decides by the searches below instead; a room behind a passage that
+// prints exactly another known room's text goes 🔴 and is placed with «Я здесь». Accepted, the step confirms
 // the placeholder (🟢) and the block describes the cell, so the OBS write for
 // that step (or «Обновить комнату») can fill it.
 func (t *Tracker) placeholderLanding(room *IndexRoom, fingerprint, next string) bool {
 	if !room.Placeholder || fingerprint == "" || !t.pos.Valid || t.pos.Confidence != Green {
 		return false
 	}
-	if t.idx.resolveFingerprint(fingerprint) != nil {
+	if !strings.HasPrefix(fingerprint, briefPrefix) && t.idx.resolveFingerprint(fingerprint) != nil {
 		return false
 	}
-	if nb, ambiguous := t.neighborMatch(t.pos.Coord, fingerprint, false, nil); nb != nil || ambiguous {
+	if nb, ambiguous := t.neighborMatch(t.pos.Coord, fingerprint, true, nil); nb != nil || ambiguous {
 		return false
 	}
 	if next != "" {

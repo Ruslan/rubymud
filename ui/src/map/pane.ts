@@ -1888,7 +1888,7 @@ export class MapPaneController {
     if (state.mode === "off" && previousMode !== "off" && state.reason?.startsWith("kxwt record:")) {
       this.setStatus(state.reason, { sticky: true });
     }
-    if (state.mode === "off" && previousMode !== "off" && state.reason && (state.reason_code === "mapper.recording.room_obscured" || state.reason_code === "mapper.recording.brief_room" || state.reason_code === "mapper.recording.no_column_room")) {
+    if (state.mode === "off" && previousMode !== "off" && state.reason && (state.reason_code === "mapper.recording.room_obscured" || state.reason_code === "mapper.recording.brief_room" || state.reason_code === "mapper.recording.no_column_room" || state.reason_code === "mapper.recording.placeholder_unconfirmed")) {
       this.setStatus(state.reason, { sticky: true });
     }
     if (state.mode === "conflict" && state.conflict) {

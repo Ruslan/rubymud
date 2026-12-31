@@ -204,6 +204,30 @@ describe("add room dialog", () => {
     expect(d.added).toHaveBeenCalledTimes(1);
   });
 
+  it("treats a changed map set like a stale revision: shows the reason and refences on the new set", async () => {
+    const d = openDialog([
+      { json: { directions: all, revision: 3, map_set_id: 5 } },
+      { status: 409, text: "the session's active map set changed (now 6, this edit was for 5); nothing was saved", code: "mapper.knowledge.map_set_changed" },
+      { json: { directions: all, revision: 1, map_set_id: 6 } },
+      { json: { created: true, set_id: 6, target: { zone: "Tin Hamlet", x: 1, y: 0, l: 0 }, pipes: [], source_exit_added: true, hidden_exit: false } },
+    ]);
+    await d.dialog.open();
+    d.submit.click();
+    await flush();
+    await flush();
+    await flush();
+    expect(d.calls[1]!.body.map_set_id).toBe(5);
+    expect(d.preview.textContent).toBe("Room was not added: the session's active map set changed (now 6, this edit was for 5); nothing was saved");
+    expect(d.preview.dataset.error).toBe("true");
+    expect(d.calls[2]!.body.dry_run).toBe(true);
+    expect(d.dialog.isOpen()).toBe(true);
+    d.submit.click();
+    await flush();
+    await flush();
+    expect(d.calls[3]!.body).toMatchObject({ map_set_id: 6, expected_revision: 1 });
+    expect(d.added).toHaveBeenCalledTimes(1);
+  });
+
   it("closes on Escape, keeps Tab inside and reports a dry run failure", async () => {
     const d = openDialog([{ status: 409, text: "session not connected — no live tracker" }], "ru");
     await d.dialog.open();

@@ -30,6 +30,7 @@ func addRoomFixture(t *testing.T) (*Store, int64) {
 func addRoomOp(zone string, x, y, l int, dir string, length int, hint, command string) TopologyOp {
 	return TopologyOp{Kind: TopoAddRoom, AddRoom: &AddRoomInput{
 		Source: EdgeCell{zone, x, y, l}, Dir: dir, Length: length, Hint: hint, Command: command, RecordOrigin: "session:7",
+		SeamDir: noSeamDirs,
 	}}
 }
 
@@ -391,5 +392,26 @@ func TestAddRoomRefusesADirectionAPassableSeamAlreadyTakes(t *testing.T) {
 	op.AddRoom.SeamDir = seamDir
 	if _, found, err := store.ApplyTopologyOp(id, op); err != nil || !found {
 		t.Fatalf("add W (no seam that way) found=%v err=%v", found, err)
+	}
+}
+
+// noSeamDirs reads no seam command as a direction (the fixtures have none
+// that matter; the session passes mapper.SeamDir).
+func noSeamDirs(string) string { return "" }
+
+// The seam guard is not optional: a TopoAddRoom that does not say how seam
+// commands read is a programming error, refused before anything is written.
+func TestAddRoomWithoutASeamReaderIsRefused(t *testing.T) {
+	store, id := addRoomFixture(t)
+	op := addRoomOp("Z", 0, 0, 0, "S", 1, "", "")
+	op.AddRoom.SeamDir = nil
+	if _, _, err := store.ApplyTopologyOp(id, op); !errors.Is(err, ErrAddRoomNoSeamReader) {
+		t.Fatalf("err = %v, want ErrAddRoomNoSeamReader", err)
+	}
+	if rooms, _ := store.ListRooms(id); len(rooms) != 4 {
+		t.Fatalf("rooms after the refusal = %d", len(rooms))
+	}
+	if _, err := NormalizeTopologyOp(op); !errors.Is(err, ErrAddRoomNoSeamReader) {
+		t.Fatalf("normalize err = %v", err)
 	}
 }

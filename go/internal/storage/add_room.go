@@ -69,6 +69,10 @@ var (
 	ErrAddRoomCommand       = errors.New("traversal command is too long or contains a control character")
 	ErrAddRoomStaleRevision = errors.New("stale topology revision")
 	ErrAddRoomFaceTaken     = errors.New("the source room's passage in this direction already leads elsewhere or is marked as no passage")
+
+	// ErrAddRoomNoSeamReader is a programming error: every TopoAddRoom must
+	// say how seam commands read as directions, or the seam guard is skipped.
+	ErrAddRoomNoSeamReader = errors.New("add room needs a seam command reader (SeamDir)")
 )
 
 // AddRoomRefusal names the cell a refusal is about; it unwraps to one of the
@@ -108,8 +112,9 @@ type AddRoomInput struct {
 	ExpectedRevision *int64
 	// Result is filled inside the transaction (optional).
 	Result *AddRoomResult
-	// SeamDir, when set, reads an imported seam's command as a direction
-	// (mapper.SeamDir; storage cannot import the mapper). A passable seam of
+	// SeamDir reads an imported seam's command as a direction (mapper.SeamDir;
+	// storage cannot import the mapper). Required: nil is refused
+	// (ErrAddRoomNoSeamReader). A passable seam of
 	// the source room that reads as Dir already is the passage that way — the
 	// tracker predicts it before the grid — so the write is refused
 	// (ErrAddRoomFaceTaken) rather than leaving a grid face the router takes
@@ -270,7 +275,10 @@ func (s *Store) addRoomWithSnapshotTx(mapSetID int64, in AddRoomInput) (before T
 	} else if has && !addRoomFaceFree(face, line[0]) {
 		return TopologyBefore{}, false, &AddRoomRefusal{Err: ErrAddRoomFaceTaken, Cell: in.Source, Dir: in.Dir}
 	}
-	if in.SeamDir != nil {
+	if in.SeamDir == nil {
+		return TopologyBefore{}, false, ErrAddRoomNoSeamReader
+	}
+	{
 		var seams []MapEdge
 		if err = tx.Where("map_set_id = ? AND kind = ? AND passable = ? AND from_zone = ? AND from_x = ? AND from_y = ? AND from_l = ?",
 			mapSetID, EdgeKindSeam, true, in.Source.Zone, in.Source.X, in.Source.Y, in.Source.L).Find(&seams).Error; err != nil {

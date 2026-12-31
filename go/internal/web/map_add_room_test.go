@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	appi18n "rubymud/go/internal/i18n"
 	"rubymud/go/internal/mapimport"
 	"rubymud/go/internal/mapper"
 	"rubymud/go/internal/session"
@@ -216,5 +217,19 @@ func TestCreatedPipeRowEqualsTheImportedPipeRow(t *testing.T) {
 		created.Doors != imported.Doors || created.Hint != imported.Hint || created.Desc != imported.Desc ||
 		created.Fingerprint != imported.Fingerprint || created.Tag != nil || created.IsDT != imported.IsDT {
 		t.Fatalf("created pipe %+v\nimported pipe %+v", created, imported)
+	}
+}
+
+// OBS's stop for a placeholder the tracker did not confirm has its own code
+// and Russian text, like the other runtime reasons (not the generic
+// "stopped: <English detail>").
+func TestPlaceholderUnconfirmedRecordingReasonIsLocalized(t *testing.T) {
+	state := session.MapRecordingState{Mode: session.MapRecordingOff, Reason: session.MapRecordingPlaceholderUnconfirmedReason}
+	ru := localizeMapRecordingState(appi18n.Russian, state)
+	if ru.ReasonCode != string(appi18n.MapperRecordingPlaceholderUnconfirmed) || !strings.Contains(ru.Reason, "заготовку") || ru.ReasonDetail != "" {
+		t.Fatalf("Russian = %+v", ru)
+	}
+	if en := localizeMapRecordingState(appi18n.English, state); en.Reason != session.MapRecordingPlaceholderUnconfirmedReason || en.ReasonCode != ru.ReasonCode {
+		t.Fatalf("English = %+v", en)
 	}
 }

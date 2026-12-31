@@ -354,6 +354,8 @@ func mapperRecordingRuntimeReason(reason string) (appi18n.Key, map[string]any, s
 		return appi18n.MapperRecordingObscured, nil, ""
 	case session.MapRecordingBriefRoomReason:
 		return appi18n.MapperRecordingBriefRoom, nil, ""
+	case session.MapRecordingPlaceholderUnconfirmedReason:
+		return appi18n.MapperRecordingPlaceholderUnconfirmed, nil, ""
 	case session.MapRecordingNoColumnRoomReason:
 		return appi18n.MapperRecordingNoColumnRoom, nil, ""
 	default:
