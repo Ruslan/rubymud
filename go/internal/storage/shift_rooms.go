@@ -361,8 +361,12 @@ func shiftPassageRow(e MapEdge, zone string) (from, to EdgeCell, ok bool) {
 // shiftReachable is the quick form's set: every room reachable from far over
 // passable grid steps and exact corridors of the zone (up/down included, so a
 // staircase moves with the floor it leads from; seams and portals are jumps
-// and are not followed), never through a row between near and far.
-func shiftReachable(d shiftData, zone string, near, far EdgeCell, roomAt map[EdgeCell]*Room) (map[EdgeCell]bool, error) {
+// and are not followed), never through the passage itself: the grid rows
+// between near and far, and an exact corridor (OBS) that leaves near in dir
+// or comes back into near from that side — a passage stretched before is
+// such a corridor over its pipe cells, and it is no loop.
+func shiftReachable(d shiftData, zone string, near, far EdgeCell, dir string, roomAt map[EdgeCell]*Room) (map[EdgeCell]bool, error) {
+	back := oppositeDir[dir]
 	adj := make(map[EdgeCell][]EdgeCell)
 	for _, e := range d.edges {
 		if !e.Passable || (e.Kind != EdgeKindGrid && e.Kind != EdgeKindCorridor) {
@@ -374,6 +378,9 @@ func shiftReachable(d shiftData, zone string, near, far EdgeCell, roomAt map[Edg
 			continue
 		}
 		if (from == near && to == far) || (from == far && to == near) {
+			continue
+		}
+		if e.Kind == EdgeKindCorridor && ((from == near && e.Dir == dir) || (to == near && e.Dir == back)) {
 			continue
 		}
 		adj[from] = append(adj[from], to)
@@ -546,7 +553,7 @@ func planShift(d shiftData, in ShiftRoomsInput) (shiftPlan, error) {
 		if roomAt[far] == nil || !connected {
 			return p, refusal(ErrShiftNoPassage, in.Dir, near)
 		}
-		set, err := shiftReachable(d, zone, near, far, roomAt)
+		set, err := shiftReachable(d, zone, near, far, in.Dir, roomAt)
 		for c := range set {
 			p.inSet[c] = true
 		}

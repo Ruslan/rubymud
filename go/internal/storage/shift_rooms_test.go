@@ -634,3 +634,43 @@ func TestShiftRoomsRefusesADeathTrapCopyOverANote(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// A passage recorded by OBS is an exact corridor. Once stretched, the corridor
+// runs over pipe cells to the far room; stretching it again from either end is
+// no loop, and the far room and the corridor cells move together.
+func TestShiftRoomsStretchesAnExactCorridorAgainFromBothEnds(t *testing.T) {
+	store := newMapperTestStore(t)
+	id, err := store.CreateMapSet(MapSetInput{Name: "c", Rooms: []Room{
+		{Zone: "Z", X: 0, Y: 0, Hint: "Garnet", EDirs: `["E"]`, Doors: `[]`, Ch: 4},
+		{Zone: "Z", X: 0, Y: 1, Hint: "Hazel", EDirs: `["W"]`, Doors: `[]`, Ch: 8},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		from, to EdgeCell
+		dir, cmd string
+	}{{EdgeCell{Zone: "Z"}, EdgeCell{Zone: "Z", Y: 1}, "E", "e"}, {EdgeCell{Zone: "Z", Y: 1}, EdgeCell{Zone: "Z"}, "W", "w"}} {
+		corridor := MapEdge{MapSetID: id, Kind: EdgeKindCorridor, Source: EdgeSourceAutorecord, Passable: true,
+			FromZone: "Z", FromX: c.from.X, FromY: c.from.Y, Dir: c.dir, Command: c.cmd, EdgeAttrs: EdgeAttrs{Weight: 1}}
+		to := c.to
+		corridor.SetTo(&to)
+		if err := store.DB().Where("map_set_id=? AND from_x=? AND from_y=? AND dir=?", id, c.from.X, c.from.Y, c.dir).Delete(&MapEdge{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := store.DB().Create(&corridor).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := shiftApply(store, id, ShiftRoomsInput{Zone: "Z", From: &ZoneCoord{}, Dir: "E", Distance: 2}); err != nil {
+		t.Fatalf("first stretch: %v", err)
+	}
+	plan, err := store.PreviewShiftRooms(id, ShiftRoomsInput{Zone: "Z", From: &ZoneCoord{}, Dir: "E", Distance: 2})
+	if err != nil || !reflect.DeepEqual(plan.Moved, []ZoneCoord{{Y: 1}, {Y: 2}, {Y: 3}}) {
+		t.Fatalf("second stretch from Garnet: moved %+v, err %v", plan.Moved, err)
+	}
+	plan, err = store.PreviewShiftRooms(id, ShiftRoomsInput{Zone: "Z", From: &ZoneCoord{Y: 3}, Dir: "W", Distance: 1})
+	if err != nil || !reflect.DeepEqual(plan.Moved, []ZoneCoord{{}, {Y: 1}, {Y: 2}}) {
+		t.Fatalf("stretch from Hazel west: moved %+v, err %v", plan.Moved, err)
+	}
+}
