@@ -831,4 +831,3 @@ func TestShiftRoomsRefusesToWireAnExitThatLedNowhere(t *testing.T) {
 		}
 	})
 }
-
