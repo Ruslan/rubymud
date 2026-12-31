@@ -18,6 +18,9 @@ import { LiveStack } from "./live-stack";
 //    the player's marker moves with the room, and the step north crosses the
 //    corridor in one step.
 // 3. Two undos take both writes back, and the marker follows.
+// 4. The passage east of Loop Room 2 is part of the loop: the dialog proposes
+//    the whole zone beyond the line (rooms 3 and 4), Apply becomes «Push the
+//    zone beyond the line», and an undo takes it back.
 
 const stacks: LiveStack[] = [];
 const SHOTS = process.env.STRETCH_SCREENSHOT_DIR ?? "";
@@ -201,5 +204,34 @@ test("stretches a passage from the cell menu and shifts a selection, walks both 
   expect(pipes()).toEqual([]);
   await expect.poll(async () => (await mapProbe(page)).marker).toBe("0,2,0");
   await expect.poll(() => hoverName(other, { x: 0, y: 1 })).toContain("Loop Room 2");
+
+  // 4. The passage east of Loop Room 2 is part of the loop (3 — 4 — 5 lead back
+  // to 2): the dialog says so and offers the whole zone beyond the line —
+  // Loop Rooms 3 and 4 — with both passages across it stretched, under an
+  // explicit button.
+  menu = await openCellMenu(page, { x: 0, y: 1 });
+  await menu.getByRole("button", { name: "Stretch passage…" }).click();
+  dialog = page.getByRole("dialog", { name: "Stretch passage" });
+  await dialog.getByLabel("Passage", { exact: true }).selectOption("E");
+  const loop = dialog.locator(".map-shift__loop");
+  await expect(loop).toHaveText("This passage is part of a loop, so there is no far side of its own: the WHOLE zone beyond the line will be pushed — 2 rooms (level 0: 2 rooms), 2 passages stretched.");
+  await expect(dialog.locator(".map-shift__summary")).toHaveText("Shift: 2 rooms by 1 cell east; stretched: 2 passages, new corridor: 2 cells");
+  await expect.poll(async () => (await mapProbe(page)).shifts).toEqual(["0,2,0:pipe", "0,3,0:room", "1,2,0:pipe", "1,3,0:room"]);
+  await expect(dialog.getByRole("button", { name: "Apply", exact: true })).toHaveCount(0);
+  await saveShot(page, "stretch-loop-fallback.png");
+  await dialog.getByRole("button", { name: "Push the zone beyond the line" }).click();
+  await expect(dialog).toBeHidden();
+  expect(rooms()).toEqual([
+    { hint: "Loop Room 1", x: 0, y: 0 }, { hint: "Loop Room 2", x: 0, y: 1 }, { hint: "Loop Room 3", x: 0, y: 3 },
+    { hint: "Loop Room 4", x: 1, y: 3 }, { hint: "Loop Room 5", x: 1, y: 1 },
+  ]);
+  expect(pipes()).toEqual([{ x: 0, y: 2, ch: 12, exits: "EW" }, { x: 1, y: 2, ch: 12, exits: "EW" }]);
+  // The player stood in Loop Room 3: the marker went with it.
+  await expect.poll(async () => (await mapProbe(page)).marker).toBe("0,3,0");
+  menu = await openCellMenu(page, { x: 0, y: 3 });
+  await menu.getByRole("button", { name: "Undo last map change" }).click();
+  await expect.poll(rooms).toContainEqual({ hint: "Loop Room 3", x: 0, y: 2 });
+  expect(pipes()).toEqual([]);
+  await expect.poll(async () => (await mapProbe(page)).marker).toBe("0,2,0");
   await other.close();
 });
