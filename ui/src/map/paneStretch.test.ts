@@ -113,6 +113,18 @@ describe("map pane «Stretch passage…» and «Shift…»", () => {
       .toBe("Shifted 1 room by 2 cells south; new corridor: 2 cells; Undo is in the cell menu");
   });
 
+  it("names rooms that move on another floor in the summary", async () => {
+    fetchMock.mockImplementation((url: string) => {
+      if (url.includes("map-rooms-shift")) return Promise.resolve(res({ ...plan(true), moved: [{ x: 1, y: 0, l: 0 }, { x: 1, y: 0, l: 1 }] }));
+      return Promise.resolve(res({ seen: false }));
+    });
+    click(gate);
+    pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__stretch")!.click();
+    await settle();
+    expect(pane.root.querySelector(".map-shift__summary")!.textContent)
+      .toBe("Shift: 1 room by 2 cells south; also 1 room on level 1, not shown on this floor; stretched: 1 passage, new corridor: 2 cells");
+  });
+
   it("closes the dialog and clears its preview when the floor changes, without moving the focus", async () => {
     click(gate);
     pane.root.querySelector<HTMLButtonElement>(".map-cell-menu__stretch")!.click();

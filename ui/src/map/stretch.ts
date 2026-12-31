@@ -95,9 +95,15 @@ function dirName(dir: string, i18n: MapperI18n): string {
 }
 
 // One line for a plan: how many rooms move where, and the corridor it adds.
-export function shiftSummary(plan: ShiftPlan, i18n: MapperI18n): string {
+// With level (the floor on screen), rooms moving on other floors — which the
+// canvas does not show — are counted per floor after the ones shown here.
+export function shiftSummary(plan: ShiftPlan, i18n: MapperI18n, level?: number): string {
+  const byFloor = new Map<number, number>();
+  for (const c of plan.moved) byFloor.set(c.l, (byFloor.get(c.l) ?? 0) + 1);
+  const others = level === undefined ? [] : [...byFloor.entries()].filter(([l]) => l !== level).sort((a, b) => a[0] - b[0]);
+  const here = others.length > 0 ? byFloor.get(level!) ?? 0 : plan.moved.length;
   const head = i18n.t("shiftPreview", {
-    rooms: i18n.plural("shiftRooms", plan.moved.length),
+    rooms: i18n.plural("shiftRooms", here),
     cells: i18n.plural("shiftCells", plan.k),
     dir: dirName(plan.dir, i18n),
   });
@@ -105,7 +111,7 @@ export function shiftSummary(plan: ShiftPlan, i18n: MapperI18n): string {
     ? i18n.t("shiftNoPassage")
     : i18n.t("shiftCorridor", { passages: i18n.plural("shiftPassages", plan.passages.length), pipes: i18n.plural("shiftPipes", plan.pipes.length) });
   const carried = plan.annotations + plan.inhabitants + plan.layouts + plan.portals;
-  const parts = [head, corridor];
+  const parts = [head, ...others.map(([l, n]) => i18n.t("shiftOtherFloor", { rooms: i18n.plural("shiftRooms", n), level: l })), corridor];
   if (carried > 0) parts.push(i18n.t("shiftCarried", { count: carried }));
   const copies = plan.dt_copies?.length ?? 0;
   if (copies > 0) parts.push(i18n.t("shiftDTCopied", { count: copies }));
@@ -129,6 +135,8 @@ export interface ShiftDialogOptions {
   target: ShiftTarget;
   // N/S/E/W choices; the quick form offers only the room's passages.
   directions: readonly string[];
+  // The floor on screen: rooms moving on other floors are named in the summary.
+  level?: number;
   // The cells to draw on the canvas (null clears them).
   onPreview: (cells: ShiftPreviewCells | null) => void;
   onShifted: (plan: ShiftPlan) => void;
@@ -341,7 +349,7 @@ export class ShiftDialog {
       }
       this.plan = plan;
       if (this.serverError) this.showResult(this.serverError, true);
-      else this.showResult(shiftSummary(plan, i18n), false);
+      else this.showResult(shiftSummary(plan, i18n, this.opts.level), false);
       this.submitButton.disabled = this.busy;
     } catch (err) {
       if (this.closed || controller.signal.aborted || !this.latest.isCurrent(generation)) return;

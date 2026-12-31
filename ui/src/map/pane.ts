@@ -2862,6 +2862,7 @@ export class MapPaneController {
       zone,
       target,
       directions,
+      level: this.renderer.level,
       onPreview: (cells) => this.renderer.setShiftPreview(cells),
       onShifted: (plan) => {
         if (target.kind === "selection") this.exitSelectionMode();

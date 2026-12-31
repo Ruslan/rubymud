@@ -52,6 +52,11 @@ describe("stretch passage helpers", () => {
       .toBe("Shift: 1 room by 2 cells east; no passage is stretched; notes, inhabitants and links move with them (3)");
     expect(shiftSummary(plan({ dt_copies: [{ x: 1, y: 3, l: 0 }] }), ru))
       .toBe("Сдвиг: 1 комната на 2 клетки на восток; удлиняется: 1 проход, новый коридор: 2 клетки; отметка ловушки будет продублирована, чтобы проход с обеих сторон остался под защитой (1)");
+    // Rooms on other floors are named per floor after the ones on screen.
+    const floors = plan({ moved: [{ x: 0, y: 1, l: 0 }, { x: 0, y: 1, l: 1 }, { x: 0, y: 2, l: 1 }, { x: 0, y: 1, l: -1 }] });
+    expect(shiftSummary(floors, en, 0)).toBe("Shift: 1 room by 2 cells east; also 1 room on level -1, not shown on this floor; also 2 rooms on level 1, not shown on this floor; stretched: 1 passage, new corridor: 2 cells");
+    expect(shiftSummary(floors, ru, 1)).toBe("Сдвиг: 2 комнаты на 2 клетки на восток; ещё 1 комната на этаже -1 — на этом этаже их не видно; ещё 1 комната на этаже 0 — на этом этаже их не видно; удлиняется: 1 проход, новый коридор: 2 клетки");
+    expect(shiftSummary(plan(), en, 0)).toBe("Shift: 1 room by 2 cells east; stretched: 1 passage, new corridor: 2 cells");
     expect(shiftDoneText(plan({ k: 5, pipes: new Array(5).fill({ x: 0, y: 0, l: 0 }) }), ru))
       .toBe("Сдвинуто: 1 комната на 5 клеток на восток; новый коридор: 5 клеток; отменить можно в меню клетки");
   });
