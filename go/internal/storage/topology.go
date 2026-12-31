@@ -542,6 +542,25 @@ func (s *Store) ApplyTopologyOp(mapSetID int64, op TopologyOp) (before TopologyB
 	apply := func() error {
 		before = TopologyBefore{}
 		found = false
+		if op.Kind == TopoShiftRooms && op.Shift != nil {
+			// Plan the shift and run its guard check before the write lock
+			// (prepareShift); the transaction only verifies the zone is the one
+			// planned and writes the rows.
+			in, perr := NormalizeShiftRoomsShape(*op.Shift)
+			if perr != nil {
+				return perr
+			}
+			in.prepared = nil
+			prep, perr := s.prepareShift(mapSetID, in, false)
+			if perr != nil {
+				return perr
+			}
+			in.prepared = &prep
+			op.Shift = &in
+			if s.shiftPreparedHook != nil {
+				s.shiftPreparedHook()
+			}
+		}
 		return s.db.Transaction(func(tx *gorm.DB) error {
 			revision, rerr := topologyRevisionTx(tx, mapSetID)
 			if rerr != nil {
@@ -606,8 +625,18 @@ func (s *Store) ApplyTopologyOp(mapSetID int64, op TopologyOp) (before TopologyB
 			return advanceTopologyRevisionTx(tx, mapSetID, revision)
 		})
 	}
+	raced := 0
 	for attempt := 0; ; attempt++ {
 		err = apply()
+		if errors.Is(err, errShiftRaced) {
+			// The zone changed between a shift's plan and its write: plan again.
+			if raced++; raced < shiftRaceRetries {
+				attempt--
+				continue
+			}
+			err = fmt.Errorf("%w: %w", ErrShiftStaleRevision, err)
+			break
+		}
 		if err == nil || !isSQLiteBusy(err) || attempt >= autorecordBusyRetries-1 {
 			break
 		}

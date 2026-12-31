@@ -55,6 +55,9 @@ type Store struct {
 	// retry coverage. It is nil in production and is invoked inside the outer
 	// transaction after the revision snapshot is read.
 	topologyApplyAttemptHook func() error
+	// shiftPreparedHook is a test seam: called after a shift was planned and
+	// judged on a read snapshot (prepareShift), before its write transaction.
+	shiftPreparedHook func()
 
 	// Inhabitant patches use bounded lock striping so concurrent partial writes
 	// to one normalized entity cannot interleave with a full replacement and

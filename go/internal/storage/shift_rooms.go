@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -160,6 +161,9 @@ type ShiftRoomsInput struct {
 	GuardCheck func(zone string, before, after ShiftGuardState) []ZoneCoord `json:"-"`
 	// Result is filled inside the transaction (optional).
 	Result *ShiftRoomsPlan
+	// prepared is set by ApplyTopologyOp: the plan and verdict made before
+	// the write lock (prepareShift).
+	prepared *shiftPrepared
 }
 
 // ShiftPassage is one stretched passage: Stay is the room that stays, Moved
@@ -254,21 +258,54 @@ func shiftGuardState(d shiftData) ShiftGuardState {
 	return ShiftGuardState{Rooms: d.rooms, Edges: d.edges, Annotations: d.annotations}
 }
 
-// errShiftPreviewRollback ends a preview's write transaction (the guard check
-// needs the shift applied) without committing it.
-var errShiftPreviewRollback = errors.New("shift preview: roll back")
+// errShiftRaced: the zone changed between a shift's plan (and guard check),
+// made on a read snapshot, and its write transaction. ApplyTopologyOp plans
+// again; after shiftRaceRetries it answers ErrShiftStaleRevision.
+var errShiftRaced = errors.New("shift: the zone changed since it was planned")
 
-// checkShiftGuardTx runs in.GuardCheck on the zone as the transaction now
-// holds it (after the shift's writes) against d (before them).
-func checkShiftGuardTx(tx *gorm.DB, mapSetID int64, in ShiftRoomsInput, d shiftData) error {
+const shiftRaceRetries = 3
+
+// shiftPrepared is a shift planned and judged outside any write transaction:
+// the zone as the plan read it and the plan. The write applies p only when
+// the zone it reads under the write lock is exactly d (deep equality, ids
+// included), so the verdict is the one for the rows it writes.
+type shiftPrepared struct {
+	d shiftData
+	p shiftPlan
+}
+
+// prepareShift loads the zone on a read snapshot (no write lock), plans the
+// shift and runs the guard check on the zone after it, built in memory
+// (shiftAfterState) — outside any transaction. It returns the plan as far as
+// it got with any refusal.
+func (s *Store) prepareShift(mapSetID int64, in ShiftRoomsInput, preview bool) (shiftPrepared, error) {
+	var prep shiftPrepared
+	err := s.readSnapshot(func(tx *gorm.DB) error {
+		d, e := loadShiftDataTx(tx, mapSetID, in.Zone)
+		if e != nil {
+			return e
+		}
+		prep.d = d
+		if !preview && in.ExpectedRevision != nil && d.revision != *in.ExpectedRevision {
+			return fmt.Errorf("%w: expected %d, current %d", ErrShiftStaleRevision, *in.ExpectedRevision, d.revision)
+		}
+		prep.p, e = planShift(d, in, preview)
+		return e
+	})
+	if err != nil {
+		return prep, err
+	}
+	return prep, checkShiftGuard(in, prep.d, prep.p)
+}
+
+// checkShiftGuard runs in.GuardCheck on the zone before (d) and after the
+// planned shift, both in memory. A zone without a death trap has no guard to
+// lose and is not judged.
+func checkShiftGuard(in ShiftRoomsInput, d shiftData, p shiftPlan) error {
 	if in.GuardCheck == nil || !d.hasDeathTraps() {
 		return nil
 	}
-	after, err := loadShiftDataTx(tx, mapSetID, in.Zone)
-	if err != nil {
-		return err
-	}
-	lost := in.GuardCheck(in.Zone, shiftGuardState(d), shiftGuardState(after))
+	lost := in.GuardCheck(in.Zone, shiftGuardState(d), shiftAfterState(d, p, in))
 	if len(lost) == 0 {
 		return nil
 	}
@@ -277,6 +314,145 @@ func checkShiftGuardTx(tx *gorm.DB, mapSetID int64, in ShiftRoomsInput, d shiftD
 		cells[i] = EdgeCell{in.Zone, c.X, c.Y, c.L}
 	}
 	return refusal(ErrShiftDTGuard, "", cells...)
+}
+
+// shiftPipeRoom is a corridor cell the shift writes, exactly as the importer
+// and TopoAddRoom write them; shiftAfterState builds the same row in memory.
+func shiftPipeRoom(mapSetID int64, in ShiftRoomsInput, c EdgeCell, recordedAt *SQLiteTime) Room {
+	ch, axis, _ := pipeAxisCh(in.Dir)
+	return Room{
+		MapSetID: mapSetID, Zone: in.Zone, X: c.X, Y: c.Y, L: c.L,
+		EDirs: "[]", Doors: "[]", MutableExits: "[]",
+		Pipe: true, Ch: ch, Exits: axis, Fingerprint: mapimport.Fingerprint("", "", axis),
+		VerificationState: RoomVerificationProvisional, RecordSource: RoomRecordSourceManual,
+		RecordedAt: recordedAt, RecordOrigin: in.RecordOrigin,
+	}
+}
+
+// shiftAfterState is the zone after the planned shift, built in memory from
+// the zone before it (d) the way applyShiftPlanTx writes it: rooms moved and
+// corridor cells added, rows dropped and moved, the derived grid rows around
+// the recomputed cells derived again (recomputeEdgesTx), annotations moved and
+// the death-trap mark copies set. TestShiftAfterStateMatchesTheWrite holds it
+// to the rows the write leaves.
+func shiftAfterState(d shiftData, p shiftPlan, in ShiftRoomsInput) ShiftGuardState {
+	zone := in.Zone
+	moved := make(map[EdgeCell]bool, len(p.moved))
+	for _, c := range p.moved {
+		moved[c] = true
+	}
+	var mapSetID int64
+	rooms := make([]Room, 0, len(d.rooms)+len(p.pipes))
+	for _, r := range d.rooms {
+		mapSetID = r.MapSetID
+		if moved[EdgeCell{zone, r.X, r.Y, r.L}] {
+			r.X, r.Y = r.X+p.dx, r.Y+p.dy
+		}
+		rooms = append(rooms, r)
+	}
+	for _, c := range p.pipes {
+		rooms = append(rooms, shiftPipeRoom(mapSetID, in, c, nil))
+	}
+
+	drop := make(map[int64]bool, len(p.orphans)+len(p.moving))
+	for _, id := range p.orphans {
+		drop[id] = true
+	}
+	for _, e := range p.moving {
+		drop[e.ID] = true
+	}
+	edges := make([]MapEdge, 0, len(d.edges)+len(p.moving))
+	for _, e := range d.edges {
+		if !drop[e.ID] {
+			edges = append(edges, e)
+		}
+	}
+	edges = append(edges, p.moving...)
+	edges = recomputeEdgesInMemory(mapSetID, rooms, edges, p.recompute)
+
+	annos := make([]RoomAnnotation, 0, len(d.annotations)+len(p.dtCopies))
+	shifted := make(map[int64]bool, len(p.annos))
+	for _, a := range p.annos {
+		shifted[a.ID] = true
+	}
+	upgrade := make(map[int64]dtUpgrade, len(p.dtUpgrade))
+	for _, u := range p.dtUpgrade {
+		upgrade[u.id] = u
+	}
+	for _, a := range d.annotations {
+		if shifted[a.ID] {
+			a.X, a.Y = a.X+p.dx, a.Y+p.dy
+		}
+		if u, ok := upgrade[a.ID]; ok {
+			a.DT, a.DTSafeVar, a.DTSafeValue = u.dt, u.safeVar, u.safeValue
+		}
+		annos = append(annos, a)
+	}
+	annos = append(annos, p.dtCopies...)
+	return ShiftGuardState{Rooms: rooms, Edges: edges, Annotations: annos}
+}
+
+// recomputeEdgesInMemory is recomputeEdgesTx on rows in memory: the derived
+// grid rows under the cells' faces (both directions) go, and are derived
+// again from the rooms, leaving faces a manual, reconciled or corridor row
+// owns alone.
+func recomputeEdgesInMemory(mapSetID int64, rooms []Room, edges []MapEdge, cells []EdgeCell) []MapEdge {
+	if len(cells) == 0 {
+		return edges
+	}
+	var keys []edgeKey
+	seen := map[edgeKey]bool{}
+	need := map[EdgeCell]bool{}
+	for _, c := range cells {
+		need[c] = true
+		for _, dir := range edgeDirOrder {
+			nb := c.step(dir)
+			need[nb] = true
+			for _, k := range []edgeKey{{c, dir}, {nb, oppositeDir[dir]}} {
+				if !seen[k] {
+					seen[k] = true
+					keys = append(keys, k)
+				}
+			}
+		}
+	}
+	byCell := map[EdgeCell]*edgeRoom{}
+	for i := range rooms {
+		c := EdgeCell{rooms[i].Zone, rooms[i].X, rooms[i].Y, rooms[i].L}
+		if need[c] {
+			er := newGridEdgeRoom(&rooms[i])
+			byCell[c] = &er
+		}
+	}
+	derived := func(e MapEdge) bool {
+		return e.Kind == EdgeKindGrid && e.Source != EdgeSourceManual && e.Source != EdgeSourceReconciled
+	}
+	out := edges[:0:0]
+	for _, e := range edges {
+		if derived(e) && seen[edgeKey{e.From(), e.Dir}] {
+			continue
+		}
+		out = append(out, e)
+	}
+	taken := map[edgeKey]bool{}
+	for _, e := range out {
+		if ((e.Kind == EdgeKindGrid && !derived(e)) || e.Kind == EdgeKindCorridor) && need[e.From()] {
+			taken[edgeKey{e.From(), e.Dir}] = true
+		}
+	}
+	for _, k := range keys {
+		r := byCell[k.cell]
+		if r == nil || taken[k] {
+			continue
+		}
+		if e, ok := deriveGridEdge(mapSetID, r, k.dir, byCell[k.cell.step(k.dir)]); ok {
+			if e.Weight == 0 {
+				e.Weight = 1
+			}
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // ShiftDTMark is one death-trap mark copy: the annotation row it set (by id),
@@ -346,7 +522,7 @@ func loadShiftDataTx(tx *gorm.DB, mapSetID int64, zone string) (shiftData, error
 	if d.revision, err = topologyRevisionTx(tx, mapSetID); err != nil {
 		return d, err
 	}
-	if err = tx.Where("map_set_id=? AND zone=?", mapSetID, zone).Find(&d.rooms).Error; err != nil {
+	if err = tx.Where("map_set_id=? AND zone=?", mapSetID, zone).Order("id").Find(&d.rooms).Error; err != nil {
 		return d, err
 	}
 	if err = tx.Where("map_set_id=? AND (from_zone=? OR to_zone=?)", mapSetID, zone, zone).Order("id").Find(&d.edges).Error; err != nil {
@@ -358,7 +534,7 @@ func loadShiftDataTx(tx *gorm.DB, mapSetID int64, zone string) (shiftData, error
 	if err = tx.Where("map_set_id=? AND zone=?", mapSetID, zone).Order("id").Find(&d.inhabitants).Error; err != nil {
 		return d, err
 	}
-	if err = tx.Where("map_set_id=? AND zone=?", mapSetID, zone).Find(&d.layouts).Error; err != nil {
+	if err = tx.Where("map_set_id=? AND zone=?", mapSetID, zone).Order("x, y, l").Find(&d.layouts).Error; err != nil {
 		return d, err
 	}
 	return d, nil
@@ -1168,46 +1344,9 @@ func (s *Store) PreviewShiftRooms(mapSetID int64, input ShiftRoomsInput) (ShiftR
 	if err != nil {
 		return ShiftRoomsPlan{}, err
 	}
-	var out ShiftRoomsPlan
-	check := in.GuardCheck != nil
-	err = s.readSnapshot(func(tx *gorm.DB) error {
-		d, e := loadShiftDataTx(tx, mapSetID, in.Zone)
-		if e != nil {
-			return e
-		}
-		p, e := planShift(d, in, true)
-		out = p.public
-		check = check && e == nil && d.hasDeathTraps()
-		return e
-	})
-	if !check {
-		return out, err
-	}
-	// The guard check judges the zone with the shift applied: apply it in a
-	// transaction that always rolls back (on the set itself — nothing forks or
-	// commits, whatever the set's state).
-	err = s.db.Transaction(func(tx *gorm.DB) error {
-		d, e := loadShiftDataTx(tx, mapSetID, in.Zone)
-		if e != nil {
-			return e
-		}
-		p, e := planShift(d, in, true)
-		out = p.public
-		if e != nil {
-			return e
-		}
-		if _, e = applyShiftPlanTx(tx, mapSetID, in, p); e != nil {
-			return e
-		}
-		if e = checkShiftGuardTx(tx, mapSetID, in, d); e != nil {
-			return e
-		}
-		return errShiftPreviewRollback
-	})
-	if errors.Is(err, errShiftPreviewRollback) {
-		err = nil
-	}
-	return out, err
+	// A read snapshot, then the guard check in memory: no write lock at all.
+	prep, err := s.prepareShift(mapSetID, in, true)
+	return prep.p.public, err
 }
 
 // applyShiftPlanTx writes a planned shift: rooms, rows, corridor cells,
@@ -1235,17 +1374,10 @@ func applyShiftPlanTx(tx *gorm.DB, mapSetID int64, in ShiftRoomsInput, p shiftPl
 	}
 	// The corridor cells, exactly as the importer and TopoAddRoom write them.
 	if len(p.pipes) > 0 {
-		ch, axis, _ := pipeAxisCh(in.Dir)
 		recordedAt := nowSQLiteTime()
 		rows := make([]Room, 0, len(p.pipes))
 		for _, c := range p.pipes {
-			rows = append(rows, Room{
-				MapSetID: mapSetID, Zone: zone, X: c.X, Y: c.Y, L: c.L,
-				EDirs: "[]", Doors: "[]", MutableExits: "[]",
-				Pipe: true, Ch: ch, Exits: axis, Fingerprint: mapimport.Fingerprint("", "", axis),
-				VerificationState: RoomVerificationProvisional, RecordSource: RoomRecordSourceManual,
-				RecordedAt: &recordedAt, RecordOrigin: in.RecordOrigin,
-			})
+			rows = append(rows, shiftPipeRoom(mapSetID, in, c, &recordedAt))
 		}
 		if err = tx.CreateInBatches(rows, 500).Error; err != nil {
 			return nil, err
@@ -1339,16 +1471,25 @@ func (s *Store) shiftRoomsWithSnapshotTx(mapSetID int64, input ShiftRoomsInput) 
 	if in.ExpectedRevision != nil && d.revision != *in.ExpectedRevision {
 		return before, false, fmt.Errorf("%w: expected %d, current %d", ErrShiftStaleRevision, *in.ExpectedRevision, d.revision)
 	}
-	p, err := planShift(d, in, false)
-	if err != nil {
-		return before, false, err
+	var p shiftPlan
+	if in.prepared != nil {
+		// Planned and judged before the write lock: valid only for exactly the
+		// zone it read. Under the lock nothing can change it until commit.
+		if !reflect.DeepEqual(in.prepared.d, d) {
+			return before, false, errShiftRaced
+		}
+		p = in.prepared.p
+	} else {
+		if p, err = planShift(d, in, false); err != nil {
+			return before, false, err
+		}
+		if err = checkShiftGuard(in, d, p); err != nil {
+			return before, false, err
+		}
 	}
 	zone := in.Zone
 	dtMarks, err := applyShiftPlanTx(tx, mapSetID, in, p)
 	if err != nil {
-		return before, false, err
-	}
-	if err = checkShiftGuardTx(tx, mapSetID, in, d); err != nil {
 		return before, false, err
 	}
 
