@@ -210,7 +210,7 @@ session; capacity pressure evicts the least recently used state. A client that
 needs durable or exact control should pass its own cursor and tolerate losing
 implicit state.
 
-## Tool Inventory (35 Tools)
+## Tool Inventory (46 Tools)
 
 The following block is intentionally machine-checked against `tools/list`.
 
@@ -245,6 +245,7 @@ The following block is intentionally machine-checked against `tools/list`.
 - `mud_room_upsert`
 - `mud_room_link`
 - `mud_room_unlink`
+- `mud_room_add`
 - `mud_room_mark_edge`
 - `mud_room_set_seam_attrs`
 - `mud_room_portal`
@@ -755,6 +756,50 @@ and asks instead of picking one:
 
 If a wall already holds the face and the player picks unlink, lift it first
 with `mark="auto"`: re-derivation never touches a face a hand-drawn mark holds.
+
+### `mud_room_add`
+
+Arguments: required `zone`, `x`, `y`, `l` (the existing source room), `dir`;
+optional `length` (1–30, default 1), `hint` (room name, up to 2048 characters),
+`command` (traversal command, length 1 only), `expected_revision`, `session_id`.
+The same write as the map pane's «Добавить комнату…» / «Add room…» dialog.
+
+It puts a **placeholder** room `length` cells away in `dir`. With `length` 1 that
+is the neighbouring cell. A longer passage (N, S, E or W only) fills the cells
+between with legacy pipe corridor cells, exactly as an imported `.mm2` map draws
+a passage that is long in the game: `pipe=1`, no name or description, no
+`edirs`, the axis in `ch` (`3` = N|S, `12` = E|W) and in `exits` (`NS` / `EW`).
+The map draws them as one solid corridor, routes and map walks take the whole
+run as one hop with one command, and the tracker skips it as one step, the same
+as an imported corridor.
+
+Exits: without `command`, the source room gains the exit in its exits line when
+its exit data lacks it, exactly as `mud_room_link` writes it (a room with no
+exit data at all keeps none: the new cell's own way back already connects it).
+With `command` — a passage taken by a special command, or a cell reached by a
+trigger — the passage is a hidden exit carrying that command as its traversal
+phrase (`mud_room_mark_edge` `phrase`): routes send the command instead of the
+direction, and the source room's exits line stays as the game prints it. The
+command must not be a bare movement word of the session's room format. The new
+room always gets the way back.
+
+The placeholder has no description and is not confirmed (`verification_state`
+`provisional`, `record_source` `manual`; `mud_look_map` flags it). When the
+player arrives by the passage the tracker places them on it (green); when they
+arrived some other way (a trigger), `mud_anchor_here` on it does. OBS then fills
+it with the live room text instead of raising the occupied-room conflict, and
+so does «Обновить комнату из живого стейта» (or `mud_room_upsert` with a
+description). A real room with other text still conflicts as before. Typing the
+traversal command by hand is not a step the tracker queues (a known limit of
+traversal phrases), so after a hand-typed command use `mud_anchor_here`.
+
+Refusals (soft errors, nothing written): no room at the source or a pipe cell
+there; a direction the session's room format has no step for; a room already on
+any cell of the line; `length` out of range or above 1 for U, D or a diagonal;
+`command` with `length` above 1 (a phrase never folds a pipe run into one hop);
+a passage face that already leads elsewhere or is marked blocked; a stale
+`expected_revision`. A topology write: a frozen set forks (`forked_to`), and one
+`mud_map_undo` takes back the room, the corridor and the exit.
 
 ### `mud_room_mark_edge`
 

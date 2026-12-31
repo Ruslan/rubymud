@@ -475,6 +475,7 @@ func newServer(listener WebListenerConfig, manager *session.Manager, store *stor
 				r.Post("/map-dt-allow", s.mapDTAllow)
 				r.Post("/map-room-delete-leaf", s.mapDeleteLeafRoom)
 				r.Post("/map-room-delete", s.mapDeleteRoom)
+				r.Post("/map-room-add", s.mapAddRoom)
 				r.Get("/map-live-room", s.mapLiveRoom)
 				r.Post("/map-record-room", s.mapRecordRoom)
 				r.Get("/map-recording-state", s.mapRecordingState)

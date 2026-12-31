@@ -792,6 +792,30 @@ func (s *Server) mcpListTools() any {
 				},
 			},
 			map[string]any{
+				"name": "mud_room_add",
+				"description": "Add a PLACEHOLDER room in direction dir from the existing room at {zone,x,y,l} of the session's ACTIVE map set, optionally at the end of a long passage. length=1 (default) puts the room in the neighbouring cell. length=N>1 (N,S,E,W only, up to 30) puts it N cells away and fills the N-1 cells between with legacy pipe corridor cells (pipe=1, no text, the axis in ch) — exactly what an imported .mm2 map draws for a passage that is long in the game, so routes and the tracker take the whole run as ONE step. " +
+					"Use it when the game's passage is longer than one map cell (the next room would otherwise land on an occupied cell), or when a cell is reached by a special command or a trigger: give that command as `command` (length 1 only, U/D included) and a route sends it instead of the direction; the passage is then a hidden exit and the source room's exits line is left as the game prints it. Without a command, the missing exit is added to the source room's exits the way mud_room_link does. The new room always gets the way back. " +
+					"It has no description and is marked not confirmed: when the player stands there, OBS or «Обновить комнату из живого стейта» fills it with the live room text instead of raising a conflict. " +
+					"Refuses (isError, nothing written) when the source is missing or is a pipe cell, the direction is not a movement of the session's room format, any cell on the line already holds a room, the length is out of range or >1 on a non-cardinal direction, the command is a bare movement word, or expected_revision is stale. Topology write — forks a frozen set (forked_to reported); ONE mud_map_undo takes back the room, the corridor and the exit. An omitted session_id defaults to the first session.",
+				"inputSchema": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"properties": map[string]any{
+						"session_id":        sessionIDProp,
+						"zone":              map[string]any{"type": "string"},
+						"x":                 map[string]any{"type": "integer"},
+						"y":                 map[string]any{"type": "integer"},
+						"l":                 map[string]any{"type": "integer"},
+						"dir":               map[string]any{"type": "string", "description": "Direction from the source room: N,S,E,W,U,D, or a diagonal NE,NW,SE,SW on a mud whose room format has them."},
+						"length":            map[string]any{"type": "integer", "minimum": 1, "maximum": storage.AddRoomMaxLength, "description": "Passage length in cells (default 1). More than 1 only for N,S,E,W."},
+						"hint":              map[string]any{"type": "string", "maxLength": storage.AddRoomMaxHint, "description": "Optional room name. The live room text replaces it when the room is filled."},
+						"command":           map[string]any{"type": "string", "maxLength": storage.AddRoomMaxCommand, "description": "Optional traversal command (length 1 only): what takes the player through, sent by routes instead of the direction. Must not be a bare movement word."},
+						"expected_revision": map[string]any{"type": "integer", "minimum": 0, "description": "Optional topology revision the caller last saw; a changed map is refused instead of written."},
+					},
+					"required": []string{"zone", "x", "y", "l", "dir"},
+				},
+			},
+			map[string]any{
 				"name":        "mud_room_unlink",
 				"description": "Remove the exit-edge in direction dir from the cell {zone,x,y,l} of the session's ACTIVE map set, and the reverse on the grid neighbor if that neighbor room advertises it. When the MUD refused a mapped step, this is one of TWO fixes — the other is mud_room_mark_edge mark=\"blocked\" (a red wall); offer the player both and let them choose (see mud_room_mark_edge). Topology write — forks a frozen set (forked_to reported). dir is a canonical code N/S/E/W/U/D, or a diagonal NE/NW/SE/SW on a mud that has them. Reversible with mud_map_undo (restores BOTH cells). Soft-fails (isError) with no active set, no room at the cell, or a bad direction. An omitted session_id defaults to the first session.",
 				"inputSchema": map[string]any{
@@ -1850,6 +1874,35 @@ func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage, mcpSes
 			break
 		}
 		content, isError = s.mcpRoomLink(sid, coord, dir, call.Name == "mud_room_link")
+
+	case "mud_room_add":
+		var args struct {
+			SessionID int64 `json:"session_id"`
+			mcpRequiredCoord
+			Dir              string `json:"dir"`
+			Length           *int   `json:"length"`
+			Hint             string `json:"hint"`
+			Command          string `json:"command"`
+			ExpectedRevision *int64 `json:"expected_revision"`
+		}
+		if err := json.Unmarshal(call.Arguments, &args); err != nil {
+			return nil, err
+		}
+		sid, err := s.mcpResolveSessionID(args.SessionID)
+		if err != nil {
+			content = err.Error()
+			isError = true
+			break
+		}
+		coord, ok := args.mcpRequiredCoord.value()
+		if !ok {
+			content, isError = "zone,x,y,l are required.", true
+			break
+		}
+		content, isError = s.mcpRoomAdd(sid, addRoomRequest{
+			Zone: coord.Zone, X: coord.X, Y: coord.Y, L: coord.L, Dir: args.Dir, Length: args.Length,
+			Hint: args.Hint, Command: args.Command, ExpectedRevision: args.ExpectedRevision,
+		})
 
 	case "mud_room_mark_edge":
 		var args struct {

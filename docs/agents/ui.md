@@ -337,6 +337,33 @@ returns at most the requested bound. Results show logical coordinates and a
 bounded visual excerpt of the raw persisted description so same-named rooms
 remain distinguishable; the description is not translated.
 
+## Mapper «Add room…»
+
+The cell menu of a real (non-pipe) room has «Add room…» (`ui/src/map/addRoom.ts`,
+kept out of `pane.ts`). The dialog asks the server first with
+`POST /api/sessions/{id}/map-room-add` `{zone,x,y,l,dry_run:true}`: the
+answer lists the directions of the session's room format (only those are
+offered; one whose next cell is taken is a disabled option with the reason)
+and the map revision, which the write sends back as `expected_revision`
+(`mapper.add_room.stale_revision` → the dialog fetches the new revision and
+says so). Length 1..30, more than 1 only for N/S/E/W; the traversal command
+field is for a one-cell passage only. `checkAddRoom` mirrors the server's
+refusals against the loaded zone so the reason shows before the click; the
+server stays authoritative and its text is shown inline. While the dialog is
+open the renderer draws the cells the write would create
+(`MapRenderer.setAddRoomPreview`: a dashed square for the room, a dashed bar
+per corridor cell, red while blocked). The dialog is not `showModal`: the top
+layer would cover those cells; its backdrop takes the pane's clicks and Tab
+stays inside. Enter / Ctrl+Enter submit, Escape cancels. Success sets a
+sticky status line; the topology broadcast redraws every open pane.
+
+A placeholder (`ph: true` in the slim room = `storage.Room.IsPlaceholder()`:
+not a pipe, `verification_state = provisional`, `record_source = manual`) is
+drawn with a dashed light outline, and its tip says it is not confirmed yet
+and how to fill it (OBS, or «I'm here» + «Update room from live data» when
+the player arrived by a trigger). `paintRecord().placeholders` / `previews`
+feed the E2E probe. `e2e/mapper-add-room.spec.ts` covers both flows.
+
 ## Mapper localization
 
 The canvas mapper uses the typed, dependency-free catalog in `ui/src/map/i18n.ts`.

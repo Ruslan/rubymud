@@ -191,6 +191,9 @@ func (s *Server) mcpWhere(sid int64) (string, bool) {
 			if room.Pipe {
 				flags = append(flags, "pipe")
 			}
+			if room.Placeholder {
+				flags = append(flags, "placeholder (not confirmed by room text yet)")
+			}
 			if len(flags) > 0 {
 				sb.WriteString("Flags: " + strings.Join(flags, ", ") + "\n")
 			}
@@ -256,6 +259,9 @@ func (s *Server) mcpLookMap(sid int64) (string, bool) {
 		}
 		if room.Pipe {
 			sb.WriteString("(pipe corridor)\n")
+		}
+		if room.Placeholder {
+			sb.WriteString("(placeholder added by hand — not confirmed by room text yet; OBS or «Обновить комнату из живого стейта» fills it when the player stands there)\n")
 		}
 		sb.WriteString("Exits:\n")
 		writeExitLine(&sb, t, room)

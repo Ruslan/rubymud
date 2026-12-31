@@ -213,6 +213,17 @@ const (
 	MapperGotoStarted                  Key = "mapper.goto.started"
 	MapperGotoFailed                   Key = "mapper.goto.failed"
 	MapperGotoNoRoom                   Key = "mapper.goto.no_room"
+	MapperAddRoomSourceMissing         Key = "mapper.add_room.source_missing"
+	MapperAddRoomSourcePipe            Key = "mapper.add_room.source_pipe"
+	MapperAddRoomOccupied              Key = "mapper.add_room.occupied"
+	MapperAddRoomDirection             Key = "mapper.add_room.direction"
+	MapperAddRoomLength                Key = "mapper.add_room.length"
+	MapperAddRoomLongNotFlat           Key = "mapper.add_room.long_not_flat"
+	MapperAddRoomLongCommand           Key = "mapper.add_room.long_command"
+	MapperAddRoomHint                  Key = "mapper.add_room.hint"
+	MapperAddRoomCommand               Key = "mapper.add_room.command"
+	MapperAddRoomFaceTaken             Key = "mapper.add_room.face_taken"
+	MapperAddRoomStaleRevision         Key = "mapper.add_room.stale_revision"
 
 	WebAuthDesktopLocalOnly Key = "web_auth.desktop_local_only"
 	DesktopWindowSettings   Key = "desktop.window.settings"
@@ -433,6 +444,17 @@ var catalogs = map[Locale]map[Key]string{
 		MapperGotoStarted:                  "#goto: walking to \"{name}\" ({place}).",
 		MapperGotoFailed:                   "#goto: cannot walk to \"{name}\" ({place}): {reason}",
 		MapperGotoNoRoom:                   "no room is recorded at the bookmark's cell",
+		MapperAddRoomSourceMissing:         "there is no room at {coord} to add a room from",
+		MapperAddRoomSourcePipe:            "{coord} is a pipe corridor cell — add the room from a real room",
+		MapperAddRoomOccupied:              "{coord} already holds a room — the passage cannot go through it",
+		MapperAddRoomDirection:             "direction {dir} is not a movement of this session's room format",
+		MapperAddRoomLength:                "the passage length must be from 1 to {max} cells",
+		MapperAddRoomLongNotFlat:           "only a north, south, east or west passage can be longer than one cell",
+		MapperAddRoomLongCommand:           "a traversal command needs a passage of one cell",
+		MapperAddRoomHint:                  "the room name is longer than {max} characters or contains a control character",
+		MapperAddRoomCommand:               "the traversal command is longer than {max} characters or contains a control character",
+		MapperAddRoomFaceTaken:             "the passage {dir} from {coord} already leads elsewhere or is marked as no passage",
+		MapperAddRoomStaleRevision:         "the map changed while the dialog was open — check the cells and add the room again",
 		WebAuthDesktopLocalOnly:            "Web Access is not available here: the desktop app is local-only. Use the mudhost server build for network access.",
 		DesktopWindowSettings:              "RubyMUD Settings",
 		LocalExecDisabled:                  "#exec is disabled in Settings. Enable Allow #exec in Settings -> App Settings to use it.",
@@ -649,6 +671,17 @@ var catalogs = map[Locale]map[Key]string{
 		MapperGotoStarted:                  "#goto: идём к «{name}» ({place}).",
 		MapperGotoFailed:                   "#goto: не получается пойти к «{name}» ({place}): {reason}",
 		MapperGotoNoRoom:                   "в клетке закладки нет записанной комнаты",
+		MapperAddRoomSourceMissing:         "в {coord} нет комнаты, от которой можно добавить новую",
+		MapperAddRoomSourcePipe:            "{coord} — клетка коридора; добавляйте комнату от настоящей комнаты",
+		MapperAddRoomOccupied:              "в {coord} уже есть комната — проход не может пройти через неё",
+		MapperAddRoomDirection:             "направление {dir} не является шагом в формате комнат этой сессии",
+		MapperAddRoomLength:                "длина прохода должна быть от 1 до {max} клеток",
+		MapperAddRoomLongNotFlat:           "длиннее одной клетки может быть только проход на север, юг, восток или запад",
+		MapperAddRoomLongCommand:           "команда перехода возможна только для прохода в одну клетку",
+		MapperAddRoomHint:                  "название комнаты длиннее {max} символов или содержит управляющий символ",
+		MapperAddRoomCommand:               "команда перехода длиннее {max} символов или содержит управляющий символ",
+		MapperAddRoomFaceTaken:             "проход {dir} из {coord} уже ведёт в другое место или помечен как отсутствующий",
+		MapperAddRoomStaleRevision:         "карта изменилась, пока был открыт диалог — проверьте клетки и добавьте комнату ещё раз",
 		WebAuthDesktopLocalOnly:            "Веб-доступ здесь недоступен: настольное приложение работает только локально. Для доступа по сети используйте серверную сборку mudhost.",
 		DesktopWindowSettings:              "Настройки RubyMUD",
 		LocalExecDisabled:                  "#exec выключен. Чтобы им пользоваться, включите «Разрешить #exec» в Настройках → «Приложение».",

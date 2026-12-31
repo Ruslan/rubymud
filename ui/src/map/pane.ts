@@ -67,6 +67,7 @@ import {
   WALK_HAZARD_CLEARED_CODE,
 } from "./knowledge";
 import { BookmarkList } from "./bookmarks";
+import { AddRoomDialog, addRoomDoneText } from "./addRoom";
 import { RouteCard, tipKnowledgeRows, walkAheadLines, type RouteTarget } from "./routeCard";
 import {
   canonicalZoneName,
@@ -442,6 +443,7 @@ export class MapPaneController {
   private trapVariables: ReadonlyMap<string, string> = new Map();
   private recordingState: MapRecordingState = { mode: "off", pending: 0, revision: 0 };
   private reconciliationDialog: HTMLDialogElement | null = null;
+  private addRoomDialog: AddRoomDialog | null = null;
   private reconciliationOpener: HTMLElement | null = null;
   private reconciliationGeneration = 0;
   private reconciliationZoneRequest: AbortController | null = null;
@@ -952,6 +954,7 @@ export class MapPaneController {
     this.closeRouteCard(false);
     this.closeZoneDialog(false);
     this.closeReconciliationDialog(false);
+    this.addRoomDialog?.close();
     this.knowledgeDialog.dispose();
     if (this.annotationsTimer != null) window.clearTimeout(this.annotationsTimer);
     this.annotationsTimer = null;
@@ -2650,6 +2653,12 @@ export class MapPaneController {
       portal.classList.add("map-cell-menu__portal-add");
       portal.title = this.i18n.t('addPortalTitle');
       menu.appendChild(portal);
+      if (!room.p) {
+        const addRoom = this.menuButton(this.i18n.t('addRoom'), () => this.openAddRoomDialog(room));
+        addRoom.classList.add("map-cell-menu__add-room");
+        addRoom.title = this.i18n.t('addRoomTitle');
+        menu.appendChild(addRoom);
+      }
       const knowledge = this.menuButton(this.i18n.t('knowledge'), () => this.openKnowledge(cell, room));
       knowledge.classList.add("map-cell-menu__knowledge");
       menu.appendChild(knowledge);
@@ -2758,6 +2767,32 @@ export class MapPaneController {
 
     this.placeCellMenu(menu, clientX, clientY);
     this.armMenuDismissal(menu);
+  }
+
+  // «Добавить комнату…»: the dialog (addRoom.ts) previews the cells on the
+  // canvas; the write's rooms_changed broadcast redraws every open pane.
+  private openAddRoomDialog(room: SlimRoom): void {
+    if (this.config.sessionID == null) {
+      this.setStatus(this.i18n.t('addRoomNoSession'));
+      return;
+    }
+    this.addRoomDialog?.close();
+    const zone = room.z;
+    const dialog = new AddRoomDialog({
+      host: this.root,
+      i18n: this.i18n,
+      sessionID: this.config.sessionID,
+      source: room,
+      roomAt: (cell) => (this.currentZone === zone ? this.renderer.findRoom(cell.x, cell.y, cell.l) : undefined),
+      onPreview: (line, dir, blocked) =>
+        this.renderer.setAddRoomPreview(line ? { zone, dir, pipes: line.pipes, target: line.target, blocked } : null),
+      onAdded: (_result, line) => this.setStatus(addRoomDoneText(line, this.i18n), { sticky: true }),
+      onClose: () => {
+        if (this.addRoomDialog === dialog) this.addRoomDialog = null;
+      },
+    });
+    this.addRoomDialog = dialog;
+    void dialog.open();
   }
 
   // «Record the live room here»: anchor on the empty cell and record the live
@@ -5268,7 +5303,7 @@ export class MapPaneController {
     this.tip.style.top = `${clientY - rect.top}px`;
     this.tip.style.opacity = "1";
     const dirs = room.e.join(" ") || "—";
-    const name = room.p ? room.h || this.i18n.t('corridor') : room.h;
+    const name = room.p ? room.h || this.i18n.t('corridor') : room.h || (room.ph ? this.i18n.t('unnamed') : room.h);
     const parts = [`<div class="map-tip__name">${esc(name)}</div>`];
     parts.push(
       `<div class="map-tip__row">${esc(this.i18n.t('tipDetails', { tag: room.t ?? '—', level: room.l, exits: dirs }))}</div>`,
@@ -5284,6 +5319,8 @@ export class MapPaneController {
       });
       parts.push(`<div class="map-tip__row map-tip__dt map-tip__dt-cond${trap === "safe" ? " map-tip__dt-safe" : ""}">${esc(text)}</div>`);
     }
+    if (room.ph)
+      parts.push(`<div class="map-tip__row map-tip__placeholder">${esc(this.i18n.t('tipPlaceholder'))}</div>`);
     const known = this.knowledgeAt(room);
     if (known) {
       for (const row of tipKnowledgeRows(known, room.h, this.i18n)) {

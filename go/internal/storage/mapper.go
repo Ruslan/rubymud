@@ -600,6 +600,10 @@ type SlimRoom struct {
 	PL     *int     `json:"pl,omitempty"` // presentation level override
 	Pinned bool     `json:"pin,omitempty"`
 
+	// PH marks a placeholder (Room.IsPlaceholder): placed by hand, not yet
+	// confirmed by room text. The pane draws it dashed and says how to fill it.
+	PH bool `json:"ph,omitempty"`
+
 	// The MATERIALIZED topology of this cell, per outgoing direction. `e` above is
 	// the room's exits LINE (what the MUD printed); these three are what the graph
 	// actually holds, which is not the same thing and is what the map pane's edge
@@ -1079,6 +1083,7 @@ func (s *Store) ListSlimRooms(mapSetID int64, zone string) ([]SlimRoom, error) {
 			DY:  r.DY,
 			DL:  r.DL,
 			Img: img,
+			PH:  r.IsPlaceholder(),
 			M:   emptyIfNil(m),
 			MB:  emptyIfNil(mb),
 			G:   emptyIfNil(g),
@@ -1407,6 +1412,12 @@ func (s *Store) upsertRoomWithSnapshot(mapSetID int64, zone string, x, y, l int,
 		// Recompute the fingerprint from the resolved hint/desc/exits (same normalizer
 		// as import) so a hint/desc/exits change keeps auto-resync consistent.
 		room.Fingerprint = mapimport.Fingerprint(room.Hint, room.Desc, room.Exits)
+		// A placeholder (TopoAddRoom) that receives a real description — «Обновить
+		// комнату из живого стейта», mud_room_upsert — has been confirmed by room
+		// text: it stops being a placeholder. A name alone confirms nothing.
+		if snap.Existed && snap.Room.IsPlaceholder() && f.Desc != nil && strings.TrimSpace(*f.Desc) != "" {
+			room.VerificationState = RoomVerificationVerified
+		}
 
 		if snap.Existed {
 			if err := tx.Model(&Room{}).Where("id = ?", room.ID).Save(&room).Error; err != nil {

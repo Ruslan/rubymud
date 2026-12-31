@@ -44,7 +44,29 @@ describe("paint record", () => {
       overlaps: [],
       deathTraps: [],
       knowledge: [],
+      placeholders: [],
+      previews: [],
     });
+  });
+
+  it("lists the placeholders and the add-room preview cells on the active floor", () => {
+    const r = new MapRenderer(canvas());
+    r.setZone("Test Hamlet", [slim({ h: "Gate" }), slim({ h: "", x: 0, y: 3, ph: true }), slim({ h: "", l: 1, ph: true })]);
+    r.centerOn(0, 0, 0);
+    r.setAddRoomPreview({ zone: "Test Hamlet", dir: "S", pipes: [{ x: 1, y: 0, l: 0 }], target: { x: 2, y: 0, l: 0 }, blocked: false });
+    paint(r);
+    expect(r.paintRecord().placeholders).toEqual(["Test Hamlet:0,3,0"]);
+    expect(r.paintRecord().previews).toEqual(["1,0,0:pipe", "2,0,0:room"]);
+    r.setAddRoomPreview({ zone: "Test Hamlet", dir: "S", pipes: [], target: { x: 1, y: 0, l: 0 }, blocked: true });
+    paint(r);
+    expect(r.paintRecord().previews).toEqual(["1,0,0:room:blocked"]);
+    // Another zone's preview is not drawn here.
+    r.setAddRoomPreview({ zone: "Elsewhere", dir: "S", pipes: [], target: { x: 1, y: 0, l: 0 }, blocked: false });
+    paint(r);
+    expect(r.paintRecord().previews).toEqual([]);
+    r.setAddRoomPreview(null);
+    paint(r);
+    expect(r.paintRecord().previews).toEqual([]);
   });
 
   it("copies the record and the view into a probe only when the page defines one", () => {

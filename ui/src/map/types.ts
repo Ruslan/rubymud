@@ -20,6 +20,9 @@ export interface SlimRoom {
   py?: number;
   pl?: number;
   pin?: boolean;
+  // A placeholder: placed by hand («Add room…»), not yet confirmed by room text
+  // (storage.Room.IsPlaceholder). Drawn dashed; OBS or a record fills it.
+  ph?: boolean;
   img: number; // 0|1 image present (unused here)
   // The MATERIALIZED topology of this cell, per outgoing direction. `e` above is
   // the exits LINE the MUD printed; these are what the graph actually holds, and

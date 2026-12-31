@@ -133,6 +133,16 @@ func (s *Store) autorecordRoomWithSnapshotTx(tx *gorm.DB, mapSetID int64, in Aut
 				found = true
 				return nil
 			}
+			// A placeholder (TopoAddRoom) is a cell waiting for exactly this
+			// block: it takes the observed text and the batch's provenance and
+			// keeps its edges. Every other occupant is still a refusal.
+			if targetSnap.Room.IsPlaceholder() {
+				if e = fillPlaceholderTx(tx, mapSetID, in.Target, in); e != nil {
+					return e
+				}
+				found = true
+				return nil
+			}
 			return fmt.Errorf("autorecord target room is occupied")
 		}
 		// Autorecord may replace a derived grid face with the exact corridor it

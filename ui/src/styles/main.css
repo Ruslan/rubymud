@@ -1815,6 +1815,33 @@ body {
   border-color: #2f8a52;
 }
 .map-zone-dialog__actions button:disabled { opacity: .45; cursor: wait; }
+
+/* «Add room…»: a lighter veil than the zone dialogs, so the dashed preview
+   cells on the canvas stay readable while the dialog is open. */
+.map-add-room-backdrop {
+  align-items: flex-start;
+  justify-content: flex-end;
+  background: rgba(0, 0, 0, .18);
+}
+.map-add-room {
+  position: relative;
+  inset: auto;
+  margin: 0;
+  width: min(340px, 100%);
+}
+.map-add-room__form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+}
+.map-add-room__help {
+  color: #7fa08b;
+  font-size: 11px;
+}
+.map-zone-dialog input:disabled,
+.map-zone-dialog select:disabled { opacity: .5; }
+.map-tip__placeholder { color: #f0b64e; }
 .map-pane__status-close:focus-visible {
   outline: 1px solid #54e888;
   outline-offset: 1px;

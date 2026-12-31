@@ -106,6 +106,23 @@ export interface PaintRecord {
   // "zone:x,y,l:hazard" (a hazard), ":info" (strategy, note or battle log
   // without a hazard), and ":bookmark" for a bookmark, one entry per mark.
   knowledge: string[];
+  // Placeholder rooms («Add room…», not confirmed by room text yet) the last
+  // paint drew dashed on the active floor, sorted, as "zone:x,y,l".
+  placeholders: string[];
+  // The add-room preview cells the last paint drew on the active floor, sorted,
+  // as "x,y,l:room" / "x,y,l:pipe", with ":blocked" while the line is refused.
+  previews: string[];
+}
+
+// The add-room dialog's preview: the cells the write would create, drawn as
+// dashed ghosts (a square for the room, a bar for each corridor cell), red
+// while the line is blocked. Display only — never a room or a click target.
+export interface AddRoomPreview {
+  zone: string;
+  dir: string;
+  pipes: ZoneCoord[];
+  target: ZoneCoord;
+  blocked: boolean;
 }
 
 /** A cell's knowledge as the map marks it (see MapRenderer.setKnowledge). */
@@ -301,7 +318,8 @@ export class MapRenderer {
   // fix for the "murk" band of stale pixels at the bottom of the map. Torn down
   // in destroy().
   private resizeObserver: ResizeObserver | null = null;
-  private record: PaintRecord = { walls: [], overlaps: [], deathTraps: [], knowledge: [] };
+  private record: PaintRecord = { walls: [], overlaps: [], deathTraps: [], knowledge: [], placeholders: [], previews: [] };
+  private addRoomPreview: AddRoomPreview | null = null;
   // Cells with room knowledge, by logical "x,y,l" (map pane: /knowledge).
   private knowledge = new Map<string, KnowledgeMark>();
   // The cell a bookmark or route card points at: a ring round it, drawn only
@@ -483,6 +501,13 @@ export class MapRenderer {
     this.render();
   }
 
+  // Show/clear the add-room dialog's preview cells.
+  setAddRoomPreview(preview: AddRoomPreview | null): void {
+    if (JSON.stringify(preview) === JSON.stringify(this.addRoomPreview)) return;
+    this.addRoomPreview = preview;
+    this.render();
+  }
+
   // Place/clear the candidate (ghost) cell. Cheap no-op when nothing changed so
   // the per-position refresh does not schedule a paint on every broadcast.
   setGhost(g: GhostCell | null): void {
@@ -618,6 +643,7 @@ export class MapRenderer {
     return {
       walls: [...this.record.walls], overlaps: [...this.record.overlaps],
       deathTraps: [...this.record.deathTraps], knowledge: [...this.record.knowledge],
+      placeholders: [...this.record.placeholders], previews: [...this.record.previews],
     };
   }
 
@@ -693,12 +719,14 @@ export class MapRenderer {
   }
 
   private paint(): void {
-    this.record = { walls: [], overlaps: [], deathTraps: [], knowledge: [] };
+    this.record = { walls: [], overlaps: [], deathTraps: [], knowledge: [], placeholders: [], previews: [] };
     this.paintLayers();
     this.record.walls.sort();
     this.record.overlaps.sort();
     this.record.deathTraps.sort();
     this.record.knowledge.sort();
+    this.record.placeholders.sort();
+    this.record.previews.sort();
     // Opt-in readout for the live E2E: the page defines the object before the
     // app loads; production never does, so this is one property read.
     const probe = (globalThis as { __rubymudMapProbe?: unknown }).__rubymudMapProbe;
@@ -737,6 +765,7 @@ export class MapRenderer {
     this.paintEmptyDeathTraps(S, half, AL);
     if (this.rooms.length === 0) {
       // Nothing to draw for rooms — but the player marker still must paint.
+      this.paintAddRoomPreview(S, half, AL);
       this.paintKnowledge(S, half, AL, byLogical);
       this.paintFocus(S, half, AL, byLogical);
       this.paintScannedFrontier(S, half, AL);
@@ -905,6 +934,7 @@ export class MapRenderer {
                 : "rgba(47,138,82,.85)";
         this.roundRect(cx - half, cy - half, half * 2, half * 2, 3 * S);
         ctx.fill();
+        if (r.ph) this.paintPlaceholder(r, cx, cy, half, S);
         if (dt === "safe") {
           // Safe now: a dashed orange outline round the faint fill.
           ctx.save();
@@ -948,6 +978,7 @@ export class MapRenderer {
       }
     }
 
+    this.paintAddRoomPreview(S, half, AL);
     this.paintOverlaps(S, half, AL);
     this.paintKnowledge(S, half, AL, byLogical);
     this.paintFocus(S, half, AL, byLogical);
@@ -1336,6 +1367,58 @@ export class MapRenderer {
       ctx.restore();
       this.record.deathTraps.push(`${this.zoneName}:${key}:empty${trapRecordSuffix(state)}`);
     }
+  }
+
+  // A placeholder room: a dashed light outline over a dimmed square, so it
+  // reads as "on the map, not confirmed" next to the solid recorded rooms.
+  private paintPlaceholder(r: SlimRoom, cx: number, cy: number, half: number, S: number): void {
+    const ctx = this.ctx;
+    this.record.placeholders.push(`${r.z}:${r.x},${r.y},${r.l}`);
+    ctx.save();
+    ctx.fillStyle = "rgba(11,16,13,.55)";
+    this.roundRect(cx - half, cy - half, half * 2, half * 2, 3 * S);
+    ctx.fill();
+    ctx.setLineDash([Math.max(2, 3 * S), Math.max(2, 2 * S)]);
+    ctx.lineWidth = Math.max(1, 1.5 * S);
+    ctx.strokeStyle = "rgba(207,230,214,.9)";
+    this.roundRect(cx - half, cy - half, half * 2, half * 2, 3 * S);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // The add-room preview: dashed ghosts for the cells the write would create,
+  // at their logical coordinates (they have no layout yet).
+  private paintAddRoomPreview(S: number, half: number, AL: number): void {
+    const p = this.addRoomPreview;
+    if (!p || p.zone !== this.zoneName) return;
+    const ctx = this.ctx;
+    const color = p.blocked ? COL.red : "#54e888";
+    const vertical = p.dir === "N" || p.dir === "S";
+    ctx.save();
+    ctx.setLineDash([Math.max(2, 3 * S), Math.max(2, 3 * S)]);
+    ctx.lineWidth = Math.max(1, 1.5 * S);
+    ctx.strokeStyle = color;
+    const suffix = p.blocked ? ":blocked" : "";
+    for (const c of p.pipes) {
+      if (c.l !== AL) continue;
+      this.record.previews.push(`${c.x},${c.y},${c.l}:pipe${suffix}`);
+      const cx = screenX(c) * CELL * S + this.view.ox;
+      const cy = screenY(c) * CELL * S + this.view.oy;
+      const thin = Math.max(3, 5 * S);
+      const span = CELL * S;
+      if (vertical) this.roundRect(cx - thin / 2, cy - span / 2, thin, span, 1 * S);
+      else this.roundRect(cx - span / 2, cy - thin / 2, span, thin, 1 * S);
+      ctx.stroke();
+    }
+    const t = p.target;
+    if (t.l === AL) {
+      this.record.previews.push(`${t.x},${t.y},${t.l}:room${suffix}`);
+      const cx = screenX(t) * CELL * S + this.view.ox;
+      const cy = screenY(t) * CELL * S + this.view.oy;
+      this.roundRect(cx - half, cy - half, half * 2, half * 2, 3 * S);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   // Draw the candidate cell: dashed square in the confidence colour plus the

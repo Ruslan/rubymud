@@ -22,7 +22,7 @@ when changing the shipped tool surface, endpoint behavior, or security model.
 The endpoint is optional, `POST /mcp`, Streamable HTTP request/response. It is
 not SSE, browser CORS, or a WebSocket MCP transport. `initialize` creates an
 opaque `Mcp-Session-Id`; the id carries only best-effort continuity state, not
-authentication. The listed surface currently contains 44 tools. `mud_room` is
+authentication. The listed surface currently contains 46 tools. `mud_room` is
 a handler-only compatibility alias for `mud_look_map`, not a `tools/list` item.
 
 ## Invariants
@@ -65,6 +65,16 @@ a handler-only compatibility alias for `mud_look_map`, not a `tools/list` item.
 - Topology writes use the session write path, fork frozen sets, refresh live
   state, broadcast changes, and are undone per active set. Annotation overlays
   do not fork and may intentionally be dangling.
+- `mud_room_add` (`mcpRoomAdd` in `map_add_room.go`, shared with REST
+  `map-room-add`) is one `storage.TopoAddRoom` write through
+  `Session.AddRoom`: the placeholder room, the legacy pipe cells of a long
+  passage (`pipe=1`, `ch` 3 or 12, `exits` `NS`/`EW`, nothing else — keep them
+  byte-for-byte the importer's format), the source exit (parsed layer) or a
+  hidden exit with the traversal command, and ONE undo entry. A placeholder is
+  `provisional` + `record_source=manual` (`storage.Room.IsPlaceholder`,
+  `IndexRoom.Placeholder`, slim `ph`); the tracker accepts any named block on it
+  only as the landing of a queued step or a walk hop (`landingMatches`), never in
+  a search, and OBS/record fill it instead of conflicting.
 - Room knowledge (annotation text: hazard, strategy, note, battle_log,
   bookmark label) is saved text written by the player or an agent. Every MCP
   block that prints it says so (`playerNotesLabel` in `mcp_knowledge.go`): not

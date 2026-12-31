@@ -826,7 +826,7 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 					pred = skipped
 				}
 			}
-			if room := t.idx.Room(pred); room != nil && matchesFingerprint(room, matchFP) {
+			if room := t.idx.Room(pred); room != nil && landingMatches(room, matchFP) {
 				// confirmed step
 				t.pos = Position{Valid: true, Coord: pred, Confidence: Green, EventDescribesCell: true}
 				t.pending = t.pending[1:]
@@ -849,7 +849,7 @@ func (t *Tracker) reconcile(ev RoomEvent) {
 		(except == nil || *except != t.hop.to) {
 		room := t.idx.Room(t.hop.to)
 		settled := false
-		if room != nil && matchesFingerprint(room, matchFP) {
+		if room != nil && landingMatches(room, matchFP) {
 			t.pos = Position{Valid: true, Coord: room.Coord, Confidence: Green, EventDescribesCell: true}
 			settled = true
 		} else if nb, ambiguous := t.neighborMatch(t.pos.Coord, matchFP, true, except); nb == nil && !ambiguous {
@@ -1910,6 +1910,18 @@ func appendUniqueRoom(list []*IndexRoom, r *IndexRoom) []*IndexRoom {
 // room's name+exits key instead: the description it does not show is unknown.
 func matchesFingerprint(room *IndexRoom, fingerprint string) bool {
 	return fingerprint != "" && (room.Fingerprint == fingerprint || room.BriefFingerprint == fingerprint)
+}
+
+// landingMatches is matchesFingerprint for a cell the graph itself predicts —
+// the landing of a queued step (step 1) or of a mapper-owned hop (step 1b),
+// never a search. A placeholder has no text to compare, so any named block
+// arriving there by that predicted step is the room it stands for: the step
+// confirms it (🟢, the confidence an imported corridor's real room gives) and
+// the block describes the cell, so OBS or «Обновить комнату» can fill it.
+// A search (neighbours, the unique-fingerprint resync) never selects a
+// placeholder: text it does not have cannot pick it out of other cells.
+func landingMatches(room *IndexRoom, fingerprint string) bool {
+	return matchesFingerprint(room, fingerprint) || (room.Placeholder && fingerprint != "")
 }
 
 // MutableExitVariant accepts an exit-only variant of this exact room when, and

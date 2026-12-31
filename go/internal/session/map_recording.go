@@ -819,7 +819,10 @@ func (s *Session) observeMapRecordingRoomLockedForAutorecord(ev mapper.RoomEvent
 		return false, nil
 	}
 	expected := s.mapTracker.Index().Room(move.Expected)
-	if expected != nil {
+	// A placeholder («Добавить комнату…») is a cell waiting for this very block:
+	// it is filled like an unknown target (the autorecord write fills it in
+	// place) instead of being judged by text it never had.
+	if expected != nil && !expected.Placeholder {
 		observedFingerprint := mapimport.Fingerprint(ev.Hint, ev.Desc, ev.Exits)
 		_, _, mutableVariant := expected.MutableExitVariant(ev)
 		if expected.Fingerprint == observedFingerprint || mutableVariant {
@@ -847,7 +850,7 @@ func (s *Session) observeMapRecordingRoomLockedForAutorecord(ev mapper.RoomEvent
 		return true, nil
 	}
 
-	// An unknown target is safe to create only from a complete room block. A
+	// An unknown target (or a placeholder) is safe to write only from a complete room block. A
 	// hint-less pipe is consumed as tracker evidence but is never a topology
 	// write; a truly empty partial block stops recording rather than guessing a
 	// teleport.

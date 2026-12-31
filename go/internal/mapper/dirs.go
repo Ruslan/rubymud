@@ -283,3 +283,25 @@ func (t *MoveTable) HasDiagonals() bool {
 	}
 	return false
 }
+
+// Has reports whether this vocabulary names a step in dir (a canonical
+// letter): the six directions always, a diagonal only when the format lists
+// it. A nil table is the default vocabulary.
+func (t *MoveTable) Has(dir string) bool {
+	if t == nil {
+		t = defaultMoves
+	}
+	_, ok := t.step[strings.ToUpper(strings.TrimSpace(dir))]
+	return ok
+}
+
+// Directions lists the steps this vocabulary names, in canonical order.
+func (t *MoveTable) Directions() []string {
+	out := make([]string, 0, len(dirOrder))
+	for _, dir := range dirOrder {
+		if t.Has(dir) {
+			out = append(out, dir)
+		}
+	}
+	return out
+}

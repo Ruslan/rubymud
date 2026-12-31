@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-const files = ['pane.ts', 'cellMenu.ts', 'edgeEditor.ts', 'zoneCrud.ts', 'knowledge.ts', 'routeCard.ts', 'bookmarks.ts', '../render.ts'] as const;
+const files = ['pane.ts', 'cellMenu.ts', 'addRoom.ts', 'edgeEditor.ts', 'zoneCrud.ts', 'knowledge.ts', 'routeCard.ts', 'bookmarks.ts', '../render.ts'] as const;
 const parserAllowlist: Readonly<Record<string, readonly string[]>> = {
   'cellMenu.ts': [
     '/[а-яёa-z0-9]+/g', 'в', 'вв', 'вн', 'вверх', 'вниз', 'восток',

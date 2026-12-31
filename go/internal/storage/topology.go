@@ -302,6 +302,8 @@ type TopologyOp struct {
 	Autorecord *AutorecordInput
 	// Kxwt is the payload for TopoKxwtRecord (kxwt_record.go).
 	Kxwt *KxwtRecordInput
+	// AddRoom is the payload for TopoAddRoom (add_room.go).
+	AddRoom *AddRoomInput
 }
 
 // NormalizeTopologyOp canonicalizes every zone-bearing member of a topology
@@ -344,6 +346,16 @@ func NormalizeTopologyOp(op TopologyOp) (TopologyOp, error) {
 			return op, err
 		}
 		op.Autorecord = &in
+	case TopoAddRoom:
+		if op.AddRoom == nil {
+			return op, fmt.Errorf("add room payload is required")
+		}
+		in := *op.AddRoom
+		var err error
+		if in.Source.Zone, err = NormalizeZoneName(in.Source.Zone); err != nil {
+			return op, err
+		}
+		op.AddRoom = &in
 	default:
 		return op, nil
 	}
@@ -707,6 +719,11 @@ func (s *Store) applyTopologyOpUnfenced(mapSetID int64, op TopologyOp) (before T
 			return TopologyBefore{}, false, fmt.Errorf("kxwt payload is required")
 		}
 		return s.kxwtRecordWithSnapshotTx(s.db, mapSetID, *op.Kxwt)
+	case TopoAddRoom:
+		if op.AddRoom == nil {
+			return TopologyBefore{}, false, fmt.Errorf("add room payload is required")
+		}
+		return s.addRoomWithSnapshotTx(mapSetID, *op.AddRoom)
 	default:
 		return TopologyBefore{}, false, nil
 	}
@@ -767,6 +784,14 @@ func (op TopologyOp) UndoLabel() string {
 			return fmt.Sprintf("record room by server number %d", op.Kxwt.Vnum)
 		}
 		return "record room by server number"
+	case TopoAddRoom:
+		if op.AddRoom == nil {
+			return "add room"
+		}
+		if op.AddRoom.Length > 1 {
+			return fmt.Sprintf("add room %s at the end of a %d-cell passage", strings.ToUpper(op.AddRoom.Dir), op.AddRoom.Length)
+		}
+		return "add room " + strings.ToUpper(op.AddRoom.Dir)
 	default:
 		return string(op.Kind)
 	}

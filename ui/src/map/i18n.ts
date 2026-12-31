@@ -90,6 +90,14 @@ const en = {
   walkAheadClearedTitle: 'Paused before a hazard — step {step} of {total}',
   walkAheadCleared: 'The hazard ahead has since been cleared. Continue the route, or stop it here.', walkAheadNoStrategy: 'No strategy is recorded for this cell.',
   walkAheadHint: 'Continue walks through this cell; Stop ends the route here.',
+  addRoom: 'Add room…', addRoomTitle: 'Add a placeholder room in a direction, optionally at the end of a long passage', addRoomDialog: 'Add room', addRoomFrom: "from '{room}' ({coords})",
+  addRoomDirection: 'Direction', addRoomDirectionOption: '{name} ({dir})', addRoomDirectionBlocked: '{name} ({dir}) — {reason}', addRoomLength: 'Passage length, cells', addRoomLengthHelp: 'More than 1 only for north, south, east and west: the cells between become one corridor, walked in one step.',
+  addRoomName: 'Room name (optional)', addRoomCommand: 'Traversal command (optional)', addRoomCommandHelp: 'If the cell is reached by a special command or a trigger: a route sends this command instead of the direction. One-cell passages only.',
+  addRoomSubmit: 'Add', addRoomLoading: 'Loading the directions of this room format…', addRoomPreviewNear: 'The room will be placed at ({coords}), in the neighbouring cell',
+  addRoomBlockedOccupied: 'Blocked: ({coords}) already holds a room', addRoomBlockedPipe: 'Blocked: this cell is a corridor — add rooms from a real room', addRoomBlockedDirection: 'Blocked: {dir} is not a movement of this room format',
+  addRoomBlockedLength: 'Blocked: the length must be a whole number from 1 to {max}', addRoomBlockedLong: 'Blocked: only a north, south, east or west passage can be longer than one cell', addRoomBlockedLongCommand: 'Blocked: a traversal command needs a passage of one cell',
+  addRoomDoneNear: 'Room added at ({coords}); Undo is in the cell menu', addRoomFailed: 'Room was not added: {reason}', addRoomNoSession: 'No session — cannot add a room', addRoomUnavailable: 'Cannot add a room here: {reason}',
+  tipPlaceholder: 'Placeholder — not confirmed yet. Stand in it (or use “I\'m here”) and use OBS or “Update room from live data” to fill it from the game.',
   tipHazard: '⚠ Hazard: {hazard}', tipStrategy: 'Strategy: {strategy}', tipNote: '📝 note', tipBattleLog: '⚔ battle log', tipBookmark: '★ {name}', tipEmptyCell: 'No room · ({x},{y},{l})',
 } as const;
 
@@ -151,12 +159,22 @@ const ru = {
   walkAheadClearedTitle: 'Остановка перед опасной клеткой — шаг {step} из {total}',
   walkAheadCleared: 'Опасность впереди уже сняли. Продолжите маршрут или остановите его здесь.', walkAheadNoStrategy: 'Стратегия для этой клетки не записана.',
   walkAheadHint: '«Продолжить» проведёт через эту клетку; «Стоп» закончит маршрут здесь.',
+  addRoom: 'Добавить комнату…', addRoomTitle: 'Добавить комнату-заготовку в направлении, при необходимости — в конце длинного прохода', addRoomDialog: 'Добавить комнату', addRoomFrom: 'от «{room}» ({coords})',
+  addRoomDirection: 'Направление', addRoomDirectionOption: '{name} ({dir})', addRoomDirectionBlocked: '{name} ({dir}) — {reason}', addRoomLength: 'Длина прохода, клеток', addRoomLengthHelp: 'Больше 1 — только на север, юг, восток и запад: клетки между комнатами станут одним коридором, который проходится за один шаг.',
+  addRoomName: 'Название комнаты (необязательно)', addRoomCommand: 'Команда перехода (необязательно)', addRoomCommandHelp: 'Если в клетку попадают особой командой или триггером: маршрут отправит эту команду вместо направления. Только для прохода в одну клетку.',
+  addRoomSubmit: 'Добавить', addRoomLoading: 'Загружаю направления этого формата комнат…', addRoomPreviewNear: 'Комната встанет в ({coords}), в соседней клетке',
+  addRoomBlockedOccupied: 'Нельзя: в ({coords}) уже есть комната', addRoomBlockedPipe: 'Нельзя: это клетка коридора — добавляйте комнату от настоящей комнаты', addRoomBlockedDirection: 'Нельзя: {dir} — не шаг в этом формате комнат',
+  addRoomBlockedLength: 'Нельзя: длина — целое число от 1 до {max}', addRoomBlockedLong: 'Нельзя: длиннее одной клетки может быть только проход на север, юг, восток или запад', addRoomBlockedLongCommand: 'Нельзя: команда перехода возможна только для прохода в одну клетку',
+  addRoomDoneNear: 'Комната добавлена в ({coords}); отменить можно в меню клетки', addRoomFailed: 'Комната не добавлена: {reason}', addRoomNoSession: 'Нет сессии — нельзя добавить комнату', addRoomUnavailable: 'Здесь нельзя добавить комнату: {reason}',
+  tipPlaceholder: 'Заготовка — ещё не подтверждена. Встаньте в неё (или «Я здесь») и включите НАБЛ или нажмите «Обновить комнату из живого стейта», чтобы заполнить её из игры.',
   tipHazard: '⚠ Опасность: {hazard}', tipStrategy: 'Стратегия: {strategy}', tipNote: '📝 заметка', tipBattleLog: '⚔ журнал боёв', tipBookmark: '★ {name}', tipEmptyCell: 'Без комнаты · ({x},{y},{l})',
 } as const satisfies Catalog;
 
 const catalogs: Readonly<Record<Locale, Catalog>> = { en, ru };
 
 const pluralEn = {
+  addRoomPreviewCorridor: { one: 'The room will be placed at ({coords}); a corridor of {count} cell between', few: 'The room will be placed at ({coords}); a corridor of {count} cells between', many: 'The room will be placed at ({coords}); a corridor of {count} cells between' },
+  addRoomDone: { one: 'Room added at ({coords}) with a corridor of {count} cell; Undo is in the cell menu', few: 'Room added at ({coords}) with a corridor of {count} cells; Undo is in the cell menu', many: 'Room added at ({coords}) with a corridor of {count} cells; Undo is in the cell menu' },
   step: { one: 'step', few: 'steps', many: 'steps' }, routeSteps: { one: '{count} step', few: '{count} steps', many: '{count} steps' }, routeDoors: { one: '{count} door', few: '{count} doors', many: '{count} doors' }, door: { one: 'door is', few: 'doors are', many: 'doors are' },
   unconfirmedMove: { one: '{count} unconfirmed move', few: '{count} unconfirmed moves', many: '{count} unconfirmed moves' },
   newExitOpened: { one: 'New exit opened: {directions}', few: 'New exits opened: {directions}', many: 'New exits opened: {directions}' },
@@ -170,6 +188,8 @@ export type MapperPluralKey = keyof typeof pluralEn;
 type Forms = Readonly<{ one: string; few: string; many: string }>;
 type PluralCatalog = Readonly<Record<MapperPluralKey, Forms>>;
 const pluralRu = {
+  addRoomPreviewCorridor: { one: 'Комната встанет в ({coords}); коридор из {count} клетки', few: 'Комната встанет в ({coords}); коридор из {count} клеток', many: 'Комната встанет в ({coords}); коридор из {count} клеток' },
+  addRoomDone: { one: 'Комната добавлена в ({coords}) с коридором из {count} клетки; отменить можно в меню клетки', few: 'Комната добавлена в ({coords}) с коридором из {count} клеток; отменить можно в меню клетки', many: 'Комната добавлена в ({coords}) с коридором из {count} клеток; отменить можно в меню клетки' },
   step: { one: 'шаг', few: 'шага', many: 'шагов' }, routeSteps: { one: '{count} шаг', few: '{count} шага', many: '{count} шагов' }, routeDoors: { one: '{count} дверь', few: '{count} двери', many: '{count} дверей' }, door: { one: 'дверь', few: 'двери', many: 'дверей' },
   unconfirmedMove: { one: '{count} неподтверждённый шаг', few: '{count} неподтверждённых шага', many: '{count} неподтверждённых шагов' },
   newExitOpened: { one: 'Открылся новый выход: {directions}', few: 'Открылись новые выходы: {directions}', many: 'Открылись новые выходы: {directions}' },

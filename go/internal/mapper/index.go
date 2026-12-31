@@ -34,6 +34,11 @@ type IndexRoom struct {
 	Pipe         bool
 	ImageIndex   *int
 	Fingerprint  string
+	// Placeholder: a room placed by hand («Добавить комнату…», mud_room_add)
+	// that no room text has confirmed yet (storage.Room.IsPlaceholder). It has
+	// no description to compare, so the tracker accepts the block that arrives
+	// on it by the predicted step instead of vetoing the step for lack of text.
+	Placeholder bool
 	// BriefFingerprint is the room's identity as a brief-mode block shows it:
 	// name and exits only (BriefFingerprint()). A brief event is matched against
 	// this, never against Fingerprint, so its missing description reads as
@@ -323,6 +328,7 @@ func buildRoomIndex(mapSetID int64, rooms []storage.Room) *Index {
 			Pipe:         r.Pipe,
 			ImageIndex:   r.ImageIndex,
 			Fingerprint:  fp,
+			Placeholder:  r.IsPlaceholder(),
 		}
 		if r.Vnum != nil && *r.Vnum > 0 {
 			ir.Vnum = *r.Vnum
