@@ -837,7 +837,10 @@ corridors (they keep their exact landing and stay one hop), portals, seams and
 cross-zone contacts (their exact endpoint follows) — its annotations (notes,
 hazards, strategy, battle log, bookmarks, death-trap marks and conditions; a
 mark on an empty cell beside the set and nothing else goes too), inhabitant
-placements and layout (display shifted as well). The player's position, an
+placements and layout (display shifted as well). A death-trap mark on an
+empty cell between a moved and a staying room (any of the ten directions) is
+duplicated so a step into it stays guarded from both sides; the plan lists
+the copies (`dt_copies`), and the undo removes them. The player's position, an
 outstanding hop and an active or paused map walk move with the rooms; OBS
 recording stops, as after every hand edit.
 

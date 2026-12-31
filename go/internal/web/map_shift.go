@@ -113,6 +113,10 @@ func shiftPlanJSON(p storage.ShiftRoomsPlan) map[string]any {
 	if pipes == nil {
 		pipes = []storage.ZoneCoord{}
 	}
+	dtCopies := p.DTCopies
+	if dtCopies == nil {
+		dtCopies = []storage.ZoneCoord{}
+	}
 	passages := p.Passages
 	if passages == nil {
 		passages = []storage.ShiftPassage{}
@@ -121,6 +125,7 @@ func shiftPlanJSON(p storage.ShiftRoomsPlan) map[string]any {
 		"revision": p.Revision, "zone": p.Zone, "dir": p.Dir, "k": p.Distance,
 		"moved": moved, "pipes": pipes, "passages": passages,
 		"annotations": p.Annotations, "inhabitants": p.Inhabitants, "layouts": p.Layouts, "portals": p.Portals,
+		"dt_copies": dtCopies,
 	}
 }
 
@@ -294,6 +299,9 @@ func writeShiftPlanText(sb *strings.Builder, p storage.ShiftRoomsPlan, verb stri
 	}
 	sb.WriteString(fmt.Sprintf("Moved with the rooms: %d annotation(s) (notes, hazards, bookmarks, death-trap marks), %d inhabitant placement(s), %d layout(s), %d portal/seam/cross-zone contact(s).\n",
 		p.Annotations, p.Inhabitants, p.Layouts, p.Portals))
+	if len(p.DTCopies) > 0 {
+		sb.WriteString(fmt.Sprintf("Death-trap mark(s) duplicated so a step that led into one stays guarded from both sides: %s\n", shiftCellsList(p.DTCopies)))
+	}
 }
 
 func shiftCellsList(cells []storage.ZoneCoord) string {

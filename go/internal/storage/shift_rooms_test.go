@@ -523,3 +523,114 @@ func shiftRevision(t *testing.T, store *Store, id int64) int64 {
 	}
 	return set.TopologyRevision
 }
+
+// dtFixture: Gate (0,0) E→ Hall (0,1); Hall's step S faces the empty cell
+// (1,1), a marked death trap with a safety condition; Tower (1,0) stays beside
+// it, so the mark stays with Tower (the zone-move rule).
+func dtFixture(t *testing.T) (*Store, int64) {
+	t.Helper()
+	store := newMapperTestStore(t)
+	id, err := store.CreateMapSet(MapSetInput{Name: "dt", Rooms: []Room{
+		{Zone: "Z", X: 0, Y: 0, Hint: "Gate", Exits: "E", EDirs: `["E"]`, Doors: `[]`, Ch: 4},
+		{Zone: "Z", X: 0, Y: 1, Hint: "Hall", Exits: "W S", EDirs: `["W","S"]`, Doors: `[]`, Ch: 8 | 2},
+		{Zone: "Z", X: 1, Y: 0, Hint: "Tower", Exits: "", EDirs: `[]`, Doors: `[]`},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	if _, err := store.UpsertRoomAnnotation(id, "Z", 1, 1, 0, AnnotationFields{DT: &yes, DTCond: &DTConditionPatch{Var: "levitate", Value: "1"}}); err != nil {
+		t.Fatal(err)
+	}
+	return store, id
+}
+
+func dtMarkAt(t *testing.T, store *Store, id int64, x, y int) *RoomAnnotation {
+	t.Helper()
+	a, ok, err := store.GetRoomAnnotation(id, "Z", x, y, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		return nil
+	}
+	return &a
+}
+
+// A death-trap mark on an empty cell beside both a moved and a staying room is
+// copied to the cell the moved room's step now faces, condition included; the
+// original stays guarding the staying room, and one undo removes the copy.
+func TestShiftRoomsCopiesADeathTrapMarkSoBothSidesStayGuarded(t *testing.T) {
+	store, id := dtFixture(t)
+	want := fullState(t, store, id)
+	before, plan, err := shiftApply(store, id, ShiftRoomsInput{Zone: "Z", Rooms: []ZoneCoord{{X: 0, Y: 1}}, Dir: "E", Distance: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(plan.DTCopies, []ZoneCoord{{X: 1, Y: 3}}) {
+		t.Fatalf("plan copies = %+v", plan.DTCopies)
+	}
+	for _, c := range [][2]int{{1, 1}, {1, 3}} {
+		a := dtMarkAt(t, store, id, c[0], c[1])
+		if a == nil || !a.DT || a.DTSafeVar == nil || *a.DTSafeVar != "levitate" || a.DTSafeValue == nil || *a.DTSafeValue != "1" {
+			t.Fatalf("mark at %v = %+v", c, a)
+		}
+	}
+	if applied, err := store.RestoreTopologyBeforeAtRevision(id, before, before.Revision+1); err != nil || !applied {
+		t.Fatalf("undo %v %v", applied, err)
+	}
+	if got := fullState(t, store, id); !reflect.DeepEqual(got.Annotations, want.Annotations) || !reflect.DeepEqual(got.Rooms, want.Rooms) {
+		t.Fatalf("undo left\n%+v\nwant\n%+v", got.Annotations, want.Annotations)
+	}
+}
+
+// The mirror case and the diagonals: a mark that goes with the set (it borders
+// no staying room on the six sides) leaves a copy behind for a staying room
+// whose diagonal step faces it, and a mark that stays gets a copy for a moved
+// room whose diagonal step faced it.
+func TestShiftRoomsCopiesDeathTrapMarksAcrossDiagonals(t *testing.T) {
+	store := newMapperTestStore(t)
+	id, err := store.CreateMapSet(MapSetInput{Name: "dt", Rooms: []Room{
+		{Zone: "Z", X: 0, Y: 0, Hint: "Gate", Exits: "E", EDirs: `["E"]`, Doors: `[]`, Ch: 4},
+		{Zone: "Z", X: 0, Y: 1, Hint: "Hall", Exits: "W", EDirs: `["W"]`, Doors: `[]`, Ch: 8},
+		{Zone: "Z", X: 2, Y: 0, Hint: "Shed", Exits: "", EDirs: `[]`, Doors: `[]`},
+		{Zone: "Z", X: -2, Y: 1, Hint: "Loft", Exits: "", EDirs: `[]`, Doors: `[]`},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	// (1,1): beside Hall only (six sides) → goes with it; Shed's NE step faces it.
+	// (-1,0): beside Gate (stays) and diagonal to Hall (SW... NW of Hall) → stays.
+	for _, c := range [][2]int{{1, 1}, {-1, 0}} {
+		if _, err := store.UpsertRoomAnnotation(id, "Z", c[0], c[1], 0, AnnotationFields{DT: &yes}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, plan, err := shiftApply(store, id, ShiftRoomsInput{Zone: "Z", Rooms: []ZoneCoord{{X: 0, Y: 1}, {X: -2, Y: 1}}, Dir: "E", Distance: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(plan.DTCopies, []ZoneCoord{{X: -1, Y: 3}, {X: 1, Y: 1}}) {
+		t.Fatalf("plan copies = %+v", plan.DTCopies)
+	}
+	for _, c := range [][2]int{{1, 4}, {1, 1}, {-1, 0}, {-1, 3}} {
+		if a := dtMarkAt(t, store, id, c[0], c[1]); a == nil || !a.DT {
+			t.Fatalf("no mark at %v", c)
+		}
+	}
+}
+
+// A copy that would land on a cell carrying another note refuses the shift.
+func TestShiftRoomsRefusesADeathTrapCopyOverANote(t *testing.T) {
+	store, id := dtFixture(t)
+	n := "Loose gravel."
+	if _, err := store.UpsertRoomAnnotation(id, "Z", 1, 3, 0, AnnotationFields{Note: &n}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := shiftApply(store, id, ShiftRoomsInput{Zone: "Z", Rooms: []ZoneCoord{{X: 0, Y: 1}}, Dir: "E", Distance: 2})
+	var ref *ShiftRefusal
+	if !errors.Is(err, ErrShiftOverlay) || !errors.As(err, &ref) || !reflect.DeepEqual(ref.Cells, []ZoneCoord{{X: 1, Y: 3}}) {
+		t.Fatalf("err = %v", err)
+	}
+}

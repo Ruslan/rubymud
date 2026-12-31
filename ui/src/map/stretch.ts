@@ -38,6 +38,8 @@ export interface ShiftPlan {
   inhabitants: number;
   layouts: number;
   portals: number;
+  // Cells that get a copy of a death-trap mark (both sides stay guarded).
+  dt_copies?: Cell[];
   map_set_id?: number;
   set_id?: number;
   forked_to?: number;
@@ -103,7 +105,11 @@ export function shiftSummary(plan: ShiftPlan, i18n: MapperI18n): string {
     ? i18n.t("shiftNoPassage")
     : i18n.t("shiftCorridor", { passages: i18n.plural("shiftPassages", plan.passages.length), pipes: i18n.plural("shiftPipes", plan.pipes.length) });
   const carried = plan.annotations + plan.inhabitants + plan.layouts + plan.portals;
-  return carried > 0 ? `${head}; ${corridor}; ${i18n.t("shiftCarried", { count: carried })}` : `${head}; ${corridor}`;
+  const parts = [head, corridor];
+  if (carried > 0) parts.push(i18n.t("shiftCarried", { count: carried }));
+  const copies = plan.dt_copies?.length ?? 0;
+  if (copies > 0) parts.push(i18n.t("shiftDTCopied", { count: copies }));
+  return parts.join("; ");
 }
 
 export function shiftDoneText(plan: ShiftPlan, i18n: MapperI18n): string {

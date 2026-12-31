@@ -50,6 +50,8 @@ describe("stretch passage helpers", () => {
       .toBe("Сдвиг: 2 комнаты на 1 клетку на восток; удлиняется: 1 проход, новый коридор: 1 клетка");
     expect(shiftSummary(plan({ passages: [], pipes: [], annotations: 2, portals: 1 }), en))
       .toBe("Shift: 1 room by 2 cells east; no passage is stretched; notes, inhabitants and links move with them (3)");
+    expect(shiftSummary(plan({ dt_copies: [{ x: 1, y: 3, l: 0 }] }), ru))
+      .toBe("Сдвиг: 1 комната на 2 клетки на восток; удлиняется: 1 проход, новый коридор: 2 клетки; отметка ловушки будет продублирована, чтобы проход с обеих сторон остался под защитой (1)");
     expect(shiftDoneText(plan({ k: 5, pipes: new Array(5).fill({ x: 0, y: 0, l: 0 }) }), ru))
       .toBe("Сдвинуто: 1 комната на 5 клеток на восток; новый коридор: 5 клеток; отменить можно в меню клетки");
   });

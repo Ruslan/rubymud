@@ -223,3 +223,43 @@ func TestShiftRoomsMovesAPeerSessionsPosition(t *testing.T) {
 		t.Fatalf("peer = %+v, want Fern Loft's new cell", pos)
 	}
 }
+
+// Gate (0,0) E→ Hall (0,1); Hall's step S faces an empty death-trap cell
+// beside Tower (1,0), which keeps the mark. After Hall moves two cells east
+// its step S still meets a mark (the copy), and Tower's step E still does.
+func TestShiftRoomsKeepsTheDeathTrapGuardOnBothSides(t *testing.T) {
+	rooms := []storage.Room{
+		editRoom(0, 0, 1, "Gate", "E"),
+		editRoom(0, 1, 2, "Hall", "W", "S"),
+		editRoom(1, 0, 3, "Tower", "N"),
+	}
+	s, _ := storedMapSession(t, rooms)
+	set := activeSetID(t, s)
+	yes := true
+	if _, err := s.store.UpsertRoomAnnotation(set, "Z", 1, 1, 0, storage.AnnotationFields{DT: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	s.LoadActiveMapSet()
+	risk := func(at mapper.Coord, dir string) bool {
+		t.Helper()
+		if ok, _ := s.AnchorMapPosition(at); !ok {
+			t.Fatalf("anchor %v", at)
+		}
+		s.mapMu.Lock()
+		defer s.mapMu.Unlock()
+		r, _, _ := s.stepRiskLocked(dir)
+		return r == trapLikely
+	}
+	if !risk(mapper.Coord{Zone: "Z", X: 0, Y: 1}, "S") || !risk(mapper.Coord{Zone: "Z", X: 1, Y: 0}, "E") {
+		t.Fatal("the fixture's steps are not guarded")
+	}
+	if _, err := s.ShiftRooms(storage.ShiftRoomsInput{Zone: "Z", Rooms: []storage.ZoneCoord{{X: 0, Y: 1}}, Dir: "E", Distance: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if !risk(mapper.Coord{Zone: "Z", X: 0, Y: 3}, "S") {
+		t.Fatal("the moved Hall's step S lost its death-trap guard")
+	}
+	if !risk(mapper.Coord{Zone: "Z", X: 1, Y: 0}, "E") {
+		t.Fatal("Tower's step E lost its death-trap guard")
+	}
+}
