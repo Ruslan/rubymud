@@ -141,6 +141,59 @@ describe("map pane «Stretch passage…» and «Shift…»", () => {
     outside.remove();
   });
 
+  // After a shift (here: another tab's, seen as rooms_changed) Long Hall stands
+  // three cells further south and Lone Hut at its old cell.
+  const afterShift = (): void => {
+    const moved = [gate, { ...hall, x: 4 }, { ...lone, x: 1, y: 0 }];
+    (pane as unknown as { config: { getActiveMapSetID: () => number } }).config.getActiveMapSetID = () => 1;
+    fetchMock.mockImplementation((url: string) => {
+      if (url.includes("/zones")) return Promise.resolve(res([{ zone: "Alpha", room_count: 3 }]));
+      if (url.includes("zone=Alpha")) return Promise.resolve(res(moved));
+      if (url.includes("map-bookmarks")) return Promise.resolve(res({ bookmarks: [] }));
+      if (url.includes("map-cell-knowledge")) return Promise.resolve(res({ annotation: null, inhabitants: [], next_cursor: null }));
+      return Promise.resolve(res({ seen: false }));
+    });
+  };
+
+  it("closes the route card and the Knowledge window whose room left its cell, and reloads the bookmarks", async () => {
+    const p = pane as unknown as {
+      openRouteCard(t: { zone: string; x: number; y: number; l: number; name: string }): void;
+      openKnowledge(cell: { z: string; x: number; y: number; l: number }, room: SlimRoom | null): void;
+      zoneCache: Map<string, SlimRoom[]>;
+    };
+    p.zoneCache.set("Alpha", [gate, hall, lone]);
+    p.openRouteCard({ zone: "Alpha", x: 1, y: 0, l: 0, name: "Long Hall" });
+    p.openKnowledge({ z: "Alpha", x: 1, y: 0, l: 0 }, hall);
+    await settle();
+    expect(pane.root.querySelector(".map-route-card")).not.toBeNull();
+    expect(document.querySelector(".map-knowledge-dialog")).not.toBeNull();
+    [...pane.root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.title === "Bookmarks")!.click();
+    await settle();
+    afterShift();
+    const bookmarkReads = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("map-bookmarks")).length;
+    const readsBefore = bookmarkReads();
+    await pane.refreshRooms();
+    await settle();
+    expect(pane.root.querySelector(".map-route-card")).toBeNull();
+    expect(document.querySelector(".map-knowledge-dialog")).toBeNull();
+    expect(pane.root.querySelector(".map-pane__status-text")!.textContent)
+      .toBe("The Knowledge window closed: its room is no longer in that cell. The route card closed: its room is no longer in that cell.");
+    expect(bookmarkReads()).toBe(readsBefore + 1);
+  });
+
+  it("keeps the route card of a room that stayed and asks for the route again", async () => {
+    const p = pane as unknown as { openRouteCard(t: { zone: string; x: number; y: number; l: number; name: string }): void; zoneCache: Map<string, SlimRoom[]> };
+    p.zoneCache.set("Alpha", [gate, hall, lone]);
+    p.openRouteCard({ zone: "Alpha", x: 0, y: 0, l: 0, name: "Stone Gate" });
+    await settle();
+    afterShift();
+    const before = fetchMock.mock.calls.filter(([url]) => String(url).includes("map-path")).length;
+    await pane.refreshRooms();
+    await settle();
+    expect(pane.root.querySelector(".map-route-card")).not.toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("map-path")).length).toBe(before + 1);
+  });
+
   it("shifts the selected rooms from the zone manager next to «Move to zone…»", async () => {
     const manager = [...pane.root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.title === "Zone manager")!;
     manager.click();

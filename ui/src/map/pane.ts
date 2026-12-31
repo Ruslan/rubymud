@@ -477,6 +477,10 @@ export class MapPaneController {
   private bookmarkList: BookmarkList | null = null;
   private bookmarksListeners = new AbortController();
   private routeCard: RouteCard | null = null;
+  // The room at the route card's target cell when it opened (null: none or its
+  // zone not loaded): a refresh that finds another room there (a shift moved
+  // it) closes the card instead of routing to whatever stands there now.
+  private routeCardRoom: { h: string; t: number | null } | null = null;
   private readonly routeCardRequest = new LatestRequest();
   private routeCardPositionKey = "";
   private walkAheadBox: HTMLElement;
@@ -1016,10 +1020,33 @@ export class MapPaneController {
     // rooms_changed fires on every autorecord commit (with no debounce), so the
     // coordinate-bound Knowledge dialog closes only when a settled refresh shows
     // its room gone; otherwise it defers so an unsaved form or save survives.
+    const knowledgeOpen = this.knowledgeDialog.openRoom() !== null;
     this.knowledgeDialog.topologyRefreshed(this.knowledgeRoomPresence, settled);
+    const notes: string[] = [];
+    if (settled && knowledgeOpen && this.knowledgeDialog.openRoom() === null) notes.push(this.i18n.t('knowledgeRoomMoved'));
     // The route from here may run differently over the changed rooms (a new
-    // exit, a removed room, a door): an open route card asks again.
-    if (settled && this.routeCard) void this.loadRouteCard(this.routeCard);
+    // exit, a removed room, a door): an open route card asks again — unless its
+    // room left the cell (a shift moved it), then the card closes.
+    if (settled && this.routeCard) {
+      if (this.routeTargetLeft(this.routeCard.target)) {
+        this.closeRouteCard(false);
+        notes.push(this.i18n.t('routeTargetMoved'));
+      } else {
+        void this.loadRouteCard(this.routeCard);
+      }
+    }
+    if (notes.length > 0) this.setStatus(notes.join(' '), { autoHide: true });
+    // Bookmarks are keyed by cell: an open list reads them again.
+    if (settled) void this.bookmarkList?.refresh();
+  }
+
+  // Whether the route card's room has positively left its target cell.
+  private routeTargetLeft(target: RouteTarget): boolean {
+    const before = this.routeCardRoom;
+    const rooms = this.zoneCache.get(target.zone);
+    if (!before || !rooms) return false;
+    const now = rooms.find((r) => r.x === target.x && r.y === target.y && r.l === target.l);
+    return !now || now.h !== before.h || now.t !== before.t;
   }
 
   // Whether the Knowledge dialog's room is on the map, judged from the zone cache
@@ -1029,7 +1056,9 @@ export class MapPaneController {
     if (room.mapSetID !== this.mapSetID) return false;
     const rooms = this.zoneCache.get(room.zone);
     if (!rooms) return undefined;
-    return rooms.some((r) => r.x === room.x && r.y === room.y && r.l === room.l);
+    // A named room must still be the one at the cell: a shift can put another
+    // room there, and the dialog must not quietly edit that one.
+    return rooms.some((r) => r.x === room.x && r.y === room.y && r.l === room.l && (room.name === "" || r.h === room.name));
   };
 
   private nextLoadGeneration(): number { return ++this.loadGeneration; }
@@ -3465,6 +3494,8 @@ export class MapPaneController {
   private openRouteCard(target: RouteTarget, opener: HTMLElement = this.managerButton): void {
     this.closeRouteCard(false);
     this.routeCardOpener = opener;
+    const there = this.zoneCache.get(target.zone)?.find((r) => r.x === target.x && r.y === target.y && r.l === target.l);
+    this.routeCardRoom = there ? { h: there.h, t: there.t } : null;
     const card = new RouteCard(this.i18n, target, {
       onGo: (stop) => void this.goFromRouteCard(card, stop),
       onRefresh: () => void this.loadRouteCard(card),
