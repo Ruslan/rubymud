@@ -774,10 +774,12 @@ The map draws them as one solid corridor, routes and map walks take the whole
 run as one hop with one command, and the tracker skips it as one step, the same
 as an imported corridor.
 
-Exits: without `command`, the source room gains the exit in its exits line when
-its exit data lacks it, exactly as `mud_room_link` writes it (a room with no
-exit data at all keeps none: the new cell's own way back already connects it).
-With `command` — a passage taken by a special command, or a cell reached by a
+Exits: the source room's exits line is never changed. Without `command`, a
+direction it prints is simply the passage; a direction it does not print
+becomes a hidden exit (`mud_room_mark_edge` `open`, no phrase), so the tracker
+keeps matching the room's printed exits instead of reporting them diverged
+from the map (a room with no exit data at all keeps none: the new cell's own
+way back already connects it). With `command` — a passage taken by a special command, or a cell reached by a
 trigger — the passage is a hidden exit carrying that command as its traversal
 phrase (`mud_room_mark_edge` `phrase`): routes send the command instead of the
 direction, and the source room's exits line stays as the game prints it. The

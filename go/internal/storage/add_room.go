@@ -103,7 +103,8 @@ type AddRoomInput struct {
 	// Command, when set, is the traversal phrase of the new passage: the route
 	// sends it instead of the direction word (EdgeAttrs.Phrase). The passage is
 	// then a hand-drawn hidden exit and the source room's exits line is left as
-	// the game prints it.
+	// the game prints it — as it is without a command for a direction the room
+	// does not print.
 	Command string
 	// RecordOrigin names who placed the room ("session:N"), like autorecord.
 	RecordOrigin string
@@ -126,11 +127,13 @@ type AddRoomInput struct {
 type AddRoomResult struct {
 	Target EdgeCell   `json:"target"`
 	Pipes  []EdgeCell `json:"pipes"`
-	// SourceExitAdded reports that the source room's exits line gained Dir (the
-	// parsed layer, as mud_room_link writes it).
+	// SourceExitAdded is always false now: the source room's exits line is
+	// never changed (a direction it does not print becomes a hidden exit).
+	// Kept on the wire for older clients.
 	SourceExitAdded bool `json:"source_exit_added"`
 	// HiddenExit reports that the passage was written as a hand-drawn hidden
-	// exit carrying the traversal command.
+	// exit: it carries the traversal command, or the source room does not
+	// print the direction.
 	HiddenExit bool `json:"hidden_exit"`
 }
 
@@ -336,26 +339,20 @@ func (s *Store) addRoomWithSnapshotTx(mapSetID int64, in AddRoomInput) (before T
 	}
 
 	result := AddRoomResult{Target: target, Pipes: pipes}
-	if in.Command == "" {
-		// The parsed layer, exactly as mud_room_link writes it: the source room
-		// gains the exit in its exits line. Only a room whose exit data is
-		// explicit and lacks the direction is patched — a permissive room (no
-		// exit data at all) already connects to the new cell through the
-		// placeholder/pipe's own explicit exit, and giving it one exit would
-		// turn its other fallback passages off.
-		src := sourceSnap.Room
-		edirs := DecodeJSONStrArray(src.EDirs)
-		if RoomHasExplicitExits(src.Ch, edirs) && !RoomExitsInDir(src.Ch, edirs, in.Dir) {
-			if err = applyExitPatch(tx, src, in.Dir, true); err != nil {
-				return before, false, err
-			}
-			result.SourceExitAdded = true
-		}
-	}
+	// A source room whose printed exits lack the direction does not get it in
+	// its exits line: the game does not print it, so the tracker would count
+	// the room's exits as diverged from the map for good. The passage is a
+	// hidden exit — the hand-drawn layer — as with a traversal command, only
+	// without the phrase. A room that prints the direction keeps its parsed
+	// passage; a permissive room (no exit data at all) already connects
+	// through the placeholder/pipe's own explicit exit.
+	src := sourceSnap.Room
+	edirs := DecodeJSONStrArray(src.EDirs)
+	hidden := in.Command != "" || (RoomHasExplicitExits(src.Ch, edirs) && !RoomExitsInDir(src.Ch, edirs, in.Dir))
 	if err = recomputeEdgesTx(tx, mapSetID, touched, false); err != nil {
 		return before, false, err
 	}
-	if in.Command != "" {
+	if hidden {
 		// A passage taken by a special command (or reached by a trigger) is not
 		// in the room's printed exits: writing it there would change the source
 		// room's text identity, and the tracker would stop recognising it. It is
@@ -368,12 +365,14 @@ func (s *Store) addRoomWithSnapshotTx(mapSetID int64, in AddRoomInput) (before T
 			}
 			return before, false, merr
 		}
-		phrase := in.Command
-		if _, ok, perr := inner.setEdgeAttrsWithSnapshot(mapSetID, in.Source.Zone, in.Source.X, in.Source.Y, in.Source.L, in.Dir, EdgeAttrPatch{Phrase: &phrase}); perr != nil || !ok {
-			if perr == nil {
-				perr = fmt.Errorf("add room: traversal command was not written")
+		if in.Command != "" {
+			phrase := in.Command
+			if _, ok, perr := inner.setEdgeAttrsWithSnapshot(mapSetID, in.Source.Zone, in.Source.X, in.Source.Y, in.Source.L, in.Dir, EdgeAttrPatch{Phrase: &phrase}); perr != nil || !ok {
+				if perr == nil {
+					perr = fmt.Errorf("add room: traversal command was not written")
+				}
+				return before, false, perr
 			}
-			return before, false, perr
 		}
 		result.HiddenExit = true
 	}

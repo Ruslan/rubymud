@@ -104,7 +104,7 @@ func TestRESTAddRoomDryRunRefusalsWriteBroadcastAndUndo(t *testing.T) {
 	}
 
 	ok := postAddRoom(t, ts, s.apiToken, sid, fmt.Sprintf(`{"zone":"Z","x":2,"y":0,"l":0,"dir":"S","length":4,"hint":"Echo Room","expected_revision":%d,"map_set_id":%d}`, revision, frozen))
-	if ok.status != http.StatusOK || ok.json["created"] != true || ok.json["forked_to"] == nil || ok.json["source_exit_added"] != true {
+	if ok.status != http.StatusOK || ok.json["created"] != true || ok.json["forked_to"] == nil || ok.json["source_exit_added"] != false || ok.json["hidden_exit"] != true {
 		t.Fatalf("add = %+v", ok)
 	}
 	if target := ok.json["target"].(map[string]any); target["x"] != float64(6) || target["zone"] != "Z" {

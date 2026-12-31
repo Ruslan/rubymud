@@ -133,7 +133,7 @@ test("adds a room at the end of a long passage, draws it in every tab and takes 
   const length = dialog.getByLabel("Passage length, cells");
   await length.fill("3");
   const preview = dialog.locator(".map-add-room__preview");
-  await expect(preview).toHaveText("The room will be placed at (0,-3,0); a corridor of 2 cells between; 'Loop Room 1' gets a W exit");
+  await expect(preview).toHaveText("The room will be placed at (0,-3,0); a corridor of 2 cells between; 'Loop Room 1' does not print a W exit: the passage will be a hidden exit and the room's exits stay as the game prints them");
   await expect.poll(async () => (await mapProbe(page)).previews).toEqual(["0,-1,0:pipe", "0,-2,0:pipe", "0,-3,0:room"]);
   await saveShot(page, "add-room-preview.png");
   // Up can only be one cell long.
@@ -158,6 +158,14 @@ test("adds a room at the end of a long passage, draws it in every tab and takes 
     { x: 0, y: -2, pipe: 1, ch: 12, exits: "EW", hint: "", verification_state: "provisional", record_source: "manual" },
     { x: 0, y: -3, pipe: 0, ch: 4, exits: "E", hint: "Fern Alcove", verification_state: "provisional", record_source: "manual" },
   ]);
+  // Loop Room 1 does not print W: its exits stay as the game prints them, the
+  // passage west is a hidden exit, and a look there still matches the map.
+  expect(stack.query(`SELECT exits FROM rooms WHERE map_set_id=${set} AND x=0 AND y=0`)).toEqual([{ exits: "E" }]);
+  expect(stack.query(`SELECT source, passable FROM map_edges WHERE map_set_id=${set} AND from_x=0 AND from_y=0 AND dir='W'`)).toEqual([{ source: "manual", passable: 1 }]);
+  await sendCommand(page, "look");
+  await page.waitForTimeout(300);
+  await expect(page.locator(".map-pane__confidence")).toHaveAttribute("title", /Confidence: green/);
+  await expect(page.locator(".map-pane__confidence")).not.toHaveAttribute("title", /diverged/);
   // The tip says what a placeholder is and how to fill it.
   const canvas = page.locator(".map-pane__canvas");
   await canvas.hover({ position: await cellPoint(page, { x: 0, y: -3 }) });

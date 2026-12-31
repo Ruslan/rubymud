@@ -254,8 +254,10 @@ func addRoomResultText(in storage.AddRoomInput, out session.AddRoomOutcome) stri
 		sb.WriteString(fmt.Sprintf("Passage: %d cells — %d pipe corridor cell(s) between the rooms, routed and tracked as one step.\n", in.Length, n))
 	}
 	switch {
-	case out.Result.HiddenExit:
+	case out.Result.HiddenExit && in.Command != "":
 		sb.WriteString(fmt.Sprintf("The passage is a hidden exit: a route sends %q instead of the direction; the source room's exits line is unchanged.\n", in.Command))
+	case out.Result.HiddenExit:
+		sb.WriteString(fmt.Sprintf("The source room does not print a %s exit, so the passage is a hidden exit; its exits line is unchanged (the tracker keeps matching it).\n", in.Dir))
 	case out.Result.SourceExitAdded:
 		sb.WriteString(fmt.Sprintf("Exit %s was added to the source room's exits (as mud_room_link does).\n", in.Dir))
 	}

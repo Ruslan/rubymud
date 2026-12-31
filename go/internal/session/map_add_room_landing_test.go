@@ -19,7 +19,7 @@ func TestOBSDoesNotFillAPlaceholderWithTheBlockOfAnotherRoom(t *testing.T) {
 	addRoomOK(t, s, "S", 1, "Guessed Name", "")
 	set := activeSetID(t, s)
 	target := mapper.Coord{Zone: "Z", X: 1}
-	feedFullRoom(s, "Sandy Porch", "Sandy Porch без описания.", "N S")
+	feedFullRoom(s, "Sandy Porch", "Sandy Porch без описания.", "N")
 	if _, err := s.StartMapRecording(); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestALostPositionDoesNotLandOnAPlaceholder(t *testing.T) {
 func TestPlaceholderAutorecordJobNeedsTheTrackersGreenOnThatCell(t *testing.T) {
 	s, _ := storedMapSession(t, addRoomRooms())
 	addRoomOK(t, s, "S", 1, "Guessed Name", "")
-	feedFullRoom(s, "Sandy Porch", "Sandy Porch без описания.", "N S")
+	feedFullRoom(s, "Sandy Porch", "Sandy Porch без описания.", "N")
 	target := mapper.Coord{Zone: "Z", X: 1}
 	for _, tc := range []struct {
 		name  string
@@ -110,7 +110,7 @@ func TestPlaceholderAutorecordJobNeedsTheTrackersGreenOnThatCell(t *testing.T) {
 		}
 		s.StopMapRecording("test")
 		s.AnchorMapPosition(mapper.Coord{Zone: "Z"})
-		feedFullRoom(s, "Sandy Porch", "Sandy Porch без описания.", "N S")
+		feedFullRoom(s, "Sandy Porch", "Sandy Porch без описания.", "N")
 	}
 	// A job for an ordinary unknown cell is not this gate's business.
 	plain := &mapAutorecordJob{Target: target}

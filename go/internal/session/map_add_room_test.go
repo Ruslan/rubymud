@@ -1,6 +1,7 @@
 package session
 
 import (
+	"fmt"
 	"errors"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func TestAddRoomForksTheFrozenSetOnceAndOneUndoTakesItAllBack(t *testing.T) {
 	if r := storedRoom(t, s, fork, target); r == nil || !r.IsPlaceholder() || r.Hint != "Echo Room" {
 		t.Fatalf("placeholder in the fork = %+v", r)
 	}
-	if out.Result.Target != (storage.EdgeCell{Zone: "Z", X: 3}) || len(out.Result.Pipes) != 2 || !out.Result.SourceExitAdded {
+	if out.Result.Target != (storage.EdgeCell{Zone: "Z", X: 3}) || len(out.Result.Pipes) != 2 || out.Result.SourceExitAdded || !out.Result.HiddenExit {
 		t.Fatalf("result = %+v", out.Result)
 	}
 	if d := s.store.WriteJournal().Depth(fork); d != 1 {
@@ -148,7 +149,7 @@ func TestMapWalkThroughACreatedCorridorIsOneHopAndLandsGreen(t *testing.T) {
 	if got := conn.String(); got != "s\nn\n" {
 		t.Fatalf("writes = %q", got)
 	}
-	feedFullRoom(s, "Sandy Porch", "Sandy Porch без описания.", "N S")
+	feedFullRoom(s, "Sandy Porch", "Sandy Porch без описания.", "N")
 	if pos, _ := trackerState(s); pos.Confidence != mapper.Green || pos.Coord != (mapper.Coord{Zone: "Z"}) {
 		t.Fatalf("back at the porch = %+v", pos)
 	}
@@ -172,7 +173,7 @@ func TestOBSFillsAPlaceholderButStillConflictsOnARealRoom(t *testing.T) {
 	addRoomOK(t, s, "S", 2, "", "")
 	set := activeSetID(t, s)
 	// OBS starts from a complete live room: the porch, as the game prints it.
-	feedFullRoom(s, "Sandy Porch", "Sandy Porch без описания.", "N S")
+	feedFullRoom(s, "Sandy Porch", "Sandy Porch без описания.", "N")
 	if _, err := s.StartMapRecording(); err != nil {
 		t.Fatal(err)
 	}
@@ -278,5 +279,28 @@ func TestPassageByCommandArrivalAnchorAndUpdateFillThePlaceholder(t *testing.T) 
 	s.mapMu.Unlock()
 	if face == nil || face.Phrase != "pull lever" || face.To == nil || *face.To != below {
 		t.Fatalf("down face after the record = %+v", face)
+	}
+}
+
+// A passage added in a direction the source room does not print (long, or one
+// cell without a command) leaves the room's exits as the game prints them:
+// standing in it, the tracker still matches its exits line — green, not
+// «exits diverged from the map».
+func TestAddRoomInAnUnprintedDirectionKeepsTheSourceMatching(t *testing.T) {
+	for _, length := range []int{3, 1} {
+		t.Run(fmt.Sprintf("length %d", length), func(t *testing.T) {
+			s, _ := storedMapSession(t, addRoomRooms())
+			out := addRoomOK(t, s, "S", length, "", "")
+			if out.Result.SourceExitAdded || !out.Result.HiddenExit {
+				t.Fatalf("result = %+v, want a hidden exit and the exits line unchanged", out.Result)
+			}
+			if ok, _ := s.AnchorMapPosition(mapper.Coord{Zone: "Z"}); !ok {
+				t.Fatal("anchor")
+			}
+			feedFullRoom(s, "Sandy Porch", "Sandy Porch без описания.", "N")
+			if pos, _ := trackerState(s); !pos.Valid || pos.Coord != (mapper.Coord{Zone: "Z"}) || pos.Confidence != mapper.Green {
+				t.Fatalf("in the source room after the add: %+v, want green", pos)
+			}
+		})
 	}
 }

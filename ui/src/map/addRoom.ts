@@ -89,28 +89,36 @@ export function addRoomPreviewText(line: AddRoomLine, i18n: MapperI18n): string 
 
 const CH_BIT: Readonly<Record<string, number>> = { N: 0, S: 1, E: 2, W: 3, U: 4, D: 5, NE: 6, NW: 7, SE: 8, SW: 9 };
 
-// Whether the write adds dir to the source room's exits (storage: a room with
-// explicit exits that lacks it gets it; with a traversal command the exit is a
-// hidden one and the room's text is left alone). Mirrors RoomHasExplicitExits
-// and RoomExitsInDir.
-export function sourceGainsExit(source: SlimRoom, dir: string, command: string): boolean {
-  if (command.trim() !== "") return false;
-  if (source.ch === 0 && source.e.length === 0) return false;
+// How the passage leaves the source room without a traversal command
+// (storage add_room.go; mirrors RoomHasExplicitExits and RoomExitsInDir):
+// "printed" — the room prints dir, the passage follows that exit; "hidden" —
+// the room's exits are known and lack dir, so the passage is a hidden exit
+// and its exits line stays as the game prints it; null — a command (hidden
+// with its phrase, explained by the field's help) or a room with no exit data.
+export function sourceExitCase(source: SlimRoom, dir: string, command: string): "printed" | "hidden" | null {
+  if (command.trim() !== "") return null;
+  if (source.ch === 0 && source.e.length === 0) return null;
+  let prints: boolean;
   if (source.ch !== 0) {
     const bit = CH_BIT[dir];
-    return bit === undefined || (source.ch & (1 << bit)) === 0;
+    prints = bit !== undefined && (source.ch & (1 << bit)) !== 0;
+  } else {
+    prints = source.e.includes(dir);
   }
-  return !source.e.includes(dir);
+  return prints ? "printed" : "hidden";
 }
 
 // What the preview line adds after where the room goes: the floor it lands on
-// when that is not the one shown (U/D draw nothing on this floor), and the exit
-// the source room gains (it changes the room's exits line and identity).
+// when that is not the one shown (U/D draw nothing on this floor), and how the
+// passage leaves the source room (sourceExitCase).
 export function addRoomPreviewNotes(source: SlimRoom, line: AddRoomLine, dir: string, command: string, i18n: MapperI18n): string[] {
   const notes: string[] = [];
   if (line.target.l < source.l) notes.push(i18n.t("addRoomPreviewBelow", { level: line.target.l }));
   if (line.target.l > source.l) notes.push(i18n.t("addRoomPreviewAbove", { level: line.target.l }));
-  if (sourceGainsExit(source, dir, command)) notes.push(i18n.t("addRoomPreviewExit", { room: source.h || i18n.t("unnamed"), dir }));
+  const exitCase = sourceExitCase(source, dir, command);
+  const room = source.h || i18n.t("unnamed");
+  if (exitCase === "printed") notes.push(i18n.t("addRoomPreviewPrinted", { room, dir }));
+  if (exitCase === "hidden") notes.push(i18n.t("addRoomPreviewHidden", { room, dir }));
   return notes;
 }
 

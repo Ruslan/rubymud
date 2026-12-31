@@ -103,7 +103,7 @@ func TestAddRoomPassageWritesLegacyPipeCells(t *testing.T) {
 		t.Fatal("add room reported a no-op")
 	}
 	wantPipes := []EdgeCell{{"Z", 1, 0, 0}, {"Z", 2, 0, 0}}
-	if !reflect.DeepEqual(res.Pipes, wantPipes) || res.Target != (EdgeCell{"Z", 3, 0, 0}) || !res.SourceExitAdded || res.HiddenExit {
+	if !reflect.DeepEqual(res.Pipes, wantPipes) || res.Target != (EdgeCell{"Z", 3, 0, 0}) || res.SourceExitAdded || !res.HiddenExit {
 		t.Fatalf("result=%+v", res)
 	}
 	for _, c := range wantPipes {
@@ -131,8 +131,13 @@ func TestAddRoomPassageWritesLegacyPipeCells(t *testing.T) {
 	if !target.IsPlaceholder() || target.VerificationState != RoomVerificationProvisional || target.RecordSource != RoomRecordSourceManual || target.RecordOrigin != "session:7" {
 		t.Fatalf("placeholder provenance=%+v", target)
 	}
-	if hall := roomAt(t, store, id, "Z", 0, 0, 0); hall.EDirs != `["N","S","E"]` || hall.Ch != 1|2|4 {
-		t.Fatalf("source exits=%s ch=%d, want S added like mud_room_link", hall.EDirs, hall.Ch)
+	// The hall does not print S: its exits line stays as the game prints it
+	// (the tracker keeps matching it), and the passage is a hidden exit.
+	if hall := roomAt(t, store, id, "Z", 0, 0, 0); hall.EDirs != `["N","E"]` || hall.Ch != 1|4 {
+		t.Fatalf("source exits=%s ch=%d, want them unchanged", hall.EDirs, hall.Ch)
+	}
+	if face, ok := addRoomFace(t, store, id, EdgeCell{"Z", 0, 0, 0}, "S"); !ok || face.Source != EdgeSourceManual || !face.Passable || face.Phrase != "" {
+		t.Fatalf("hall S face = %+v ok=%v, want a hidden manual exit without a phrase", face, ok)
 	}
 	// The derived chain hall -> pipe -> pipe -> placeholder and back.
 	chain := []EdgeCell{{"Z", 0, 0, 0}, {"Z", 1, 0, 0}, {"Z", 2, 0, 0}, {"Z", 3, 0, 0}}
