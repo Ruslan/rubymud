@@ -198,7 +198,7 @@ test("a room added by hand behind a door is filled from the live text with «I'm
   const direction = dialog.getByLabel("Direction", { exact: true });
   await expect(direction).toBeFocused();
   await direction.selectOption("E");
-  await expect(dialog.locator(".map-add-room__preview")).toHaveText("The room will be placed at (0,1,0), in the neighbouring cell");
+  await expect(dialog.locator(".map-add-room__preview")).toHaveText("The room will be placed at (0,1,0), in the neighbouring cell; the passage follows the E exit 'Lantern Court' prints");
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
   await expect(dialog).toBeHidden();
   const key = `${court.zone}:0,1,0`;
