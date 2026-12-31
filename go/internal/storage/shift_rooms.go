@@ -614,14 +614,24 @@ func (p *shiftPlan) copyDeathTrapMarks(d shiftData, roomAt map[EdgeCell]*Room, s
 			final[c] = a
 		}
 	}
-	// Whether a cell of the wanted side borders c: a room, whose step faces c,
-	// or a pipe cell, at whose end the step guard (Tracker.stepTargetsFrom)
-	// lands on c after walking the room's step through the pipe run. Every
-	// pipe counts — a copy for a pipe whose run does not end here is harmless.
+	// Whether a step of the wanted side ends on c, as the step guard
+	// (Tracker.stepTargetsFrom) computes it: from a room beside c, or from a
+	// room whose step enters a straight pipe run that ends beside c (the
+	// guard walks the step on through the run, up to ShiftMaxPipeRun cells,
+	// and adds the cell past its end). The side is the one of the cell beside
+	// c — a run's end decides where the walk ends once the shift is done.
 	stepper := func(c EdgeCell, wantMoved bool) bool {
 		for _, dd := range dirDelta {
 			from := EdgeCell{zone, c.X - dd.dx, c.Y - dd.dy, c.L - dd.dl}
-			if roomAt[from] != nil && p.inSet[from] == wantMoved {
+			r := roomAt[from]
+			if r == nil || p.inSet[from] != wantMoved {
+				continue
+			}
+			for back, i := from, 0; r != nil && r.Pipe && i < ShiftMaxPipeRun; i++ {
+				back = EdgeCell{zone, back.X - dd.dx, back.Y - dd.dy, back.L - dd.dl}
+				r = roomAt[back]
+			}
+			if r != nil && !r.Pipe {
 				return true
 			}
 		}

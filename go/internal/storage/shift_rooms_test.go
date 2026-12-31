@@ -913,3 +913,29 @@ func TestShiftRoomsKeepsTheSlimRoomID(t *testing.T) {
 		}
 	}
 }
+
+// A mark beside a moving pipe that no room's step runs through toward it gets
+// no copy: no step of the moved side ends there.
+func TestShiftRoomsCopiesNoMarkBesideAPipeRunsSide(t *testing.T) {
+	store := newMapperTestStore(t)
+	pipe := func(y int) Room {
+		return Room{Zone: "Z", X: 0, Y: y, Pipe: true, Ch: 12, Exits: "EW", EDirs: "[]", Doors: "[]"}
+	}
+	id, err := store.CreateMapSet(MapSetInput{Name: "dt", Rooms: []Room{
+		{Zone: "Z", X: 0, Y: 0, Hint: "Gate", Exits: "E", EDirs: `["E"]`, Doors: `[]`, Ch: 4},
+		pipe(1), pipe(2),
+		{Zone: "Z", X: 0, Y: 3, Hint: "Hall", Exits: "W", EDirs: `["W"]`, Doors: `[]`, Ch: 8},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// (1,1): the moving pipe (0,2) is its north-east neighbour, with no room
+	// behind it on that diagonal; Gate's step south-east faces it but stays.
+	if _, err := store.UpsertRoomAnnotation(id, "Z", 1, 1, 0, AnnotationFields{DT: boolPtr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	_, plan, err := shiftApply(store, id, ShiftRoomsInput{Zone: "Z", Rooms: []ZoneCoord{{Y: 2}, {Y: 3}}, Dir: "E", Distance: 2})
+	if err != nil || len(plan.DTCopies) != 0 {
+		t.Fatalf("shift: copies %+v err %v", plan.DTCopies, err)
+	}
+}
